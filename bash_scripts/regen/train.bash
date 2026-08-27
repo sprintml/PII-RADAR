@@ -18,7 +18,7 @@ export WANDB_PROJECT=edit_regen
 export TOKENIZERS_PARALLELISM=true
 
 # The shell owns distributed launch details; Hydra owns experiment settings.
-uv run --frozen torchrun --nproc_per_node "$NPROC_PER_NODE" \
+torchrun --nproc_per_node "$NPROC_PER_NODE" \
     --nnodes "$NNODES" \
     --node_rank "$NODE_RANK" \
     --master_addr "$MASTER_ADDR" \
