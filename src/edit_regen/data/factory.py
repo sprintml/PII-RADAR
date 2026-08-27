@@ -33,14 +33,12 @@ def task_names(args) -> list[str]:
 def build_dataset(
     args,
     tokenizer: PreTrainedTokenizerBase | None = None,
-    model_max_length: int | None = None,
 ) -> ConcatDataset:
     datasets = [
         instantiate_task(
             name,
             args=args,
             tokenizer=tokenizer,
-            max_length=model_max_length,
         )
         for name in task_names(args)
     ]
@@ -50,12 +48,9 @@ def build_dataset(
 def get_dataset_and_collator(
     data_args,
     tokenizer,
-    model_max_length: int | None = None,
     *,
     regen: bool = False,
 ):
-    dataset = build_dataset(
-        data_args, tokenizer=tokenizer, model_max_length=model_max_length
-    )
+    dataset = build_dataset(data_args, tokenizer=tokenizer)
     collator_class = RegenTextDocumentDataCollator if regen else TextDocumentDataCollator
     return dataset, collator_class(tokenizer=tokenizer, mlm=False)

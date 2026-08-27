@@ -23,13 +23,11 @@ class TextDocumentDataset(TaskDataset):
         self,
         args: DataArguments,
         tokenizer: PreTrainedTokenizer,
-        max_length: int | None = None,
         metadata_paths: list[str] | None = None,
         num_samples: int | None = None,
         **kwargs,
     ):
         self.tokenizer = tokenizer
-        self.max_length = max_length
         super().__init__(
             args=args,
             metadata_paths=metadata_paths,
@@ -83,10 +81,6 @@ class TextDocumentDataset(TaskDataset):
     def _tokenize_batch_texts(self, records_and_texts: Sequence[tuple[Any, str]]):
         texts = [text for _, text in records_and_texts]
         tokenize_kwargs = {"add_special_tokens": False}
-        if self.max_length is not None:
-            tokenize_kwargs["truncation"] = True
-            tokenize_kwargs["max_length"] = self.max_length
-
         tokenized = self.tokenizer(texts, **tokenize_kwargs)
         eos_id = self.tokenizer.eos_token_id
         ids = []

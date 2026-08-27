@@ -28,11 +28,10 @@ from .synthetic_pii import (
 )
 
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 3
 CACHE_ALGORITHM = "token-signature-pair-index-v2"
 CACHE_DATA_FILENAME = "data.arrow"
 CACHE_MANIFEST_FILENAME = "manifest.json"
-DEFAULT_MAX_LENGTH = 4096
 DEFAULT_PROFILE_BATCH_SIZE = 64
 DEFAULT_WRITE_BATCH_SIZE = 128
 UINT32_MAX = 2**32 - 1
@@ -53,6 +52,12 @@ class _ArrowRows:
         return {
             name: self._table[name][index].as_py() for name in self.column_names
         }
+
+    def column_values(self, name: str, stop: int | None = None) -> list[Any]:
+        column = self._table[name]
+        if stop is not None:
+            column = column.slice(0, stop)
+        return column.to_pylist()
 
 
 def tokenizer_fingerprint(tokenizer: PreTrainedTokenizer) -> str:
@@ -104,7 +109,6 @@ def cache_manifest(
     stories_path: str,
     profiles_path: str,
     seed: int,
-    max_length: int | None,
     record_count: int,
     profile_batch_size: int,
     build_command: str,
@@ -116,7 +120,6 @@ def cache_manifest(
         "algorithm": CACHE_ALGORITHM,
         "epoch": 0,
         "seed": int(seed),
-        "max_length": None if max_length is None else int(max_length),
         "copy_token_id": int(tokenizer.copy_token_id),
         "tokenizer_fingerprint": tokenizer_fingerprint(tokenizer),
         "record_count": int(record_count),
@@ -139,6 +142,7 @@ def _validate_uint32_tokens(record: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{key} contains a value outside uint32")
     if len(record["input_ids"]) != len(record["labels"]):
         raise ValueError("Cached input_ids and labels must have equal lengths")
+    record["length"] = len(record["input_ids"])
     return record
 
 
@@ -194,6 +198,7 @@ def _arrow_schema() -> pa.Schema:
             pa.field("source_index", pa.uint32(), nullable=False),
             pa.field("input_profile_id", pa.string(), nullable=False),
             pa.field("label_profile_id", pa.string(), nullable=False),
+            pa.field("length", pa.uint32(), nullable=False),
             pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
             pa.field("labels", pa.list_(pa.uint32()), nullable=False),
         ]
@@ -253,7 +258,6 @@ def build_cache(
     profiles_path: str,
     cache_path: str,
     seed: int = 123,
-    max_length: int | None = DEFAULT_MAX_LENGTH,
     profile_batch_size: int = DEFAULT_PROFILE_BATCH_SIZE,
     workers: int = 1,
     force: bool = False,
@@ -281,7 +285,6 @@ def build_cache(
         tokenizer=tokenizer,
         profiles=load_synthetic_profiles(profiles_path),
         seed=seed,
-        max_length=max_length,
         prepare_pair_index=True,
     )
     temp_path = Path(
@@ -313,7 +316,6 @@ def build_cache(
             stories_path=stories_path,
             profiles_path=profiles_path,
             seed=seed,
-            max_length=max_length,
             record_count=record_count,
             profile_batch_size=profile_batch_size,
             build_command=build_command,
@@ -340,7 +342,6 @@ class CachedSyntheticPIITextDataset(TorchDataset):
         stories_path: str,
         profiles_path: str,
         seed: int = 123,
-        max_length: int | None = None,
         num_samples: int | None = None,
         precompute_command: str = "bash bash_scripts/regen/precompute.bash",
         **kwargs,
@@ -361,13 +362,13 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             stories_path=stories_path,
             profiles_path=profiles_path,
             seed=seed,
-            max_length=max_length,
         )
         self._dataset = _ArrowRows(self.cache_path / CACHE_DATA_FILENAME)
         expected_columns = {
             "source_index",
             "input_profile_id",
             "label_profile_id",
+            "length",
             "input_ids",
             "labels",
         }
@@ -385,6 +386,17 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             else min(int(num_samples), available_samples)
         )
         self._duplicates = max(1, int(kwargs.get("n_duplicates", 1) or 1))
+        base_lengths = self._dataset.column_values(
+            "length", stop=self._base_length
+        )
+        self._sequence_lengths = tuple(int(length) for length in base_lengths) * (
+            self._duplicates
+        )
+
+    @property
+    def sequence_lengths(self) -> tuple[int, ...]:
+        """Return cached token counts in this dataset's index order."""
+        return self._sequence_lengths
 
     def _cache_error(self, reason: str) -> None:
         raise RuntimeError(
@@ -399,7 +411,6 @@ class CachedSyntheticPIITextDataset(TorchDataset):
         stories_path: str,
         profiles_path: str,
         seed: int,
-        max_length: int | None,
     ) -> Mapping[str, Any]:
         manifest_path = self.cache_path / CACHE_MANIFEST_FILENAME
         data_path = self.cache_path / CACHE_DATA_FILENAME
@@ -418,7 +429,6 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             "algorithm": CACHE_ALGORITHM,
             "epoch": 0,
             "seed": int(seed),
-            "max_length": None if max_length is None else int(max_length),
             "copy_token_id": int(tokenizer.copy_token_id),
             "tokenizer_fingerprint": tokenizer_fingerprint(tokenizer),
         }

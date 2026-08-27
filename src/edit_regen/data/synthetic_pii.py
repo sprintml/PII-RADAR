@@ -75,7 +75,6 @@ class SyntheticPIIGenerator:
         profiles: Mapping[str, Mapping[str, Any]],
         *,
         seed: int = 123,
-        max_length: int | None = None,
         label_candidate_batch_size: int = 512,
         prepare_pair_index: bool = False,
     ) -> None:
@@ -98,7 +97,6 @@ class SyntheticPIIGenerator:
         self.profiles = {key: dict(value) for key, value in profiles.items()}
         self.profile_ids = sorted(self.profiles)
         self.seed = int(seed)
-        self.max_length = max_length
         self.copy_token_id = int(copy_token_id)
         self.label_candidate_batch_size = label_candidate_batch_size
         # Shared memory keeps persistent DataLoader workers synchronized.
@@ -248,8 +246,6 @@ class SyntheticPIIGenerator:
             "add_special_tokens": False,
             "return_offsets_mapping": True,
         }
-        if self.max_length is not None:
-            kwargs.update({"truncation": True, "max_length": self.max_length})
         try:
             tokenized = self.tokenizer(text_or_texts, **kwargs)
         except (NotImplementedError, TypeError, ValueError) as error:
@@ -707,7 +703,6 @@ class _SyntheticPIIDatasetBase(TaskDataset):
         stories_path: str,
         profiles_path: str,
         seed: int = 123,
-        max_length: int | None = None,
         num_samples: int | None = None,
         label_candidate_batch_size: int = 512,
         **kwargs,
@@ -721,7 +716,6 @@ class _SyntheticPIIDatasetBase(TaskDataset):
             tokenizer=tokenizer,
             profiles=load_synthetic_profiles(profiles_path),
             seed=seed,
-            max_length=max_length,
             label_candidate_batch_size=label_candidate_batch_size,
         )
         super().__init__(

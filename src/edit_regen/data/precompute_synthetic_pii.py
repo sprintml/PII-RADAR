@@ -5,38 +5,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import hydra
 from omegaconf import DictConfig
-from transformers import AutoConfig, PreTrainedTokenizer
 
 from src.edit_regen.config import args_from_config
 from src.edit_regen.models.regen import RegenTokenizer
 
 from .factory import task_names
 from .registry import TASKS
-
-from .synthetic_pii_cache import (
-    DEFAULT_MAX_LENGTH,
-    build_cache,
-)
-
-
-def _effective_max_length(
-    tokenizer: PreTrainedTokenizer,
-    model_config: Any,
-    requested: int | None,
-) -> int:
-    candidates = []
-    for value in (
-        getattr(model_config, "max_position_embeddings", None),
-        getattr(tokenizer, "model_max_length", None),
-    ):
-        if isinstance(value, int) and 0 < value < 1_000_000:
-            candidates.append(value)
-    candidates.append(DEFAULT_MAX_LENGTH if requested is None else int(requested))
-    return min(candidates)
+from .synthetic_pii_cache import build_cache
 
 
 def _resolve_config(config: DictConfig) -> SimpleNamespace:
@@ -56,7 +34,6 @@ def _resolve_config(config: DictConfig) -> SimpleNamespace:
     return SimpleNamespace(
         model_name_or_path=model_args.model_name_or_path,
         llm_name=model_args.llm_name,
-        requested_max_length=training_args.model_max_length,
         cache_dir=training_args.cache_dir,
         stories_path=dataset_config["stories_path"],
         profiles_path=dataset_config["profiles_path"],
@@ -87,15 +64,6 @@ def precompute(config: DictConfig) -> None:
     )
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
-    model_config = AutoConfig.from_pretrained(
-        resolved.model_name_or_path,
-        cache_dir=resolved.cache_dir,
-    )
-    max_length = _effective_max_length(
-        tokenizer,
-        model_config,
-        requested=resolved.requested_max_length,
-    )
     available_cpus = (
         len(os.sched_getaffinity(0))
         if hasattr(os, "sched_getaffinity")
@@ -109,7 +77,7 @@ def precompute(config: DictConfig) -> None:
     build_command = "python -m src.edit_regen.data.precompute_synthetic_pii"
     print(
         f"Building {resolved.cache_path} with {workers} worker(s), "
-        f"profile batch size {options.profile_batch_size}, max length {max_length}"
+        f"profile batch size {options.profile_batch_size}"
     )
     manifest = build_cache(
         tokenizer=tokenizer,
@@ -117,7 +85,6 @@ def precompute(config: DictConfig) -> None:
         profiles_path=resolved.profiles_path,
         cache_path=resolved.cache_path,
         seed=resolved.seed,
-        max_length=max_length,
         profile_batch_size=int(options.profile_batch_size),
         workers=workers,
         force=bool(options.force),

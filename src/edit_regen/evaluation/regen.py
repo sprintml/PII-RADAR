@@ -240,13 +240,6 @@ def evaluate_configured_regen(
         pass
     model.eval()
     model.config.use_cache = True
-    from src.edit_regen.config import infer_model_max_length
-
-    model_max_length = infer_model_max_length(
-        model=model,
-        tokenizer=tokenizer,
-        requested_length=training_args.model_max_length,
-    )
     if task_config is None:
         dataset = SyntheticPIIEvaluationDataset(
             args=data_args,
@@ -254,7 +247,6 @@ def evaluate_configured_regen(
             stories_path=task.stories_path,
             profiles_path=task.profiles_path,
             seed=seed,
-            max_length=model_max_length,
             num_samples=num_samples,
         )
         dataset_metadata = {
@@ -268,7 +260,6 @@ def evaluate_configured_regen(
             dataset_task,
             args=data_args,
             tokenizer=tokenizer,
-            max_length=model_max_length,
             num_samples=num_samples,
         )
         dataset_metadata = {
@@ -291,11 +282,11 @@ def evaluate_configured_regen(
         show_progress=show_progress,
     )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "evaluator": "regen_copy_edit",
         "experiment": configured_experiment,
         "architecture": model_args.llm_name,
-        # Retained for consumers of the schema_version=1 result shape.
+        # Retained for compatibility with schema_version=1 consumers.
         "method": model_args.llm_name,
         "model_name": configured_experiment,
         "base_model": model_args.model_name_or_path,
@@ -306,7 +297,6 @@ def evaluate_configured_regen(
             "copy_threshold": copy_threshold,
             "batch_size": batch_size,
             "num_samples": num_samples,
-            "model_max_length": model_max_length,
         },
         "metrics": metrics.to_dict(),
     }

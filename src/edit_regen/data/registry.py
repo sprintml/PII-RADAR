@@ -64,7 +64,6 @@ def instantiate_task(
     *,
     args,
     tokenizer=None,
-    max_length: int | None = None,
     num_samples: int | None = None,
     registry: Mapping[str, Mapping[str, Any]] | None = None,
 ):
@@ -85,8 +84,6 @@ def instantiate_task(
         config["num_samples"] = int(global_num_samples)
     if tokenizer is not None:
         config["tokenizer"] = tokenizer
-    if max_length is not None:
-        config["max_length"] = int(max_length)
     return resolve_target(target)(args=args, **config)
 
 

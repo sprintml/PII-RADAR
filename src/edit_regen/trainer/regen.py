@@ -4,10 +4,12 @@ from collections.abc import Mapping
 
 import torch
 from transformers import Trainer
+from transformers.trainer_utils import has_length
 
 from src.edit_regen.models.losses import label_masks
 
 from .reporting import WandbPredictionReporter
+from .sampling import PrecomputedLengthGroupedSampler
 
 
 class ReGenTrainer(Trainer):
@@ -32,6 +34,25 @@ class ReGenTrainer(Trainer):
         self._component_loss_count = 0
         self._gate_metric_counts = None
         self._prediction_reporter = WandbPredictionReporter()
+
+    def _get_train_sampler(self, train_dataset=None):
+        if (
+            train_dataset is None
+            or not has_length(train_dataset)
+            or self.args.train_sampling_strategy != "group_by_length"
+        ):
+            return super()._get_train_sampler(train_dataset)
+
+        model_input_name = (
+            self.processing_class.model_input_names[0]
+            if self.processing_class is not None
+            else None
+        )
+        return PrecomputedLengthGroupedSampler(
+            self.args.train_batch_size * self.args.gradient_accumulation_steps,
+            dataset=train_dataset,
+            model_input_name=model_input_name,
+        )
 
     def _copy_token_id(self, model) -> int | None:
         """Resolve the copy token through distributed wrappers when necessary."""

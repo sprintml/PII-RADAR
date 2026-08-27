@@ -11,7 +11,6 @@ from .arguments import (
     compose_config,
     config_to_dict,
     experiment_name,
-    infer_model_max_length,
     parse_args,
     save_args,
 )
@@ -27,7 +26,6 @@ __all__ = [
     "compose_config",
     "config_to_dict",
     "experiment_name",
-    "infer_model_max_length",
     "parse_args",
     "save_args",
 ]

@@ -16,8 +16,7 @@ from omegaconf import DictConfig, OmegaConf
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CONFIG_DIR = PROJECT_ROOT / "config" / "run"
-_MODEL_MAX_LENGTH_SENTINEL = 1_000_000
-_DEFAULT_MODEL_MAX_LENGTH = 4096
+_SUPPORTED_ATTN_IMPLEMENTATIONS = {"flash_attention_2", "sdpa"}
 
 
 @dataclass
@@ -35,8 +34,11 @@ class TextModelArguments:
             raise ValueError("model_name_or_path must be configured")
         if not self.llm_name:
             raise ValueError("llm_name must be configured")
-        if self.attn_implementation != "sdpa":
-            raise ValueError("Standalone Edit ReGen requires native SDPA")
+        if self.attn_implementation not in _SUPPORTED_ATTN_IMPLEMENTATIONS:
+            raise ValueError(
+                "attn_implementation must be one of "
+                f"{sorted(_SUPPORTED_ATTN_IMPLEMENTATIONS)}"
+            )
 
 
 @dataclass
@@ -79,7 +81,6 @@ class TextTrainingArguments(transformers.TrainingArguments):
     optim: str = "adamw_torch_fused"
     remove_unused_columns: bool = False
     cache_dir: str | None = None
-    model_max_length: int = _DEFAULT_MODEL_MAX_LENGTH
     trainer_class: str = "Trainer"
     global_train_batch_size: int | None = None
     lambda_copy: float = 1.0
@@ -129,8 +130,6 @@ class TextTrainingArguments(transformers.TrainingArguments):
         self.gradient_accumulation_steps = target // micro_batch
 
     def validate_text(self) -> None:
-        if self.model_max_length <= 0:
-            raise ValueError("model_max_length must be positive")
         if self.trainer_class not in {"Trainer", "ReGenTrainer"}:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
@@ -302,45 +301,3 @@ def save_args(
         OmegaConf.save(OmegaConf.create(resolved_payload), resolved_temporary)
         os.replace(resolved_temporary, resolved_path)
     return output_path
-
-
-def _coerce_max_length(value: Any | None) -> int | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        length = int(value)
-    except (TypeError, ValueError):
-        return None
-    if length <= 0 or length >= _MODEL_MAX_LENGTH_SENTINEL:
-        return None
-    return length
-
-
-def infer_model_max_length(
-    model: Any,
-    tokenizer: Any | None = None,
-    requested_length: int | None = None,
-    fallback_length: int = _DEFAULT_MODEL_MAX_LENGTH,
-    default_requested_length: int | None = None,
-) -> int:
-    """Resolve the safest finite limit advertised by the model/tokenizer."""
-    config = getattr(model, "config", None)
-    if config is None:
-        config = getattr(getattr(model, "module", None), "config", None)
-    candidates = []
-    if config is not None:
-        for key in ("max_position_embeddings", "n_positions", "seq_length", "n_ctx"):
-            candidate = _coerce_max_length(getattr(config, key, None))
-            if candidate is not None:
-                candidates.append(candidate)
-    if tokenizer is not None:
-        candidate = _coerce_max_length(getattr(tokenizer, "model_max_length", None))
-        if candidate is not None:
-            candidates.append(candidate)
-    inferred = min(candidates) if candidates else None
-    requested = _coerce_max_length(requested_length)
-    if default_requested_length is not None and requested == default_requested_length:
-        requested = None
-    if requested is None:
-        return inferred or int(fallback_length)
-    return min(requested, inferred) if inferred is not None else requested

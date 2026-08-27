@@ -15,7 +15,6 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
-from src.edit_regen.config import infer_model_max_length
 from src.edit_regen.data import get_dataset_and_collator
 from src.edit_regen.evaluation.pii import (
     compute_token_loss,
@@ -265,21 +264,10 @@ def run_inference(
             setattr(infer_data_args, f.name, getattr(data_args, f.name))
         infer_data_args.is_test = False
         infer_data_args.tasks = dataset_name
-        resolved_model_max_length = infer_model_max_length(
-            model=model,
-            tokenizer=tokenizer,
-            requested_length=training_args.model_max_length,
-        )
-        if training_args.local_rank in [-1, 0]:
-            print(
-                "[edit_regen] Using sequence length cap "
-                f"{resolved_model_max_length} (requested={training_args.model_max_length})"
-            )
 
         dataset, collator = get_dataset_and_collator(
             data_args=infer_data_args,
             tokenizer=tokenizer,
-            model_max_length=resolved_model_max_length,
         )
 
         if training_args.local_rank in [-1, 0]:

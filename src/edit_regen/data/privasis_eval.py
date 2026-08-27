@@ -110,7 +110,6 @@ class PrivasisEvalDataset(TaskDataset):
         attributes_field: str = "annotated_attributes",
         streaming: bool = False,
         data_file: str | None = None,
-        max_length: int | None = None,
         num_samples: int | None = None,
         **kwargs,
     ) -> None:
@@ -140,10 +139,6 @@ class PrivasisEvalDataset(TaskDataset):
             raise ValueError("streaming Privasis evaluation requires num_samples")
         if streaming and not data_file:
             raise ValueError("streaming Privasis evaluation requires data_file")
-        if max_length is not None:
-            max_length = int(max_length)
-            if max_length <= 0:
-                raise ValueError("max_length must be positive")
 
         self.tokenizer = tokenizer
         self.copy_token_id = int(copy_token_id)
@@ -156,7 +151,6 @@ class PrivasisEvalDataset(TaskDataset):
         self.attributes_field = str(attributes_field)
         self.streaming = bool(streaming)
         self.data_file = data_file
-        self.max_length = max_length
         self.skipped_record_count = 0
         self._records = None
         super().__init__(
@@ -262,8 +256,6 @@ class PrivasisEvalDataset(TaskDataset):
             "add_special_tokens": False,
             "return_offsets_mapping": True,
         }
-        if self.max_length is not None:
-            tokenizer_kwargs.update({"truncation": True, "max_length": self.max_length})
         try:
             tokenized = self.tokenizer(text, **tokenizer_kwargs)
         except (NotImplementedError, TypeError, ValueError) as error:

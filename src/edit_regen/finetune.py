@@ -28,8 +28,11 @@ def train(config: DictConfig) -> None:
     if training_args.process_index == 0 and data_args.reference_idx is not None:
         print(f"REFERENCE MODEL reference_idx={data_args.reference_idx}")
     trainer = get_trainer(model, tokenizer, data_args, training_args)
-    run_training(trainer, training_args)
-    save_training_checkpoint(trainer, training_args)
+    try:
+        run_training(trainer, training_args)
+        save_training_checkpoint(trainer, training_args)
+    finally:
+        trainer.accelerator.end_training()
 
 
 @hydra.main(version_base="1.3", config_path="../../config/run", config_name="train")
