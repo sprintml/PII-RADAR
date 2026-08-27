@@ -7,8 +7,8 @@ import os
 import torch
 
 from src.edit_regen import models
-from src.edit_regen.text_config import args_from_config
-from src.edit_regen.utils import in_slurm_job, set_seed
+from src.edit_regen.config import args_from_config, compose_config
+from src.edit_regen.runtime import in_slurm_job, set_seed
 
 
 def main() -> None:
@@ -28,14 +28,23 @@ def main() -> None:
         raise RuntimeError("Visible GPU does not support BF16")
 
     set_seed(2137)
-    model_args, _, training_args = args_from_config(
-        "regen_naive",
-        "regen_qwen3_0.6B",
-        bf16=True,
-        fp16=False,
-        output_dir="models/preflight",
-        report_to="none",
+    overrides = [
+        item
+        for item in os.environ.get(
+            "REGEN_CONFIG_OVERRIDES", "dataset/privasis_synthetic=smoke"
+        ).splitlines()
+        if item
+    ]
+    overrides.extend(
+        (
+            "recipe.bf16=true",
+            "recipe.fp16=false",
+            "recipe.output_dir=models/preflight",
+            "recipe.report_to=none",
+        )
     )
+    config = compose_config(overrides=overrides)
+    model_args, _, training_args = args_from_config(config)
     model, tokenizer = models.load_model_and_tokenizer(model_args, training_args)
     model.to(torch.device("cuda"))
     model.train()

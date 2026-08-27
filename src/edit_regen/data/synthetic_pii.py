@@ -14,7 +14,7 @@ from typing import Any
 import torch
 from transformers import PreTrainedTokenizer
 
-from src.edit_regen.text_config import DataArguments
+from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
 from .pii_positions import (

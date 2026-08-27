@@ -10,7 +10,7 @@ from typing import Any, Sequence
 from tqdm import tqdm
 from transformers import PreTrainedTokenizer
 
-from src.edit_regen.text_config import DataArguments
+from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
 from .reference import ReferenceUserSplitMixin

@@ -117,7 +117,7 @@ privasis_english_templates_on_the_fly:
   stories_path: data/P4Ms/scrubbed/external/privasis_english.privasis_cleaner.json
   profiles_path: data/P4Ms/scrubbed/profiles/privasis_english.json
   cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_epoch0
-  precompute_command: bash bash_scripts/regen/precompute.bash regen_naive regen_qwen3_0.6B
+  precompute_command: bash bash_scripts/regen/precompute.bash
   seed: 123
 
 dclm_100k:

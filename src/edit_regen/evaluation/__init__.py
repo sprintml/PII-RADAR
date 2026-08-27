@@ -6,7 +6,11 @@ from importlib import import_module
 from typing import Any
 
 
-__all__ = ["CopyEditMetrics", "evaluate_regen_copy_gate"]
+__all__ = [
+    "CopyEditMetrics",
+    "evaluate_configured_regen",
+    "evaluate_regen_copy_gate",
+]
 
 
 def __getattr__(name: str) -> Any:

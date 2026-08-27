@@ -1,0 +1,8 @@
+# Selects the Python model/tokenizer implementation independently of the
+# pretrained checkpoint. PyTorch SDPA automatically uses a compatible fused
+# CUDA attention kernel, including FlashAttention, when possible.
+name: regen
+llm_name: regen_qwen3
+attn_implementation: sdpa
+pretrained_ckpt_path: null
+trust_remote_code: false

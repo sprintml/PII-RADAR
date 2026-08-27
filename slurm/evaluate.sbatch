@@ -14,19 +14,17 @@ cd /storage1/antoni/regen_train
 unset VIRTUAL_ENV
 export TOKENIZERS_PARALLELISM=false
 
-CHECKPOINT=models/smoke/regen_naive/regen_qwen3_0.6B/regen_state.pt
-OUTPUT_DIR=evaluation_outputs/smoke
+mapfile -t CONFIG_OVERRIDES <<< "${REGEN_CONFIG_OVERRIDES:-dataset/privasis_synthetic=smoke}"
 COMMON=(
-    --method regen_naive
-    --model_name regen_qwen3_0.6B
-    --target_ckpt_path "$CHECKPOINT"
-    --output_dir "$OUTPUT_DIR"
-    --num_samples 16
-    --batch_size 16
-    --dataloader_num_workers 1
+    "${CONFIG_OVERRIDES[@]}"
+    evaluation.output_dir=evaluation_outputs/smoke
+    evaluation.num_samples=16
+    evaluation.batch_size=16
+    evaluation.dataloader_num_workers=1
+    evaluation.seed=42
 )
 
-uv run --frozen python -m src.edit_regen.evaluation.regen "${COMMON[@]}" --seed 42
+uv run --frozen python -m src.edit_regen.evaluate "${COMMON[@]}"
 
 for task in \
     privasis_zero_vanilla_validation \
@@ -35,8 +33,7 @@ for task in \
     privasis_zero_hard_test \
     privasis_zero_corpus_10k
 do
-    uv run --frozen python -m src.edit_regen.evaluation.regen \
+    uv run --frozen python -m src.edit_regen.evaluate \
         "${COMMON[@]}" \
-        --dataset_task "$task" \
-        --seed 42
+        "evaluation.dataset_task=$task"
 done

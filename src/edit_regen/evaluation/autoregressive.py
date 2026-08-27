@@ -1,4 +1,4 @@
-"""Legacy text-only AR inference utilities.
+"""Legacy text-only autoregressive evaluation utilities.
 
 These helpers require ordinary dense next-token logits. They do not support
 ReGen's compact edit logits; use :mod:`src.edit_regen.evaluation.regen` for
@@ -8,8 +8,6 @@ ReGen checkpoints.
 from __future__ import annotations
 
 from dataclasses import fields as dc_fields
-import json
-import os
 
 import numpy as np
 import torch
@@ -17,21 +15,18 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
-from src.edit_regen.pii import (
+from src.edit_regen.config import infer_model_max_length
+from src.edit_regen.data import get_dataset_and_collator
+from src.edit_regen.evaluation.pii import (
     compute_token_loss,
     get_pii_name_map,
     get_pii_positions_values,
 )
-from src.edit_regen.data import get_dataset_and_collator
-from src.edit_regen.text_config import args_from_config, infer_model_max_length
-from src.edit_regen.utils import (
+from src.edit_regen.runtime import (
     model_device,
+    move_to_device,
     prepare_model_for_inference,
-    prepare_sample,
-    save_pii_results_to_csv,
-    set_seed,
 )
-from src.edit_regen import models
 
 
 def _sample_text(sample: dict) -> str:
@@ -182,7 +177,7 @@ def run_inference_on_dataset(
     )
 
     for batch, out in tqdm(dataloader):
-        sample = prepare_sample(out, device)
+        sample = move_to_device(out, device)
         input_ids, labels, attention_mask = _to_model_inputs(sample)
 
         with torch.no_grad():
@@ -253,7 +248,7 @@ def run_inference(
 ):
     """Run AR inference on each dataset in *inference_tasks*."""
     device = model_device()
-    model = prepare_model_for_inference(model, training_args)
+    model = prepare_model_for_inference(model)
 
     all_results = {}
 
@@ -308,52 +303,3 @@ def run_inference(
             print(f"  Collected {len(pii_records)} PII records for {dataset_name}")
 
     return all_results
-
-
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Run Edit ReGen inference.")
-    parser.add_argument("--method", type=str, required=True)
-    parser.add_argument("--model_name", type=str)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--dataset_names", type=str, required=True)
-    parser.add_argument("--output_dir", type=str, required=True)
-    parser.add_argument("--batch_size", type=int, default=1)
-    parser.add_argument("--dataloader_num_workers", type=int, default=1)
-    parser.add_argument("--target_ckpt_path", type=str, default=None)
-    parser.add_argument("--users_source", type=str, default="users.json")
-    args = parser.parse_args()
-
-    set_seed(args.seed)
-
-    model_args, data_args, training_args = args_from_config(
-        args.method, args.model_name
-    )
-    if args.target_ckpt_path is not None:
-        model_args.pretrained_ckpt_path = args.target_ckpt_path
-
-    model, tokenizer = models.load_model_and_tokenizer(model_args, training_args)
-    model = model.to(model_device())
-
-    inference_tasks = [name.strip() for name in args.dataset_names.split(",")]
-    all_results = run_inference(
-        model=model,
-        tokenizer=tokenizer,
-        training_args=training_args,
-        data_args=data_args,
-        users=json.loads(open(args.users_source, "r", encoding="utf-8").read()),
-        inference_tasks=inference_tasks,
-        inference_batch_size=args.batch_size,
-        dataloader_num_workers=args.dataloader_num_workers,
-    )
-
-    for dataset_name, pii_records in all_results.items():
-        model_ckpt = model_args.pretrained_ckpt_path or model_args.model_name_or_path
-        csv_path = os.path.join(
-            args.output_dir,
-            model_ckpt.split("/")[-2],
-        )
-        os.makedirs(csv_path, exist_ok=True)
-        save_path = os.path.join(csv_path, f"{dataset_name}.csv")
-        save_pii_results_to_csv(pii_records, save_path)

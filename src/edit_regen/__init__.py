@@ -1,3 +1,4 @@
-"""Edit ReGen training and data package."""
+"""Edit ReGen training and evaluation package."""
 
-# Keep package import side-effect free. Import concrete APIs from their modules.
+# Executable modules are ``finetune`` and ``evaluate``. Reusable APIs live in
+# responsibility-based subpackages.

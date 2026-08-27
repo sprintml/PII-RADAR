@@ -6,7 +6,7 @@ from typing import Any
 
 from torch.utils.data import Dataset
 
-from src.edit_regen.text_config import DataArguments
+from src.edit_regen.config import DataArguments
 
 
 class TaskDataset(Dataset):

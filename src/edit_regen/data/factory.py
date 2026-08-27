@@ -10,10 +10,15 @@ from .registry import DATASETS, instantiate_task
 
 
 def task_names(args) -> list[str]:
-    """Parse configured tasks and reject empty, duplicate, or unknown names."""
-    if not isinstance(args.tasks, str):
-        raise ValueError("data_args.tasks must be a comma-separated string")
-    names = [task.strip() for task in args.tasks.split(",") if task.strip()]
+    """Normalize configured tasks and reject empty, duplicate, or unknown names."""
+    if isinstance(args.tasks, str):
+        names = [task.strip() for task in args.tasks.split(",") if task.strip()]
+    elif isinstance(args.tasks, (list, tuple)):
+        names = [task.strip() for task in args.tasks if isinstance(task, str)]
+        if len(names) != len(args.tasks) or any(not task for task in names):
+            raise ValueError("data_args.tasks must contain non-empty task names")
+    else:
+        raise ValueError("data_args.tasks must be a task name or list of names")
     if not names:
         raise ValueError("data_args.tasks must contain at least one dataset name")
     duplicates = sorted({name for name in names if names.count(name) > 1})

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -14,7 +12,7 @@ from tqdm.auto import tqdm
 
 from src.edit_regen.data.collator import RegenTextDocumentDataCollator
 from src.edit_regen.data.synthetic_pii import SyntheticPIIEvaluationDataset
-from src.edit_regen.models.regen import _label_masks
+from src.edit_regen.models.losses import label_masks
 
 
 @dataclass
@@ -148,7 +146,7 @@ def evaluate_regen_copy_gate(
             raise ValueError(
                 "ReGen generation must return predicted_ids matching the labels"
             )
-        copy_mask, edit_mask = _label_masks(
+        copy_mask, edit_mask = label_masks(
             labels=labels,
             attention_mask=attention_mask,
             vocab_size=int(vocab_size),
@@ -173,12 +171,12 @@ class _SyntheticTask:
 def _resolve_synthetic_task(
     data_args, dataset_configs: Mapping[str, Any]
 ) -> _SyntheticTask:
-    task_names = [
-        name.strip() for name in str(data_args.tasks).split(",") if name.strip()
-    ]
-    if len(task_names) != 1:
+    from src.edit_regen.data.factory import task_names
+
+    names = task_names(data_args)
+    if len(names) != 1:
         raise ValueError("ReGen evaluation requires exactly one configured task")
-    task_name = task_names[0]
+    task_name = names[0]
     task_config = dataset_configs.get(task_name)
     if not isinstance(task_config, Mapping):
         raise KeyError(f"Dataset task {task_name!r} was not found")
@@ -197,8 +195,7 @@ def _resolve_synthetic_task(
 
 def evaluate_configured_regen(
     *,
-    method: str,
-    model_name: str,
+    config: Mapping[str, Any],
     dataset_task: str | None = None,
     target_ckpt_path: str | None = None,
     seed: int = 42,
@@ -211,14 +208,11 @@ def evaluate_configured_regen(
     """Load a configured ReGen checkpoint and evaluate one dataset task."""
     from src.edit_regen import models
     from src.edit_regen.data.registry import DATASETS, instantiate_task
-    from src.edit_regen.text_config import (
-        args_from_config,
-        infer_model_max_length,
-        resolve_named_config,
-    )
-    from src.edit_regen.utils import model_device, set_seed
+    from src.edit_regen.config import args_from_config, experiment_name
+    from src.edit_regen.runtime import model_device, set_seed
 
-    model_args, data_args, training_args = args_from_config(method, model_name)
+    model_args, data_args, training_args = args_from_config(config)
+    configured_experiment = experiment_name(config)
     seed = int(seed)
     task = None
     task_config = None
@@ -246,14 +240,12 @@ def evaluate_configured_regen(
         pass
     model.eval()
     model.config.use_cache = True
-    configured_training_args = resolve_named_config(method, model_name).get(
-        "training_args", {}
-    )
-    requested_model_max_length = configured_training_args.get("model_max_length", 4096)
+    from src.edit_regen.config import infer_model_max_length
+
     model_max_length = infer_model_max_length(
         model=model,
         tokenizer=tokenizer,
-        requested_length=requested_model_max_length,
+        requested_length=training_args.model_max_length,
     )
     if task_config is None:
         dataset = SyntheticPIIEvaluationDataset(
@@ -301,8 +293,11 @@ def evaluate_configured_regen(
     return {
         "schema_version": 1,
         "evaluator": "regen_copy_edit",
-        "method": method,
-        "model_name": model_name,
+        "experiment": configured_experiment,
+        "architecture": model_args.llm_name,
+        # Retained for consumers of the schema_version=1 result shape.
+        "method": model_args.llm_name,
+        "model_name": configured_experiment,
         "base_model": model_args.model_name_or_path,
         "checkpoint_path": model_args.pretrained_ckpt_path,
         "dataset": dataset_metadata,
@@ -357,49 +352,3 @@ def _output_path(
         run_name = checkpoint.parent.name or checkpoint.stem
     evaluation_name = dataset_task or "fresh_synthetic"
     return Path(output_dir) / run_name / f"{evaluation_name}_copy_edit_metrics.json"
-
-
-def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--method", required=True)
-    parser.add_argument("--model_name", required=True)
-    parser.add_argument("--dataset_task")
-    parser.add_argument("--output_dir", required=True)
-    parser.add_argument("--target_ckpt_path")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--batch_size", type=int, default=16)
-    parser.add_argument("--dataloader_num_workers", type=int, default=1)
-    parser.add_argument("--copy_threshold", type=float, default=0.5)
-    parser.add_argument("--num_samples", type=int)
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = _parse_args()
-    result = evaluate_configured_regen(
-        method=args.method,
-        model_name=args.model_name,
-        dataset_task=args.dataset_task,
-        target_ckpt_path=args.target_ckpt_path,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        dataloader_num_workers=args.dataloader_num_workers,
-        copy_threshold=args.copy_threshold,
-        num_samples=args.num_samples,
-    )
-    _print_results(result)
-    output_path = _output_path(
-        args.output_dir,
-        args.model_name,
-        result["checkpoint_path"],
-        args.dataset_task,
-    )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as fd:
-        json.dump(result, fd, indent=2, sort_keys=True, allow_nan=False)
-        fd.write("\n")
-    print(f"Saved evaluation results to {output_path}")
-
-
-if __name__ == "__main__":
-    main()

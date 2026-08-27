@@ -19,7 +19,7 @@ from torch.utils.data import Dataset as TorchDataset
 from tqdm import tqdm
 from transformers import PreTrainedTokenizer
 
-from src.edit_regen.text_config import DataArguments
+from src.edit_regen.config import DataArguments
 
 from .synthetic_pii import (
     SyntheticPIIGenerator,
@@ -342,10 +342,7 @@ class CachedSyntheticPIITextDataset(TorchDataset):
         seed: int = 123,
         max_length: int | None = None,
         num_samples: int | None = None,
-        precompute_command: str = (
-            "bash bash_scripts/regen/precompute.bash "
-            "regen_naive regen_qwen3_0.6B"
-        ),
+        precompute_command: str = "bash bash_scripts/regen/precompute.bash",
         **kwargs,
     ) -> None:
         del args

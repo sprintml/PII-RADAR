@@ -1,4 +1,4 @@
-"""PII token-location and loss helpers used by legacy AR inference."""
+"""PII token-location and loss helpers used by autoregressive evaluation."""
 
 from __future__ import annotations
 

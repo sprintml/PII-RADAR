@@ -10,14 +10,14 @@ from typing import Any
 
 import yaml
 
-from src.edit_regen.text_config import PROJECT_ROOT
+from src.edit_regen.config.arguments import PROJECT_ROOT
 
-DATASET_CONFIG_DIR = PROJECT_ROOT / "config" / "datasets"
+TASK_CONFIG_DIR = PROJECT_ROOT / "config" / "tasks"
 _TARGET_PREFIX = "src.edit_regen."
 
 
 def load_dataset_registry(
-    config_dir: Path = DATASET_CONFIG_DIR,
+    config_dir: Path = TASK_CONFIG_DIR,
 ) -> dict[str, dict[str, Any]]:
     """Load all task mappings and fail if any name is declared twice."""
     registry: dict[str, dict[str, Any]] = {}

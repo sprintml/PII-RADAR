@@ -13,7 +13,6 @@ set -euo pipefail
 cd /storage1/antoni/regen_train
 unset VIRTUAL_ENV
 export WANDB_MODE=offline
-export OUTP_DIR=models/smoke/regen_naive/regen_qwen3_0.6B
-export REGEN_NUM_SAMPLES=512
 
-bash bash_scripts/regen/train.bash regen_naive regen_qwen3_0.6B
+mapfile -t CONFIG_OVERRIDES <<< "${REGEN_CONFIG_OVERRIDES:-dataset/privasis_synthetic=smoke}"
+bash bash_scripts/regen/train.bash "${CONFIG_OVERRIDES[@]}"

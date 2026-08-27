@@ -1,0 +1,22 @@
+defaults:
+  - base
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+evaluation:
+  dataset_task: null
+  output_dir: evaluation_outputs
+  target_ckpt_path: ${recipe.output_dir}/model.pth
+  seed: 42
+  batch_size: 16
+  dataloader_num_workers: 1
+  copy_threshold: 0.5
+  num_samples: null
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .

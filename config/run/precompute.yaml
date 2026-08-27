@@ -1,0 +1,17 @@
+defaults:
+  - base
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+precompute:
+  workers: null
+  profile_batch_size: 64
+  force: false
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .

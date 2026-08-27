@@ -13,8 +13,8 @@ cd /storage1/antoni/regen_train
 unset VIRTUAL_ENV
 export TOKENIZERS_PARALLELISM=false
 
+mapfile -t CONFIG_OVERRIDES <<< "${REGEN_CONFIG_OVERRIDES:-dataset/privasis_synthetic=smoke}"
 uv run --frozen python -m src.edit_regen.data.precompute_synthetic_pii \
-    --method regen_naive \
-    --config regen_qwen3_0.6B \
-    --workers 8 \
-    --force
+    "${CONFIG_OVERRIDES[@]}" \
+    precompute.workers=8 \
+    precompute.force=true

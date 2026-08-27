@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 from huggingface_hub import HfFileSystem, hf_hub_download
 from transformers import PreTrainedTokenizer
 
-from src.edit_regen.text_config import DataArguments
+from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
 

@@ -5,7 +5,7 @@ from typing import TypeVar
 from transformers import Trainer
 
 from src.edit_regen.data import get_dataset_and_collator
-from src.edit_regen.text_config import infer_model_max_length
+from src.edit_regen.config import infer_model_max_length
 
 from .callbacks import DatasetEpochCallback
 from .regen import ReGenTrainer

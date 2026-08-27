@@ -1,0 +1,9 @@
+defaults:
+  - architecture: regen_qwen3
+  - backbone: qwen3_0_6b
+  - dataset/privasis_synthetic: full
+  - recipe/regen: base
+  - _self_
+
+# Override this directly when a shorter human-readable name is preferable.
+experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
