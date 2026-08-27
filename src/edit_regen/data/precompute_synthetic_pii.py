@@ -15,7 +15,7 @@ from src.edit_regen.config import args_from_config
 from src.edit_regen.models.regen import RegenTokenizer
 
 from .factory import task_names
-from .registry import DATASETS
+from .registry import TASKS
 
 from .synthetic_pii_cache import (
     DEFAULT_MAX_LENGTH,
@@ -45,7 +45,7 @@ def _resolve_config(config: DictConfig) -> SimpleNamespace:
     if len(names) != 1:
         raise ValueError("ReGen cache preprocessing requires exactly one dataset task")
     task_name = names[0]
-    dataset_config = DATASETS.get(task_name)
+    dataset_config = TASKS.get(task_name)
     if not isinstance(dataset_config, dict):
         raise KeyError(f"Dataset task {task_name!r} was not found")
 

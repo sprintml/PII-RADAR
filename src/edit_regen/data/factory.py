@@ -6,7 +6,7 @@ from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
 from .collator import RegenTextDocumentDataCollator, TextDocumentDataCollator
-from .registry import DATASETS, instantiate_task
+from .registry import TASKS, instantiate_task
 
 
 def task_names(args) -> list[str]:
@@ -24,7 +24,7 @@ def task_names(args) -> list[str]:
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
         raise ValueError(f"Duplicate dataset task names: {duplicates}")
-    unknown = sorted(name for name in names if name not in DATASETS)
+    unknown = sorted(name for name in names if name not in TASKS)
     if unknown:
         raise KeyError(f"Unknown dataset task names: {unknown}")
     return names

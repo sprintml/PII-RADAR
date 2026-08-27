@@ -16,9 +16,9 @@ _EXPORTS = {
     "build_dataset": (".factory", "build_dataset"),
     "get_dataset_and_collator": (".factory", "get_dataset_and_collator"),
     "task_names": (".factory", "task_names"),
-    "DATASETS": (".registry", "DATASETS"),
+    "TASKS": (".registry", "TASKS"),
     "instantiate_task": (".registry", "instantiate_task"),
-    "load_dataset_registry": (".registry", "load_dataset_registry"),
+    "load_task_catalog": (".registry", "load_task_catalog"),
     "resolve_target": (".registry", "resolve_target"),
     "ReferenceUserSplitMixin": (".reference", "ReferenceUserSplitMixin"),
     "selected_indices_for_reference": (

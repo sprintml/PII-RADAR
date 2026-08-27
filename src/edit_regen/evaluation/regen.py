@@ -207,7 +207,7 @@ def evaluate_configured_regen(
 ) -> dict[str, Any]:
     """Load a configured ReGen checkpoint and evaluate one dataset task."""
     from src.edit_regen import models
-    from src.edit_regen.data.registry import DATASETS, instantiate_task
+    from src.edit_regen.data.registry import TASKS, instantiate_task
     from src.edit_regen.config import args_from_config, experiment_name
     from src.edit_regen.runtime import model_device, set_seed
 
@@ -217,14 +217,14 @@ def evaluate_configured_regen(
     task = None
     task_config = None
     if dataset_task is None:
-        task = _resolve_synthetic_task(data_args, DATASETS)
+        task = _resolve_synthetic_task(data_args, TASKS)
         if seed == task.configured_seed:
             raise ValueError(
                 f"Evaluation seed {seed} matches the configured cache seed; choose "
                 "a different seed to rematch story templates and profiles."
             )
     else:
-        task_config = DATASETS.get(dataset_task)
+        task_config = TASKS.get(dataset_task)
         if not isinstance(task_config, Mapping):
             raise KeyError(f"Dataset task {dataset_task!r} was not found")
     if target_ckpt_path is not None:

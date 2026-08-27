@@ -1,4 +1,4 @@
-"""Onion-owned dataset registry and safe target construction."""
+"""Dataset task catalog and safe target construction."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ TASK_CONFIG_DIR = PROJECT_ROOT / "config" / "tasks"
 _TARGET_PREFIX = "src.edit_regen."
 
 
-def load_dataset_registry(
+def load_task_catalog(
     config_dir: Path = TASK_CONFIG_DIR,
 ) -> dict[str, dict[str, Any]]:
     """Load all task mappings and fail if any name is declared twice."""
@@ -69,7 +69,7 @@ def instantiate_task(
     registry: Mapping[str, Mapping[str, Any]] | None = None,
 ):
     """Instantiate one configured task with explicit sample-count precedence."""
-    registry = DATASETS if registry is None else registry
+    registry = TASKS if registry is None else registry
     if task_name not in registry:
         raise KeyError(f"Unknown dataset task {task_name!r}")
     config = copy.deepcopy(dict(registry[task_name]))
@@ -90,4 +90,4 @@ def instantiate_task(
     return resolve_target(target)(args=args, **config)
 
 
-DATASETS = load_dataset_registry()
+TASKS = load_task_catalog()
