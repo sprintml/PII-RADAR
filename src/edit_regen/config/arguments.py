@@ -76,7 +76,7 @@ class TextDataArguments:
 class TextTrainingArguments(transformers.TrainingArguments):
     """Hugging Face training arguments plus project-specific settings."""
 
-    optim: str = "adamw_torch"
+    optim: str = "adamw_torch_fused"
     remove_unused_columns: bool = False
     cache_dir: str | None = None
     model_max_length: int = _DEFAULT_MODEL_MAX_LENGTH
@@ -85,6 +85,7 @@ class TextTrainingArguments(transformers.TrainingArguments):
     lambda_copy: float = 1.0
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
+    prediction_logging_steps: int | None = None
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -92,6 +93,15 @@ class TextTrainingArguments(transformers.TrainingArguments):
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
             setattr(self, name, value)
+
+    def validate_prediction_logging(self) -> None:
+        """Validate the optional optimizer-step cadence for prediction tables."""
+        steps = self.prediction_logging_steps
+        if steps is None:
+            return
+        if isinstance(steps, bool) or int(steps) <= 0:
+            raise ValueError("prediction_logging_steps must be a positive integer")
+        self.prediction_logging_steps = int(steps)
 
     def resolve_gradient_accumulation(self, world_size: int | None = None) -> None:
         """Derive accumulation from the configured effective global batch."""
@@ -124,6 +134,7 @@ class TextTrainingArguments(transformers.TrainingArguments):
         if self.trainer_class not in {"Trainer", "ReGenTrainer"}:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
+        self.validate_prediction_logging()
         self.resolve_gradient_accumulation()
 
 

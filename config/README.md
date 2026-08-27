@@ -149,3 +149,19 @@ when a fused kernel cannot represent a particular mask.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
 non-divisible combinations, so changing cluster size cannot silently change the
 intended batch.
+
+## Training reporting and memory
+
+The base ReGen recipe reduces and reports scalar metrics every 25 optimizer
+steps. Decoded prediction and edit tables use the independent
+`prediction_logging_steps` cadence (500 by default), because rendering them
+requires device-to-host transfers and tokenizer work. Set it to `null` to
+disable prediction tables while retaining scalar reporting.
+
+Gradient checkpointing defaults off for the 0.6B backbone. It remains available
+for larger models through a recipe or a one-off override:
+
+```bash
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
+  recipe.gradient_checkpointing=true
+```

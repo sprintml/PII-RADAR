@@ -82,7 +82,7 @@ def _decoded_prediction_row(
 
 
 class WandbPredictionReporter:
-    """Capture one editable sample per interval and report it to W&B."""
+    """Capture one editable sample at its own cadence and report it to W&B."""
 
     def __init__(self) -> None:
         self._pending_row = None
@@ -96,6 +96,14 @@ class WandbPredictionReporter:
             return report_to == "wandb"
         return "wandb" in (report_to or [])
 
+    @staticmethod
+    def _is_capture_step(trainer) -> bool:
+        steps = getattr(trainer.args, "prediction_logging_steps", None)
+        if steps is None:
+            return False
+        # compute_loss runs before Trainer increments the optimizer step.
+        return (trainer.state.global_step + 1) % steps == 0
+
     def capture(
         self,
         *,
@@ -107,8 +115,12 @@ class WandbPredictionReporter:
         edit_mask,
         slice_indices,
     ) -> None:
-        """Retain the first editable rank-zero example in an interval."""
-        if self._pending_row is not None or not self._is_enabled(trainer):
+        """Retain an editable rank-zero example when a table log is due."""
+        if (
+            self._pending_row is not None
+            or not self._is_enabled(trainer)
+            or not self._is_capture_step(trainer)
+        ):
             return
 
         tokenizer = getattr(trainer, "processing_class", None)
