@@ -5,17 +5,17 @@ __pycache__/
 .ruff_cache/
 
 # Local and downloaded data/caches
-data/
+/data/
 onion_data/
 .cache/
 hf_cache/
 
 # Training and evaluation artifacts
-models/
+/models/
 checkpoints/
 logs/
 slurm/logs/
 wandb/
 evaluation_outputs/
 outputs/
-
+tests/
