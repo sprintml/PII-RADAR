@@ -40,7 +40,7 @@ model_to_tokenizer = {
 def load_model_and_tokenizer(
     model_args: ModelArguments, training_args: TrainingArguments
 ):
-    """Load text models with the configured attention backend and precision."""
+    """Load supported text models with native SDPA and optional BF16/FP16."""
     llm_name = model_args.llm_name
     if llm_name not in model_to_tokenizer:
         raise ValueError(

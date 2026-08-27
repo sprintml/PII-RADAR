@@ -140,10 +140,9 @@ python -m src.edit_regen.finetune --cfg job --resolve \
 
 The ReGen Qwen architecture selects `attn_implementation: sdpa`. PyTorch's
 scaled dot-product attention dispatcher automatically chooses a compatible
-fused CUDA implementation, including FlashAttention where the device, dtype,
-shape, and attention mask permit it. This keeps the fast path without adding a
-separate `flash-attn` build dependency. The implementation falls back safely
-when a fused kernel cannot represent a particular mask.
+fused CUDA implementation where the device, dtype, shape, and attention mask
+permit it. The implementation falls back safely when a fused kernel cannot
+represent a particular mask.
 
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects

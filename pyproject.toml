@@ -19,12 +19,6 @@ dependencies = [
     "wandb>=0.23.0",
 ]
 
-[project.optional-dependencies]
-flash-attention = [
-    "flash-attn>=2.8.3.post1,<3",
-    "ninja>=1.13.0",
-]
-
 [dependency-groups]
 dev = [
     "pytest>=8.4.0",

@@ -19,3 +19,4 @@ wandb/
 evaluation_outputs/
 outputs/
 tests/
+notebooks/

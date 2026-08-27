@@ -16,7 +16,6 @@ from omegaconf import DictConfig, OmegaConf
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CONFIG_DIR = PROJECT_ROOT / "config" / "run"
-_SUPPORTED_ATTN_IMPLEMENTATIONS = {"flash_attention_2", "sdpa"}
 
 
 @dataclass
@@ -34,11 +33,8 @@ class TextModelArguments:
             raise ValueError("model_name_or_path must be configured")
         if not self.llm_name:
             raise ValueError("llm_name must be configured")
-        if self.attn_implementation not in _SUPPORTED_ATTN_IMPLEMENTATIONS:
-            raise ValueError(
-                "attn_implementation must be one of "
-                f"{sorted(_SUPPORTED_ATTN_IMPLEMENTATIONS)}"
-            )
+        if self.attn_implementation != "sdpa":
+            raise ValueError("Standalone Edit ReGen requires native SDPA")
 
 
 @dataclass
