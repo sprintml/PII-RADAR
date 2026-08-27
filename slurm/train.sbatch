@@ -11,7 +11,6 @@
 
 set -euo pipefail
 cd /storage1/antoni/regen_train
-unset VIRTUAL_ENV
 export WANDB_MODE=offline
 
 mapfile -t CONFIG_OVERRIDES <<< "${REGEN_CONFIG_OVERRIDES:-dataset/privasis_synthetic=smoke}"

@@ -47,14 +47,14 @@ The normal Privasis synthetic dataset is the default. Select its bounded smoke
 variant with the nested Hydra group:
 
 ```bash
-uv run --frozen python -m src.edit_regen.finetune \
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   dataset/privasis_synthetic=smoke
 ```
 
 Selections compose independently:
 
 ```bash
-uv run --frozen python -m src.edit_regen.finetune \
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   architecture=regen_qwen3 \
   backbone=qwen3_0_6b \
   dataset/privasis_synthetic=full \
@@ -65,7 +65,7 @@ The defaults may all be omitted. For one-off probes, override resolved values
 instead of creating another YAML:
 
 ```bash
-uv run --frozen python -m src.edit_regen.finetune \
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   recipe.learning_rate=3e-5 \
   dataset.num_samples=10000 \
   experiment_name=lr_probe_10k
@@ -120,11 +120,11 @@ canonical checkpoint `model.pth` there.
 Precomputation and evaluation use the same component selections:
 
 ```bash
-uv run --frozen python -m src.edit_regen.data.precompute_synthetic_pii \
+python -m src.edit_regen.data.precompute_synthetic_pii \
   dataset/privasis_synthetic=full \
   precompute.workers=8
 
-uv run --frozen python -m src.edit_regen.evaluate \
+python -m src.edit_regen.evaluate \
   recipe/regen=low_lr \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 ```
@@ -132,7 +132,7 @@ uv run --frozen python -m src.edit_regen.evaluate \
 Inspect the fully resolved training config without loading data or a model:
 
 ```bash
-uv run --frozen python -m src.edit_regen.finetune --cfg job --resolve \
+python -m src.edit_regen.finetune --cfg job --resolve \
   dataset/privasis_synthetic=smoke recipe/regen=low_lr
 ```
 

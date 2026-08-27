@@ -4,6 +4,7 @@
 
 ```bash
 uv sync --frozen
+source .venv/bin/activate
 ```
 
 Python 3.12, PyTorch 2.13.0 from the CUDA 12.6 wheel index, and Transformers
@@ -15,11 +16,11 @@ The package has two main entry points:
 
 ```bash
 # Fine-tune a configured model.
-uv run --frozen python -m src.edit_regen.finetune \
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   recipe/regen=low_lr
 
 # Evaluate a checkpoint's copy/edit decisions.
-uv run --frozen python -m src.edit_regen.evaluate \
+python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 ```
 

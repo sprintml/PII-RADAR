@@ -6,6 +6,9 @@ Submit the complete dependency chain from the repository root:
 bash slurm/submit_pipeline.bash
 ```
 
+Submit from an activated Python environment. Slurm inherits that environment,
+and the jobs invoke `python` and `torchrun` directly.
+
 The default selects the bounded smoke data configuration. Pass any Hydra group
 selections or value overrides without editing the job files:
 

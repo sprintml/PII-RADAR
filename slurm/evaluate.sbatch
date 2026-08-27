@@ -11,7 +11,6 @@
 
 set -euo pipefail
 cd /storage1/antoni/regen_train
-unset VIRTUAL_ENV
 export TOKENIZERS_PARALLELISM=false
 
 mapfile -t CONFIG_OVERRIDES <<< "${REGEN_CONFIG_OVERRIDES:-dataset/privasis_synthetic=smoke}"
@@ -24,7 +23,7 @@ COMMON=(
     evaluation.seed=42
 )
 
-uv run --frozen python -m src.edit_regen.evaluate "${COMMON[@]}"
+python -m src.edit_regen.evaluate "${COMMON[@]}"
 
 for task in \
     privasis_zero_vanilla_validation \
@@ -33,7 +32,7 @@ for task in \
     privasis_zero_hard_test \
     privasis_zero_corpus_10k
 do
-    uv run --frozen python -m src.edit_regen.evaluate \
+    python -m src.edit_regen.evaluate \
         "${COMMON[@]}" \
         "evaluation.dataset_task=$task"
 done

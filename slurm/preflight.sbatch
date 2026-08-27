@@ -11,7 +11,6 @@
 
 set -euo pipefail
 cd /storage1/antoni/regen_train
-unset VIRTUAL_ENV
 export TOKENIZERS_PARALLELISM=false
 
-uv run --frozen python -m slurm.preflight
+python -m slurm.preflight
