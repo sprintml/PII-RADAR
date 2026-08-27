@@ -1,0 +1,39 @@
+privasis_zero_vanilla_validation:
+  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: vanilla
+  split: validation
+
+privasis_zero_vanilla_test:
+  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: vanilla
+  split: test
+
+privasis_zero_hard_validation:
+  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: hard
+  split: validation
+
+privasis_zero_hard_test:
+  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: hard
+  split: test
+
+privasis_zero_corpus_10k:
+  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: corpus
+  split: train
+  record_field: record
+  attributes_field: attributes
+  streaming: true
+  data_file: corpus.parquet
+  num_samples: 10000

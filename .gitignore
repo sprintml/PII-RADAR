@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local and downloaded data/caches
+data/
+onion_data/
+.cache/
+hf_cache/
+
+# Training and evaluation artifacts
+models/
+checkpoints/
+logs/
+slurm/logs/
+wandb/
+evaluation_outputs/
+outputs/
+
