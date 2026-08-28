@@ -60,13 +60,31 @@ slurm_master_address() {
         printf '127.0.0.1\n'
         return
     fi
-    local nodes=()
-    mapfile -t nodes < <("$SCONTROL_BIN" show hostnames "$node_list")
-    if [[ ${#nodes[@]} -eq 0 ]]; then
-        echo "Could not resolve a master host from Slurm node list: $node_list" >&2
-        exit 1
+    if command -v "$SCONTROL_BIN" >/dev/null 2>&1; then
+        local nodes=()
+        mapfile -t nodes < <("$SCONTROL_BIN" show hostnames "$node_list")
+        if [[ ${#nodes[@]} -gt 0 ]]; then
+            printf '%s\n' "${nodes[0]}"
+            return
+        fi
     fi
-    printf '%s\n' "${nodes[0]}"
+
+    # Container images commonly omit Slurm client binaries. Handle the usual
+    # compact host-list forms without them, including the CISPA form
+    # `xe8545-a100-[18,20]` and standard forms such as `node[001-004]`.
+    local prefix range_list first suffix
+    if [[ $node_list == *"["* && $node_list == *"]"* ]]; then
+        prefix=${node_list%%\[*}
+        range_list=${node_list#*\[}
+        range_list=${range_list%%\]*}
+        first=${range_list%%,*}
+        first=${first%%-*}
+        suffix=${node_list#*\]}
+        suffix=${suffix%%,*}
+        printf '%s%s%s\n' "$prefix" "$first" "$suffix"
+        return
+    fi
+    printf '%s\n' "${node_list%%,*}"
 }
 
 slurm_master_port() {
