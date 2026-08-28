@@ -1,0 +1,7 @@
+defaults:
+  - train
+  - dataset/privasis_profiles: full
+  - profile_encoder: base
+  - profile_projector: base
+  - override architecture: profile_encoding_qwen3
+  - _self_
