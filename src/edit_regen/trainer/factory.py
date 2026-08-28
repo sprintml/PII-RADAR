@@ -6,7 +6,7 @@ from transformers import Trainer
 
 from src.edit_regen.data import get_dataset_and_collator
 
-from .callbacks import DatasetEpochCallback
+from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .profile_encoding import ProfileEncodingTrainer
 from .regen import ReGenTrainer
 
@@ -27,7 +27,7 @@ def _get_trainer(
         tokenizer=tokenizer,
         regen=regen,
     )
-    return trainer_class(
+    trainer = trainer_class(
         model=model,
         processing_class=tokenizer,
         args=training_args,
@@ -36,6 +36,8 @@ def _get_trainer(
         callbacks=[DatasetEpochCallback()],
         **(trainer_kwargs or {}),
     )
+    use_compact_console_logging(trainer)
+    return trainer
 
 
 def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:

@@ -77,10 +77,19 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                 f"Adapter checkpoint {path} requires a compatible adapter model"
             )
         expected_metadata = current_metadata()
+        comparison_metadata = dict(metadata)
+        if (
+            comparison_metadata.get("checkpoint_type")
+            == "profile_encoder_decoder_adapter"
+            and "decoder_is_causal" not in comparison_metadata
+        ):
+            # Profile adapters written before this setting existed always used
+            # bidirectional decoder attention.
+            comparison_metadata["decoder_is_causal"] = False
         mismatches = {
-            key: (metadata.get(key), expected_metadata.get(key))
+            key: (comparison_metadata.get(key), expected_metadata.get(key))
             for key in expected_metadata
-            if metadata.get(key) != expected_metadata.get(key)
+            if comparison_metadata.get(key) != expected_metadata.get(key)
         }
         if mismatches:
             raise ValueError(

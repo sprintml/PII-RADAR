@@ -6,9 +6,9 @@ Hydra composes a run from four independent choices:
 architecture + backbone + dataset source/variant + training recipe = run
 ```
 
-There is no one-file-per-experiment layer. New variants extend a nearby base,
-so adding more datasets and recipes does not require duplicating every possible
-combination.
+`train.yaml` is the single training root. Its `stack` choice bundles coordinated
+architecture, dataset, and recipe groups; individual groups can still be
+overridden for one-off variants.
 
 ## Layout
 
@@ -19,18 +19,20 @@ config/
 │   ├── precompute.yaml               # cache command and its options
 │   ├── evaluate.yaml                 # evaluation command and its options
 │   ├── base.yaml                     # default component selections
+│   ├── stack/                         # complete training-stack selections
+│   │   ├── regen.yaml
+│   │   ├── profile_encoding.yaml
+│   │   └── profile_encoding_overfit.yaml
 │   ├── architecture/                 # Python implementation choices
 │   ├── backbone/                     # pretrained checkpoints
 │   ├── profile_encoder/              # opt-in profile encoder settings
 │   ├── profile_projector/            # opt-in LLM-space projector settings
 │   ├── dataset/
-│   │   └── privasis_synthetic/
-│   │       ├── full.yaml
-│   │       └── smoke.yaml
+│   │   ├── privasis_synthetic/{full,smoke}.yaml
+│   │   └── privasis_profiles/{full,smoke,validation}.yaml
 │   └── recipe/
-│       └── regen/
-│           ├── base.yaml
-│           └── low_lr.yaml
+│       ├── regen/{base,low_lr}.yaml
+│       └── profile_encoding/{base,overfit}.yaml
 └── tasks/                            # low-level dataset task catalog
     ├── privasis.yaml
     └── regen_eval.yaml
@@ -157,16 +159,21 @@ represent a particular mask.
 
 ## Profile encoding configuration
 
-The bidirectional profile encoder and LLM-space projector are opt-in Hydra
-groups and do not change the current ReGen defaults or experiment-name shape.
-Select the full frozen-decoder training stack explicitly with:
+The bidirectional profile encoder and LLM-space projector are selected together
+by the profile stack, along with the full profile dataset and its
+architecture-specific base recipe:
 
 ```bash
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  architecture=profile_encoding_qwen3 \
-  +dataset/privasis_profiles=full \
-  +profile_encoder=base \
-  +profile_projector=base
+  stack=profile_encoding
+```
+
+The overfit canary inherits that preset and overrides only the dataset and
+profile-encoding recipe variants:
+
+```bash
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
+  stack=profile_encoding_overfit
 ```
 
 `ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
@@ -176,6 +183,10 @@ vector per target token and reconstructs the profile with one frozen,
 bidirectional Qwen pass. Profile checkpoints contain only the trainable adapter
 state plus backbone/tokenizer identity; the frozen backbone is reloaded from
 `backbone.model_name_or_path`.
+
+Set `profile_encoder.decoder_is_causal=true` to use the frozen Qwen backbone's
+causal attention mask for profile decoding instead. The default remains
+bidirectional for compatibility with existing runs.
 
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
@@ -198,7 +209,8 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   recipe.gradient_checkpointing=true
 ```
 
-`ProfileEncodingTrainer` reports teacher-forced `profile_token_accuracy` and
-`profile_exact_match` scalars from the frozen LLM's logits at the normal
-`logging_steps` cadence. It never decodes profiles or creates prediction tables,
-so profile values are not sent to reporting integrations.
+`ProfileEncodingTrainer` reports overall, key-token, value-token, and exact-match
+scalars at the normal `logging_steps` cadence. With W&B enabled, it also reports
+value-token accuracy under each preceding profile marker, such as
+`train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
+profile values to reporting integrations.

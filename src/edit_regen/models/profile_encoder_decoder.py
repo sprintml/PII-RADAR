@@ -115,11 +115,11 @@ class ProfileEncoderDecoder(nn.Module):
         decoder_config = getattr(decoder, "config", None)
         if decoder_config is None:
             raise TypeError("decoder must expose a config")
-        decoder_config.is_causal = False
+        decoder_config.is_causal = encoder_config.decoder_is_causal
         decoder_config.use_cache = False
         for module in decoder.modules():
             if hasattr(module, "is_causal"):
-                module.is_causal = False
+                module.is_causal = encoder_config.decoder_is_causal
         decoder.eval()
 
         self.decoder = decoder
@@ -338,6 +338,7 @@ class ProfileEncoderDecoder(nn.Module):
             "base_model_name_or_path": self.base_model_name_or_path,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
             "profile_token_mapping": dict(self.profile_token_mapping),
+            "decoder_is_causal": bool(self.config.is_causal),
         }
 
     def checkpoint_state_dict(self) -> dict[str, Tensor]:

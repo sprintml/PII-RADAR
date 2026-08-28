@@ -19,13 +19,17 @@ The package has two main entry points:
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   recipe/regen=low_lr
 
+# Use the same training entry point for the full profile-encoding stack.
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
+  stack=profile_encoding
+
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 ```
 
-Runs compose independent architecture, backbone, dataset, and training-recipe
-groups directly—there is no one-file-per-experiment layer. See
+Training uses one root config and selects a complete `stack`; architecture,
+backbone, dataset, and recipe groups remain independently overridable. See
 [`config/README.md`](config/README.md) for the layout, overrides, cache
 preprocessing, and adding new components.
 

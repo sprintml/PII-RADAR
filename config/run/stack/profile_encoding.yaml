@@ -1,0 +1,10 @@
+# @package _global_
+
+defaults:
+  - /architecture: profile_encoding_qwen3
+  - /backbone: qwen3_0_6b
+  - /dataset/privasis_profiles: full
+  - /recipe/profile_encoding: base
+  - /profile_encoder: base
+  - /profile_projector: base
+  - _self_

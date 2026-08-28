@@ -20,7 +20,7 @@ CONFIG_DIR = PROJECT_ROOT / "config" / "run"
 
 @dataclass
 class ProfileEncoderConfig:
-    """Architecture settings for the standalone profile encoder."""
+    """Architecture settings for the profile encoder and frozen decoder."""
 
     hidden_dim: int = 256
     depth: int = 4
@@ -32,6 +32,7 @@ class ProfileEncoderConfig:
     norm_first: bool = True
     max_position_embeddings: int = 256
     freeze_embedding: bool = True
+    decoder_is_causal: bool = False
 
     def validate(self) -> None:
         for name in (
@@ -61,6 +62,8 @@ class ProfileEncoderConfig:
             raise ValueError("norm_first must be a boolean")
         if not isinstance(self.freeze_embedding, bool):
             raise ValueError("freeze_embedding must be a boolean")
+        if not isinstance(self.decoder_is_causal, bool):
+            raise ValueError("decoder_is_causal must be a boolean")
 
 
 @dataclass

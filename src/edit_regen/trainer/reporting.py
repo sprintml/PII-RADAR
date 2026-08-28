@@ -442,6 +442,9 @@ class ProfileReportingStrategy:
 
     def __init__(self) -> None:
         self._metric_counts = _DistributedTensorAccumulator()
+        self._field_value_counts = _DistributedTensorAccumulator()
+        self._field_names: tuple[str, ...] | None = None
+        self._field_marker_ids: tuple[int, ...] | None = None
 
     def should_capture(self, *, trainer, model) -> bool:
         return (
@@ -509,6 +512,90 @@ class ProfileReportingStrategy:
         if eos_token_ids is not None:
             value_mask &= ~torch.isin(packed_labels, eos_token_ids)
         return key_mask, value_mask
+
+    def _profile_fields(
+        self,
+        *,
+        trainer,
+        model,
+        device: torch.device,
+    ) -> tuple[tuple[str, ...], Tensor] | None:
+        """Return stable W&B field names and their registered marker IDs."""
+        if not _reporting_is_enabled(trainer, "wandb"):
+            return None
+        profile_model = self._unwrapped_model(trainer, model)
+        mapping = getattr(profile_model, "profile_token_mapping", None)
+        if not isinstance(mapping, Mapping) or not mapping:
+            return None
+
+        markers = tuple(
+            (str(marker), int(token_id))
+            for marker, token_id in mapping.items()
+        )
+        names = tuple(
+            marker[1:-1].lower()
+            if marker.startswith("[") and marker.endswith("]")
+            else marker.lower()
+            for marker, _ in markers
+        )
+        marker_ids = tuple(token_id for _, token_id in markers)
+        if len(set(names)) != len(names) or len(set(marker_ids)) != len(marker_ids):
+            raise ValueError("Profile field names and marker token IDs must be unique")
+
+        if self._field_names is None:
+            self._field_names = names
+            self._field_marker_ids = marker_ids
+        elif names != self._field_names or marker_ids != self._field_marker_ids:
+            raise ValueError("Profile field marker mapping changed during training")
+        return names, torch.tensor(marker_ids, device=device, dtype=torch.long)
+
+    def _capture_field_value_counts(
+        self,
+        *,
+        trainer,
+        model,
+        packed_labels: Tensor,
+        key_mask: Tensor,
+        value_mask: Tensor,
+        correct_mask: Tensor,
+    ) -> None:
+        """Accumulate value-token correctness under the preceding field marker."""
+        fields = self._profile_fields(
+            trainer=trainer,
+            model=model,
+            device=packed_labels.device,
+        )
+        if fields is None:
+            return
+        _, marker_ids = fields
+
+        positions = torch.arange(
+            packed_labels.shape[1],
+            device=packed_labels.device,
+        ).unsqueeze(0)
+        marker_positions = torch.where(
+            key_mask,
+            positions.expand_as(packed_labels),
+            positions.new_full(packed_labels.shape, -1),
+        )
+        preceding_marker_positions = marker_positions.cummax(dim=1).values
+        has_preceding_marker = preceding_marker_positions.ge(0)
+        preceding_marker_ids = packed_labels.gather(
+            dim=1,
+            index=preceding_marker_positions.clamp_min(0),
+        )
+        field_masks = (
+            (value_mask & has_preceding_marker).unsqueeze(0)
+            & preceding_marker_ids.unsqueeze(0).eq(marker_ids.view(-1, 1, 1))
+        )
+        field_counts = torch.stack(
+            (
+                (correct_mask.unsqueeze(0) & field_masks).sum(dim=(1, 2)),
+                field_masks.sum(dim=(1, 2)),
+            ),
+            dim=1,
+        )
+        self._field_value_counts.add(field_counts)
 
     def capture(
         self,
@@ -607,6 +694,14 @@ class ProfileReportingStrategy:
             packed_labels=packed_labels,
             valid_mask=valid_mask,
         )
+        self._capture_field_value_counts(
+            trainer=trainer,
+            model=model,
+            packed_labels=packed_labels,
+            key_mask=key_mask,
+            value_mask=value_mask,
+            correct_mask=correct_mask,
+        )
 
         valid_profiles = valid_mask.any(dim=1)
         exact_profiles = (correct_mask | ~valid_mask).all(dim=1) & valid_profiles
@@ -632,6 +727,7 @@ class ProfileReportingStrategy:
         metric_counts = self._metric_counts.reduce_and_reset(trainer)
         if metric_counts is None:
             return
+        field_value_counts = self._field_value_counts.reduce_and_reset(trainer)
 
         (
             correct_tokens,
@@ -653,5 +749,20 @@ class ProfileReportingStrategy:
             logs["profile_value_token_accuracy"] = (
                 correct_value_tokens / value_token_count
             )
+        if field_value_counts is not None:
+            if (
+                self._field_names is None
+                or field_value_counts.shape != (len(self._field_names), 2)
+            ):
+                raise ValueError("Profile field value counts have an invalid shape")
+            for field_name, (correct_field_tokens, field_token_count) in zip(
+                self._field_names,
+                field_value_counts.tolist(),
+                strict=True,
+            ):
+                if field_token_count > 0:
+                    logs[f"profile_value_token_accuracy/{field_name}"] = (
+                        correct_field_tokens / field_token_count
+                    )
         if profile_count > 0:
             logs["profile_exact_match"] = exact_profiles / profile_count

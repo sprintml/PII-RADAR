@@ -2,7 +2,67 @@
 
 from typing import Any
 
-from transformers import TrainerCallback
+from transformers import PrinterCallback, ProgressCallback, TrainerCallback
+
+
+_CONSOLE_LOG_KEYS = frozenset(
+    {
+        "loss",
+        "profile_token_accuracy",
+        "eval_loss",
+        "epoch",
+        "train_loss",
+        "train_runtime",
+        "train_samples_per_second",
+        "train_steps_per_second",
+        "eval_runtime",
+        "eval_samples_per_second",
+        "eval_steps_per_second",
+    }
+)
+
+
+def _console_logs(logs: dict | None) -> dict:
+    """Return the intentionally small subset rendered in terminal logs."""
+    if logs is None:
+        return {}
+    return {key: value for key, value in logs.items() if key in _CONSOLE_LOG_KEYS}
+
+
+class CompactProgressCallback(ProgressCallback):
+    """Render compact tqdm logs without changing integration payloads."""
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        return super().on_log(
+            args,
+            state,
+            control,
+            logs=_console_logs(logs),
+            **kwargs,
+        )
+
+
+class CompactPrinterCallback(PrinterCallback):
+    """Render compact plain logs when tqdm is disabled."""
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        return super().on_log(
+            args,
+            state,
+            control,
+            logs=_console_logs(logs),
+            **kwargs,
+        )
+
+
+def use_compact_console_logging(trainer) -> None:
+    """Replace only Trainer's console callback; integrations retain full logs."""
+    if trainer.args.disable_tqdm:
+        trainer.remove_callback(PrinterCallback)
+        trainer.add_callback(CompactPrinterCallback)
+    else:
+        trainer.remove_callback(ProgressCallback)
+        trainer.add_callback(CompactProgressCallback)
 
 
 def _set_dataset_epoch(dataset: Any, epoch: int, seen: set[int] | None = None) -> None:
