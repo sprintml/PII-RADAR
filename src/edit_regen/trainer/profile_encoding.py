@@ -29,6 +29,61 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             ProfileReportingStrategy()
         )
 
+    def _get_num_items_in_batch(self, batch_samples, device):
+        """Count distributed targets without Accelerate's deprecated gather."""
+        distributed_token_average = (
+            self.args.average_tokens_across_devices
+            and self.args.world_size > 1
+        )
+        if not distributed_token_average:
+            return super()._get_num_items_in_batch(batch_samples, device)
+
+        should_count = (
+            len(batch_samples) > 0
+            and "labels" in batch_samples[0]
+            and (
+                self.model_accepts_loss_kwargs
+                or self.compute_loss_func is not None
+            )
+        )
+        if not should_count:
+            return None
+
+        try:
+            labels_for_count = [
+                batch["shift_labels"]
+                if "shift_labels" in batch
+                else batch["labels"][..., 1:]
+                if self._loss_shifts_labels
+                else batch["labels"]
+                for batch in batch_samples
+            ]
+            num_items_in_batch = sum(
+                labels.ne(-100).sum() for labels in labels_for_count
+            )
+        except (TypeError, AttributeError):
+            return None
+
+        num_items_in_batch = self.accelerator.reduce(
+            num_items_in_batch.to(device),
+            reduction="sum",
+        ).to(device)
+        if self.args.n_gpu > 1 and num_items_in_batch.dim() == 0:
+            num_items_in_batch = num_items_in_batch.unsqueeze(0).expand(
+                self.args.n_gpu,
+                -1,
+            )
+        if parallelism_config := getattr(
+            self.accelerator,
+            "parallelism_config",
+            None,
+        ):
+            num_items_in_batch = (
+                num_items_in_batch
+                // parallelism_config.non_data_parallel_size
+            )
+        return num_items_in_batch
+
     def _adapter_model(self, model=None):
         """Return the unwrapped model that owns the adapter checkpoint API."""
         wrapped_model = self.model if model is None else model

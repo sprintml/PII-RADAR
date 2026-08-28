@@ -126,13 +126,13 @@ class _DistributedTensorAccumulator:
         else:
             self._total += values
 
-    def gather_and_reset(self, trainer) -> Tensor | None:
+    def reduce_and_reset(self, trainer) -> Tensor | None:
         total = self._total
         if total is None:
             return None
-        gathered = trainer.accelerator.gather(total.unsqueeze(0)).sum(dim=0)
+        reduced = trainer.accelerator.reduce(total, reduction="sum")
         self._total = None
-        return gathered
+        return reduced
 
 
 def _decode(
@@ -404,7 +404,7 @@ class ReGenReportingStrategy:
         if "loss" not in logs:
             return
 
-        component_stats = self._component_stats.gather_and_reset(trainer)
+        component_stats = self._component_stats.reduce_and_reset(trainer)
         if component_stats is None:
             return
         component_means = component_stats[:3] / component_stats[3]
@@ -416,7 +416,7 @@ class ReGenReportingStrategy:
             }
         )
 
-        gate_counts = self._gate_counts.gather_and_reset(trainer)
+        gate_counts = self._gate_counts.reduce_and_reset(trainer)
         if gate_counts is not None:
             edit_count = gate_counts[2].item()
             if edit_count > 0:
@@ -629,7 +629,7 @@ class ProfileReportingStrategy:
         """Reduce pending profile counts into one training log event."""
         if "loss" not in logs:
             return
-        metric_counts = self._metric_counts.gather_and_reset(trainer)
+        metric_counts = self._metric_counts.reduce_and_reset(trainer)
         if metric_counts is None:
             return
 
