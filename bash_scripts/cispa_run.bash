@@ -10,6 +10,15 @@ IMAGE=projects.cispa.saarland:5005#c02anko/dooooooooo:regen-v1
 
 set -euo pipefail
 
+# Pyxis creates container-local veth interfaces which NCCL may otherwise pick
+# for inter-node traffic.  The CISPA GPU nodes communicate over eno12399.
+# Keep these as defaults so callers can override them for another partition.
+export NCCL_SOCKET_IFNAME="${NCCL_SOCKET_IFNAME:-eno12399}"
+export GLOO_SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-${NCCL_SOCKET_IFNAME}}"
+export NCCL_IB_DISABLE="${NCCL_IB_DISABLE:-1}"
+export TORCH_NCCL_ASYNC_ERROR_HANDLING="${TORCH_NCCL_ASYNC_ERROR_HANDLING:-1}"
+export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
+
 # Resolve the distributed rendezvous before entering the Pyxis container.
 # Slurm client programs such as `scontrol` are available on the batch host but
 # are intentionally absent from the training image. srun exports these values
@@ -28,6 +37,7 @@ if [[ -n ${SLURM_JOB_ID:-} ]]; then
     fi
     export MASTER_ADDR MASTER_PORT
     echo "Distributed rendezvous: ${MASTER_ADDR}:${MASTER_PORT}"
+    echo "Distributed interface: ${NCCL_SOCKET_IFNAME} (NCCL IB disabled: ${NCCL_IB_DISABLE})"
 fi
 
 srun test -f ~/CISPA-home/.config/enroot/.credentials
