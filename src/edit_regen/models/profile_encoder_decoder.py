@@ -10,9 +10,14 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers.modeling_outputs import CausalLMOutput
 
-from src.edit_regen.config import ProfileEncoderConfig, ProfileProjectorConfig
+from src.edit_regen.config import (
+    DecoderLoRAConfig,
+    ProfileEncoderConfig,
+    ProfileProjectorConfig,
+)
 
-from .profile_encoder import ProfileEncoder
+from .lora import LoRAInventory, inject_qwen_attention_lora
+from .profile_encoder import ModernBertProfileEncoder, ProfileEncoder
 from .profile_projector import ProfileProjector
 
 
@@ -58,9 +63,15 @@ class ProfileEncoderDecoder(nn.Module):
         encoder_config: ProfileEncoderConfig,
         projector_config: ProfileProjectorConfig,
         *,
+        encoder_model: nn.Module | None = None,
+        decoder_lora_config: DecoderLoRAConfig | None = None,
         base_model_name_or_path: str | None = None,
+        qwen_revision: str | None = None,
+        qwen_source_sha256: str | None = None,
         tokenizer_fingerprint: str | None = None,
+        encoder_tokenizer_fingerprint: str | None = None,
         profile_serialization: str,
+        initialization_ancestry: dict[str, object] | None = None,
     ) -> None:
         super().__init__()
         if not isinstance(encoder_config, ProfileEncoderConfig):
@@ -102,6 +113,25 @@ class ProfileEncoderDecoder(nn.Module):
                 module.is_causal = encoder_config.decoder_is_causal
         decoder.eval()
 
+        lora_config = decoder_lora_config or DecoderLoRAConfig()
+        lora_config.validate()
+        self.decoder_lora_inventory: LoRAInventory | None = None
+        if lora_config.rank:
+            expected_layers = (
+                28
+                if str(base_model_name_or_path or "").rstrip("/")
+                .endswith("Qwen3-0.6B")
+                else None
+            )
+            self.decoder_lora_inventory = inject_qwen_attention_lora(
+                decoder,
+                rank=lora_config.rank,
+                alpha=lora_config.alpha,
+                dropout=lora_config.dropout,
+                targets=lora_config.targets,
+                expected_layers=expected_layers,
+            )
+
         self.decoder = decoder
         self.config = decoder_config
         self.base_model_name_or_path = (
@@ -109,12 +139,38 @@ class ProfileEncoderDecoder(nn.Module):
             if base_model_name_or_path is not None
             else str(getattr(decoder_config, "_name_or_path", ""))
         )
+        self.qwen_revision = qwen_revision
+        self.qwen_source_sha256 = qwen_source_sha256
         self.tokenizer_fingerprint = tokenizer_fingerprint
+        self.encoder_tokenizer_fingerprint = encoder_tokenizer_fingerprint
         self.profile_serialization = profile_serialization
+        self.encoder_kind = encoder_config.kind
+        self.initialization_ancestry = dict(initialization_ancestry or {})
+        if not self.initialization_ancestry:
+            self.initialization_ancestry = {
+                "encoder_initialization": (
+                    "pretrained" if encoder_config.pretrained else "random"
+                ),
+                "warm_start": None,
+            }
+        if self.decoder_lora_inventory is not None:
+            self.initialization_ancestry["decoder_lora"] = {
+                "fresh": True,
+                "loaded_from_checkpoint": False,
+                "initial_a_sha256": self.decoder_lora_inventory.initial_a_sha256,
+                "initial_b_sha256": self.decoder_lora_inventory.initial_b_sha256,
+            }
 
-        self.encoder = ProfileEncoder(embedding_layer, encoder_config)
+        if encoder_config.kind == "scratch":
+            if encoder_model is not None:
+                raise ValueError("scratch profile encoders cannot receive encoder_model")
+            self.encoder = ProfileEncoder(embedding_layer, encoder_config)
+        else:
+            if encoder_model is None:
+                raise ValueError("ModernBERT profile encoders require encoder_model")
+            self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         self.projector = ProfileProjector(
-            encoder_config.hidden_dim,
+            self.encoder.output_dim,
             embedding_layer,
             projector_config,
         )
@@ -148,12 +204,20 @@ class ProfileEncoderDecoder(nn.Module):
         return self
 
     def gradient_checkpointing_enable(self, *args, **kwargs):
-        method = getattr(self.decoder, "gradient_checkpointing_enable")
-        return method(*args, **kwargs)
+        decoder_method = getattr(self.decoder, "gradient_checkpointing_enable")
+        decoder_method(*args, **kwargs)
+        encoder_model = getattr(self.encoder, "model", None)
+        encoder_method = getattr(encoder_model, "gradient_checkpointing_enable", None)
+        if callable(encoder_method):
+            encoder_method(*args, **kwargs)
 
     def gradient_checkpointing_disable(self):
-        method = getattr(self.decoder, "gradient_checkpointing_disable")
-        return method()
+        decoder_method = getattr(self.decoder, "gradient_checkpointing_disable")
+        decoder_method()
+        encoder_model = getattr(self.encoder, "model", None)
+        encoder_method = getattr(encoder_model, "gradient_checkpointing_disable", None)
+        if callable(encoder_method):
+            encoder_method()
 
     def encode(
         self,
@@ -241,6 +305,8 @@ class ProfileEncoderDecoder(nn.Module):
         self,
         input_ids: Tensor,
         attention_mask: Tensor | None = None,
+        encoder_input_ids: Tensor | None = None,
+        encoder_attention_mask: Tensor | None = None,
         labels: Tensor | None = None,
         num_items_in_batch: Tensor | None = None,
         **kwargs,
@@ -258,7 +324,17 @@ class ProfileEncoderDecoder(nn.Module):
         if not valid_mask.any(dim=1).all():
             raise ValueError("each profile must contain at least one valid token")
         lengths = valid_mask.sum(dim=1)
-        projected = self.project(self.encode(input_ids, valid_mask))
+        if encoder_input_ids is None:
+            encoder_input_ids = input_ids
+        if encoder_attention_mask is None:
+            encoder_attention_mask = (
+                valid_mask
+                if encoder_input_ids.shape == input_ids.shape
+                else torch.ones_like(encoder_input_ids, dtype=torch.bool)
+            )
+        projected = self.project(
+            self.encode(encoder_input_ids, encoder_attention_mask)
+        )
         decoded = self.decode(projected, lengths)
 
         loss = None
@@ -284,14 +360,63 @@ class ProfileEncoderDecoder(nn.Module):
 
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity metadata required to restore an adapter checkpoint."""
+        encoder_config = self.encoder.config
+        lora_inventory = self.decoder_lora_inventory
         return {
             "checkpoint_type": "profile_encoder_decoder_adapter",
-            "format_version": 3,
+            "format_version": 4,
             "base_model_name_or_path": self.base_model_name_or_path,
+            "qwen_revision": self.qwen_revision,
+            "qwen_source_sha256": self.qwen_source_sha256,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
             "profile_serialization": self.profile_serialization,
             "trainable_dtype": "float32",
             "decoder_is_causal": bool(self.config.is_causal),
+            "qwen_attention_mode": (
+                "causal" if self.config.is_causal else "bidirectional"
+            ),
+            "encoder_kind": self.encoder_kind,
+            "encoder_repository": (
+                encoder_config.repository if self.encoder_kind == "modernbert" else None
+            ),
+            "encoder_revision": (
+                encoder_config.revision if self.encoder_kind == "modernbert" else None
+            ),
+            "encoder_pooling": (
+                encoder_config.pooling if self.encoder_kind == "modernbert" else "masked_mean"
+            ),
+            "encoder_pretrained_initialization": bool(
+                encoder_config.pretrained
+            ),
+            "encoder_tokenizer_fingerprint": self.encoder_tokenizer_fingerprint,
+            "encoder_topology": {
+                "kind": self.encoder_kind,
+                "output_dim": int(self.encoder.output_dim),
+                "depth": int(
+                    getattr(
+                        getattr(self.encoder, "model", None),
+                        "config",
+                        encoder_config,
+                    ).num_hidden_layers
+                    if self.encoder_kind == "modernbert"
+                    else encoder_config.depth
+                ),
+            },
+            "projector_topology": {
+                "input_dim": self.projector.input_dim,
+                "intermediate_dim": self.projector.config.intermediate_dim,
+                "output_dim": self.projector.output_dim,
+                "activation": type(self.projector.activation).__name__,
+                "normalization": type(self.projector.output_norm).__name__,
+            },
+            "lora_topology": {
+                "rank": 0 if lora_inventory is None else lora_inventory.rank,
+                "alpha": None if lora_inventory is None else lora_inventory.alpha,
+                "dropout": 0.0 if lora_inventory is None else lora_inventory.dropout,
+                "targets": [] if lora_inventory is None else list(lora_inventory.targets),
+                "modules": 0 if lora_inventory is None else len(lora_inventory.module_names),
+            },
+            "initialization_ancestry": dict(self.initialization_ancestry),
         }
 
     def checkpoint_state_dict(self) -> dict[str, Tensor]:

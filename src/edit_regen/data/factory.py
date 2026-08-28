@@ -37,12 +37,14 @@ def task_names(args) -> list[str]:
 def build_dataset(
     args,
     tokenizer: PreTrainedTokenizerBase | None = None,
+    encoder_tokenizer: PreTrainedTokenizerBase | None = None,
 ) -> ConcatDataset:
     datasets = [
         instantiate_task(
             name,
             args=args,
             tokenizer=tokenizer,
+            encoder_tokenizer=encoder_tokenizer,
         )
         for name in task_names(args)
     ]
@@ -55,14 +57,22 @@ def get_dataset_and_collator(
     *,
     regen: bool = False,
     profile_encoding: bool = False,
+    encoder_tokenizer=None,
 ):
     if regen and profile_encoding:
         raise ValueError("regen and profile_encoding collators are mutually exclusive")
-    dataset = build_dataset(data_args, tokenizer=tokenizer)
+    dataset = build_dataset(
+        data_args,
+        tokenizer=tokenizer,
+        encoder_tokenizer=encoder_tokenizer,
+    )
     if regen:
         collator_class = RegenTextDocumentDataCollator
     elif profile_encoding:
         collator_class = ProfileTextDocumentDataCollator
     else:
         collator_class = TextDocumentDataCollator
-    return dataset, collator_class(tokenizer=tokenizer, mlm=False)
+    collator_kwargs = {"tokenizer": tokenizer, "mlm": False}
+    if profile_encoding:
+        collator_kwargs["encoder_tokenizer"] = encoder_tokenizer
+    return dataset, collator_class(**collator_kwargs)

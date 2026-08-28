@@ -1,0 +1,13 @@
+# @package _global_
+
+defaults:
+  - /architecture: profile_encoding_qwen3
+  - /backbone: qwen3_0_6b
+  - /dataset/privasis_profile_pairs: full
+  - /recipe/profile_encoding: campaign_modernbert
+  - /profile_encoder: modernbert_pretrained
+  - /profile_projector: base
+  - /decoder_lora: none
+  - _self_
+
+experiment_name: profile_reconstruction_modernbert_pretrained_causal

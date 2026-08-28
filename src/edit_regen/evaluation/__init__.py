@@ -19,3 +19,14 @@ def __getattr__(name: str) -> Any:
     value = getattr(import_module(".regen", __name__), name)
     globals()[name] = value
     return value
+from .profile_reconstruction import (
+    ProfileReconstructionEvaluation,
+    evaluate_profile_reconstruction,
+    largest_equal_length_cohort,
+)
+
+__all__ = [
+    "ProfileReconstructionEvaluation",
+    "evaluate_profile_reconstruction",
+    "largest_equal_length_cohort",
+]

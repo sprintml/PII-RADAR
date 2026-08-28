@@ -2,6 +2,7 @@
 
 from .arguments import (
     DataArguments,
+    DecoderLoRAConfig,
     ModelArguments,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
@@ -12,6 +13,7 @@ from .arguments import (
     args_from_config,
     compose_config,
     config_to_dict,
+    decoder_lora_config_from_config,
     experiment_name,
     parse_args,
     profile_encoder_config_from_config,
@@ -21,6 +23,7 @@ from .arguments import (
 
 __all__ = [
     "DataArguments",
+    "DecoderLoRAConfig",
     "ModelArguments",
     "ProfileEncoderConfig",
     "ProfileProjectorConfig",
@@ -31,6 +34,7 @@ __all__ = [
     "args_from_config",
     "compose_config",
     "config_to_dict",
+    "decoder_lora_config_from_config",
     "experiment_name",
     "parse_args",
     "profile_encoder_config_from_config",

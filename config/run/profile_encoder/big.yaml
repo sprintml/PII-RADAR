@@ -1,6 +1,7 @@
 # @package profile_encoder
 
-name: base
+name: big
+kind: scratch
 hidden_dim: 512
 depth: 8
 num_attention_heads: 16

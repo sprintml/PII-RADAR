@@ -87,10 +87,16 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
     """Pad profile tokens and their aligned structural annotations."""
 
     _ANNOTATION_FIELDS = ("profile_token_roles", "profile_field_ids")
+    _ENCODER_FIELDS = ("encoder_input_ids", "encoder_attention_mask")
+
+    def __init__(self, *args, encoder_tokenizer=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.encoder_tokenizer = encoder_tokenizer
 
     def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         normalized_features = []
         annotations = []
+        encoder_features = []
         for feature in features:
             if not isinstance(feature, Mapping):
                 raise TypeError("Profile features must be mappings")
@@ -110,10 +116,33 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
                 {
                     key: value
                     for key, value in feature.items()
-                    if key not in self._ANNOTATION_FIELDS
+                    if key not in self._ANNOTATION_FIELDS + self._ENCODER_FIELDS
                 }
             )
             annotations.append((roles, field_ids))
+            encoder_ids = feature.get("encoder_input_ids")
+            encoder_mask = feature.get("encoder_attention_mask")
+            if encoder_ids is None:
+                if encoder_mask is not None:
+                    raise ValueError(
+                        "encoder_attention_mask requires encoder_input_ids"
+                    )
+                encoder_features.append(None)
+            else:
+                mask = (
+                    [1] * len(encoder_ids)
+                    if encoder_mask is None
+                    else list(encoder_mask)
+                )
+                if len(mask) != len(encoder_ids):
+                    raise ValueError(
+                        "encoder inputs and attention mask must have equal length"
+                    )
+                encoder_features.append((list(encoder_ids), mask))
+
+        paired = [feature is not None for feature in encoder_features]
+        if any(paired) and not all(paired):
+            raise ValueError("Cannot mix paired and legacy profile features")
 
         batch = super().__call__(normalized_features)
         shape = batch["input_ids"].shape
@@ -131,4 +160,37 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
             )
         batch["profile_token_roles"] = roles_batch
         batch["profile_field_ids"] = field_ids_batch
+        if all(paired):
+            if self.encoder_tokenizer is None:
+                raise ValueError(
+                    "Paired profile features require an encoder tokenizer"
+                )
+            maximum = max(len(feature[0]) for feature in encoder_features)
+            pad_token_id = self.encoder_tokenizer.pad_token_id
+            if pad_token_id is None:
+                raise ValueError("encoder tokenizer must define pad_token_id")
+            encoder_ids_batch = torch.full(
+                (len(features), maximum), int(pad_token_id), dtype=torch.long
+            )
+            encoder_mask_batch = torch.zeros(
+                (len(features), maximum), dtype=torch.long
+            )
+            left = self.encoder_tokenizer.padding_side == "left"
+            for row_index, (encoder_ids, encoder_mask) in enumerate(encoder_features):
+                target = slice(maximum - len(encoder_ids), None) if left else slice(
+                    0, len(encoder_ids)
+                )
+                encoder_ids_batch[row_index, target] = torch.as_tensor(
+                    encoder_ids, dtype=torch.long
+                )
+                encoder_mask_batch[row_index, target] = torch.as_tensor(
+                    encoder_mask, dtype=torch.long
+                )
+            batch["encoder_input_ids"] = encoder_ids_batch
+            batch["encoder_attention_mask"] = encoder_mask_batch
+        else:
+            # Legacy Qwen-only caches remain valid for scratch checkpoints while
+            # the model interface is always explicit and dual-input capable.
+            batch["encoder_input_ids"] = batch["input_ids"].clone()
+            batch["encoder_attention_mask"] = batch["attention_mask"].clone()
         return batch

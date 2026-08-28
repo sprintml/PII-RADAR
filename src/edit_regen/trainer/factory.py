@@ -28,6 +28,11 @@ def _get_trainer(
         tokenizer=tokenizer,
         regen=regen,
         profile_encoding=profile_encoding,
+        encoder_tokenizer=(
+            getattr(model, "encoder_tokenizer", None)
+            if profile_encoding
+            else None
+        ),
     )
     trainer = trainer_class(
         model=model,

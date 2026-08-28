@@ -17,11 +17,16 @@ from omegaconf import DictConfig, OmegaConf
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CONFIG_DIR = PROJECT_ROOT / "config" / "run"
 
+MODERNBERT_REPOSITORY = "answerdotai/ModernBERT-base"
+MODERNBERT_REVISION = "8949b909ec900327062f0ebf497f51aef5e6f0c8"
+MODERNBERT_HIDDEN_SIZE = 768
+
 
 @dataclass
 class ProfileEncoderConfig:
     """Architecture settings for the profile encoder and frozen decoder."""
 
+    kind: str = "scratch"
     hidden_dim: int = 256
     depth: int = 4
     num_attention_heads: int = 8
@@ -33,8 +38,14 @@ class ProfileEncoderConfig:
     max_position_embeddings: int = 256
     freeze_embedding: bool = True
     decoder_is_causal: bool = False
+    repository: str = MODERNBERT_REPOSITORY
+    revision: str = MODERNBERT_REVISION
+    pretrained: bool = False
+    pooling: str = "mean"
 
     def validate(self) -> None:
+        if self.kind not in {"scratch", "modernbert"}:
+            raise ValueError("kind must be either 'scratch' or 'modernbert'")
         for name in (
             "hidden_dim",
             "depth",
@@ -68,6 +79,53 @@ class ProfileEncoderConfig:
             )
         if not isinstance(self.decoder_is_causal, bool):
             raise ValueError("decoder_is_causal must be a boolean")
+        if not isinstance(self.pretrained, bool):
+            raise ValueError("pretrained must be a boolean")
+        if self.kind == "modernbert":
+            if self.hidden_dim != MODERNBERT_HIDDEN_SIZE:
+                raise ValueError(
+                    "ModernBERT-base hidden_dim must be "
+                    f"{MODERNBERT_HIDDEN_SIZE}"
+                )
+            if self.repository != MODERNBERT_REPOSITORY:
+                raise ValueError(
+                    "ModernBERT repository must match the pinned campaign model"
+                )
+            if self.revision != MODERNBERT_REVISION:
+                raise ValueError(
+                    "ModernBERT revision must match the pinned immutable snapshot"
+                )
+            if self.pooling != "mean":
+                raise ValueError("ModernBERT pooling must be 'mean'")
+
+
+@dataclass
+class DecoderLoRAConfig:
+    """Native FP32 LoRA topology for the frozen Qwen decoder."""
+
+    rank: int = 0
+    alpha: float = 8.0
+    dropout: float = 0.0
+    targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+    def validate(self) -> None:
+        if isinstance(self.rank, bool) or not isinstance(self.rank, int):
+            raise ValueError("rank must be a non-negative integer")
+        if self.rank < 0:
+            raise ValueError("rank must be a non-negative integer")
+        self.alpha = float(self.alpha)
+        self.dropout = float(self.dropout)
+        if not math.isfinite(self.alpha) or self.alpha <= 0:
+            raise ValueError("alpha must be finite and positive")
+        if self.dropout != 0.0:
+            raise ValueError("decoder LoRA dropout must be zero")
+        self.targets = tuple(self.targets)
+        if self.targets != ("q_proj", "k_proj", "v_proj", "o_proj"):
+            raise ValueError("decoder LoRA targets must be q/k/v/o projections")
+        if self.rank not in {0, 8}:
+            raise ValueError("campaign decoder LoRA rank must be zero or eight")
+        if self.rank == 8 and self.alpha != 8.0:
+            raise ValueError("rank-8 decoder LoRA must use alpha=8")
 
 
 @dataclass
@@ -103,6 +161,7 @@ class TextModelArguments:
     """Text architecture, pretrained model, and optional fine-tuned state."""
 
     model_name_or_path: str | None = None
+    revision: str | None = None
     llm_name: str | None = None
     pretrained_ckpt_path: str | None = None
     trust_remote_code: bool = False
@@ -158,6 +217,11 @@ class TextTrainingArguments(transformers.TrainingArguments):
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
     prediction_logging_steps: int | None = None
+    encoder_learning_rate: float | None = None
+    encoder_weight_decay: float = 0.01
+    projector_learning_rate: float | None = None
+    decoder_lora_learning_rate: float = 3e-4
+    decoder_lora_weight_decay: float = 0.01
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -211,6 +275,26 @@ class TextTrainingArguments(transformers.TrainingArguments):
         self.validate_regen_loss_weights()
         self.validate_prediction_logging()
         self.resolve_gradient_accumulation()
+        for name in (
+            "encoder_weight_decay",
+            "decoder_lora_weight_decay",
+        ):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            setattr(self, name, value)
+        for name in (
+            "encoder_learning_rate",
+            "projector_learning_rate",
+            "decoder_lora_learning_rate",
+        ):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            value = float(value)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+            setattr(self, name, value)
 
 
 ModelArguments = TextModelArguments
@@ -306,6 +390,23 @@ def profile_projector_config_from_config(
     projector_config = ProfileProjectorConfig(**values)
     projector_config.validate()
     return projector_config
+
+
+def decoder_lora_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> DecoderLoRAConfig | None:
+    """Return the optional, strictly validated decoder-LoRA config."""
+    payload = config_to_dict(config)
+    if "decoder_lora" not in payload:
+        return None
+    values = _validated_component(
+        payload,
+        "decoder_lora",
+        DecoderLoRAConfig,
+    )
+    lora_config = DecoderLoRAConfig(**values)
+    lora_config.validate()
+    return lora_config
 
 
 def _validate_and_constrain(

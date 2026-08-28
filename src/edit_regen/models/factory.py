@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Type
 
 import torch
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoTokenizer
 
 from src.edit_regen.config import (
     ModelArguments,
+    DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
     TrainingArguments,
@@ -55,6 +56,7 @@ def load_model_and_tokenizer(
     *,
     profile_encoder_config: ProfileEncoderConfig | None = None,
     profile_projector_config: ProfileProjectorConfig | None = None,
+    decoder_lora_config: DecoderLoRAConfig | None = None,
 ):
     """Load supported text models with native SDPA and optional BF16/FP16."""
     llm_name = model_args.llm_name
@@ -67,6 +69,7 @@ def load_model_and_tokenizer(
     shared_kwargs = {
         "cache_dir": training_args.cache_dir,
         "trust_remote_code": model_args.trust_remote_code,
+        "revision": model_args.revision,
     }
     shared_kwargs = {
         key: value for key, value in shared_kwargs.items() if value is not None
@@ -95,6 +98,9 @@ def load_model_and_tokenizer(
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
     profile_tokenizer_fingerprint = None
+    encoder_tokenizer_fingerprint = None
+    encoder_tokenizer = None
+    encoder_model = None
     profile_serialization = None
     if profile_encoding:
         from src.edit_regen.data.privasis_profiles import PROFILE_SERIALIZATION
@@ -102,6 +108,47 @@ def load_model_and_tokenizer(
 
         profile_serialization = PROFILE_SERIALIZATION
         profile_tokenizer_fingerprint = tokenizer_fingerprint(tokenizer)
+        if profile_encoder_config.kind == "modernbert":
+            encoder_shared_kwargs = {
+                "cache_dir": training_args.cache_dir,
+                "trust_remote_code": False,
+                "revision": profile_encoder_config.revision,
+            }
+            encoder_shared_kwargs = {
+                key: value
+                for key, value in encoder_shared_kwargs.items()
+                if value is not None
+            }
+            encoder_tokenizer = AutoTokenizer.from_pretrained(
+                profile_encoder_config.repository,
+                padding_side="right",
+                use_fast=True,
+                **encoder_shared_kwargs,
+            )
+            if encoder_tokenizer.pad_token_id is None:
+                raise ValueError("Pinned ModernBERT tokenizer has no pad token")
+            encoder_tokenizer_fingerprint = tokenizer_fingerprint(
+                encoder_tokenizer
+            )
+            encoder_model_kwargs = {
+                **encoder_shared_kwargs,
+                "attn_implementation": "sdpa",
+            }
+            if profile_encoder_config.pretrained:
+                encoder_model = AutoModel.from_pretrained(
+                    profile_encoder_config.repository,
+                    dtype=torch.float32,
+                    **encoder_model_kwargs,
+                )
+            else:
+                modernbert_config = AutoConfig.from_pretrained(
+                    profile_encoder_config.repository,
+                    **encoder_shared_kwargs,
+                )
+                encoder_model = AutoModel.from_config(
+                    modernbert_config,
+                    attn_implementation="sdpa",
+                ).float()
 
     model_kwargs = {
         **shared_kwargs,
@@ -120,10 +167,15 @@ def load_model_and_tokenizer(
             decoder=model,
             encoder_config=profile_encoder_config,
             projector_config=profile_projector_config,
+            encoder_model=encoder_model,
+            decoder_lora_config=decoder_lora_config,
             base_model_name_or_path=model_args.model_name_or_path,
+            qwen_revision=model_args.revision,
             tokenizer_fingerprint=profile_tokenizer_fingerprint,
+            encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
             profile_serialization=profile_serialization,
         )
+        model.encoder_tokenizer = encoder_tokenizer
     print(f"Initialized model from {model_args.model_name_or_path}.")
     if model_args.pretrained_ckpt_path is not None:
         checkpoint_path = load_model_checkpoint(

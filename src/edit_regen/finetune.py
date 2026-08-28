@@ -7,6 +7,7 @@ from omegaconf import DictConfig
 
 from src.edit_regen import models
 from src.edit_regen.config import (
+    decoder_lora_config_from_config,
     parse_args,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
@@ -35,11 +36,17 @@ def train(config: DictConfig) -> None:
         if getattr(config, "profile_projector", None) is not None
         else None
     )
+    decoder_lora_config = (
+        decoder_lora_config_from_config(config)
+        if getattr(config, "decoder_lora", None) is not None
+        else None
+    )
     profile_kwargs = {}
     if encoder_config is not None or projector_config is not None:
         profile_kwargs = {
             "profile_encoder_config": encoder_config,
             "profile_projector_config": projector_config,
+            "decoder_lora_config": decoder_lora_config,
         }
     model, tokenizer = models.load_model_and_tokenizer(
         model_args,

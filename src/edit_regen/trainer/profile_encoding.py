@@ -44,9 +44,80 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             )
 
     def create_optimizer(self):
-        """Create the optimizer only after validating its FP32 parameter set."""
+        """Create explicit encoder/projector/canvas/LoRA AdamW groups."""
         self._validate_trainable_parameter_dtypes()
-        optimizer = super().create_optimizer()
+        if self.optimizer is not None:
+            return self.optimizer
+        if not all(hasattr(self.model, name) for name in ("encoder", "projector")):
+            # Keep the trainer usable for small adapter-contract test doubles and
+            # non-profile subclasses while production profile stacks use the
+            # explicit campaign groups below.
+            return super().create_optimizer()
+        grouped: dict[str, list[torch.nn.Parameter]] = {
+            "encoder": [],
+            "projector_canvas": [],
+            "decoder_lora": [],
+        }
+        unclassified = []
+        for name, parameter in self.model.named_parameters():
+            if not parameter.requires_grad:
+                continue
+            if name.startswith("encoder."):
+                grouped["encoder"].append(parameter)
+            elif name.startswith("projector.") or name == "canvas_embedding":
+                grouped["projector_canvas"].append(parameter)
+            elif name.startswith("decoder.") and (
+                name.endswith(".lora_A") or name.endswith(".lora_B")
+            ):
+                grouped["decoder_lora"].append(parameter)
+            else:
+                unclassified.append(name)
+        if unclassified:
+            raise ValueError(
+                f"Unclassified profile optimizer parameters: {unclassified}"
+            )
+        if not grouped["encoder"] or not grouped["projector_canvas"]:
+            raise ValueError("Profile optimizer requires encoder/projector parameters")
+
+        encoder_lr = (
+            self.args.encoder_learning_rate
+            if self.args.encoder_learning_rate is not None
+            else self.args.learning_rate
+        )
+        projector_lr = (
+            self.args.projector_learning_rate
+            if self.args.projector_learning_rate is not None
+            else self.args.learning_rate
+        )
+        parameter_groups = [
+            {
+                "name": "encoder",
+                "params": grouped["encoder"],
+                "lr": float(encoder_lr),
+                "weight_decay": float(self.args.encoder_weight_decay),
+            },
+            {
+                "name": "projector_canvas",
+                "params": grouped["projector_canvas"],
+                "lr": float(projector_lr),
+                "weight_decay": 0.0,
+            },
+        ]
+        if grouped["decoder_lora"]:
+            parameter_groups.append(
+                {
+                    "name": "decoder_lora",
+                    "params": grouped["decoder_lora"],
+                    "lr": float(self.args.decoder_lora_learning_rate),
+                    "weight_decay": float(self.args.decoder_lora_weight_decay),
+                }
+            )
+        self.optimizer = torch.optim.AdamW(
+            parameter_groups,
+            betas=(float(self.args.adam_beta1), float(self.args.adam_beta2)),
+            eps=float(self.args.adam_epsilon),
+        )
+        optimizer = self.optimizer
         non_fp32 = [
             parameter.dtype
             for group in optimizer.param_groups

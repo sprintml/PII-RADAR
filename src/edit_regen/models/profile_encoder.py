@@ -39,6 +39,7 @@ class ProfileEncoder(nn.Module):
     """Encode a tokenized profile into one hidden-width representation."""
 
     is_causal = False
+    kind = "scratch"
 
     def __init__(
         self,
@@ -56,6 +57,7 @@ class ProfileEncoder(nn.Module):
         self.embedding_layer = embedding_layer
         self.embedding_layer.requires_grad_(False)
         self.embedding_dim = int(embedding_layer.embedding_dim)
+        self.output_dim = int(config.hidden_dim)
 
         factory_kwargs = {
             "device": embedding_layer.weight.device,
@@ -148,3 +150,61 @@ class ProfileEncoder(nn.Module):
 
             pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden_states.dtype)
             return (hidden_states * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+
+
+class ModernBertProfileEncoder(nn.Module):
+    """Official Transformers ModernBERT with released masked-mean pooling."""
+
+    is_causal = False
+    kind = "modernbert"
+
+    def __init__(self, model: nn.Module, config: ProfileEncoderConfig) -> None:
+        super().__init__()
+        if config.kind != "modernbert":
+            raise ValueError("ModernBertProfileEncoder requires kind='modernbert'")
+        config.validate()
+        model_config = getattr(model, "config", None)
+        if model_config is None or getattr(model_config, "model_type", None) != "modernbert":
+            raise TypeError("model must be an official Transformers ModernBERT model")
+        if int(getattr(model_config, "hidden_size", -1)) != config.hidden_dim:
+            raise ValueError("ModernBERT hidden size does not match encoder config")
+        if getattr(model_config, "classifier_pooling", None) != "mean":
+            raise ValueError("Pinned ModernBERT config must declare mean pooling")
+
+        self.model = model.float()
+        self.model.requires_grad_(True)
+        self.config = config
+        self.output_dim = int(model_config.hidden_size)
+
+    def forward(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+    ) -> Tensor:
+        if input_ids.ndim != 2:
+            raise ValueError("encoder_input_ids must be shaped [batch, sequence]")
+        if attention_mask is None:
+            valid_mask = torch.ones_like(input_ids, dtype=torch.bool)
+        else:
+            if attention_mask.shape != input_ids.shape:
+                raise ValueError(
+                    "encoder_attention_mask and encoder_input_ids must match"
+                )
+            if attention_mask.dtype != torch.bool and not torch.all(
+                (attention_mask == 0) | (attention_mask == 1)
+            ):
+                raise ValueError("encoder_attention_mask values must be zero or one")
+            valid_mask = attention_mask.to(device=input_ids.device, dtype=torch.bool)
+        if not valid_mask.any(dim=1).all():
+            raise ValueError("each ModernBERT profile must contain a valid token")
+
+        with torch.autocast(device_type=input_ids.device.type, enabled=False):
+            hidden = self.model(
+                input_ids=input_ids,
+                attention_mask=valid_mask,
+                return_dict=True,
+            ).last_hidden_state.float()
+            pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden.dtype)
+            # This is the released Transformers classifier_pooling="mean"
+            # operation, used directly without its task-specific head.
+            return (hidden * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)

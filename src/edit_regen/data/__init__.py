@@ -34,6 +34,14 @@ _EXPORTS = {
         ".privasis_profiles",
         "build_privasis_profile_cache",
     ),
+    "CachedPairedPrivasisProfileDataset": (
+        ".privasis_profile_pairs",
+        "CachedPairedPrivasisProfileDataset",
+    ),
+    "build_paired_profile_cache": (
+        ".privasis_profile_pairs",
+        "build_paired_profile_cache",
+    ),
     "format_profile": (".privasis_profiles", "format_profile"),
     "SyntheticPIIGenerator": (".synthetic_pii", "SyntheticPIIGenerator"),
     "SyntheticPIIEvaluationDataset": (
