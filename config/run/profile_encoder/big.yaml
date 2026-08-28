@@ -3,7 +3,7 @@
 name: base
 hidden_dim: 512
 depth: 8
-num_attention_heads: 12
+num_attention_heads: 16
 feedforward_dim: 1024
 dropout: 0.1
 activation: gelu
