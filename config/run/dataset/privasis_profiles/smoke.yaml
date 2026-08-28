@@ -1,0 +1,8 @@
+# @package dataset
+
+defaults:
+  - full
+  - _self_
+
+name: privasis_profiles_smoke
+num_samples: 512

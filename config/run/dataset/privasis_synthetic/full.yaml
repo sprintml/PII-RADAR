@@ -6,4 +6,3 @@ tasks:
 num_samples: null
 is_test: false
 pack_conversations: false
-reference_idx: null

@@ -1,0 +1,29 @@
+defaults:
+  - train
+  - dataset/privasis_profiles: smoke
+  - profile_encoder: base
+  - profile_projector: base
+  - override architecture: profile_encoding_qwen3
+  - _self_
+
+# Deliberately replay one fixed effective batch as an end-to-end learning check.
+experiment_name: profile_encoding_overfit_512
+
+recipe:
+  name: overfit_512
+  output_dir: models/${experiment_name}
+  run_name: ${experiment_name}
+
+  # The dataset contains exactly 512 profiles, so every optimizer step sees the
+  # same complete batch. Micro-batches keep the frozen decoder's logits bounded.
+  global_train_batch_size: 512
+  per_device_train_batch_size: 32
+  max_steps: 500
+
+  learning_rate: 0.001
+  lr_scheduler_type: constant
+  warmup_steps: 0
+
+  logging_steps: 1
+  prediction_logging_steps: null
+  save_strategy: "no"

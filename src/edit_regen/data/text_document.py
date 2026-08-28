@@ -13,7 +13,6 @@ from transformers import PreTrainedTokenizer
 from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
-from .reference import ReferenceUserSplitMixin
 
 
 class TextDocumentDataset(TaskDataset):
@@ -145,28 +144,3 @@ class TextDocumentDataset(TaskDataset):
             for line in fd:
                 if line.strip():
                     yield json.loads(line)
-
-
-class TextDocumentReferenceDataset(ReferenceUserSplitMixin, TextDocumentDataset):
-    """Text-only dataset filtered by reference split user groups."""
-
-    def add_samples(self):
-        if not self.metadata_paths:
-            raise ValueError("metadata_paths is required for TextDocumentDataset")
-        if not self.tokenizer:
-            raise ValueError("tokenizer is required for TextDocumentDataset")
-        metadata = self._load_metadata_records()
-
-        user_to_bits = self.get_user_to_bits(metadata)
-        self.user_to_bits = user_to_bits
-
-        reference_records = []
-        for source_idx, item in enumerate(metadata):
-            user_id = item.get("user_id", f"unknown_user_{source_idx}")
-            bits = user_to_bits[user_id]
-            if bits[self.reference_idx] != 1:
-                continue
-            reference_records.append(item)
-
-        reference_records = self._select_records(reference_records)
-        self._append_tokenized_samples(reference_records)

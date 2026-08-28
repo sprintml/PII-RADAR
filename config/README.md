@@ -21,6 +21,8 @@ config/
 │   ├── base.yaml                     # default component selections
 │   ├── architecture/                 # Python implementation choices
 │   ├── backbone/                     # pretrained checkpoints
+│   ├── profile_encoder/              # opt-in profile encoder settings
+│   ├── profile_projector/            # opt-in LLM-space projector settings
 │   ├── dataset/
 │   │   └── privasis_synthetic/
 │   │       ├── full.yaml
@@ -74,6 +76,12 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 Give direct recipe or dataset overrides a unique `experiment_name` so the run
 cannot accidentally reuse another output directory.
 
+`recipe.trainer_class` defaults to `auto`, which selects `ReGenTrainer` for a
+`regen_` architecture, `ProfileEncodingTrainer` for a `profile_encoding_`
+architecture, and the standard Hugging Face `Trainer` otherwise. Set it
+explicitly to `Trainer`, `ReGenTrainer`, or `ProfileEncodingTrainer` to bypass
+that inference. Profile encoding continues to use the standard text collator.
+
 ## Adding datasets and recipes
 
 Give every data source its own directory under `run/dataset/`, with a complete
@@ -124,6 +132,9 @@ python -m src.edit_regen.data.precompute_synthetic_pii \
   dataset/privasis_synthetic=full \
   precompute.workers=8
 
+python -m src.edit_regen.data.precompute_privasis_profiles \
+  precompute_profiles.workers=32
+
 python -m src.edit_regen.evaluate \
   recipe/regen=low_lr \
   evaluation.dataset_task=privasis_zero_vanilla_validation
@@ -143,6 +154,28 @@ scaled dot-product attention dispatcher automatically chooses a compatible
 fused CUDA implementation where the device, dtype, shape, and attention mask
 permit it. The implementation falls back safely when a fused kernel cannot
 represent a particular mask.
+
+## Profile encoding configuration
+
+The bidirectional profile encoder and LLM-space projector are opt-in Hydra
+groups and do not change the current ReGen defaults or experiment-name shape.
+Select the full frozen-decoder training stack explicitly with:
+
+```bash
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
+  architecture=profile_encoding_qwen3 \
+  +dataset/privasis_profiles=full \
+  +profile_encoder=base \
+  +profile_projector=base
+```
+
+`ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
+maps it through a two-layer SiLU MLP and RMSNorm into the LLM token-embedding
+space. The combined model places that vector before one shared trainable canvas
+vector per target token and reconstructs the profile with one frozen,
+bidirectional Qwen pass. Profile checkpoints contain only the trainable adapter
+state plus backbone/tokenizer identity; the frozen backbone is reloaded from
+`backbone.model_name_or_path`.
 
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
@@ -164,3 +197,8 @@ for larger models through a recipe or a one-off override:
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   recipe.gradient_checkpointing=true
 ```
+
+`ProfileEncodingTrainer` reports teacher-forced `profile_token_accuracy` and
+`profile_exact_match` scalars from the frozen LLM's logits at the normal
+`logging_steps` cadence. It never decodes profiles or creates prediction tables,
+so profile values are not sent to reporting integrations.

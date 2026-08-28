@@ -19,6 +19,79 @@ CONFIG_DIR = PROJECT_ROOT / "config" / "run"
 
 
 @dataclass
+class ProfileEncoderConfig:
+    """Architecture settings for the standalone profile encoder."""
+
+    hidden_dim: int = 256
+    depth: int = 4
+    num_attention_heads: int = 8
+    feedforward_dim: int = 1024
+    dropout: float = 0.1
+    activation: str = "gelu"
+    layer_norm_eps: float = 1e-5
+    norm_first: bool = True
+    max_position_embeddings: int = 256
+    freeze_embedding: bool = True
+
+    def validate(self) -> None:
+        for name in (
+            "hidden_dim",
+            "depth",
+            "num_attention_heads",
+            "feedforward_dim",
+            "max_position_embeddings",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.hidden_dim % self.num_attention_heads:
+            raise ValueError(
+                "hidden_dim must be divisible by num_attention_heads"
+            )
+
+        self.dropout = float(self.dropout)
+        if not math.isfinite(self.dropout) or not 0.0 <= self.dropout < 1.0:
+            raise ValueError("dropout must be finite and in [0, 1)")
+        if self.activation not in {"gelu", "relu"}:
+            raise ValueError("activation must be either 'gelu' or 'relu'")
+        self.layer_norm_eps = float(self.layer_norm_eps)
+        if not math.isfinite(self.layer_norm_eps) or self.layer_norm_eps <= 0:
+            raise ValueError("layer_norm_eps must be finite and positive")
+        if not isinstance(self.norm_first, bool):
+            raise ValueError("norm_first must be a boolean")
+        if not isinstance(self.freeze_embedding, bool):
+            raise ValueError("freeze_embedding must be a boolean")
+
+
+@dataclass
+class ProfileProjectorConfig:
+    """Settings for projecting encoder states into an LLM embedding space."""
+
+    intermediate_dim: int = 1024
+    rms_norm_eps: float = 1e-6
+    alpha_init: float | None = None
+
+    def validate(self) -> None:
+        if (
+            isinstance(self.intermediate_dim, bool)
+            or not isinstance(self.intermediate_dim, int)
+            or self.intermediate_dim <= 0
+        ):
+            raise ValueError("intermediate_dim must be a positive integer")
+
+        self.rms_norm_eps = float(self.rms_norm_eps)
+        if not math.isfinite(self.rms_norm_eps) or self.rms_norm_eps <= 0:
+            raise ValueError("rms_norm_eps must be finite and positive")
+
+        if self.alpha_init is not None:
+            if isinstance(self.alpha_init, bool):
+                raise ValueError("alpha_init must be null or a positive finite number")
+            self.alpha_init = float(self.alpha_init)
+            if not math.isfinite(self.alpha_init) or self.alpha_init <= 0:
+                raise ValueError("alpha_init must be null or a positive finite number")
+
+
+@dataclass
 class TextModelArguments:
     """Text architecture, pretrained model, and optional fine-tuned state."""
 
@@ -45,7 +118,6 @@ class TextDataArguments:
     num_samples: int | None = None
     is_test: bool = False
     pack_conversations: bool = False
-    reference_idx: int | None = None
 
     def validate(self) -> None:
         if isinstance(self.tasks, str):
@@ -62,10 +134,6 @@ class TextDataArguments:
             if isinstance(self.num_samples, bool) or int(self.num_samples) < 0:
                 raise ValueError("num_samples must be a non-negative integer")
             self.num_samples = int(self.num_samples)
-        if self.reference_idx is not None:
-            if isinstance(self.reference_idx, bool) or int(self.reference_idx) < 0:
-                raise ValueError("reference_idx must be a non-negative integer")
-            self.reference_idx = int(self.reference_idx)
         if self.pack_conversations:
             raise ValueError("Standalone Edit ReGen supports unpacked text only")
 
@@ -77,7 +145,7 @@ class TextTrainingArguments(transformers.TrainingArguments):
     optim: str = "adamw_torch_fused"
     remove_unused_columns: bool = False
     cache_dir: str | None = None
-    trainer_class: str = "Trainer"
+    trainer_class: str = "auto"
     global_train_batch_size: int | None = None
     lambda_copy: float = 1.0
     lambda_edit: float = 1.0
@@ -126,7 +194,12 @@ class TextTrainingArguments(transformers.TrainingArguments):
         self.gradient_accumulation_steps = target // micro_batch
 
     def validate_text(self) -> None:
-        if self.trainer_class not in {"Trainer", "ReGenTrainer"}:
+        if self.trainer_class not in {
+            "auto",
+            "Trainer",
+            "ReGenTrainer",
+            "ProfileEncodingTrainer",
+        }:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
         self.validate_prediction_logging()
@@ -194,17 +267,54 @@ def _validated_component(
     return dict(values)
 
 
+def profile_encoder_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> ProfileEncoderConfig | None:
+    """Return the optional, strictly validated profile-encoder config."""
+    payload = config_to_dict(config)
+    if "profile_encoder" not in payload:
+        return None
+    values = _validated_component(
+        payload,
+        "profile_encoder",
+        ProfileEncoderConfig,
+    )
+    encoder_config = ProfileEncoderConfig(**values)
+    encoder_config.validate()
+    return encoder_config
+
+
+def profile_projector_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> ProfileProjectorConfig | None:
+    """Return the optional, strictly validated profile-projector config."""
+    payload = config_to_dict(config)
+    if "profile_projector" not in payload:
+        return None
+    values = _validated_component(
+        payload,
+        "profile_projector",
+        ProfileProjectorConfig,
+    )
+    projector_config = ProfileProjectorConfig(**values)
+    projector_config.validate()
+    return projector_config
+
+
 def _validate_and_constrain(
     model_args: TextModelArguments,
     data_args: TextDataArguments,
     training_args: TextTrainingArguments,
 ) -> None:
     data_args.pack_conversations = False
-    training_args.trainer_class = (
-        "ReGenTrainer"
-        if str(model_args.llm_name or "").startswith("regen_")
-        else "Trainer"
-    )
+    if training_args.trainer_class == "auto":
+        llm_name = str(model_args.llm_name or "")
+        if llm_name.startswith("regen_"):
+            training_args.trainer_class = "ReGenTrainer"
+        elif llm_name.startswith("profile_encoding_"):
+            training_args.trainer_class = "ProfileEncodingTrainer"
+        else:
+            training_args.trainer_class = "Trainer"
     model_args.validate()
     data_args.validate()
     training_args.validate_text()

@@ -7,6 +7,7 @@ from .checkpoints import (
     save_model_checkpoint,
 )
 from .factory import (
+    PROFILE_ENCODING_LLM_NAMES,
     REGEN_LLM_NAMES,
     STANDARD_LLM_NAMES,
     AutoConfig,
@@ -17,6 +18,9 @@ from .factory import (
     model_to_llm_for_causal_cls,
     model_to_tokenizer,
 )
+from .profile_encoder import ProfileEncoder
+from .profile_encoder_decoder import ProfileDecodeOutput, ProfileEncoderDecoder
+from .profile_projector import ProfileProjector
 from .regen import (
     COPY_TOKEN,
     Qwen3RegenLM,
@@ -29,6 +33,11 @@ from .regen import (
 __all__ = [
     "COPY_TOKEN",
     "MODEL_CHECKPOINT_FILENAME",
+    "PROFILE_ENCODING_LLM_NAMES",
+    "ProfileDecodeOutput",
+    "ProfileEncoder",
+    "ProfileEncoderDecoder",
+    "ProfileProjector",
     "Qwen3RegenLM",
     "REGEN_LLM_NAMES",
     "RegenLM",

@@ -1,0 +1,24 @@
+defaults:
+  - architecture: regen_qwen3
+  - backbone: qwen3_0_6b
+  - dataset/privasis_profiles: full
+  - recipe/regen: base
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
+
+precompute_profiles:
+  workers: null
+  map_batch_size: 512
+  split_seed: 123
+  validation_fraction: 0.1
+  force: false
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .

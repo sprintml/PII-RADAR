@@ -14,9 +14,10 @@ hf_cache/
 /models/
 checkpoints/
 logs/
-slurm/logs/
+/slurm/
 wandb/
 evaluation_outputs/
 outputs/
 tests/
 notebooks/
+*.csv

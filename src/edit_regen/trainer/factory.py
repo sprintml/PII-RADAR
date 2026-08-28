@@ -7,6 +7,7 @@ from transformers import Trainer
 from src.edit_regen.data import get_dataset_and_collator
 
 from .callbacks import DatasetEpochCallback
+from .profile_encoding import ProfileEncodingTrainer
 from .regen import ReGenTrainer
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
@@ -40,17 +41,24 @@ def _get_trainer(
 def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
     if training_args.trainer_class == "ReGenTrainer":
         return get_regen_trainer(model, tokenizer, data_args, training_args)
-    if training_args.trainer_class != "Trainer":
-        raise ValueError(
-            f"Unknown text trainer_class={training_args.trainer_class!r}; "
-            "expected 'Trainer' or 'ReGenTrainer'."
+    if training_args.trainer_class == "ProfileEncodingTrainer":
+        return get_profile_encoding_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
         )
-    return _get_trainer(
-        Trainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
+    if training_args.trainer_class == "Trainer":
+        return _get_trainer(
+            Trainer,
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
+    raise ValueError(
+        f"Unknown text trainer_class={training_args.trainer_class!r}; "
+        "expected 'Trainer', 'ReGenTrainer', or 'ProfileEncodingTrainer'."
     )
 
 
@@ -67,4 +75,20 @@ def get_regen_trainer(model, tokenizer, data_args, training_args) -> ReGenTraine
             "lambda_edit": training_args.lambda_edit,
             "lambda_token": training_args.lambda_token,
         },
+    )
+
+
+def get_profile_encoding_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> ProfileEncodingTrainer:
+    return _get_trainer(
+        ProfileEncodingTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        regen=False,
     )

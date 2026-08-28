@@ -1,0 +1,6 @@
+# Frozen bidirectional Qwen decoder conditioned by a learned profile encoder.
+name: profile_encoding
+llm_name: profile_encoding_qwen3
+attn_implementation: sdpa
+pretrained_ckpt_path: null
+trust_remote_code: false

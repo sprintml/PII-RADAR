@@ -20,12 +20,25 @@ _EXPORTS = {
     "instantiate_task": (".registry", "instantiate_task"),
     "load_task_catalog": (".registry", "load_task_catalog"),
     "resolve_target": (".registry", "resolve_target"),
-    "ReferenceUserSplitMixin": (".reference", "ReferenceUserSplitMixin"),
-    "selected_indices_for_reference": (
-        ".reference",
-        "selected_indices_for_reference",
-    ),
     "PrivasisEvalDataset": (".privasis_eval", "PrivasisEvalDataset"),
+    "PROFILE_KEYS": (".privasis_profiles", "PROFILE_KEYS"),
+    "PROFILE_SPECIAL_TOKENS": (
+        ".privasis_profiles",
+        "PROFILE_SPECIAL_TOKENS",
+    ),
+    "CachedPrivasisProfileDataset": (
+        ".privasis_profiles",
+        "CachedPrivasisProfileDataset",
+    ),
+    "add_profile_special_tokens": (
+        ".privasis_profiles",
+        "add_profile_special_tokens",
+    ),
+    "build_privasis_profile_cache": (
+        ".privasis_profiles",
+        "build_privasis_profile_cache",
+    ),
+    "format_profile": (".privasis_profiles", "format_profile"),
     "SyntheticPIIGenerator": (".synthetic_pii", "SyntheticPIIGenerator"),
     "SyntheticPIIEvaluationDataset": (
         ".synthetic_pii",
@@ -42,10 +55,6 @@ _EXPORTS = {
     ),
     "build_cache": (".synthetic_pii_cache", "build_cache"),
     "TextDocumentDataset": (".text_document", "TextDocumentDataset"),
-    "TextDocumentReferenceDataset": (
-        ".text_document",
-        "TextDocumentReferenceDataset",
-    ),
 }
 
 __all__ = list(_EXPORTS)

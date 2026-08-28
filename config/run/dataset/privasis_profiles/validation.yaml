@@ -1,0 +1,10 @@
+# @package dataset
+
+defaults:
+  - full
+  - _self_
+
+name: privasis_profiles_validation
+tasks:
+  - privasis_zero_profiles_validation
+is_test: true

@@ -3,6 +3,7 @@
 name: base
 output_dir: models/${experiment_name}
 run_name: ${experiment_name}
+trainer_class: auto
 
 num_train_epochs: 1
 learning_rate: 0.0001

@@ -10,12 +10,6 @@ privasis_openpipe_non_members:
   metadata_paths:
     - onion_data/privasis_openpipe/text_pretrain_non_members.json
 
-privasis_openpipe_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_openpipe/text_pretrain_members.json
-    - onion_data/privasis_openpipe/text_pretrain_non_members.json
-
 privasis_piiranha_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
@@ -24,12 +18,6 @@ privasis_piiranha_members:
 privasis_piiranha_non_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
-    - onion_data/privasis_piiranha/text_pretrain_non_members.json
-
-privasis_piiranha_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_piiranha/text_pretrain_members.json
     - onion_data/privasis_piiranha/text_pretrain_non_members.json
 
 privasis_presidio_members:
@@ -42,12 +30,6 @@ privasis_presidio_non_members:
   metadata_paths:
     - onion_data/privasis_presidio/text_pretrain_non_members.json
 
-privasis_presidio_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_presidio/text_pretrain_members.json
-    - onion_data/privasis_presidio/text_pretrain_non_members.json
-
 privasis_privacy_filter_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
@@ -56,12 +38,6 @@ privasis_privacy_filter_members:
 privasis_privacy_filter_non_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
-    - onion_data/privasis_privacy_filter/text_pretrain_non_members.json
-
-privasis_privacy_filter_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_privacy_filter/text_pretrain_members.json
     - onion_data/privasis_privacy_filter/text_pretrain_non_members.json
 
 privasis_privasis_cleaner_members:
@@ -74,12 +50,6 @@ privasis_privasis_cleaner_non_members:
   metadata_paths:
     - onion_data/privasis_privasis_cleaner/text_pretrain_non_members.json
 
-privasis_privasis_cleaner_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_privasis_cleaner/text_pretrain_members.json
-    - onion_data/privasis_privasis_cleaner/text_pretrain_non_members.json
-
 privasis_scenario0_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
@@ -90,12 +60,6 @@ privasis_scenario0_non_members:
   metadata_paths:
     - onion_data/privasis_scenario0/text_pretrain_non_members.json
 
-privasis_scenario0_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_scenario0/text_pretrain_members.json
-    - onion_data/privasis_scenario0/text_pretrain_non_members.json
-
 privasis_scrubadub_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
@@ -104,12 +68,6 @@ privasis_scrubadub_members:
 privasis_scrubadub_non_members:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   metadata_paths:
-    - onion_data/privasis_scrubadub/text_pretrain_non_members.json
-
-privasis_scrubadub_ref:
-  _target_: src.edit_regen.data.text_document.TextDocumentReferenceDataset
-  metadata_paths:
-    - onion_data/privasis_scrubadub/text_pretrain_members.json
     - onion_data/privasis_scrubadub/text_pretrain_non_members.json
 
 privasis_english_templates_on_the_fly:
