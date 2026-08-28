@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import torch
@@ -57,10 +57,10 @@ class ProfileEncoderDecoder(nn.Module):
         decoder: nn.Module,
         encoder_config: ProfileEncoderConfig,
         projector_config: ProfileProjectorConfig,
-        profile_token_ids: Mapping[str, int] | Sequence[int],
         *,
         base_model_name_or_path: str | None = None,
         tokenizer_fingerprint: str | None = None,
+        profile_serialization: str,
     ) -> None:
         super().__init__()
         if not isinstance(encoder_config, ProfileEncoderConfig):
@@ -88,28 +88,8 @@ class ProfileEncoderDecoder(nn.Module):
         if output_layer.in_features != embedding_layer.embedding_dim:
             raise ValueError("decoder input and output embedding widths must match")
 
-        if isinstance(profile_token_ids, Mapping):
-            token_mapping = {
-                str(token): int(token_id)
-                for token, token_id in profile_token_ids.items()
-            }
-        else:
-            token_mapping = {
-                str(index): int(token_id)
-                for index, token_id in enumerate(profile_token_ids)
-            }
-        marker_ids = tuple(token_mapping.values())
-        if not marker_ids:
-            raise ValueError("profile_token_ids must contain at least one token")
-        if len(set(marker_ids)) != len(marker_ids):
-            raise ValueError("profile_token_ids must be unique")
-        if any(
-            token_id < 0
-            or token_id >= embedding_layer.num_embeddings
-            or token_id >= output_layer.out_features
-            for token_id in marker_ids
-        ):
-            raise ValueError("profile token IDs must fit the decoder vocabulary")
+        if not isinstance(profile_serialization, str) or not profile_serialization:
+            raise ValueError("profile_serialization must be a non-empty string")
 
         decoder.requires_grad_(False)
         decoder_config = getattr(decoder, "config", None)
@@ -130,18 +110,9 @@ class ProfileEncoderDecoder(nn.Module):
             else str(getattr(decoder_config, "_name_or_path", ""))
         )
         self.tokenizer_fingerprint = tokenizer_fingerprint
-        self.profile_token_mapping = token_mapping
-        self.register_buffer(
-            "profile_token_ids",
-            torch.tensor(marker_ids, device=embedding_layer.weight.device),
-            persistent=False,
-        )
+        self.profile_serialization = profile_serialization
 
-        self.encoder = ProfileEncoder(
-            embedding_layer,
-            encoder_config,
-            marker_token_ids=marker_ids,
-        )
+        self.encoder = ProfileEncoder(embedding_layer, encoder_config)
         self.projector = ProfileProjector(
             encoder_config.hidden_dim,
             embedding_layer,
@@ -158,18 +129,8 @@ class ProfileEncoderDecoder(nn.Module):
                 dtype=embedding_layer.weight.dtype,
             )
             canvas.normal_(mean=embedding_mean, std=embedding_std)
-            marker_output_weight = output_layer.weight.detach()[
-                self.profile_token_ids
-            ].clone()
 
         self.canvas_embedding = nn.Parameter(canvas)
-        self.profile_output_weight = nn.Parameter(marker_output_weight)
-        if output_layer.bias is None:
-            self.register_parameter("profile_output_bias", None)
-        else:
-            self.profile_output_bias = nn.Parameter(
-                output_layer.bias.detach()[self.profile_token_ids].clone()
-            )
 
     @property
     def embedding_dim(self) -> int:
@@ -209,18 +170,7 @@ class ProfileEncoderDecoder(nn.Module):
     def _dense_logits(self, hidden_states: Tensor) -> Tensor:
         output_layer = self.get_output_embeddings()
         bias = output_layer.bias.detach() if output_layer.bias is not None else None
-        logits = F.linear(hidden_states, output_layer.weight.detach(), bias)
-        marker_logits = F.linear(
-            hidden_states,
-            self.profile_output_weight,
-            self.profile_output_bias,
-        )
-        marker_indices = self.profile_token_ids.view(1, 1, -1).expand(
-            hidden_states.shape[0],
-            hidden_states.shape[1],
-            -1,
-        )
-        return logits.scatter(dim=-1, index=marker_indices, src=marker_logits)
+        return F.linear(hidden_states, output_layer.weight.detach(), bias)
 
     def decode(
         self,
@@ -334,10 +284,10 @@ class ProfileEncoderDecoder(nn.Module):
         """Return identity metadata required to restore an adapter checkpoint."""
         return {
             "checkpoint_type": "profile_encoder_decoder_adapter",
-            "format_version": 1,
+            "format_version": 2,
             "base_model_name_or_path": self.base_model_name_or_path,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
-            "profile_token_mapping": dict(self.profile_token_mapping),
+            "profile_serialization": self.profile_serialization,
             "decoder_is_causal": bool(self.config.is_causal),
         }
 

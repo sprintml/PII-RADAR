@@ -1,11 +1,13 @@
+# @package _global_
+
 defaults:
-  - architecture: regen_qwen3
-  - backbone: qwen3_0_6b
-  - dataset/privasis_profiles: full
-  - recipe/regen: base
+  - /architecture: profile_encoding_qwen3
+  - /backbone: qwen3_0_6b
+  - /dataset/privasis_profiles: full
+  - /recipe/regen: base
   - _self_
-  - override hydra/job_logging: disabled
-  - override hydra/hydra_logging: disabled
+  - override /hydra/job_logging: disabled
+  - override /hydra/hydra_logging: disabled
 
 experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
 

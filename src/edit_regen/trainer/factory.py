@@ -20,12 +20,14 @@ def _get_trainer(
     data_args,
     training_args,
     regen: bool = False,
+    profile_encoding: bool = False,
     trainer_kwargs=None,
 ) -> _TrainerT:
     dataset, collator = get_dataset_and_collator(
         data_args=data_args,
         tokenizer=tokenizer,
         regen=regen,
+        profile_encoding=profile_encoding,
     )
     trainer = trainer_class(
         model=model,
@@ -93,4 +95,5 @@ def get_profile_encoding_trainer(
         data_args,
         training_args,
         regen=False,
+        profile_encoding=True,
     )

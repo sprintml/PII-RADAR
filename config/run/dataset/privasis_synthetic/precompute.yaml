@@ -1,8 +1,10 @@
+# @package _global_
+
 defaults:
-  - base
+  - /base
   - _self_
-  - override hydra/job_logging: disabled
-  - override hydra/hydra_logging: disabled
+  - override /hydra/job_logging: disabled
+  - override /hydra/hydra_logging: disabled
 
 precompute:
   workers: null

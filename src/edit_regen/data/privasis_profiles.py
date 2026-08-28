@@ -43,7 +43,12 @@ PROFILE_KEYS = (
     "date",
     "date_of_birth",
 )
-PROFILE_SPECIAL_TOKENS = tuple(f"[{key.upper()}]" for key in PROFILE_KEYS)
+
+PROFILE_SERIALIZATION = "plain-key-value-v1"
+PROFILE_TOKEN_ROLE_OTHER = 0
+PROFILE_TOKEN_ROLE_KEY = 1
+PROFILE_TOKEN_ROLE_VALUE = 2
+PROFILE_NO_FIELD_ID = -1
 
 DATASET_NAME = "nvidia/Privasis-Zero"
 DATASET_CONFIG = "corpus"
@@ -52,8 +57,8 @@ TRAIN_SPLIT = "train"
 VALIDATION_SPLIT = "validation"
 SPLITS = (TRAIN_SPLIT, VALIDATION_SPLIT)
 
-CACHE_SCHEMA_VERSION = 1
-CACHE_ALGORITHM = "privasis-profile-inputs-v1"
+CACHE_SCHEMA_VERSION = 2
+CACHE_ALGORITHM = "privasis-profile-inputs-v2"
 CACHE_MANIFEST_FILENAME = "manifest.json"
 CACHE_DATA_FILENAMES = {
     TRAIN_SPLIT: "train.arrow",
@@ -111,39 +116,48 @@ def _profile_mapping(profile: str | Mapping[str, Any]) -> Mapping[str, Any]:
 
 def format_profile(profile: str | Mapping[str, Any]) -> str:
     """Render allowed profile fields in one canonical, stable order."""
+    text, _ = _render_profile(profile)
+    return text
+
+
+def _render_profile(
+    profile: str | Mapping[str, Any],
+) -> tuple[str, list[tuple[int, int, int, int]]]:
+    """Render a profile and return character spans for keys and values."""
     values = _profile_mapping(profile)
-    parts = []
-    for key, token in zip(PROFILE_KEYS, PROFILE_SPECIAL_TOKENS):
+    parts: list[str] = []
+    spans: list[tuple[int, int, int, int]] = []
+    cursor = 0
+    for field_id, key in enumerate(PROFILE_KEYS):
         value = values.get(key)
         if value is None or value == "":
             continue
         if isinstance(value, (Mapping, list, tuple, set)):
             raise ValueError(f"profile field {key!r} must be scalar")
-        parts.append(f"{token} {value}")
+        if parts:
+            parts.append("; ")
+            cursor += 2
+        parts.append(key)
+        spans.append(
+            (cursor, cursor + len(key), PROFILE_TOKEN_ROLE_KEY, field_id)
+        )
+        cursor += len(key)
+        parts.append(": ")
+        cursor += 2
+        rendered_value = str(value)
+        parts.append(rendered_value)
+        spans.append(
+            (
+                cursor,
+                cursor + len(rendered_value),
+                PROFILE_TOKEN_ROLE_VALUE,
+                field_id,
+            )
+        )
+        cursor += len(rendered_value)
     if not parts:
         raise ValueError("profile contains no non-empty allowed fields")
-    return " ".join(parts)
-
-
-def add_profile_special_tokens(
-    tokenizer: PreTrainedTokenizerBase,
-) -> dict[str, int]:
-    """Register profile field markers and return their stable token IDs."""
-    tokenizer.add_special_tokens(
-        {"additional_special_tokens": list(PROFILE_SPECIAL_TOKENS)},
-        replace_extra_special_tokens=False,
-    )
-    token_ids = {
-        token: int(tokenizer.convert_tokens_to_ids(token))
-        for token in PROFILE_SPECIAL_TOKENS
-    }
-    if len(set(token_ids.values())) != len(token_ids):
-        raise ValueError("Profile special tokens did not receive unique token IDs")
-    for token, token_id in token_ids.items():
-        encoded = tokenizer(token, add_special_tokens=False)["input_ids"]
-        if encoded != [token_id]:
-            raise ValueError(f"Profile marker {token!r} is not a single token")
-    return token_ids
+    return "".join(parts), spans
 
 
 def _arrow_schema() -> pa.Schema:
@@ -153,6 +167,8 @@ def _arrow_schema() -> pa.Schema:
             pa.field("source_id", pa.string(), nullable=False),
             pa.field("length", pa.uint32(), nullable=False),
             pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
+            pa.field("profile_token_roles", pa.list_(pa.uint8()), nullable=False),
+            pa.field("profile_field_ids", pa.list_(pa.int8()), nullable=False),
         ]
     )
 
@@ -163,22 +179,62 @@ def _tokenize_profile_batch(
     tokenizer: PreTrainedTokenizerBase,
 ) -> dict[str, list[Any]]:
     texts = []
+    character_spans = []
     source_indices = batch["_source_index"]
     for source_index, profile in zip(source_indices, batch["profile"]):
         try:
-            texts.append(format_profile(profile))
+            text, spans = _render_profile(profile)
+            texts.append(text)
+            character_spans.append(spans)
         except ValueError as error:
             raise ValueError(
                 f"Invalid Privasis profile at source row {source_index}: {error}"
             ) from error
 
-    tokenized = tokenizer(texts, add_special_tokens=False)["input_ids"]
+    tokenized = tokenizer(
+        texts,
+        add_special_tokens=False,
+        return_offsets_mapping=True,
+    )
     eos_token_id = tokenizer.eos_token_id
     input_ids = []
-    for source_index, values in zip(source_indices, tokenized):
+    profile_token_roles = []
+    profile_field_ids = []
+    for source_index, values, offsets, spans in zip(
+        source_indices,
+        tokenized["input_ids"],
+        tokenized["offset_mapping"],
+        character_spans,
+        strict=True,
+    ):
         values = [int(value) for value in values]
+        if len(values) != len(offsets):
+            raise ValueError(
+                f"Profile at source row {source_index} has misaligned token offsets"
+            )
+        roles = []
+        field_ids = []
+        for token_start, token_end in offsets:
+            matches = {
+                (role, field_id)
+                for span_start, span_end, role, field_id in spans
+                if max(int(token_start), span_start) < min(int(token_end), span_end)
+            }
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Profile at source row {source_index} has a token spanning "
+                    "multiple profile fields"
+                )
+            if matches:
+                role, field_id = matches.pop()
+            else:
+                role, field_id = PROFILE_TOKEN_ROLE_OTHER, PROFILE_NO_FIELD_ID
+            roles.append(role)
+            field_ids.append(field_id)
         if eos_token_id is not None:
             values.append(int(eos_token_id))
+            roles.append(PROFILE_TOKEN_ROLE_OTHER)
+            field_ids.append(PROFILE_NO_FIELD_ID)
         if not values:
             raise ValueError(
                 f"Profile at source row {source_index} tokenized to an empty sequence"
@@ -188,12 +244,16 @@ def _tokenize_profile_batch(
                 f"Profile at source row {source_index} has a token outside uint32"
             )
         input_ids.append(values)
+        profile_token_roles.append(roles)
+        profile_field_ids.append(field_ids)
 
     return {
         "source_index": [int(index) for index in source_indices],
         "source_id": [str(value) for value in batch["id"]],
         "length": [len(values) for values in input_ids],
         "input_ids": input_ids,
+        "profile_token_roles": profile_token_roles,
+        "profile_field_ids": profile_field_ids,
     }
 
 
@@ -277,6 +337,10 @@ def build_privasis_profile_cache(
     ),
 ) -> dict[str, Any]:
     """Build and atomically publish train/validation profile token caches."""
+    if not getattr(tokenizer, "is_fast", False):
+        raise ValueError(
+            "Profile cache preprocessing requires a fast tokenizer for offsets"
+        )
     workers = int(workers)
     map_batch_size = int(map_batch_size)
     validation_fraction = float(validation_fraction)
@@ -294,7 +358,6 @@ def build_privasis_profile_cache(
             f"Cache path already exists: {destination}. Pass --force to rebuild it."
         )
 
-    profile_token_ids = add_profile_special_tokens(tokenizer)
     source = load_dataset(DATASET_NAME, DATASET_CONFIG, split=SOURCE_SPLIT)
     source = source.select_columns(["id", "profile"])
     source_count = len(source)
@@ -362,8 +425,7 @@ def build_privasis_profile_cache(
             "split_seed": int(split_seed),
             "validation_fraction": validation_fraction,
             "profile_keys": list(PROFILE_KEYS),
-            "profile_special_tokens": list(PROFILE_SPECIAL_TOKENS),
-            "profile_special_token_ids": profile_token_ids,
+            "profile_serialization": PROFILE_SERIALIZATION,
             "tokenizer_fingerprint": tokenizer_fingerprint(tokenizer),
             "splits": split_metadata,
         }
@@ -391,7 +453,8 @@ class CachedPrivasisProfileDataset(TorchDataset):
         tokenizer: PreTrainedTokenizerBase | None = None,
         num_samples: int | None = None,
         precompute_command: str = (
-            "bash bash_scripts/regen/precompute_privasis_profiles.bash"
+            "bash bash_scripts/regen/precompute_privasis_profiles.bash "
+            "precompute_profiles.force=true"
         ),
         **kwargs,
     ) -> None:
@@ -455,7 +518,7 @@ class CachedPrivasisProfileDataset(TorchDataset):
             "schema_version": CACHE_SCHEMA_VERSION,
             "algorithm": CACHE_ALGORITHM,
             "profile_keys": list(PROFILE_KEYS),
-            "profile_special_tokens": list(PROFILE_SPECIAL_TOKENS),
+            "profile_serialization": PROFILE_SERIALIZATION,
         }
         for key, value in expected.items():
             if manifest.get(key) != value:
@@ -473,39 +536,10 @@ class CachedPrivasisProfileDataset(TorchDataset):
             for key, value in expected_dataset.items()
         ):
             self._cache_error("manifest dataset identity is invalid")
-        profile_token_ids = manifest.get("profile_special_token_ids")
-        if (
-            not isinstance(profile_token_ids, Mapping)
-            or set(profile_token_ids) != set(PROFILE_SPECIAL_TOKENS)
-            or any(
-                not isinstance(token_id, int) or token_id < 0
-                for token_id in profile_token_ids.values()
-            )
-            or len(set(profile_token_ids.values())) != len(profile_token_ids)
-        ):
-            self._cache_error("manifest profile special-token IDs are invalid")
         if tokenizer is not None:
             tokenizer_size = len(tokenizer)
             if tokenizer_size <= 0:
                 self._cache_error("tokenizer vocabulary is empty")
-            for token, token_id in profile_token_ids.items():
-                if token_id >= tokenizer_size:
-                    self._cache_error(
-                        f"manifest profile special-token ID {token_id} for "
-                        f"{token!r} is outside the tokenizer range "
-                        f"[0, {tokenizer_size})"
-                    )
-
-            tokenizer_profile_token_ids = {
-                token: tokenizer.convert_tokens_to_ids(token)
-                for token in PROFILE_SPECIAL_TOKENS
-            }
-            if dict(profile_token_ids) != tokenizer_profile_token_ids:
-                self._cache_error(
-                    "manifest profile special-token IDs do not match the "
-                    "active tokenizer"
-                )
-
             current_fingerprint = tokenizer_fingerprint(tokenizer)
             if manifest.get("tokenizer_fingerprint") != current_fingerprint:
                 self._cache_error(
@@ -545,4 +579,6 @@ class CachedPrivasisProfileDataset(TorchDataset):
             "source_index": int(row["source_index"]),
             "source_id": row["source_id"],
             "input_ids": row["input_ids"],
+            "profile_token_roles": row["profile_token_roles"],
+            "profile_field_ids": row["profile_field_ids"],
         }

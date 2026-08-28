@@ -8,8 +8,7 @@ from types import SimpleNamespace
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
-
-from src.edit_regen.models.regen import RegenTokenizer
+from transformers import AutoTokenizer
 
 from .factory import task_names
 from .privasis_profiles import build_privasis_profile_cache
@@ -45,17 +44,15 @@ def precompute(config: DictConfig) -> None:
     """Build both profile splits selected by the composed experiment."""
     resolved = _resolve_config(config)
     options = config.precompute_profiles
-    if not resolved.model_name_or_path or not str(resolved.llm_name).startswith(
-        "regen_"
-    ):
-        raise ValueError("The selected config is not a ReGen Qwen config")
+    if resolved.llm_name != "profile_encoding_qwen3":
+        raise ValueError("The selected config is not a profile-encoding config")
     if Path(resolved.profile_cache_path).exists() and not options.force:
         raise FileExistsError(
             f"Cache path already exists: {resolved.profile_cache_path}. "
             "Pass --force to rebuild it."
         )
 
-    tokenizer = RegenTokenizer.from_pretrained(
+    tokenizer = AutoTokenizer.from_pretrained(
         resolved.model_name_or_path,
         padding_side="left",
         use_fast=True,
@@ -100,7 +97,7 @@ def precompute(config: DictConfig) -> None:
 @hydra.main(
     version_base="1.3",
     config_path="../../../config/run",
-    config_name="precompute_privasis_profiles",
+    config_name="dataset/privasis_profiles/precompute",
 )
 def main(config: DictConfig) -> None:
     precompute(config)

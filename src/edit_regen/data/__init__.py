@@ -12,6 +12,10 @@ _EXPORTS = {
         ".collator",
         "RegenTextDocumentDataCollator",
     ),
+    "ProfileTextDocumentDataCollator": (
+        ".collator",
+        "ProfileTextDocumentDataCollator",
+    ),
     "TextDocumentDataCollator": (".collator", "TextDocumentDataCollator"),
     "build_dataset": (".factory", "build_dataset"),
     "get_dataset_and_collator": (".factory", "get_dataset_and_collator"),
@@ -22,17 +26,9 @@ _EXPORTS = {
     "resolve_target": (".registry", "resolve_target"),
     "PrivasisEvalDataset": (".privasis_eval", "PrivasisEvalDataset"),
     "PROFILE_KEYS": (".privasis_profiles", "PROFILE_KEYS"),
-    "PROFILE_SPECIAL_TOKENS": (
-        ".privasis_profiles",
-        "PROFILE_SPECIAL_TOKENS",
-    ),
     "CachedPrivasisProfileDataset": (
         ".privasis_profiles",
         "CachedPrivasisProfileDataset",
-    ),
-    "add_profile_special_tokens": (
-        ".privasis_profiles",
-        "add_profile_special_tokens",
     ),
     "build_privasis_profile_cache": (
         ".privasis_profiles",

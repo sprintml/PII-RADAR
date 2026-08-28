@@ -9,6 +9,13 @@ from typing import Any, Protocol, TypeVar
 import torch
 from torch import Tensor
 
+from src.edit_regen.data.privasis_profiles import (
+    PROFILE_KEYS,
+    PROFILE_NO_FIELD_ID,
+    PROFILE_TOKEN_ROLE_KEY,
+    PROFILE_TOKEN_ROLE_OTHER,
+    PROFILE_TOKEN_ROLE_VALUE,
+)
 from src.edit_regen.models.losses import label_masks
 
 _WANDB_PREDICTION_COLUMNS = (
@@ -43,10 +50,12 @@ class ReGenReportBatch:
 
 @dataclass(frozen=True)
 class ProfileReportBatch:
-    """Dense causal outputs and raw padded targets for profile reporting."""
+    """Dense outputs, targets, and structural profile annotations."""
 
     outputs: object
     labels: Tensor
+    profile_token_roles: Tensor
+    profile_field_ids: Tensor
     attention_mask: Tensor | None = None
 
 
@@ -443,8 +452,7 @@ class ProfileReportingStrategy:
     def __init__(self) -> None:
         self._metric_counts = _DistributedTensorAccumulator()
         self._field_value_counts = _DistributedTensorAccumulator()
-        self._field_names: tuple[str, ...] | None = None
-        self._field_marker_ids: tuple[int, ...] | None = None
+        self._field_names = tuple(PROFILE_KEYS)
 
     def should_capture(self, *, trainer, model) -> bool:
         return (
@@ -460,133 +468,33 @@ class ProfileReportingStrategy:
             )
         )
 
-    @staticmethod
-    def _unwrapped_model(trainer, model):
-        """Return the profile model that owns marker-token metadata."""
-        unwrap_model = getattr(trainer.accelerator, "unwrap_model", None)
-        if not callable(unwrap_model):
-            return model
-        try:
-            return unwrap_model(model, keep_torch_compile=False)
-        except TypeError:
-            return unwrap_model(model)
-
-    @staticmethod
-    def _token_ids(values, *, device: torch.device) -> Tensor | None:
-        """Normalize one model/tokenizer token-ID setting for mask creation."""
-        if values is None:
-            return None
-        token_ids = torch.as_tensor(values, device=device, dtype=torch.long).flatten()
-        return token_ids if token_ids.numel() else None
-
-    def _key_and_value_masks(
-        self,
-        *,
-        trainer,
-        model,
-        packed_labels: Tensor,
-        valid_mask: Tensor,
-    ) -> tuple[Tensor, Tensor]:
-        """Partition valid profile targets into field markers and PII values."""
-        profile_model = self._unwrapped_model(trainer, model)
-        key_token_ids = self._token_ids(
-            getattr(profile_model, "profile_token_ids", None),
-            device=packed_labels.device,
-        )
-        if key_token_ids is None:
-            empty_mask = torch.zeros_like(valid_mask)
-            return empty_mask, empty_mask
-
-        key_mask = valid_mask & torch.isin(packed_labels, key_token_ids)
-        value_mask = valid_mask & ~key_mask
-
-        tokenizer = getattr(trainer, "processing_class", None)
-        eos_token_ids = getattr(tokenizer, "eos_token_id", None)
-        if eos_token_ids is None:
-            config = getattr(profile_model, "config", None)
-            eos_token_ids = getattr(config, "eos_token_id", None)
-        eos_token_ids = self._token_ids(
-            eos_token_ids,
-            device=packed_labels.device,
-        )
-        if eos_token_ids is not None:
-            value_mask &= ~torch.isin(packed_labels, eos_token_ids)
-        return key_mask, value_mask
-
-    def _profile_fields(
-        self,
-        *,
-        trainer,
-        model,
-        device: torch.device,
-    ) -> tuple[tuple[str, ...], Tensor] | None:
-        """Return stable W&B field names and their registered marker IDs."""
+    def _profile_fields(self, *, trainer) -> tuple[str, ...] | None:
+        """Return canonical field names when per-field W&B metrics are enabled."""
         if not _reporting_is_enabled(trainer, "wandb"):
             return None
-        profile_model = self._unwrapped_model(trainer, model)
-        mapping = getattr(profile_model, "profile_token_mapping", None)
-        if not isinstance(mapping, Mapping) or not mapping:
-            return None
-
-        markers = tuple(
-            (str(marker), int(token_id))
-            for marker, token_id in mapping.items()
-        )
-        names = tuple(
-            marker[1:-1].lower()
-            if marker.startswith("[") and marker.endswith("]")
-            else marker.lower()
-            for marker, _ in markers
-        )
-        marker_ids = tuple(token_id for _, token_id in markers)
-        if len(set(names)) != len(names) or len(set(marker_ids)) != len(marker_ids):
-            raise ValueError("Profile field names and marker token IDs must be unique")
-
-        if self._field_names is None:
-            self._field_names = names
-            self._field_marker_ids = marker_ids
-        elif names != self._field_names or marker_ids != self._field_marker_ids:
-            raise ValueError("Profile field marker mapping changed during training")
-        return names, torch.tensor(marker_ids, device=device, dtype=torch.long)
+        return self._field_names
 
     def _capture_field_value_counts(
         self,
         *,
         trainer,
-        model,
-        packed_labels: Tensor,
-        key_mask: Tensor,
+        packed_field_ids: Tensor,
         value_mask: Tensor,
         correct_mask: Tensor,
     ) -> None:
-        """Accumulate value-token correctness under the preceding field marker."""
-        fields = self._profile_fields(
-            trainer=trainer,
-            model=model,
-            device=packed_labels.device,
-        )
+        """Accumulate value-token correctness for each annotated field."""
+        if not value_mask.any():
+            return
+        fields = self._profile_fields(trainer=trainer)
         if fields is None:
             return
-        _, marker_ids = fields
-
-        positions = torch.arange(
-            packed_labels.shape[1],
-            device=packed_labels.device,
-        ).unsqueeze(0)
-        marker_positions = torch.where(
-            key_mask,
-            positions.expand_as(packed_labels),
-            positions.new_full(packed_labels.shape, -1),
-        )
-        preceding_marker_positions = marker_positions.cummax(dim=1).values
-        has_preceding_marker = preceding_marker_positions.ge(0)
-        preceding_marker_ids = packed_labels.gather(
-            dim=1,
-            index=preceding_marker_positions.clamp_min(0),
+        field_ids = torch.arange(
+            len(fields),
+            device=packed_field_ids.device,
         )
         field_masks = (
-            (value_mask & has_preceding_marker).unsqueeze(0)
-            & preceding_marker_ids.unsqueeze(0).eq(marker_ids.view(-1, 1, 1))
+            value_mask.unsqueeze(0)
+            & packed_field_ids.unsqueeze(0).eq(field_ids.view(-1, 1, 1))
         )
         field_counts = torch.stack(
             (
@@ -616,6 +524,8 @@ class ProfileReportingStrategy:
         logits = _output_value(batch.outputs, "logits")
         labels = batch.labels
         attention_mask = batch.attention_mask
+        token_roles = batch.profile_token_roles
+        field_ids = batch.profile_field_ids
         if not isinstance(logits, Tensor) or logits.ndim != 3:
             raise ValueError(
                 "Profile model outputs must contain dense logits with shape "
@@ -632,6 +542,29 @@ class ProfileReportingStrategy:
             )
         if logits.shape[2] <= 0:
             raise ValueError("Profile logits vocabulary dimension must be positive")
+        for annotation, name in (
+            (token_roles, "profile_token_roles"),
+            (field_ids, "profile_field_ids"),
+        ):
+            if not isinstance(annotation, Tensor) or annotation.shape != labels.shape:
+                raise ValueError(f"{name} must match the profile labels shape")
+        valid_roles = (
+            token_roles.eq(PROFILE_TOKEN_ROLE_OTHER)
+            | token_roles.eq(PROFILE_TOKEN_ROLE_KEY)
+            | token_roles.eq(PROFILE_TOKEN_ROLE_VALUE)
+        )
+        if not valid_roles.all():
+            raise ValueError("profile_token_roles contains an unknown role")
+        if not (
+            field_ids.ge(PROFILE_NO_FIELD_ID)
+            & field_ids.lt(len(PROFILE_KEYS))
+        ).all():
+            raise ValueError("profile_field_ids contains an unknown field ID")
+        structural = token_roles.ne(PROFILE_TOKEN_ROLE_OTHER)
+        if not field_ids[structural].ge(0).all() or not field_ids[~structural].eq(
+            PROFILE_NO_FIELD_ID
+        ).all():
+            raise ValueError("profile roles and field IDs are inconsistent")
 
         if attention_mask is None:
             attention_valid = torch.ones_like(labels, dtype=torch.bool)
@@ -671,6 +604,14 @@ class ProfileReportingStrategy:
             (labels.shape[0], max_valid_length),
             -100,
         )
+        packed_roles = token_roles.new_full(
+            (labels.shape[0], max_valid_length),
+            PROFILE_TOKEN_ROLE_OTHER,
+        )
+        packed_field_ids = field_ids.new_full(
+            (labels.shape[0], max_valid_length),
+            PROFILE_NO_FIELD_ID,
+        )
         if max_valid_length:
             compact_positions = attention_valid.cumsum(dim=1) - 1
             batch_positions = torch.arange(
@@ -682,23 +623,27 @@ class ProfileReportingStrategy:
                 batch_positions[attention_valid],
                 compact_positions[attention_valid],
             ] = labels[attention_valid]
+            packed_roles[
+                batch_positions[attention_valid],
+                compact_positions[attention_valid],
+            ] = token_roles[attention_valid]
+            packed_field_ids[
+                batch_positions[attention_valid],
+                compact_positions[attention_valid],
+            ] = field_ids[attention_valid]
 
         predicted_ids = logits[:, :-1].detach().argmax(dim=-1)
         packed_labels = packed_labels.to(device=predicted_ids.device)
         valid_mask = packed_labels.ne(-100)
         correct_mask = predicted_ids.eq(packed_labels)
 
-        key_mask, value_mask = self._key_and_value_masks(
-            trainer=trainer,
-            model=model,
-            packed_labels=packed_labels,
-            valid_mask=valid_mask,
-        )
+        packed_roles = packed_roles.to(device=predicted_ids.device)
+        packed_field_ids = packed_field_ids.to(device=predicted_ids.device)
+        key_mask = valid_mask & packed_roles.eq(PROFILE_TOKEN_ROLE_KEY)
+        value_mask = valid_mask & packed_roles.eq(PROFILE_TOKEN_ROLE_VALUE)
         self._capture_field_value_counts(
             trainer=trainer,
-            model=model,
-            packed_labels=packed_labels,
-            key_mask=key_mask,
+            packed_field_ids=packed_field_ids,
             value_mask=value_mask,
             correct_mask=correct_mask,
         )
@@ -751,8 +696,7 @@ class ProfileReportingStrategy:
             )
         if field_value_counts is not None:
             if (
-                self._field_names is None
-                or field_value_counts.shape != (len(self._field_names), 2)
+                field_value_counts.shape != (len(self._field_names), 2)
             ):
                 raise ValueError("Profile field value counts have an invalid shape")
             for field_name, (correct_field_tokens, field_token_count) in zip(

@@ -99,7 +99,7 @@ def precompute(config: DictConfig) -> None:
 @hydra.main(
     version_base="1.3",
     config_path="../../../config/run",
-    config_name="precompute",
+    config_name="dataset/privasis_synthetic/precompute",
 )
 def main(config: DictConfig) -> None:
     precompute(config)

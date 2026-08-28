@@ -5,7 +5,11 @@ from __future__ import annotations
 from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
-from .collator import RegenTextDocumentDataCollator, TextDocumentDataCollator
+from .collator import (
+    ProfileTextDocumentDataCollator,
+    RegenTextDocumentDataCollator,
+    TextDocumentDataCollator,
+)
 from .registry import TASKS, instantiate_task
 
 
@@ -50,7 +54,15 @@ def get_dataset_and_collator(
     tokenizer,
     *,
     regen: bool = False,
+    profile_encoding: bool = False,
 ):
+    if regen and profile_encoding:
+        raise ValueError("regen and profile_encoding collators are mutually exclusive")
     dataset = build_dataset(data_args, tokenizer=tokenizer)
-    collator_class = RegenTextDocumentDataCollator if regen else TextDocumentDataCollator
+    if regen:
+        collator_class = RegenTextDocumentDataCollator
+    elif profile_encoding:
+        collator_class = ProfileTextDocumentDataCollator
+    else:
+        collator_class = TextDocumentDataCollator
     return dataset, collator_class(tokenizer=tokenizer, mlm=False)

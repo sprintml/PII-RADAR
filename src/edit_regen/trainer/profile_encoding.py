@@ -144,6 +144,8 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     ):
         model_inputs = dict(inputs)
         model_inputs.pop("other_fields", None)
+        profile_token_roles = model_inputs.pop("profile_token_roles", None)
+        profile_field_ids = model_inputs.pop("profile_field_ids", None)
         labels = model_inputs.get("labels")
         attention_mask = model_inputs.get("attention_mask")
         should_capture = (
@@ -169,6 +171,8 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
                 batch=ProfileReportBatch(
                     outputs=outputs,
                     labels=labels,
+                    profile_token_roles=profile_token_roles,
+                    profile_field_ids=profile_field_ids,
                     attention_mask=attention_mask,
                 ),
             )

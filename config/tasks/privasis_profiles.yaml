@@ -2,10 +2,10 @@ privasis_zero_profiles_train:
   _target_: src.edit_regen.data.privasis_profiles.CachedPrivasisProfileDataset
   cache_path: data/Privasis-Zero/cache/regen_qwen3_0.6B/profiles
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_privasis_profiles.bash
+  precompute_command: bash bash_scripts/regen/precompute_privasis_profiles.bash precompute_profiles.force=true
 
 privasis_zero_profiles_validation:
   _target_: src.edit_regen.data.privasis_profiles.CachedPrivasisProfileDataset
   cache_path: data/Privasis-Zero/cache/regen_qwen3_0.6B/profiles
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_privasis_profiles.bash
+  precompute_command: bash bash_scripts/regen/precompute_privasis_profiles.bash precompute_profiles.force=true

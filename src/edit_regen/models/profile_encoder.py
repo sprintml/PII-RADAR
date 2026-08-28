@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 
 import torch
 from torch import Tensor, nn
@@ -45,8 +44,6 @@ class ProfileEncoder(nn.Module):
         self,
         embedding_layer: nn.Embedding,
         config: ProfileEncoderConfig,
-        *,
-        marker_token_ids: Sequence[int] = (),
     ) -> None:
         super().__init__()
         if not isinstance(embedding_layer, nn.Embedding):
@@ -60,17 +57,6 @@ class ProfileEncoder(nn.Module):
         self.embedding_layer.requires_grad_(not config.freeze_embedding)
         self.embedding_dim = int(embedding_layer.embedding_dim)
 
-        normalized_marker_ids = tuple(marker_token_ids)
-        if any(
-            isinstance(token_id, bool)
-            or not isinstance(token_id, int)
-            or not 0 <= token_id < embedding_layer.num_embeddings
-            for token_id in normalized_marker_ids
-        ):
-            raise ValueError("marker_token_ids must contain in-range integer IDs")
-        if len(set(normalized_marker_ids)) != len(normalized_marker_ids):
-            raise ValueError("marker_token_ids must be unique")
-
         factory_kwargs = {
             "device": embedding_layer.weight.device,
             "dtype": embedding_layer.weight.dtype,
@@ -80,25 +66,6 @@ class ProfileEncoder(nn.Module):
             config.hidden_dim,
             **factory_kwargs,
         )
-        self.register_buffer(
-            "marker_token_ids",
-            torch.tensor(
-                normalized_marker_ids,
-                device=embedding_layer.weight.device,
-                dtype=torch.long,
-            ),
-            persistent=False,
-        )
-        if normalized_marker_ids:
-            self.marker_embedding_offsets = nn.Parameter(
-                torch.zeros(
-                    len(normalized_marker_ids),
-                    self.embedding_dim,
-                    **factory_kwargs,
-                )
-            )
-        else:
-            self.register_parameter("marker_embedding_offsets", None)
         self.layers = nn.ModuleList(
             [
                 nn.TransformerEncoderLayer(
@@ -166,12 +133,6 @@ class ProfileEncoder(nn.Module):
         position_ids.masked_fill_(~valid_mask, 0)
 
         hidden_states = self.embedding_layer(input_ids)
-        if self.marker_embedding_offsets is not None:
-            marker_matches = input_ids.unsqueeze(-1).eq(self.marker_token_ids)
-            hidden_states = hidden_states + (
-                marker_matches.to(dtype=hidden_states.dtype)
-                @ self.marker_embedding_offsets
-            )
         hidden_states = self.down_projection(hidden_states)
         hidden_states = hidden_states + self.position_encoding[position_ids]
 

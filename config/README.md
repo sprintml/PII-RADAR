@@ -16,7 +16,6 @@ overridden for one-off variants.
 config/
 ├── run/                              # Hydra's configuration root
 │   ├── train.yaml                    # training command
-│   ├── precompute.yaml               # cache command and its options
 │   ├── evaluate.yaml                 # evaluation command and its options
 │   ├── base.yaml                     # default component selections
 │   ├── stack/                         # complete training-stack selections
@@ -28,8 +27,8 @@ config/
 │   ├── profile_encoder/              # opt-in profile encoder settings
 │   ├── profile_projector/            # opt-in LLM-space projector settings
 │   ├── dataset/
-│   │   ├── privasis_synthetic/{full,smoke}.yaml
-│   │   └── privasis_profiles/{full,smoke,validation}.yaml
+│   │   ├── privasis_synthetic/{full,smoke,precompute}.yaml
+│   │   └── privasis_profiles/{full,smoke,validation,precompute}.yaml
 │   └── recipe/
 │       ├── regen/{base,low_lr}.yaml
 │       └── profile_encoding/{base,overfit}.yaml
@@ -42,8 +41,8 @@ The names are intentionally distinct. A `backbone` config identifies a
 pretrained model, while `src/edit_regen/models/` contains Python code. A
 `dataset` config selects training data and sampling policy, while `tasks/`
 contains the paths and constructor settings for individually loadable tasks.
-Command-specific precompute and evaluation options live directly in their
-command YAML files, so there are no same-named file/directory pairs.
+Each precompute command lives beside the variants for the dataset it builds.
+Evaluation remains a root command because it can select across dataset groups.
 
 ## Selecting variants
 
@@ -180,13 +179,22 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 maps it through a two-layer SiLU MLP and RMSNorm into the LLM token-embedding
 space. The combined model places that vector before one shared trainable canvas
 vector per target token and reconstructs the profile with one frozen,
-bidirectional Qwen pass. Profile checkpoints contain only the trainable adapter
-state plus backbone/tokenizer identity; the frozen backbone is reloaded from
-`backbone.model_name_or_path`.
+Qwen pass. Profiles use ordinary text such as
+`age: 42; email: ada@example.com; first_name: Ada`; field names are not special
+tokens and every output logit uses the frozen pretrained unembedding. Profile
+checkpoints contain only the trainable adapter state plus backbone, tokenizer,
+and serialization identity; the frozen backbone is reloaded from
+`backbone.model_name_or_path`. Marker-based profile caches and checkpoints are
+incompatible with this serialization. Rebuild an existing cache atomically with:
 
-Set `profile_encoder.decoder_is_causal=true` to use the frozen Qwen backbone's
-causal attention mask for profile decoding instead. The default remains
-bidirectional for compatibility with existing runs.
+```bash
+bash bash_scripts/regen/precompute_privasis_profiles.bash \
+  precompute_profiles.force=true
+```
+
+Set `profile_encoder.decoder_is_causal=false` to use bidirectional attention in
+the frozen Qwen profile decoder. The base profile encoder configuration uses
+causal decoder attention.
 
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
@@ -211,6 +219,7 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 
 `ProfileEncodingTrainer` reports overall, key-token, value-token, and exact-match
 scalars at the normal `logging_steps` cadence. With W&B enabled, it also reports
-value-token accuracy under each preceding profile marker, such as
+per-field value-token accuracy, such as
 `train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
-profile values to reporting integrations.
+profile values to reporting integrations. Key, value, and field membership comes
+from structural annotations stored alongside the cached token IDs.

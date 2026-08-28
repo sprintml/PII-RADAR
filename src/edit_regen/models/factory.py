@@ -43,7 +43,7 @@ model_to_llm_for_causal_cls = {
 }
 model_to_tokenizer = {
     **{name: AutoTokenizer for name in STANDARD_LLM_NAMES},
-    **{name: RegenTokenizer for name in PROFILE_ENCODING_LLM_NAMES},
+    **{name: AutoTokenizer for name in PROFILE_ENCODING_LLM_NAMES},
     "regen_qwen3": RegenTokenizer,
     "regen_qwen3_0.6B": RegenTokenizer,
 }
@@ -94,13 +94,13 @@ def load_model_and_tokenizer(
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
-    profile_token_ids = None
     profile_tokenizer_fingerprint = None
+    profile_serialization = None
     if profile_encoding:
-        from src.edit_regen.data.privasis_profiles import add_profile_special_tokens
+        from src.edit_regen.data.privasis_profiles import PROFILE_SERIALIZATION
         from src.edit_regen.data.synthetic_pii_cache import tokenizer_fingerprint
 
-        profile_token_ids = add_profile_special_tokens(tokenizer)
+        profile_serialization = PROFILE_SERIALIZATION
         profile_tokenizer_fingerprint = tokenizer_fingerprint(tokenizer)
 
     model_kwargs = {
@@ -113,16 +113,6 @@ def load_model_and_tokenizer(
         model_kwargs["dtype"] = torch.bfloat16
     model_cls: Type = model_to_llm_for_causal_cls[llm_name]
     model = model_cls.from_pretrained(model_args.model_name_or_path, **model_kwargs)
-    if profile_encoding:
-        input_embeddings = model.get_input_embeddings()
-        output_embeddings = model.get_output_embeddings()
-        required_vocabulary = max(profile_token_ids.values()) + 1
-        available_vocabulary = min(
-            input_embeddings.num_embeddings,
-            output_embeddings.out_features,
-        )
-        if required_vocabulary > available_vocabulary:
-            model.resize_token_embeddings(max(len(tokenizer), required_vocabulary))
     if hasattr(tokenizer, "copy_token_id"):
         model.copy_token_id = int(tokenizer.copy_token_id)
     if profile_encoding:
@@ -130,9 +120,9 @@ def load_model_and_tokenizer(
             decoder=model,
             encoder_config=profile_encoder_config,
             projector_config=profile_projector_config,
-            profile_token_ids=profile_token_ids,
             base_model_name_or_path=model_args.model_name_or_path,
             tokenizer_fingerprint=profile_tokenizer_fingerprint,
+            profile_serialization=profile_serialization,
         )
     print(f"Initialized model from {model_args.model_name_or_path}.")
     if model_args.pretrained_ckpt_path is not None:
