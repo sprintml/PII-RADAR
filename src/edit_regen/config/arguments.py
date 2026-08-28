@@ -62,6 +62,10 @@ class ProfileEncoderConfig:
             raise ValueError("norm_first must be a boolean")
         if not isinstance(self.freeze_embedding, bool):
             raise ValueError("freeze_embedding must be a boolean")
+        if not self.freeze_embedding:
+            raise ValueError(
+                "freeze_embedding must be true for the frozen profile decoder"
+            )
         if not isinstance(self.decoder_is_causal, bool):
             raise ValueError("decoder_is_causal must be a boolean")
 

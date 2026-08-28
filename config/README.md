@@ -196,6 +196,13 @@ Set `profile_encoder.decoder_is_causal=false` to use bidirectional attention in
 the frozen Qwen profile decoder. The base profile encoder configuration uses
 causal decoder attention.
 
+The profile recipe loads frozen Qwen in BF16 while keeping the encoder,
+projector, shared canvas, their gradients, and optimizer state in FP32. Adapter
+operations explicitly leave autocast, then the projected proto-token and canvas
+are cast to Qwen's dtype at the frozen decoder boundary. Setting
+`profile_encoder.freeze_embedding=false` is rejected so no Qwen parameter can
+enter the optimizer.
+
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
 non-divisible combinations, so changing cluster size cannot silently change the

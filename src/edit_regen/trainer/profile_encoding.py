@@ -25,9 +25,37 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._validate_trainable_parameter_dtypes()
         self._reporting_strategy: ReportingStrategy[ProfileReportBatch] = (
             ProfileReportingStrategy()
         )
+
+    def _validate_trainable_parameter_dtypes(self) -> None:
+        """Require every parameter exposed to the optimizer to remain FP32."""
+        non_fp32 = [
+            name
+            for name, parameter in self.model.named_parameters()
+            if parameter.requires_grad and parameter.dtype is not torch.float32
+        ]
+        if non_fp32:
+            raise ValueError(
+                "ProfileEncodingTrainer requires FP32 trainable parameters; "
+                f"found non-FP32 parameters: {non_fp32}"
+            )
+
+    def create_optimizer(self):
+        """Create the optimizer only after validating its FP32 parameter set."""
+        self._validate_trainable_parameter_dtypes()
+        optimizer = super().create_optimizer()
+        non_fp32 = [
+            parameter.dtype
+            for group in optimizer.param_groups
+            for parameter in group["params"]
+            if parameter.dtype is not torch.float32
+        ]
+        if non_fp32:
+            raise ValueError("Profile optimizer contains non-FP32 parameters")
+        return optimizer
 
     def _get_num_items_in_batch(self, batch_samples, device):
         """Count distributed targets without Accelerate's deprecated gather."""

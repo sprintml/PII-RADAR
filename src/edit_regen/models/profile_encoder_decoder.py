@@ -126,7 +126,7 @@ class ProfileEncoderDecoder(nn.Module):
             canvas = torch.empty(
                 embedding_layer.embedding_dim,
                 device=embedding_layer.weight.device,
-                dtype=embedding_layer.weight.dtype,
+                dtype=torch.float32,
             )
             canvas.normal_(mean=embedding_mean, std=embedding_std)
 
@@ -223,6 +223,8 @@ class ProfileEncoderDecoder(nn.Module):
             (projected_profiles.unsqueeze(1), canvas),
             dim=1,
         )
+        decoder_dtype = self.get_input_embeddings().weight.dtype
+        decoder_inputs = decoder_inputs.to(dtype=decoder_dtype)
         position_ids = decoder_attention_mask.long().cumsum(dim=1) - 1
         position_ids.masked_fill_(~decoder_attention_mask, 0)
         decoder_outputs = self.decoder.get_decoder()(
@@ -284,10 +286,11 @@ class ProfileEncoderDecoder(nn.Module):
         """Return identity metadata required to restore an adapter checkpoint."""
         return {
             "checkpoint_type": "profile_encoder_decoder_adapter",
-            "format_version": 2,
+            "format_version": 3,
             "base_model_name_or_path": self.base_model_name_or_path,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
             "profile_serialization": self.profile_serialization,
+            "trainable_dtype": "float32",
             "decoder_is_causal": bool(self.config.is_causal),
         }
 

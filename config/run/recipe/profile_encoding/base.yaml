@@ -18,6 +18,8 @@ per_device_eval_batch_size: 32
 train_sampling_strategy: group_by_length
 
 gradient_checkpointing: false
+# Load and execute frozen Qwen in BF16. The trainable profile adapter and its
+# optimizer parameters/state remain FP32.
 bf16: true
 fp16: false
 ddp_find_unused_parameters: false

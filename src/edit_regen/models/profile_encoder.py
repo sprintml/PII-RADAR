@@ -54,12 +54,12 @@ class ProfileEncoder(nn.Module):
 
         self.config = config
         self.embedding_layer = embedding_layer
-        self.embedding_layer.requires_grad_(not config.freeze_embedding)
+        self.embedding_layer.requires_grad_(False)
         self.embedding_dim = int(embedding_layer.embedding_dim)
 
         factory_kwargs = {
             "device": embedding_layer.weight.device,
-            "dtype": embedding_layer.weight.dtype,
+            "dtype": torch.float32,
         }
         self.down_projection = nn.Linear(
             self.embedding_dim,
@@ -132,18 +132,19 @@ class ProfileEncoder(nn.Module):
         position_ids = valid_mask.long().cumsum(dim=1) - 1
         position_ids.masked_fill_(~valid_mask, 0)
 
-        hidden_states = self.embedding_layer(input_ids)
-        hidden_states = self.down_projection(hidden_states)
-        hidden_states = hidden_states + self.position_encoding[position_ids]
+        with torch.autocast(device_type=input_ids.device.type, enabled=False):
+            hidden_states = self.embedding_layer(input_ids).to(dtype=torch.float32)
+            hidden_states = self.down_projection(hidden_states)
+            hidden_states = hidden_states + self.position_encoding[position_ids]
 
-        padding_mask = ~valid_mask
-        for layer in self.layers:
-            hidden_states = layer(
-                hidden_states,
-                src_key_padding_mask=padding_mask,
-                is_causal=False,
-            )
-        hidden_states = self.final_norm(hidden_states)
+            padding_mask = ~valid_mask
+            for layer in self.layers:
+                hidden_states = layer(
+                    hidden_states,
+                    src_key_padding_mask=padding_mask,
+                    is_causal=False,
+                )
+            hidden_states = self.final_norm(hidden_states)
 
-        pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden_states.dtype)
-        return (hidden_states * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+            pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden_states.dtype)
+            return (hidden_states * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)

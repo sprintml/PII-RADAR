@@ -9,14 +9,11 @@ from src.edit_regen.config import ProfileProjectorConfig
 
 
 def _embedding_rms(embedding_layer: nn.Embedding) -> Tensor:
-    """Return the global RMS of an embedding table as a detached scalar."""
+    """Return the global FP32 RMS of an embedding table as a detached scalar."""
     weight = embedding_layer.weight.detach()
-    accumulation_dtype = (
-        torch.float64 if weight.dtype == torch.float64 else torch.float32
-    )
-    return weight.to(dtype=accumulation_dtype).square().mean().sqrt().to(
+    return weight.to(dtype=torch.float32).square().mean().sqrt().to(
         device=weight.device,
-        dtype=weight.dtype,
+        dtype=torch.float32,
     )
 
 
@@ -46,7 +43,7 @@ class ProfileProjector(nn.Module):
 
         factory_kwargs = {
             "device": embedding_layer.weight.device,
-            "dtype": embedding_layer.weight.dtype,
+            "dtype": torch.float32,
         }
         self.input_projection = nn.Linear(
             input_dim,
@@ -86,8 +83,13 @@ class ProfileProjector(nn.Module):
                 f"{pooled_representation.shape[-1]} != {self.input_dim}"
             )
 
-        projected = self.input_projection(pooled_representation)
-        projected = self.activation(projected)
-        projected = self.output_projection(projected)
-        projected = self.output_norm(projected)
-        return self.alpha * projected
+        with torch.autocast(
+            device_type=pooled_representation.device.type,
+            enabled=False,
+        ):
+            projected = pooled_representation.to(dtype=torch.float32)
+            projected = self.input_projection(projected)
+            projected = self.activation(projected)
+            projected = self.output_projection(projected)
+            projected = self.output_norm(projected)
+            return self.alpha * projected
