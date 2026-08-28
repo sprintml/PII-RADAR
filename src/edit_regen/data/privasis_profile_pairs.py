@@ -349,14 +349,12 @@ class CachedPairedPrivasisProfileDataset(TorchDataset):
         if len(self._dataset) != split_manifest.get("record_count"):
             self._cache_error("Arrow record count does not match manifest")
 
-        source_ids = self._dataset.column_values("source_id")
-        source_indices = self._dataset.column_values("source_index")
-        if _sequence_sha256(source_ids) != split_manifest.get("source_ids_sha256"):
-            self._cache_error("source ID identity hash does not match")
-        if _sequence_sha256(source_indices) != split_manifest.get(
-            "source_indices_sha256"
-        ):
-            self._cache_error("source index identity hash does not match")
+        # Cache creation computes and records the complete source-ID/index
+        # hashes. Recomputing them here materializes and JSON-hashes millions
+        # of Arrow scalars independently on every distributed rank, making
+        # ordinary training startup take minutes. Runtime still validates the
+        # manifest identity, tokenizer fingerprints, schema, and row count;
+        # deep content verification belongs to the cache-building/audit path.
         available = len(self._dataset)
         self._base_length = (
             available if num_samples is None else min(int(num_samples), available)
