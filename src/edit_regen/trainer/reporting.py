@@ -438,7 +438,7 @@ class ReGenReportingStrategy:
 
 
 class ProfileReportingStrategy:
-    """Report teacher-forced token and exact-match metrics for profiles."""
+    """Report overall, key, value, and exact-match metrics for profiles."""
 
     def __init__(self) -> None:
         self._metric_counts = _DistributedTensorAccumulator()
@@ -456,6 +456,59 @@ class ProfileReportingStrategy:
                 ),
             )
         )
+
+    @staticmethod
+    def _unwrapped_model(trainer, model):
+        """Return the profile model that owns marker-token metadata."""
+        unwrap_model = getattr(trainer.accelerator, "unwrap_model", None)
+        if not callable(unwrap_model):
+            return model
+        try:
+            return unwrap_model(model, keep_torch_compile=False)
+        except TypeError:
+            return unwrap_model(model)
+
+    @staticmethod
+    def _token_ids(values, *, device: torch.device) -> Tensor | None:
+        """Normalize one model/tokenizer token-ID setting for mask creation."""
+        if values is None:
+            return None
+        token_ids = torch.as_tensor(values, device=device, dtype=torch.long).flatten()
+        return token_ids if token_ids.numel() else None
+
+    def _key_and_value_masks(
+        self,
+        *,
+        trainer,
+        model,
+        packed_labels: Tensor,
+        valid_mask: Tensor,
+    ) -> tuple[Tensor, Tensor]:
+        """Partition valid profile targets into field markers and PII values."""
+        profile_model = self._unwrapped_model(trainer, model)
+        key_token_ids = self._token_ids(
+            getattr(profile_model, "profile_token_ids", None),
+            device=packed_labels.device,
+        )
+        if key_token_ids is None:
+            empty_mask = torch.zeros_like(valid_mask)
+            return empty_mask, empty_mask
+
+        key_mask = valid_mask & torch.isin(packed_labels, key_token_ids)
+        value_mask = valid_mask & ~key_mask
+
+        tokenizer = getattr(trainer, "processing_class", None)
+        eos_token_ids = getattr(tokenizer, "eos_token_id", None)
+        if eos_token_ids is None:
+            config = getattr(profile_model, "config", None)
+            eos_token_ids = getattr(config, "eos_token_id", None)
+        eos_token_ids = self._token_ids(
+            eos_token_ids,
+            device=packed_labels.device,
+        )
+        if eos_token_ids is not None:
+            value_mask &= ~torch.isin(packed_labels, eos_token_ids)
+        return key_mask, value_mask
 
     def capture(
         self,
@@ -548,6 +601,13 @@ class ProfileReportingStrategy:
         valid_mask = packed_labels.ne(-100)
         correct_mask = predicted_ids.eq(packed_labels)
 
+        key_mask, value_mask = self._key_and_value_masks(
+            trainer=trainer,
+            model=model,
+            packed_labels=packed_labels,
+            valid_mask=valid_mask,
+        )
+
         valid_profiles = valid_mask.any(dim=1)
         exact_profiles = (correct_mask | ~valid_mask).all(dim=1) & valid_profiles
         self._metric_counts.add(
@@ -555,6 +615,10 @@ class ProfileReportingStrategy:
                 (
                     (correct_mask & valid_mask).sum(),
                     valid_mask.sum(),
+                    (correct_mask & key_mask).sum(),
+                    key_mask.sum(),
+                    (correct_mask & value_mask).sum(),
+                    value_mask.sum(),
                     exact_profiles.sum(),
                     valid_profiles.sum(),
                 )
@@ -569,10 +633,25 @@ class ProfileReportingStrategy:
         if metric_counts is None:
             return
 
-        correct_tokens, token_count, exact_profiles, profile_count = (
-            metric_counts.tolist()
-        )
+        (
+            correct_tokens,
+            token_count,
+            correct_key_tokens,
+            key_token_count,
+            correct_value_tokens,
+            value_token_count,
+            exact_profiles,
+            profile_count,
+        ) = metric_counts.tolist()
         if token_count > 0:
             logs["profile_token_accuracy"] = correct_tokens / token_count
+        if key_token_count > 0:
+            logs["profile_key_token_accuracy"] = (
+                correct_key_tokens / key_token_count
+            )
+        if value_token_count > 0:
+            logs["profile_value_token_accuracy"] = (
+                correct_value_tokens / value_token_count
+            )
         if profile_count > 0:
             logs["profile_exact_match"] = exact_profiles / profile_count
