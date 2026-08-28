@@ -12,4 +12,4 @@ norm_first: true
 max_position_embeddings: 256
 freeze_embedding: true
 # Keep the frozen Qwen profile decoder bidirectional unless explicitly enabled.
-decoder_is_causal: false
+decoder_is_causal: true
