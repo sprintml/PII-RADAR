@@ -12,11 +12,13 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    TrainableComponentsConfig,
     TrainingArguments,
 )
 
 from .checkpoints import load_model_checkpoint
 from .profile_encoder_decoder import ProfileEncoderDecoder
+from .profile_conditioned_regen import ProfileConditionedQwen3RegenLM
 from .regen import Qwen3RegenLM, RegenTokenizer
 
 STANDARD_LLM_NAMES = {
@@ -29,22 +31,28 @@ STANDARD_LLM_NAMES = {
 }
 REGEN_LLM_NAMES = {"regen_qwen3", "regen_qwen3_0.6B"}
 PROFILE_ENCODING_LLM_NAMES = {"profile_encoding_qwen3"}
+PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"profile_conditioned_regen_qwen3"}
 
 model_to_cfg = {
     name: AutoConfig
     for name in sorted(
-        STANDARD_LLM_NAMES | REGEN_LLM_NAMES | PROFILE_ENCODING_LLM_NAMES
+        STANDARD_LLM_NAMES
+        | REGEN_LLM_NAMES
+        | PROFILE_ENCODING_LLM_NAMES
+        | PROFILE_CONDITIONED_REGEN_LLM_NAMES
     )
 }
 model_to_llm_for_causal_cls = {
     **{name: AutoModelForCausalLM for name in STANDARD_LLM_NAMES},
     **{name: AutoModelForCausalLM for name in PROFILE_ENCODING_LLM_NAMES},
+    "profile_conditioned_regen_qwen3": ProfileConditionedQwen3RegenLM,
     "regen_qwen3": Qwen3RegenLM,
     "regen_qwen3_0.6B": Qwen3RegenLM,
 }
 model_to_tokenizer = {
     **{name: AutoTokenizer for name in STANDARD_LLM_NAMES},
     **{name: AutoTokenizer for name in PROFILE_ENCODING_LLM_NAMES},
+    **{name: RegenTokenizer for name in PROFILE_CONDITIONED_REGEN_LLM_NAMES},
     "regen_qwen3": RegenTokenizer,
     "regen_qwen3_0.6B": RegenTokenizer,
 }
@@ -57,6 +65,7 @@ def load_model_and_tokenizer(
     profile_encoder_config: ProfileEncoderConfig | None = None,
     profile_projector_config: ProfileProjectorConfig | None = None,
     decoder_lora_config: DecoderLoRAConfig | None = None,
+    trainable_components_config: TrainableComponentsConfig | None = None,
 ):
     """Load supported text models with native SDPA and optional BF16/FP16."""
     llm_name = model_args.llm_name
@@ -75,7 +84,9 @@ def load_model_and_tokenizer(
         key: value for key, value in shared_kwargs.items() if value is not None
     }
     profile_encoding = llm_name in PROFILE_ENCODING_LLM_NAMES
-    if profile_encoding:
+    profile_conditioned_regen = llm_name in PROFILE_CONDITIONED_REGEN_LLM_NAMES
+    uses_profile_stack = profile_encoding or profile_conditioned_regen
+    if uses_profile_stack:
         if profile_encoder_config is None or profile_projector_config is None:
             raise ValueError(
                 "Profile-encoding architectures require both profile_encoder "
@@ -102,7 +113,7 @@ def load_model_and_tokenizer(
     encoder_tokenizer = None
     encoder_model = None
     profile_serialization = None
-    if profile_encoding:
+    if uses_profile_stack:
         from src.edit_regen.data.privasis_profiles import PROFILE_SERIALIZATION
         from src.edit_regen.data.synthetic_pii_cache import tokenizer_fingerprint
 
@@ -175,6 +186,38 @@ def load_model_and_tokenizer(
             encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
             profile_serialization=profile_serialization,
         )
+        model.encoder_tokenizer = encoder_tokenizer
+    elif profile_conditioned_regen:
+        if decoder_lora_config is None or trainable_components_config is None:
+            raise ValueError(
+                "Profile-conditioned ReGen requires decoder_lora and "
+                "trainable_components configuration groups"
+            )
+        if (
+            model_args.initialization_ckpt_path is None
+            and model_args.pretrained_ckpt_path is None
+        ):
+            raise ValueError(
+                "Profile-conditioned ReGen requires initialization_ckpt_path "
+                "when no trained checkpoint is selected"
+            )
+        model.attach_profile_conditioning(
+            encoder_model=encoder_model,
+            encoder_config=profile_encoder_config,
+            projector_config=profile_projector_config,
+            decoder_lora_config=decoder_lora_config,
+            trainable_config=trainable_components_config,
+            base_model_name_or_path=model_args.model_name_or_path,
+            qwen_revision=model_args.revision,
+            tokenizer_fingerprint=profile_tokenizer_fingerprint,
+            encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
+        )
+        if model_args.pretrained_ckpt_path is None:
+            initialized = model.load_reconstruction_initialization(
+                model_args.initialization_ckpt_path
+            )
+            model_args.initialization_ckpt_path = str(initialized)
+        model.finalize_trainability()
         model.encoder_tokenizer = encoder_tokenizer
     print(f"Initialized model from {model_args.model_name_or_path}.")
     if model_args.pretrained_ckpt_path is not None:

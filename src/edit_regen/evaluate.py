@@ -45,6 +45,7 @@ def evaluate(config: DictConfig) -> Path:
         experiment_name(config),
         result["checkpoint_path"],
         dataset_task,
+        profile_conditioned=result["evaluator"] == "profile_conditioned_regen",
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as handle:

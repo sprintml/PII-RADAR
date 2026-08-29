@@ -20,4 +20,6 @@ evaluation_outputs/
 outputs/
 tests/
 notebooks/
+experiments/
+reports/
 *.csv

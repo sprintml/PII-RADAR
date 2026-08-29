@@ -129,6 +129,30 @@ class DecoderLoRAConfig:
 
 
 @dataclass
+class TrainableComponentsConfig:
+    """Trainability selection for profile-conditioned ReGen."""
+
+    components: tuple[str, ...] = ("loras", "copy_gate")
+
+    def validate(self) -> None:
+        self.components = tuple(self.components)
+        allowed = {
+            "encoder",
+            "projector",
+            "loras",
+            "full_decoder",
+            "copy_gate",
+        }
+        unknown = sorted(set(self.components) - allowed)
+        if unknown:
+            raise ValueError(f"Unknown trainable components: {unknown}")
+        if len(set(self.components)) != len(self.components):
+            raise ValueError("trainable components must not contain duplicates")
+        if "loras" in self.components and "full_decoder" in self.components:
+            raise ValueError("loras and full_decoder are mutually exclusive")
+
+
+@dataclass
 class ProfileProjectorConfig:
     """Settings for projecting encoder states into an LLM embedding space."""
 
@@ -164,6 +188,7 @@ class TextModelArguments:
     revision: str | None = None
     llm_name: str | None = None
     pretrained_ckpt_path: str | None = None
+    initialization_ckpt_path: str | None = None
     trust_remote_code: bool = False
     attn_implementation: str = "sdpa"
 
@@ -222,6 +247,10 @@ class TextTrainingArguments(transformers.TrainingArguments):
     projector_learning_rate: float | None = None
     decoder_lora_learning_rate: float = 3e-4
     decoder_lora_weight_decay: float = 0.01
+    copy_gate_learning_rate: float | None = None
+    copy_gate_weight_decay: float = 0.0
+    full_decoder_learning_rate: float | None = None
+    full_decoder_weight_decay: float = 0.01
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -270,6 +299,7 @@ class TextTrainingArguments(transformers.TrainingArguments):
             "Trainer",
             "ReGenTrainer",
             "ProfileEncodingTrainer",
+            "ProfileConditionedReGenTrainer",
         }:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
@@ -278,6 +308,8 @@ class TextTrainingArguments(transformers.TrainingArguments):
         for name in (
             "encoder_weight_decay",
             "decoder_lora_weight_decay",
+            "copy_gate_weight_decay",
+            "full_decoder_weight_decay",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value < 0:
@@ -287,6 +319,8 @@ class TextTrainingArguments(transformers.TrainingArguments):
             "encoder_learning_rate",
             "projector_learning_rate",
             "decoder_lora_learning_rate",
+            "copy_gate_learning_rate",
+            "full_decoder_learning_rate",
         ):
             value = getattr(self, name)
             if value is None:
@@ -409,6 +443,23 @@ def decoder_lora_config_from_config(
     return lora_config
 
 
+def trainable_components_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> TrainableComponentsConfig | None:
+    """Return the optional profile-conditioned trainability selection."""
+    payload = config_to_dict(config)
+    if "trainable_components" not in payload:
+        return None
+    values = _validated_component(
+        payload,
+        "trainable_components",
+        TrainableComponentsConfig,
+    )
+    selection = TrainableComponentsConfig(**values)
+    selection.validate()
+    return selection
+
+
 def _validate_and_constrain(
     model_args: TextModelArguments,
     data_args: TextDataArguments,
@@ -417,7 +468,9 @@ def _validate_and_constrain(
     data_args.pack_conversations = False
     if training_args.trainer_class == "auto":
         llm_name = str(model_args.llm_name or "")
-        if llm_name.startswith("regen_"):
+        if llm_name.startswith("profile_conditioned_regen_"):
+            training_args.trainer_class = "ProfileConditionedReGenTrainer"
+        elif llm_name.startswith("regen_"):
             training_args.trainer_class = "ReGenTrainer"
         elif llm_name.startswith("profile_encoding_"):
             training_args.trainer_class = "ProfileEncodingTrainer"

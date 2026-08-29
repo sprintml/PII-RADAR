@@ -208,6 +208,39 @@ Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
 non-divisible combinations, so changing cluster size cannot silently change the
 intended batch.
 
+## Profile-conditioned ReGen
+
+The profile-conditioned stack is an extension of ReGen; selecting it does not
+change the existing `regen_qwen3` architecture or datasets:
+
+```bash
+bash bash_scripts/regen/precompute_profile_conditioned.bash
+bash bash_scripts/regen/train.bash stack=profile_conditioned_regen
+```
+
+It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
+Qwen LoRAs from `architecture.initialization_ckpt_path`. Each training row keeps
+the original story and copy/edit labels while adding ModernBERT tokens for the
+alternative target profile. The projected profile is prepended as one Qwen
+embedding and is removed from the output sequence before the ordinary ReGen
+heads and losses run.
+
+`trainable_components.components` selects any of `encoder`, `projector`,
+`loras`, `full_decoder`, and `copy_gate`; the default is `[loras, copy_gate]`.
+`loras` and `full_decoder` are mutually exclusive. Full-decoder runs merge the
+imported LoRA updates into Qwen's dense projections before optimizing the whole
+LM. For example:
+
+```bash
+bash bash_scripts/regen/train.bash \
+  stack=profile_conditioned_regen \
+  trainable_components=full_decoder_copy_gate
+```
+
+The conditioned evaluator uses fresh aligned alternative-profile pairs and
+reports the normal copy/edit rates together with replacement-token accuracy,
+reconstructed-story token accuracy, and story exact match.
+
 ## Training reporting and memory
 
 The base ReGen recipe reduces and reports scalar metrics every 25 optimizer

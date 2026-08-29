@@ -12,6 +12,10 @@ _EXPORTS = {
         ".collator",
         "RegenTextDocumentDataCollator",
     ),
+    "ProfileConditionedRegenDataCollator": (
+        ".collator",
+        "ProfileConditionedRegenDataCollator",
+    ),
     "ProfileTextDocumentDataCollator": (
         ".collator",
         "ProfileTextDocumentDataCollator",
@@ -58,6 +62,18 @@ _EXPORTS = {
         "CachedSyntheticPIITextDataset",
     ),
     "build_cache": (".synthetic_pii_cache", "build_cache"),
+    "CachedProfileConditionedSyntheticDataset": (
+        ".profile_conditioned_synthetic",
+        "CachedProfileConditionedSyntheticDataset",
+    ),
+    "build_profile_conditioned_cache": (
+        ".profile_conditioned_synthetic",
+        "build_profile_conditioned_cache",
+    ),
+    "format_target_profile": (
+        ".profile_conditioned_synthetic",
+        "format_target_profile",
+    ),
     "TextDocumentDataset": (".text_document", "TextDocumentDataset"),
 }
 

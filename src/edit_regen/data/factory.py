@@ -6,6 +6,7 @@ from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
 from .collator import (
+    ProfileConditionedRegenDataCollator,
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
     TextDocumentDataCollator,
@@ -57,22 +58,25 @@ def get_dataset_and_collator(
     *,
     regen: bool = False,
     profile_encoding: bool = False,
+    profile_conditioned_regen: bool = False,
     encoder_tokenizer=None,
 ):
-    if regen and profile_encoding:
-        raise ValueError("regen and profile_encoding collators are mutually exclusive")
+    if sum((regen, profile_encoding, profile_conditioned_regen)) > 1:
+        raise ValueError("Text collator modes are mutually exclusive")
     dataset = build_dataset(
         data_args,
         tokenizer=tokenizer,
         encoder_tokenizer=encoder_tokenizer,
     )
-    if regen:
+    if profile_conditioned_regen:
+        collator_class = ProfileConditionedRegenDataCollator
+    elif regen:
         collator_class = RegenTextDocumentDataCollator
     elif profile_encoding:
         collator_class = ProfileTextDocumentDataCollator
     else:
         collator_class = TextDocumentDataCollator
     collator_kwargs = {"tokenizer": tokenizer, "mlm": False}
-    if profile_encoding:
+    if profile_encoding or profile_conditioned_regen:
         collator_kwargs["encoder_tokenizer"] = encoder_tokenizer
     return dataset, collator_class(**collator_kwargs)

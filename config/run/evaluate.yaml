@@ -1,8 +1,10 @@
 defaults:
-  - base
+  - stack: regen
   - _self_
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
+
+experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
 
 evaluation:
   dataset_task: null

@@ -12,6 +12,7 @@ from .checkpoints import (
 )
 from .factory import (
     PROFILE_ENCODING_LLM_NAMES,
+    PROFILE_CONDITIONED_REGEN_LLM_NAMES,
     REGEN_LLM_NAMES,
     STANDARD_LLM_NAMES,
     AutoConfig,
@@ -30,9 +31,15 @@ from .lora import (
     inject_qwen_attention_lora,
     lora_named_parameters,
     lora_state_dict,
+    merge_qwen_attention_lora,
 )
 from .profile_encoder import ModernBertProfileEncoder, ProfileEncoder
 from .profile_encoder_decoder import ProfileDecodeOutput, ProfileEncoderDecoder
+from .profile_conditioned_regen import (
+    ProfileConditionedQwen3RegenLM,
+    TARGET_PROFILE_FIELDS,
+    TARGET_PROFILE_SERIALIZATION,
+)
 from .profile_projector import ProfileProjector
 from .regen import (
     COPY_TOKEN,
@@ -50,10 +57,12 @@ __all__ = [
     "LoRAInventory",
     "LoRALinear",
     "PROFILE_ENCODING_LLM_NAMES",
+    "PROFILE_CONDITIONED_REGEN_LLM_NAMES",
     "ProfileDecodeOutput",
     "ModernBertProfileEncoder",
     "ProfileEncoder",
     "ProfileEncoderDecoder",
+    "ProfileConditionedQwen3RegenLM",
     "ProfileProjector",
     "Qwen3RegenLM",
     "REGEN_LLM_NAMES",
@@ -77,4 +86,7 @@ __all__ = [
     "inject_qwen_attention_lora",
     "lora_named_parameters",
     "lora_state_dict",
+    "merge_qwen_attention_lora",
+    "TARGET_PROFILE_FIELDS",
+    "TARGET_PROFILE_SERIALIZATION",
 ]

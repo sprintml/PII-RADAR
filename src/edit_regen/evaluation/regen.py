@@ -10,7 +10,10 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
-from src.edit_regen.data.collator import RegenTextDocumentDataCollator
+from src.edit_regen.data.collator import (
+    ProfileConditionedRegenDataCollator,
+    RegenTextDocumentDataCollator,
+)
 from src.edit_regen.data.synthetic_pii import SyntheticPIIEvaluationDataset
 from src.edit_regen.models.losses import label_masks
 
@@ -87,6 +90,46 @@ class CopyEditMetrics:
         }
 
 
+@dataclass
+class ProfileConditionedMetrics:
+    """Copy/edit counts plus target-replacement and reconstructed-story quality."""
+
+    gate: CopyEditMetrics
+    replacement_correct: int = 0
+    replacement_count: int = 0
+    story_correct: int = 0
+    story_token_count: int = 0
+    story_exact_match: int = 0
+
+    def to_dict(self) -> dict[str, int | float | None]:
+        result = self.gate.to_dict()
+        result.update(
+            {
+                "replacement_correct": self.replacement_correct,
+                "replacement_count": self.replacement_count,
+                "replacement_accuracy": (
+                    self.replacement_correct / self.replacement_count
+                    if self.replacement_count
+                    else None
+                ),
+                "story_correct": self.story_correct,
+                "story_token_count": self.story_token_count,
+                "story_token_accuracy": (
+                    self.story_correct / self.story_token_count
+                    if self.story_token_count
+                    else None
+                ),
+                "story_exact_match": self.story_exact_match,
+                "story_exact_match_rate": (
+                    self.story_exact_match / self.gate.sample_count
+                    if self.gate.sample_count
+                    else None
+                ),
+            }
+        )
+        return result
+
+
 @torch.inference_mode()
 def evaluate_regen_copy_gate(
     *,
@@ -160,6 +203,80 @@ def evaluate_regen_copy_gate(
     return metrics
 
 
+@torch.inference_mode()
+def evaluate_profile_conditioned_regen(
+    *,
+    model,
+    dataset,
+    collator,
+    device: torch.device | str,
+    batch_size: int = 16,
+    dataloader_num_workers: int = 1,
+    copy_threshold: float = 0.5,
+    show_progress: bool = True,
+) -> ProfileConditionedMetrics:
+    """Evaluate conditioned gate decisions and alternative-profile replacement."""
+    batch_size = int(batch_size)
+    dataloader_num_workers = int(dataloader_num_workers)
+    if batch_size <= 0 or dataloader_num_workers < 0:
+        raise ValueError("Invalid conditioned evaluation loader settings")
+    loader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=dataloader_num_workers,
+        collate_fn=collator,
+        pin_memory=torch.cuda.is_available(),
+    )
+    device = torch.device(device)
+    copy_token_id = int(model.copy_token_id)
+    vocab_size = int(model.get_output_embeddings().out_features)
+    metrics = ProfileConditionedMetrics(gate=CopyEditMetrics())
+    model.eval()
+    for batch in tqdm(
+        loader,
+        desc="Evaluating profile-conditioned ReGen",
+        disable=not show_progress,
+    ):
+        model_inputs = {
+            key: value.to(device)
+            for key, value in batch.items()
+            if key
+            in {
+                "input_ids",
+                "attention_mask",
+                "encoder_input_ids",
+                "encoder_attention_mask",
+            }
+        }
+        labels = batch["labels"].to(device)
+        generation = model.generate(**model_inputs, copy_threshold=copy_threshold)
+        predicted_ids = generation.predicted_ids
+        sequences = generation.sequences
+        attention_mask = model_inputs.get("attention_mask")
+        copy_mask, edit_mask = label_masks(
+            labels=labels,
+            attention_mask=attention_mask,
+            vocab_size=vocab_size,
+            copy_token_id=copy_token_id,
+        )
+        metrics.gate.update(
+            predicted_copy=predicted_ids.eq(copy_token_id),
+            copy_mask=copy_mask,
+            edit_mask=edit_mask,
+        )
+        target = model_inputs["input_ids"].clone()
+        target[edit_mask] = labels[edit_mask]
+        valid = copy_mask | edit_mask
+        correct = sequences.eq(target) & valid
+        metrics.replacement_correct += int(correct[edit_mask].sum().item())
+        metrics.replacement_count += int(edit_mask.sum().item())
+        metrics.story_correct += int(correct.sum().item())
+        metrics.story_token_count += int(valid.sum().item())
+        metrics.story_exact_match += int((correct | ~valid).all(dim=1).sum().item())
+    return metrics
+
+
 @dataclass(frozen=True)
 class _SyntheticTask:
     name: str
@@ -208,10 +325,18 @@ def evaluate_configured_regen(
     """Load a configured ReGen checkpoint and evaluate one dataset task."""
     from src.edit_regen import models
     from src.edit_regen.data.registry import TASKS, instantiate_task
-    from src.edit_regen.config import args_from_config, experiment_name
+    from src.edit_regen.config import (
+        args_from_config,
+        decoder_lora_config_from_config,
+        experiment_name,
+        profile_encoder_config_from_config,
+        profile_projector_config_from_config,
+        trainable_components_config_from_config,
+    )
     from src.edit_regen.runtime import model_device, set_seed
 
     model_args, data_args, training_args = args_from_config(config)
+    conditioned = str(model_args.llm_name).startswith("profile_conditioned_regen_")
     configured_experiment = experiment_name(config)
     seed = int(seed)
     task = None
@@ -224,6 +349,11 @@ def evaluate_configured_regen(
                 "a different seed to rematch story templates and profiles."
             )
     else:
+        if conditioned:
+            raise ValueError(
+                "Profile-conditioned evaluation currently requires fresh synthetic "
+                "alternative-profile pairs"
+            )
         task_config = TASKS.get(dataset_task)
         if not isinstance(task_config, Mapping):
             raise KeyError(f"Dataset task {dataset_task!r} was not found")
@@ -231,7 +361,19 @@ def evaluate_configured_regen(
         model_args.pretrained_ckpt_path = target_ckpt_path
 
     set_seed(seed)
-    model, tokenizer = models.load_model_and_tokenizer(model_args, training_args)
+    model_kwargs = {}
+    if conditioned:
+        model_kwargs = {
+            "profile_encoder_config": profile_encoder_config_from_config(config),
+            "profile_projector_config": profile_projector_config_from_config(config),
+            "decoder_lora_config": decoder_lora_config_from_config(config),
+            "trainable_components_config": trainable_components_config_from_config(
+                config
+            ),
+        }
+    model, tokenizer = models.load_model_and_tokenizer(
+        model_args, training_args, **model_kwargs
+    )
     device = model_device()
     model = model.to(device)
     try:
@@ -241,14 +383,29 @@ def evaluate_configured_regen(
     model.eval()
     model.config.use_cache = True
     if task_config is None:
-        dataset = SyntheticPIIEvaluationDataset(
-            args=data_args,
-            tokenizer=tokenizer,
-            stories_path=task.stories_path,
-            profiles_path=task.profiles_path,
-            seed=seed,
-            num_samples=num_samples,
-        )
+        if conditioned:
+            from src.edit_regen.data.profile_conditioned_synthetic import (
+                ProfileConditionedSyntheticEvaluationDataset,
+            )
+
+            dataset = ProfileConditionedSyntheticEvaluationDataset(
+                args=data_args,
+                tokenizer=tokenizer,
+                encoder_tokenizer=model.encoder_tokenizer,
+                stories_path=task.stories_path,
+                profiles_path=task.profiles_path,
+                seed=seed,
+                num_samples=num_samples,
+            )
+        else:
+            dataset = SyntheticPIIEvaluationDataset(
+                args=data_args,
+                tokenizer=tokenizer,
+                stories_path=task.stories_path,
+                profiles_path=task.profiles_path,
+                seed=seed,
+                num_samples=num_samples,
+            )
         dataset_metadata = {
             "task": task.name,
             "stories_path": task.stories_path,
@@ -270,8 +427,17 @@ def evaluate_configured_regen(
             "sample_count": len(dataset),
             "skipped_record_count": getattr(dataset, "skipped_record_count", 0),
         }
-    collator = RegenTextDocumentDataCollator(tokenizer=tokenizer, mlm=False)
-    metrics = evaluate_regen_copy_gate(
+    if conditioned:
+        collator = ProfileConditionedRegenDataCollator(
+            tokenizer=tokenizer,
+            encoder_tokenizer=model.encoder_tokenizer,
+            mlm=False,
+        )
+        evaluation_function = evaluate_profile_conditioned_regen
+    else:
+        collator = RegenTextDocumentDataCollator(tokenizer=tokenizer, mlm=False)
+        evaluation_function = evaluate_regen_copy_gate
+    metrics = evaluation_function(
         model=model,
         dataset=dataset,
         collator=collator,
@@ -282,8 +448,10 @@ def evaluate_configured_regen(
         show_progress=show_progress,
     )
     return {
-        "schema_version": 2,
-        "evaluator": "regen_copy_edit",
+        "schema_version": 3 if conditioned else 2,
+        "evaluator": (
+            "profile_conditioned_regen" if conditioned else "regen_copy_edit"
+        ),
         "experiment": configured_experiment,
         "architecture": model_args.llm_name,
         # Retained for compatibility with schema_version=1 consumers.
@@ -318,6 +486,16 @@ def _print_results(result: Mapping[str, Any]) -> None:
             )
         )
     )
+    if "replacement_accuracy" in metrics:
+        print(
+            " ".join(
+                (
+                    f"replacement_accuracy={_format_rate(metrics['replacement_accuracy'])}",
+                    f"story_token_accuracy={_format_rate(metrics['story_token_accuracy'])}",
+                    f"story_exact_match_rate={_format_rate(metrics['story_exact_match_rate'])}",
+                )
+            )
+        )
     print(
         " ".join(
             (
@@ -335,10 +513,14 @@ def _output_path(
     model_name: str,
     checkpoint_path: str | None,
     dataset_task: str | None,
+    profile_conditioned: bool = False,
 ) -> Path:
     run_name = model_name
     if checkpoint_path:
         checkpoint = Path(checkpoint_path)
         run_name = checkpoint.parent.name or checkpoint.stem
     evaluation_name = dataset_task or "fresh_synthetic"
-    return Path(output_dir) / run_name / f"{evaluation_name}_copy_edit_metrics.json"
+    metric_name = (
+        "profile_conditioned_metrics" if profile_conditioned else "copy_edit_metrics"
+    )
+    return Path(output_dir) / run_name / f"{evaluation_name}_{metric_name}.json"

@@ -168,6 +168,24 @@ class ModernBertProfileEncoder(nn.Module):
             raise TypeError("model must be an official Transformers ModernBERT model")
         if int(getattr(model_config, "hidden_size", -1)) != config.hidden_dim:
             raise ValueError("ModernBERT hidden size does not match encoder config")
+        get_input_embeddings = getattr(model, "get_input_embeddings", None)
+        input_embeddings = (
+            get_input_embeddings() if callable(get_input_embeddings) else None
+        )
+        input_width = getattr(input_embeddings, "embedding_dim", None)
+        final_norm = getattr(model, "final_norm", None)
+        normalized_shape = getattr(final_norm, "normalized_shape", None)
+        output_width = (
+            int(normalized_shape[-1])
+            if normalized_shape is not None and len(normalized_shape) == 1
+            else None
+        )
+        if input_width != config.hidden_dim or output_width != config.hidden_dim:
+            raise ValueError(
+                "ModernBERT input/output widths do not match encoder config: "
+                f"input={input_width}, output={output_width}, "
+                f"expected={config.hidden_dim}"
+            )
         if getattr(model_config, "classifier_pooling", None) != "mean":
             raise ValueError("Pinned ModernBERT config must declare mean pooling")
 

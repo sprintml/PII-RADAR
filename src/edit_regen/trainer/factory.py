@@ -8,6 +8,7 @@ from src.edit_regen.data import get_dataset_and_collator
 
 from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .profile_encoding import ProfileEncodingTrainer
+from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .regen import ReGenTrainer
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
@@ -21,6 +22,7 @@ def _get_trainer(
     training_args,
     regen: bool = False,
     profile_encoding: bool = False,
+    profile_conditioned_regen: bool = False,
     trainer_kwargs=None,
 ) -> _TrainerT:
     dataset, collator = get_dataset_and_collator(
@@ -28,9 +30,10 @@ def _get_trainer(
         tokenizer=tokenizer,
         regen=regen,
         profile_encoding=profile_encoding,
+        profile_conditioned_regen=profile_conditioned_regen,
         encoder_tokenizer=(
             getattr(model, "encoder_tokenizer", None)
-            if profile_encoding
+            if profile_encoding or profile_conditioned_regen
             else None
         ),
     )
@@ -52,6 +55,13 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         return get_regen_trainer(model, tokenizer, data_args, training_args)
     if training_args.trainer_class == "ProfileEncodingTrainer":
         return get_profile_encoding_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
+    if training_args.trainer_class == "ProfileConditionedReGenTrainer":
+        return get_profile_conditioned_regen_trainer(
             model,
             tokenizer,
             data_args,
@@ -101,4 +111,25 @@ def get_profile_encoding_trainer(
         training_args,
         regen=False,
         profile_encoding=True,
+    )
+
+
+def get_profile_conditioned_regen_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> ProfileConditionedReGenTrainer:
+    return _get_trainer(
+        ProfileConditionedReGenTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        profile_conditioned_regen=True,
+        trainer_kwargs={
+            "lambda_copy": training_args.lambda_copy,
+            "lambda_edit": training_args.lambda_edit,
+            "lambda_token": training_args.lambda_token,
+        },
     )

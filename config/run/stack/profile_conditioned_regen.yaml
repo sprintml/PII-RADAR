@@ -1,0 +1,17 @@
+# @package _global_
+
+defaults:
+  - /architecture: profile_conditioned_regen_qwen3
+  - /backbone: qwen3_0_6b
+  - /dataset/privasis_profile_conditioned: full
+  - /recipe/regen: base
+  - /profile_encoder: modernbert_pretrained
+  - /profile_projector: base
+  - /decoder_lora: rank8
+  - /trainable_components: loras_copy_gate
+  - _self_
+
+# ReGen is bidirectional; this also documents the attention mode required from
+# the reconstruction initialization checkpoint.
+profile_encoder:
+  decoder_is_causal: false

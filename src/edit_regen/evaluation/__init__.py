@@ -8,7 +8,9 @@ from typing import Any
 
 __all__ = [
     "CopyEditMetrics",
+    "ProfileConditionedMetrics",
     "evaluate_configured_regen",
+    "evaluate_profile_conditioned_regen",
     "evaluate_regen_copy_gate",
 ]
 
@@ -25,7 +27,7 @@ from .profile_reconstruction import (
     largest_equal_length_cohort,
 )
 
-__all__ = [
+__all__ += [
     "ProfileReconstructionEvaluation",
     "evaluate_profile_reconstruction",
     "largest_equal_length_cohort",

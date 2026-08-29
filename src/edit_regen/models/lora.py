@@ -153,3 +153,40 @@ def assert_fresh_lora(inventory: LoRAInventory, model: nn.Module) -> None:
         raise RuntimeError("LoRA B tensors do not match their fresh initialization")
     if any(torch.count_nonzero(value).item() for value in b_values):
         raise RuntimeError("Fresh LoRA B tensors must be exactly zero")
+
+
+def merge_qwen_attention_lora(model: nn.Module) -> tuple[str, ...]:
+    """Merge every native Qwen LoRA branch into its dense base projection."""
+    decoder = model.get_decoder()
+    layers = getattr(decoder, "layers", None)
+    if layers is None:
+        raise TypeError("Qwen decoder does not expose layers")
+    merged: list[str] = []
+    for layer_index, layer in enumerate(layers):
+        attention = getattr(layer, "self_attn", None)
+        if attention is None:
+            raise TypeError(f"Qwen layer {layer_index} has no self_attn")
+        for target in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            adapter = getattr(attention, target, None)
+            if not isinstance(adapter, LoRALinear):
+                raise TypeError(
+                    f"Qwen layer {layer_index} {target} has no native LoRA branch"
+                )
+            base = adapter.base
+            with torch.no_grad():
+                update = adapter.lora_B.float() @ adapter.lora_A.float()
+                merged_weight = base.weight.detach().float()
+                merged_weight = merged_weight + update * adapter.scaling
+                dense = nn.Linear(
+                    base.in_features,
+                    base.out_features,
+                    bias=base.bias is not None,
+                    device=base.weight.device,
+                    dtype=base.weight.dtype,
+                )
+                dense.weight.copy_(merged_weight.to(dtype=base.weight.dtype))
+                if base.bias is not None:
+                    dense.bias.copy_(base.bias.detach())
+            setattr(attention, target, dense)
+            merged.append(f"model.layers.{layer_index}.self_attn.{target}")
+    return tuple(merged)

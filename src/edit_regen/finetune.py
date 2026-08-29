@@ -11,6 +11,7 @@ from src.edit_regen.config import (
     parse_args,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
+    trainable_components_config_from_config,
 )
 from src.edit_regen.runtime import (
     run_training,
@@ -41,12 +42,18 @@ def train(config: DictConfig) -> None:
         if getattr(config, "decoder_lora", None) is not None
         else None
     )
+    trainable_components_config = (
+        trainable_components_config_from_config(config)
+        if getattr(config, "trainable_components", None) is not None
+        else None
+    )
     profile_kwargs = {}
     if encoder_config is not None or projector_config is not None:
         profile_kwargs = {
             "profile_encoder_config": encoder_config,
             "profile_projector_config": projector_config,
             "decoder_lora_config": decoder_lora_config,
+            "trainable_components_config": trainable_components_config,
         }
     model, tokenizer = models.load_model_and_tokenizer(
         model_args,

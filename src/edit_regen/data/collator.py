@@ -83,6 +83,61 @@ class RegenTextDocumentDataCollator(TextDocumentDataCollator):
         return batch
 
 
+class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
+    """Collate left-padded ReGen stories and right-padded target profiles."""
+
+    _ENCODER_FIELDS = ("encoder_input_ids", "encoder_attention_mask")
+
+    def __init__(self, *args, encoder_tokenizer=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if encoder_tokenizer is None or encoder_tokenizer.pad_token_id is None:
+            raise ValueError("Conditioned ReGen requires an encoder tokenizer with PAD")
+        self.encoder_tokenizer = encoder_tokenizer
+
+    def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        normalized = []
+        encoder_features = []
+        for feature in features:
+            if not isinstance(feature, Mapping):
+                raise TypeError("Conditioned ReGen features must be mappings")
+            try:
+                encoder_ids = list(feature["encoder_input_ids"])
+            except KeyError as error:
+                raise ValueError("Feature is missing encoder_input_ids") from error
+            encoder_mask = list(
+                feature.get("encoder_attention_mask", [1] * len(encoder_ids))
+            )
+            if not encoder_ids or len(encoder_ids) != len(encoder_mask):
+                raise ValueError("Encoder IDs and mask must be non-empty and aligned")
+            normalized.append(
+                {
+                    key: value
+                    for key, value in feature.items()
+                    if key not in self._ENCODER_FIELDS
+                }
+            )
+            encoder_features.append((encoder_ids, encoder_mask))
+
+        batch = super().__call__(normalized)
+        maximum = max(len(values) for values, _ in encoder_features)
+        encoder_ids_batch = torch.full(
+            (len(features), maximum),
+            int(self.encoder_tokenizer.pad_token_id),
+            dtype=torch.long,
+        )
+        encoder_mask_batch = torch.zeros(
+            (len(features), maximum), dtype=torch.long
+        )
+        left = self.encoder_tokenizer.padding_side == "left"
+        for row_index, (values, mask) in enumerate(encoder_features):
+            target = slice(maximum - len(values), None) if left else slice(0, len(values))
+            encoder_ids_batch[row_index, target] = torch.as_tensor(values)
+            encoder_mask_batch[row_index, target] = torch.as_tensor(mask)
+        batch["encoder_input_ids"] = encoder_ids_batch
+        batch["encoder_attention_mask"] = encoder_mask_batch
+        return batch
+
+
 class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
     """Pad profile tokens and their aligned structural annotations."""
 

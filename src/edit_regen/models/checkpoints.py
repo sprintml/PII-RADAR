@@ -94,6 +94,8 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
         metadata = dict(checkpoint_metadata())
         if metadata.get("format_version") == 4:
             metadata["component_hashes"] = checkpoint_component_hashes(state_dict)
+        if metadata.get("checkpoint_type") == "profile_conditioned_regen":
+            metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         payload = {
             "metadata": metadata,
             "state_dict": {
@@ -136,7 +138,21 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
         version = comparison_metadata.get("format_version")
         checkpoint_type = comparison_metadata.get("checkpoint_type")
         if checkpoint_type != "profile_encoder_decoder_adapter":
-            identity_keys = tuple(expected_metadata)
+            if checkpoint_type == "profile_conditioned_regen" and version == 1:
+                actual_hash = state_dict_sha256(state_dict)
+                if comparison_metadata.get("state_dict_sha256") != actual_hash:
+                    raise ValueError("Conditioned ReGen checkpoint hash is invalid")
+                identity_keys = tuple(
+                    key
+                    for key in expected_metadata
+                    if key not in {
+                        "initialization_ancestry",
+                        "trainable_components",
+                        "state_dict_sha256",
+                    }
+                )
+            else:
+                identity_keys = tuple(expected_metadata)
         elif version == 4:
             stored_hashes = comparison_metadata.get("component_hashes")
             actual_hashes = checkpoint_component_hashes(state_dict)
@@ -198,6 +214,14 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
         )
     incompatible = model.load_state_dict(state_dict, strict=False)
     if adapter_checkpoint and metadata.get("format_version") == 4:
+        setattr(
+            model,
+            "initialization_ancestry",
+            dict(metadata.get("initialization_ancestry") or {}),
+        )
+    elif adapter_checkpoint and metadata.get("checkpoint_type") == (
+        "profile_conditioned_regen"
+    ):
         setattr(
             model,
             "initialization_ancestry",
