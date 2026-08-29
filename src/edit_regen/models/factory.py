@@ -226,4 +226,24 @@ def load_model_and_tokenizer(
             model_args.pretrained_ckpt_path,
         )
         model_args.pretrained_ckpt_path = str(checkpoint_path)
+    if training_args.trainer_class == "FixedNoiseProfileEncodingTrainer":
+        if not isinstance(model, ProfileEncoderDecoder):
+            raise TypeError(
+                "FixedNoiseProfileEncodingTrainer requires ProfileEncoderDecoder"
+            )
+        if model_args.pretrained_ckpt_path is None:
+            raise ValueError(
+                "Fixed-noise continuation requires a pretrained profile checkpoint"
+            )
+        model.configure_fixed_noise(
+            training_args.fixed_noise_stats_path,
+            target_scale=training_args.fixed_noise_scale,
+            ramp_steps=training_args.fixed_noise_ramp_steps,
+            checkpoint_era_lora=training_args.fixed_noise_checkpoint_era_lora,
+        )
+        print(
+            "Configured fixed-noise continuation: "
+            f"scale={training_args.fixed_noise_scale}, "
+            f"ramp_steps={training_args.fixed_noise_ramp_steps}."
+        )
     return model, tokenizer

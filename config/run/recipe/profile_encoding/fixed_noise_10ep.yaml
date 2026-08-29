@@ -1,0 +1,26 @@
+# @package recipe
+
+defaults:
+  - campaign_modernbert
+  - _self_
+
+name: fixed_noise_10ep
+trainer_class: FixedNoiseProfileEncodingTrainer
+output_dir: outputs/profile_reconstruction/${experiment_name}
+run_name: ${experiment_name}
+max_steps: -1
+num_train_epochs: 10
+global_train_batch_size: 1024
+per_device_train_batch_size: 32
+per_device_eval_batch_size: 32
+save_strategy: steps
+save_steps: 2500
+save_total_limit: 2
+resume_from_checkpoint: true
+
+# Fixed empirical noise: h_tilde = h + scale * coordinate_std * epsilon.
+# This continuation has no KL term and no trainable variance head.
+fixed_noise_stats_path: config/run/assets/profile_latent_stats_50k.json
+fixed_noise_scale: 0.03
+fixed_noise_ramp_steps: 284
+fixed_noise_checkpoint_era_lora: true

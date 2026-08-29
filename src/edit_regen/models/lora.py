@@ -33,6 +33,10 @@ class LoRALinear(nn.Module):
         self.alpha = float(alpha)
         self.scaling = self.alpha / self.rank
         self.dropout = nn.Dropout(float(dropout))
+        # Historical reconstruction checkpoints used an FP32 LoRA update.
+        # Long-story ReGen defaults to activation-dtype updates for memory, but
+        # fixed-noise continuation can opt back into the checkpoint-era path.
+        self.force_fp32_update = False
         self.lora_A = nn.Parameter(
             torch.empty(self.rank, base.in_features, device=base.weight.device, dtype=torch.float32)
         )
@@ -43,6 +47,12 @@ class LoRALinear(nn.Module):
 
     def forward(self, inputs: Tensor) -> Tensor:
         base_output = self.base(inputs)
+        if self.force_fp32_update:
+            values = self.dropout(inputs.float())
+            update = F.linear(F.linear(values, self.lora_A), self.lora_B)
+            return base_output + (update * self.scaling).to(
+                dtype=base_output.dtype
+            )
         # Keep FP32 master parameters/optimizer state, but let CUDA autocast
         # execute the adapter matmuls in the decoder activation dtype. Forcing
         # long ReGen story activations to FP32 here more than doubles retained
@@ -52,6 +62,12 @@ class LoRALinear(nn.Module):
         lora_b = self.lora_B.to(dtype=values.dtype)
         update = F.linear(F.linear(values, lora_a), lora_b)
         return base_output + (update * self.scaling).to(dtype=base_output.dtype)
+
+    def use_checkpoint_era_arithmetic(self, enabled: bool = True) -> None:
+        """Select the exact FP32 adapter update used by profile checkpoints."""
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled must be a boolean")
+        self.force_fp32_update = enabled
 
 
 @dataclass(frozen=True)
