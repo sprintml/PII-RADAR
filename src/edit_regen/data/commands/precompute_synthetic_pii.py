@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import hydra
 from omegaconf import DictConfig
 
 from src.edit_regen.config import args_from_config
@@ -13,6 +14,9 @@ from src.edit_regen.models.regen import RegenTokenizer
 
 from ..factory import resolve_single_task
 from ..synthetic.cache import build_cache
+
+
+_CONFIG_PATH = str(Path(__file__).resolve().parents[4] / "config" / "run")
 
 
 def _resolve_config(config: DictConfig) -> SimpleNamespace:
@@ -87,3 +91,15 @@ def precompute(config: DictConfig) -> None:
         f"for tokenizer {manifest['tokenizer_fingerprint'][:12]}"
     )
 
+
+@hydra.main(
+    version_base="1.3",
+    config_path=_CONFIG_PATH,
+    config_name="dataset/privasis_synthetic/precompute",
+)
+def main(config: DictConfig) -> None:
+    precompute(config)
+
+
+if __name__ == "__main__":
+    main()

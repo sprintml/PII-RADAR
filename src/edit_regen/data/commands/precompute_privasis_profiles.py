@@ -6,11 +6,15 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import hydra
 from omegaconf import DictConfig, OmegaConf
 from transformers import AutoTokenizer
 
 from ..factory import resolve_single_task
 from ..profiles.reconstruction import build_privasis_profile_cache
+
+
+_CONFIG_PATH = str(Path(__file__).resolve().parents[4] / "config" / "run")
 
 
 def _resolve_config(config: DictConfig) -> SimpleNamespace:
@@ -88,3 +92,15 @@ def precompute(config: DictConfig) -> None:
         f"at {resolved.profile_cache_path}"
     )
 
+
+@hydra.main(
+    version_base="1.3",
+    config_path=_CONFIG_PATH,
+    config_name="dataset/privasis_profiles/precompute",
+)
+def main(config: DictConfig) -> None:
+    precompute(config)
+
+
+if __name__ == "__main__":
+    main()

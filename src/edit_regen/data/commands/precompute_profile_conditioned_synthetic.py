@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import hydra
 from omegaconf import DictConfig
 from transformers import AutoTokenizer
 
@@ -15,6 +16,9 @@ from src.edit_regen.models.regen import RegenTokenizer
 
 from ..factory import resolve_single_task
 from ..synthetic.conditioned import build_profile_conditioned_cache
+
+
+_CONFIG_PATH = str(Path(__file__).resolve().parents[4] / "config" / "run")
 
 
 def precompute(config: DictConfig) -> None:
@@ -60,3 +64,15 @@ def precompute(config: DictConfig) -> None:
     )
     print(f"Cached {manifest['record_count']} profile-conditioned ReGen rows")
 
+
+@hydra.main(
+    version_base="1.3",
+    config_path=_CONFIG_PATH,
+    config_name="dataset/privasis_profile_conditioned/precompute",
+)
+def main(config: DictConfig) -> None:
+    precompute(config)
+
+
+if __name__ == "__main__":
+    main()
