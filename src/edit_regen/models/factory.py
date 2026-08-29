@@ -114,8 +114,8 @@ def load_model_and_tokenizer(
     encoder_model = None
     profile_serialization = None
     if uses_profile_stack:
-        from src.edit_regen.data.privasis_profiles import PROFILE_SERIALIZATION
-        from src.edit_regen.data.synthetic_pii_cache import tokenizer_fingerprint
+        from src.edit_regen.data.cache_utils import tokenizer_fingerprint
+        from src.edit_regen.data.contracts import PROFILE_SERIALIZATION
 
         profile_serialization = PROFILE_SERIALIZATION
         profile_tokenizer_fingerprint = tokenizer_fingerprint(tokenizer)

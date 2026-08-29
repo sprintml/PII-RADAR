@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -14,7 +15,7 @@ from src.edit_regen.data.collator import (
     ProfileConditionedRegenDataCollator,
     RegenTextDocumentDataCollator,
 )
-from src.edit_regen.data.synthetic_pii import SyntheticPIIEvaluationDataset
+from src.edit_regen.data.synthetic.generator import SyntheticPIIEvaluationDataset
 from src.edit_regen.models.losses import label_masks
 
 
@@ -288,20 +289,16 @@ class _SyntheticTask:
 def _resolve_synthetic_task(
     data_args, dataset_configs: Mapping[str, Any]
 ) -> _SyntheticTask:
-    from src.edit_regen.data.factory import task_names
+    from src.edit_regen.data.factory import resolve_single_task
 
-    names = task_names(data_args)
-    if len(names) != 1:
-        raise ValueError("ReGen evaluation requires exactly one configured task")
-    task_name = names[0]
-    task_config = dataset_configs.get(task_name)
-    if not isinstance(task_config, Mapping):
-        raise KeyError(f"Dataset task {task_name!r} was not found")
-    missing = [
-        name for name in ("stories_path", "profiles_path") if not task_config.get(name)
-    ]
-    if missing:
-        raise ValueError(f"Dataset task {task_name!r} is missing {missing}")
+    resolved = resolve_single_task(
+        data_args,
+        required=("stories_path", "profiles_path"),
+        purpose="ReGen evaluation",
+        catalog=dataset_configs,
+    )
+    task_name = resolved.name
+    task_config = resolved.config
     return _SyntheticTask(
         name=task_name,
         stories_path=str(task_config["stories_path"]),
@@ -315,6 +312,8 @@ def evaluate_configured_regen(
     config: Mapping[str, Any],
     dataset_task: str | None = None,
     target_ckpt_path: str | None = None,
+    cache_path: str | None = None,
+    source_cache_path: str | None = None,
     seed: int = 42,
     batch_size: int = 16,
     dataloader_num_workers: int = 1,
@@ -384,19 +383,58 @@ def evaluate_configured_regen(
     model.config.use_cache = True
     if task_config is None:
         if conditioned:
-            from src.edit_regen.data.profile_conditioned_synthetic import (
-                ProfileConditionedSyntheticEvaluationDataset,
-            )
+            if (cache_path is None) != (source_cache_path is None):
+                raise ValueError(
+                    "Conditioned evaluation cache_path and source_cache_path "
+                    "must be provided together"
+                )
+            if cache_path is not None:
+                from src.edit_regen.data.synthetic.cache import (
+                    CACHE_MANIFEST_FILENAME,
+                )
+                from src.edit_regen.data.synthetic.conditioned import (
+                    CachedProfileConditionedSyntheticDataset,
+                )
 
-            dataset = ProfileConditionedSyntheticEvaluationDataset(
-                args=data_args,
-                tokenizer=tokenizer,
-                encoder_tokenizer=model.encoder_tokenizer,
-                stories_path=task.stories_path,
-                profiles_path=task.profiles_path,
-                seed=seed,
-                num_samples=num_samples,
-            )
+                source_manifest_path = (
+                    Path(source_cache_path) / CACHE_MANIFEST_FILENAME
+                )
+                try:
+                    source_manifest = json.loads(
+                        source_manifest_path.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError) as error:
+                    raise RuntimeError(
+                        f"Cannot read evaluation cache manifest: {error}"
+                    ) from error
+                if int(source_manifest.get("seed", -1)) != seed:
+                    raise ValueError(
+                        f"Evaluation cache seed {source_manifest.get('seed')} "
+                        f"does not match requested seed {seed}"
+                    )
+                dataset = CachedProfileConditionedSyntheticDataset(
+                    args=data_args,
+                    tokenizer=tokenizer,
+                    encoder_tokenizer=model.encoder_tokenizer,
+                    cache_path=cache_path,
+                    source_cache_path=source_cache_path,
+                    profiles_path=task.profiles_path,
+                    num_samples=num_samples,
+                )
+            else:
+                from src.edit_regen.data.synthetic.conditioned import (
+                    ProfileConditionedSyntheticEvaluationDataset,
+                )
+
+                dataset = ProfileConditionedSyntheticEvaluationDataset(
+                    args=data_args,
+                    tokenizer=tokenizer,
+                    encoder_tokenizer=model.encoder_tokenizer,
+                    stories_path=task.stories_path,
+                    profiles_path=task.profiles_path,
+                    seed=seed,
+                    num_samples=num_samples,
+                )
         else:
             dataset = SyntheticPIIEvaluationDataset(
                 args=data_args,
@@ -411,6 +449,8 @@ def evaluate_configured_regen(
             "stories_path": task.stories_path,
             "profiles_path": task.profiles_path,
             "configured_seed": task.configured_seed,
+            "cache_path": cache_path,
+            "source_cache_path": source_cache_path,
         }
     else:
         dataset = instantiate_task(

@@ -6,6 +6,49 @@ import torch
 from transformers import DataCollatorForLanguageModeling
 
 
+def _pad_aligned_sequences(
+    sequences: Sequence[Sequence[int]],
+    *,
+    pad_token_id: int,
+    padding_side: str,
+    masks: Sequence[Sequence[int]] | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pad token sequences and their explicit/default attention masks."""
+    if not sequences:
+        raise ValueError("Cannot collate an empty feature batch")
+    if padding_side not in {"left", "right"}:
+        raise ValueError(f"Unsupported padding side {padding_side!r}")
+    normalized = [list(values) for values in sequences]
+    if any(not values for values in normalized):
+        raise ValueError("Token sequences must be non-empty")
+    normalized_masks = (
+        [[1] * len(values) for values in normalized]
+        if masks is None
+        else [list(mask) for mask in masks]
+    )
+    if len(normalized_masks) != len(normalized) or any(
+        len(values) != len(mask)
+        for values, mask in zip(normalized, normalized_masks, strict=True)
+    ):
+        raise ValueError("Token IDs and attention masks must be aligned")
+    maximum = max(map(len, normalized))
+    ids = torch.full(
+        (len(normalized), maximum), int(pad_token_id), dtype=torch.long
+    )
+    attention = torch.zeros((len(normalized), maximum), dtype=torch.long)
+    for row, (values, mask) in enumerate(
+        zip(normalized, normalized_masks, strict=True)
+    ):
+        target = (
+            slice(maximum - len(values), None)
+            if padding_side == "left"
+            else slice(0, len(values))
+        )
+        ids[row, target] = torch.as_tensor(values, dtype=torch.long)
+        attention[row, target] = torch.as_tensor(mask, dtype=torch.long)
+    return ids, attention
+
+
 class TextDocumentDataCollator(DataCollatorForLanguageModeling):
     """Pad/text-collate model inputs and keep non-model fields separately."""
 
@@ -20,6 +63,8 @@ class TextDocumentDataCollator(DataCollatorForLanguageModeling):
         self._model_fields.update({"labels"})
 
     def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        if not features:
+            raise ValueError("Cannot collate an empty feature batch")
         model_features: List[Dict[str, Any]] = []
         other_fields: Dict[str, list] = {}
 
@@ -119,20 +164,12 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
             encoder_features.append((encoder_ids, encoder_mask))
 
         batch = super().__call__(normalized)
-        maximum = max(len(values) for values, _ in encoder_features)
-        encoder_ids_batch = torch.full(
-            (len(features), maximum),
-            int(self.encoder_tokenizer.pad_token_id),
-            dtype=torch.long,
+        encoder_ids_batch, encoder_mask_batch = _pad_aligned_sequences(
+            [values for values, _ in encoder_features],
+            masks=[mask for _, mask in encoder_features],
+            pad_token_id=int(self.encoder_tokenizer.pad_token_id),
+            padding_side=self.encoder_tokenizer.padding_side,
         )
-        encoder_mask_batch = torch.zeros(
-            (len(features), maximum), dtype=torch.long
-        )
-        left = self.encoder_tokenizer.padding_side == "left"
-        for row_index, (values, mask) in enumerate(encoder_features):
-            target = slice(maximum - len(values), None) if left else slice(0, len(values))
-            encoder_ids_batch[row_index, target] = torch.as_tensor(values)
-            encoder_mask_batch[row_index, target] = torch.as_tensor(mask)
         batch["encoder_input_ids"] = encoder_ids_batch
         batch["encoder_attention_mask"] = encoder_mask_batch
         return batch
@@ -220,27 +257,15 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
                 raise ValueError(
                     "Paired profile features require an encoder tokenizer"
                 )
-            maximum = max(len(feature[0]) for feature in encoder_features)
             pad_token_id = self.encoder_tokenizer.pad_token_id
             if pad_token_id is None:
                 raise ValueError("encoder tokenizer must define pad_token_id")
-            encoder_ids_batch = torch.full(
-                (len(features), maximum), int(pad_token_id), dtype=torch.long
+            encoder_ids_batch, encoder_mask_batch = _pad_aligned_sequences(
+                [encoder_ids for encoder_ids, _ in encoder_features],
+                masks=[encoder_mask for _, encoder_mask in encoder_features],
+                pad_token_id=int(pad_token_id),
+                padding_side=self.encoder_tokenizer.padding_side,
             )
-            encoder_mask_batch = torch.zeros(
-                (len(features), maximum), dtype=torch.long
-            )
-            left = self.encoder_tokenizer.padding_side == "left"
-            for row_index, (encoder_ids, encoder_mask) in enumerate(encoder_features):
-                target = slice(maximum - len(encoder_ids), None) if left else slice(
-                    0, len(encoder_ids)
-                )
-                encoder_ids_batch[row_index, target] = torch.as_tensor(
-                    encoder_ids, dtype=torch.long
-                )
-                encoder_mask_batch[row_index, target] = torch.as_tensor(
-                    encoder_mask, dtype=torch.long
-                )
             batch["encoder_input_ids"] = encoder_ids_batch
             batch["encoder_attention_mask"] = encoder_mask_batch
         else:

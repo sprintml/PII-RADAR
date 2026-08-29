@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from src.edit_regen.data.privasis_profiles import (
+from src.edit_regen.data.contracts import (
     PROFILE_KEYS,
     PROFILE_TOKEN_ROLE_KEY,
     PROFILE_TOKEN_ROLE_VALUE,

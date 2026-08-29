@@ -27,10 +27,16 @@ def evaluate(config: DictConfig) -> Path:
         if options.target_ckpt_path is not None
         else None
     )
+    cache_path = options.get("cache_path")
+    source_cache_path = options.get("source_cache_path")
     result = evaluate_configured_regen(
         config=config,
         dataset_task=dataset_task,
         target_ckpt_path=checkpoint,
+        cache_path=str(cache_path) if cache_path is not None else None,
+        source_cache_path=(
+            str(source_cache_path) if source_cache_path is not None else None
+        ),
         seed=int(options.seed),
         batch_size=int(options.batch_size),
         dataloader_num_workers=int(options.dataloader_num_workers),

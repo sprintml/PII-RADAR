@@ -9,7 +9,7 @@ from typing import Any, Protocol, TypeVar
 import torch
 from torch import Tensor
 
-from src.edit_regen.data.privasis_profiles import (
+from src.edit_regen.data.contracts import (
     PROFILE_KEYS,
     PROFILE_NO_FIELD_ID,
     PROFILE_TOKEN_ROLE_KEY,
@@ -231,6 +231,7 @@ class _WandbReGenPredictionTables:
             or not _next_step_is_due(
                 trainer,
                 getattr(trainer.args, "prediction_logging_steps", None),
+                include_first_step=True,
             )
         ):
             return

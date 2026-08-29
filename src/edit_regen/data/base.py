@@ -22,6 +22,8 @@ class TaskDataset(Dataset):
         self.samples: list[dict[str, Any]] = []
         self.args = args
         self.metadata_paths = metadata_paths
+        if isinstance(num_samples, bool):
+            raise ValueError("num_samples must be non-negative")
         self.num_samples = None if num_samples is None else int(num_samples)
         if self.num_samples is not None and self.num_samples < 0:
             raise ValueError("num_samples must be non-negative")
@@ -40,14 +42,12 @@ class TaskDataset(Dataset):
         sample_count = self.num_samples
         if len(records) <= sample_count:
             return list(records)
-        return random.choices(records, k=sample_count)
+        return random.sample(list(records), k=sample_count)
 
     def _finalize_samples(self) -> None:
         duplicates = max(1, int(self.kwargs.get("n_duplicates", 1) or 1))
         if duplicates > 1:
             self.samples *= duplicates
-        if self.num_samples is not None:
-            self.samples = self.samples[: int(self.num_samples)]
 
     def __len__(self):
         return len(self.samples)

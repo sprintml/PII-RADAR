@@ -1,6 +1,7 @@
 """ReGen model, Qwen3 implementation, and tokenizer."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import torch
@@ -10,7 +11,8 @@ from transformers import AutoTokenizer, Qwen3ForCausalLM
 from .losses import masked_gate_loss, prepare_loss_inputs, token_cross_entropy
 
 
-class RegenLMOutput(NamedTuple):
+@dataclass(frozen=True)
+class RegenLMOutput:
     """Logits and component losses returned by ``RegenLM``."""
 
     logits: Tensor

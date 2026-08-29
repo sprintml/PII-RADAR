@@ -4,7 +4,7 @@ defaults:
   - /architecture: profile_conditioned_regen_qwen3
   - /backbone: qwen3_0_6b
   - /dataset/privasis_profile_conditioned: full
-  - /recipe/regen: base
+  - /recipe/profile_conditioned_regen: base
   - /profile_encoder: modernbert_pretrained
   - /profile_projector: base
   - /decoder_lora: rank8
@@ -15,3 +15,10 @@ defaults:
 # the reconstruction initialization checkpoint.
 profile_encoder:
   decoder_is_causal: false
+
+# The default evaluation seed is deliberately different from the training
+# cache seed. These Arrow caches preserve those rematched pairs and both
+# tokenizer views for repeatable, fast evaluation.
+evaluation:
+  source_cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_eval_seed42
+  cache_path: data/P4Ms/scrubbed/cache/profile_conditioned_regen_qwen3_0.6B/privasis_english_eval_seed42

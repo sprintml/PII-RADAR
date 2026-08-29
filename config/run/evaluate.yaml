@@ -1,6 +1,6 @@
 defaults:
-  - stack: regen
   - _self_
+  - stack: regen
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
 
@@ -15,6 +15,8 @@ evaluation:
   dataloader_num_workers: 1
   copy_threshold: 0.5
   num_samples: null
+  cache_path: null
+  source_cache_path: null
 
 hydra:
   job:

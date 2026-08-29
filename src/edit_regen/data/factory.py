@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
 from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
@@ -14,8 +18,30 @@ from .collator import (
 from .registry import TASKS, instantiate_task
 
 
-def task_names(args) -> list[str]:
+class DataMode(str, Enum):
+    """The sample/collator contract required by one training pipeline."""
+
+    TEXT = "text"
+    REGEN = "regen"
+    PROFILE_RECONSTRUCTION = "profile_reconstruction"
+    PROFILE_CONDITIONED_REGEN = "profile_conditioned_regen"
+
+
+@dataclass(frozen=True)
+class DataBundle:
+    dataset: ConcatDataset
+    collator: Any
+
+
+@dataclass(frozen=True)
+class ConfiguredTask:
+    name: str
+    config: dict[str, Any]
+
+
+def task_names(args, *, catalog=None) -> list[str]:
     """Normalize configured tasks and reject empty, duplicate, or unknown names."""
+    catalog = TASKS if catalog is None else catalog
     if isinstance(args.tasks, str):
         names = [task.strip() for task in args.tasks.split(",") if task.strip()]
     elif isinstance(args.tasks, (list, tuple)):
@@ -29,7 +55,7 @@ def task_names(args) -> list[str]:
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
         raise ValueError(f"Duplicate dataset task names: {duplicates}")
-    unknown = sorted(name for name in names if name not in TASKS)
+    unknown = sorted(name for name in names if name not in catalog)
     if unknown:
         raise KeyError(f"Unknown dataset task names: {unknown}")
     return names
@@ -39,17 +65,86 @@ def build_dataset(
     args,
     tokenizer: PreTrainedTokenizerBase | None = None,
     encoder_tokenizer: PreTrainedTokenizerBase | None = None,
+    *,
+    catalog=None,
 ) -> ConcatDataset:
+    catalog = TASKS if catalog is None else catalog
     datasets = [
         instantiate_task(
             name,
             args=args,
             tokenizer=tokenizer,
             encoder_tokenizer=encoder_tokenizer,
+            registry=catalog,
         )
-        for name in task_names(args)
+        for name in task_names(args, catalog=catalog)
     ]
     return ConcatDataset(datasets)
+
+
+def resolve_single_task(
+    args,
+    *,
+    required: tuple[str, ...] = (),
+    purpose: str = "This operation",
+    catalog=None,
+) -> ConfiguredTask:
+    """Resolve one configured task and validate operation-specific fields."""
+    catalog = TASKS if catalog is None else catalog
+    names = task_names(args, catalog=catalog)
+    if len(names) != 1:
+        raise ValueError(f"{purpose} requires exactly one dataset task")
+    name = names[0]
+    config = catalog[name]
+    missing = [field for field in required if not config.get(field)]
+    if missing:
+        raise ValueError(f"Dataset task {name!r} is missing {missing}")
+    return ConfiguredTask(name=name, config=config)
+
+
+_COLLATORS = {
+    DataMode.TEXT: TextDocumentDataCollator,
+    DataMode.REGEN: RegenTextDocumentDataCollator,
+    DataMode.PROFILE_RECONSTRUCTION: ProfileTextDocumentDataCollator,
+    DataMode.PROFILE_CONDITIONED_REGEN: ProfileConditionedRegenDataCollator,
+}
+
+
+def build_data_bundle(
+    data_args,
+    tokenizer,
+    *,
+    mode: DataMode | str = DataMode.TEXT,
+    encoder_tokenizer=None,
+    catalog=None,
+) -> DataBundle:
+    """Build a configured dataset and the collator for its explicit contract."""
+    catalog = TASKS if catalog is None else catalog
+    try:
+        mode = DataMode(mode)
+    except ValueError as error:
+        raise ValueError(f"Unknown data mode {mode!r}") from error
+    if mode in {
+        DataMode.PROFILE_RECONSTRUCTION,
+        DataMode.PROFILE_CONDITIONED_REGEN,
+    } and encoder_tokenizer is None:
+        # Scratch profile reconstruction deliberately uses Qwen inputs for both
+        # sides, but conditioned ReGen always requires a native encoder tokenizer.
+        if mode is DataMode.PROFILE_CONDITIONED_REGEN:
+            raise ValueError("Profile-conditioned ReGen requires encoder_tokenizer")
+    dataset = build_dataset(
+        data_args,
+        tokenizer=tokenizer,
+        encoder_tokenizer=encoder_tokenizer,
+        catalog=catalog,
+    )
+    kwargs = {"tokenizer": tokenizer, "mlm": False}
+    if mode in {
+        DataMode.PROFILE_RECONSTRUCTION,
+        DataMode.PROFILE_CONDITIONED_REGEN,
+    }:
+        kwargs["encoder_tokenizer"] = encoder_tokenizer
+    return DataBundle(dataset=dataset, collator=_COLLATORS[mode](**kwargs))
 
 
 def get_dataset_and_collator(
@@ -61,22 +156,21 @@ def get_dataset_and_collator(
     profile_conditioned_regen: bool = False,
     encoder_tokenizer=None,
 ):
+    """Compatibility wrapper for the former boolean-mode construction API."""
     if sum((regen, profile_encoding, profile_conditioned_regen)) > 1:
         raise ValueError("Text collator modes are mutually exclusive")
-    dataset = build_dataset(
+    if profile_conditioned_regen:
+        mode = DataMode.PROFILE_CONDITIONED_REGEN
+    elif regen:
+        mode = DataMode.REGEN
+    elif profile_encoding:
+        mode = DataMode.PROFILE_RECONSTRUCTION
+    else:
+        mode = DataMode.TEXT
+    bundle = build_data_bundle(
         data_args,
-        tokenizer=tokenizer,
+        tokenizer,
+        mode=mode,
         encoder_tokenizer=encoder_tokenizer,
     )
-    if profile_conditioned_regen:
-        collator_class = ProfileConditionedRegenDataCollator
-    elif regen:
-        collator_class = RegenTextDocumentDataCollator
-    elif profile_encoding:
-        collator_class = ProfileTextDocumentDataCollator
-    else:
-        collator_class = TextDocumentDataCollator
-    collator_kwargs = {"tokenizer": tokenizer, "mlm": False}
-    if profile_encoding or profile_conditioned_regen:
-        collator_kwargs["encoder_tokenizer"] = encoder_tokenizer
-    return dataset, collator_class(**collator_kwargs)
+    return bundle.dataset, bundle.collator

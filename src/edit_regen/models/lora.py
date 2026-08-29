@@ -43,8 +43,14 @@ class LoRALinear(nn.Module):
 
     def forward(self, inputs: Tensor) -> Tensor:
         base_output = self.base(inputs)
-        values = self.dropout(inputs.float())
-        update = F.linear(F.linear(values, self.lora_A), self.lora_B)
+        # Keep FP32 master parameters/optimizer state, but let CUDA autocast
+        # execute the adapter matmuls in the decoder activation dtype. Forcing
+        # long ReGen story activations to FP32 here more than doubles retained
+        # activation memory and defeats BF16 training.
+        values = self.dropout(inputs)
+        lora_a = self.lora_A.to(dtype=values.dtype)
+        lora_b = self.lora_B.to(dtype=values.dtype)
+        update = F.linear(F.linear(values, lora_a), lora_b)
         return base_output + (update * self.scaling).to(dtype=base_output.dtype)
 
 

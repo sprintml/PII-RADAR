@@ -14,6 +14,10 @@ from src.edit_regen.config import (
     ProfileProjectorConfig,
     TrainableComponentsConfig,
 )
+from src.edit_regen.data.contracts import (
+    TARGET_PROFILE_FIELDS,
+    TARGET_PROFILE_SERIALIZATION,
+)
 
 from .checkpoints import (
     checkpoint_component_hashes,
@@ -28,17 +32,6 @@ from .lora import (
 from .profile_encoder import ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
 from .regen import Qwen3RegenLM
-
-
-TARGET_PROFILE_FIELDS = (
-    "name",
-    "email",
-    "phone_number",
-    "ip_address",
-    "credit_card_number",
-    "sex",
-)
-TARGET_PROFILE_SERIALIZATION = "regen-target-profile-v1"
 
 
 class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):

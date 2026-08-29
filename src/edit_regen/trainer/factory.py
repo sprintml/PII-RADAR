@@ -4,7 +4,7 @@ from typing import TypeVar
 
 from transformers import Trainer
 
-from src.edit_regen.data import get_dataset_and_collator
+from src.edit_regen.data import DataMode, build_data_bundle
 
 from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .profile_encoding import ProfileEncodingTrainer
@@ -20,29 +20,30 @@ def _get_trainer(
     tokenizer,
     data_args,
     training_args,
-    regen: bool = False,
-    profile_encoding: bool = False,
-    profile_conditioned_regen: bool = False,
+    data_mode: DataMode = DataMode.TEXT,
     trainer_kwargs=None,
 ) -> _TrainerT:
-    dataset, collator = get_dataset_and_collator(
+    encoder_tokenizer = (
+        getattr(model, "encoder_tokenizer", None)
+        if data_mode
+        in {
+            DataMode.PROFILE_RECONSTRUCTION,
+            DataMode.PROFILE_CONDITIONED_REGEN,
+        }
+        else None
+    )
+    bundle = build_data_bundle(
         data_args=data_args,
         tokenizer=tokenizer,
-        regen=regen,
-        profile_encoding=profile_encoding,
-        profile_conditioned_regen=profile_conditioned_regen,
-        encoder_tokenizer=(
-            getattr(model, "encoder_tokenizer", None)
-            if profile_encoding or profile_conditioned_regen
-            else None
-        ),
+        mode=data_mode,
+        encoder_tokenizer=encoder_tokenizer,
     )
     trainer = trainer_class(
         model=model,
         processing_class=tokenizer,
         args=training_args,
-        train_dataset=dataset,
-        data_collator=collator,
+        train_dataset=bundle.dataset,
+        data_collator=bundle.collator,
         callbacks=[DatasetEpochCallback()],
         **(trainer_kwargs or {}),
     )
@@ -77,7 +78,8 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         )
     raise ValueError(
         f"Unknown text trainer_class={training_args.trainer_class!r}; "
-        "expected 'Trainer', 'ReGenTrainer', or 'ProfileEncodingTrainer'."
+        "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', or "
+        "'ProfileConditionedReGenTrainer'."
     )
 
 
@@ -88,7 +90,7 @@ def get_regen_trainer(model, tokenizer, data_args, training_args) -> ReGenTraine
         tokenizer,
         data_args,
         training_args,
-        regen=True,
+        data_mode=DataMode.REGEN,
         trainer_kwargs={
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,
@@ -109,8 +111,7 @@ def get_profile_encoding_trainer(
         tokenizer,
         data_args,
         training_args,
-        regen=False,
-        profile_encoding=True,
+        data_mode=DataMode.PROFILE_RECONSTRUCTION,
     )
 
 
@@ -126,7 +127,7 @@ def get_profile_conditioned_regen_trainer(
         tokenizer,
         data_args,
         training_args,
-        profile_conditioned_regen=True,
+        data_mode=DataMode.PROFILE_CONDITIONED_REGEN,
         trainer_kwargs={
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,

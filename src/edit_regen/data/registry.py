@@ -5,7 +5,9 @@ from __future__ import annotations
 import copy
 import importlib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 import yaml
@@ -16,32 +18,88 @@ TASK_CONFIG_DIR = PROJECT_ROOT / "config" / "tasks"
 _TARGET_PREFIX = "src.edit_regen."
 
 
+@dataclass(frozen=True)
+class TaskCatalog(Mapping[str, dict[str, Any]]):
+    """Validated, read-only task definitions loaded from YAML files."""
+
+    _tasks: dict[str, dict[str, Any]]
+    _origins: dict[str, Path]
+
+    @classmethod
+    def from_directory(cls, config_dir: Path = TASK_CONFIG_DIR) -> "TaskCatalog":
+        tasks: dict[str, dict[str, Any]] = {}
+        origins: dict[str, Path] = {}
+        for path in sorted(Path(config_dir).glob("*.yaml")):
+            with path.open("r", encoding="utf-8") as handle:
+                loaded = yaml.safe_load(handle)
+            if not isinstance(loaded, Mapping):
+                raise ValueError(f"Expected a YAML mapping in {path}")
+            for task_name, task_config in loaded.items():
+                name = str(task_name)
+                if name in tasks:
+                    raise ValueError(
+                        f"Duplicate dataset task {name!r} in {origins[name]} and {path}"
+                    )
+                if not isinstance(task_config, Mapping):
+                    raise ValueError(f"Dataset task {name!r} must be a mapping")
+                config = copy.deepcopy(dict(task_config))
+                target = config.get("_target_")
+                if not isinstance(target, str) or not target:
+                    raise ValueError(f"Dataset task {name!r} has no _target_")
+                tasks[name] = config
+                origins[name] = path
+        return cls(tasks, origins)
+
+    def __getitem__(self, name: str) -> dict[str, Any]:
+        return copy.deepcopy(self._tasks[name])
+
+    def __iter__(self):
+        return iter(self._tasks)
+
+    def __len__(self) -> int:
+        return len(self._tasks)
+
+    def origin(self, name: str) -> Path:
+        return self._origins[name]
+
+    def as_dict(self) -> dict[str, dict[str, Any]]:
+        return copy.deepcopy(self._tasks)
+
+
+class LazyTaskCatalog(Mapping[str, dict[str, Any]]):
+    """Compatibility mapping that avoids filesystem I/O during package import."""
+
+    def __init__(self, config_dir: Path = TASK_CONFIG_DIR) -> None:
+        self.config_dir = Path(config_dir)
+        self._catalog: TaskCatalog | None = None
+        self._lock = RLock()
+
+    def load(self) -> TaskCatalog:
+        if self._catalog is None:
+            with self._lock:
+                if self._catalog is None:
+                    self._catalog = TaskCatalog.from_directory(self.config_dir)
+        return self._catalog
+
+    def __getitem__(self, name: str) -> dict[str, Any]:
+        return self.load()[name]
+
+    def __iter__(self):
+        return iter(self.load())
+
+    def __len__(self) -> int:
+        return len(self.load())
+
+
 def load_task_catalog(
     config_dir: Path = TASK_CONFIG_DIR,
 ) -> dict[str, dict[str, Any]]:
-    """Load all task mappings and fail if any name is declared twice."""
-    registry: dict[str, dict[str, Any]] = {}
-    origins: dict[str, Path] = {}
-    for path in sorted(config_dir.glob("*.yaml")):
-        with path.open("r", encoding="utf-8") as handle:
-            loaded = yaml.safe_load(handle)
-        if not isinstance(loaded, Mapping):
-            raise ValueError(f"Expected a YAML mapping in {path}")
-        for task_name, task_config in loaded.items():
-            if task_name in registry:
-                raise ValueError(
-                    f"Duplicate dataset task {task_name!r} in {origins[task_name]} "
-                    f"and {path}"
-                )
-            if not isinstance(task_config, Mapping):
-                raise ValueError(f"Dataset task {task_name!r} must be a mapping")
-            registry[str(task_name)] = copy.deepcopy(dict(task_config))
-            origins[str(task_name)] = path
-    return registry
+    """Compatibility loader returning a defensive plain mapping."""
+    return TaskCatalog.from_directory(config_dir).as_dict()
 
 
 def resolve_target(target: str):
-    """Resolve an Onion-owned dotted class path without Hydra."""
+    """Resolve a project-owned dotted class path without Hydra."""
     if not isinstance(target, str) or not target.startswith(_TARGET_PREFIX):
         raise ValueError(
             f"Dataset _target_ must start with {_TARGET_PREFIX!r}; got {target!r}"
@@ -90,4 +148,4 @@ def instantiate_task(
     return resolve_target(target)(args=args, **config)
 
 
-TASKS = load_task_catalog()
+TASKS: Mapping[str, dict[str, Any]] = LazyTaskCatalog()
