@@ -1,0 +1,350 @@
+"""Dataclass-based argument containers for Edit ReGen."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from transformers import TrainingArguments as HFTrainingArguments
+
+from ._argument_constants import (
+    MODERNBERT_HIDDEN_SIZE,
+    MODERNBERT_REPOSITORY,
+    MODERNBERT_REVISION,
+)
+
+
+@dataclass
+class ProfileEncoderConfig:
+    """Architecture settings for the profile encoder and frozen decoder."""
+
+    kind: str = "scratch"
+    hidden_dim: int = 256
+    depth: int = 4
+    num_attention_heads: int = 8
+    feedforward_dim: int = 1024
+    dropout: float = 0.1
+    activation: str = "gelu"
+    layer_norm_eps: float = 1e-5
+    norm_first: bool = True
+    max_position_embeddings: int = 256
+    freeze_embedding: bool = True
+    decoder_is_causal: bool = False
+    repository: str = MODERNBERT_REPOSITORY
+    revision: str = MODERNBERT_REVISION
+    pretrained: bool = False
+    pooling: str = "mean"
+
+    def validate(self) -> None:
+        if self.kind not in {"scratch", "modernbert"}:
+            raise ValueError("kind must be either 'scratch' or 'modernbert'")
+        for name in (
+            "hidden_dim",
+            "depth",
+            "num_attention_heads",
+            "feedforward_dim",
+            "max_position_embeddings",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.hidden_dim % self.num_attention_heads:
+            raise ValueError(
+                "hidden_dim must be divisible by num_attention_heads"
+            )
+
+        self.dropout = float(self.dropout)
+        if not math.isfinite(self.dropout) or not 0.0 <= self.dropout < 1.0:
+            raise ValueError("dropout must be finite and in [0, 1)")
+        if self.activation not in {"gelu", "relu"}:
+            raise ValueError("activation must be either 'gelu' or 'relu'")
+        self.layer_norm_eps = float(self.layer_norm_eps)
+        if not math.isfinite(self.layer_norm_eps) or self.layer_norm_eps <= 0:
+            raise ValueError("layer_norm_eps must be finite and positive")
+        if not isinstance(self.norm_first, bool):
+            raise ValueError("norm_first must be a boolean")
+        if not isinstance(self.freeze_embedding, bool):
+            raise ValueError("freeze_embedding must be a boolean")
+        if not self.freeze_embedding:
+            raise ValueError(
+                "freeze_embedding must be true for the frozen profile decoder"
+            )
+        if not isinstance(self.decoder_is_causal, bool):
+            raise ValueError("decoder_is_causal must be a boolean")
+        if not isinstance(self.pretrained, bool):
+            raise ValueError("pretrained must be a boolean")
+        if self.kind == "modernbert":
+            if self.hidden_dim != MODERNBERT_HIDDEN_SIZE:
+                raise ValueError(
+                    "ModernBERT-base hidden_dim must be "
+                    f"{MODERNBERT_HIDDEN_SIZE}"
+                )
+            if self.repository != MODERNBERT_REPOSITORY:
+                raise ValueError(
+                    "ModernBERT repository must match the pinned campaign model"
+                )
+            if self.revision != MODERNBERT_REVISION:
+                raise ValueError(
+                    "ModernBERT revision must match the pinned immutable snapshot"
+                )
+            if self.pooling != "mean":
+                raise ValueError("ModernBERT pooling must be 'mean'")
+
+
+@dataclass
+class DecoderLoRAConfig:
+    """Native FP32 LoRA topology for the frozen Qwen decoder."""
+
+    rank: int = 0
+    alpha: float = 8.0
+    dropout: float = 0.0
+    targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+    def validate(self) -> None:
+        if isinstance(self.rank, bool) or not isinstance(self.rank, int):
+            raise ValueError("rank must be a non-negative integer")
+        if self.rank < 0:
+            raise ValueError("rank must be a non-negative integer")
+        self.alpha = float(self.alpha)
+        self.dropout = float(self.dropout)
+        if not math.isfinite(self.alpha) or self.alpha <= 0:
+            raise ValueError("alpha must be finite and positive")
+        if self.dropout != 0.0:
+            raise ValueError("decoder LoRA dropout must be zero")
+        self.targets = tuple(self.targets)
+        if self.targets != ("q_proj", "k_proj", "v_proj", "o_proj"):
+            raise ValueError("decoder LoRA targets must be q/k/v/o projections")
+        if self.rank not in {0, 8}:
+            raise ValueError("campaign decoder LoRA rank must be zero or eight")
+        if self.rank == 8 and self.alpha != 8.0:
+            raise ValueError("rank-8 decoder LoRA must use alpha=8")
+
+
+@dataclass
+class TrainableComponentsConfig:
+    """Trainability selection for profile-conditioned ReGen."""
+
+    components: tuple[str, ...] = ("loras", "copy_gate")
+
+    def validate(self) -> None:
+        self.components = tuple(self.components)
+        allowed = {
+            "encoder",
+            "projector",
+            "loras",
+            "full_decoder",
+            "copy_gate",
+        }
+        unknown = sorted(set(self.components) - allowed)
+        if unknown:
+            raise ValueError(f"Unknown trainable components: {unknown}")
+        if len(set(self.components)) != len(self.components):
+            raise ValueError("trainable components must not contain duplicates")
+        if "loras" in self.components and "full_decoder" in self.components:
+            raise ValueError("loras and full_decoder are mutually exclusive")
+
+
+@dataclass
+class ProfileProjectorConfig:
+    """Settings for projecting encoder states into an LLM embedding space."""
+
+    intermediate_dim: int = 1024
+    rms_norm_eps: float = 1e-6
+    alpha_init: float | None = None
+
+    def validate(self) -> None:
+        if (
+            isinstance(self.intermediate_dim, bool)
+            or not isinstance(self.intermediate_dim, int)
+            or self.intermediate_dim <= 0
+        ):
+            raise ValueError("intermediate_dim must be a positive integer")
+
+        self.rms_norm_eps = float(self.rms_norm_eps)
+        if not math.isfinite(self.rms_norm_eps) or self.rms_norm_eps <= 0:
+            raise ValueError("rms_norm_eps must be finite and positive")
+
+        if self.alpha_init is not None:
+            if isinstance(self.alpha_init, bool):
+                raise ValueError("alpha_init must be null or a positive finite number")
+            self.alpha_init = float(self.alpha_init)
+            if not math.isfinite(self.alpha_init) or self.alpha_init <= 0:
+                raise ValueError("alpha_init must be null or a positive finite number")
+
+
+@dataclass
+class TextModelArguments:
+    """Text architecture, pretrained model, and optional fine-tuned state."""
+
+    model_name_or_path: str | None = None
+    revision: str | None = None
+    llm_name: str | None = None
+    pretrained_ckpt_path: str | None = None
+    initialization_ckpt_path: str | None = None
+    trust_remote_code: bool = False
+    attn_implementation: str = "sdpa"
+
+    def validate(self) -> None:
+        if not self.model_name_or_path:
+            raise ValueError("model_name_or_path must be configured")
+        if not self.llm_name:
+            raise ValueError("llm_name must be configured")
+        if self.attn_implementation != "sdpa":
+            raise ValueError("Standalone Edit ReGen requires native SDPA")
+
+
+@dataclass
+class TextDataArguments:
+    """Dataset selection shared by training and evaluation."""
+
+    tasks: str | list[str] | None = None
+    num_samples: int | None = None
+    is_test: bool = False
+    pack_conversations: bool = False
+
+    def validate(self) -> None:
+        if isinstance(self.tasks, str):
+            if not self.tasks.strip():
+                raise ValueError("data_args.tasks must contain at least one task")
+        elif isinstance(self.tasks, list):
+            if not self.tasks or any(
+                not isinstance(task, str) or not task.strip() for task in self.tasks
+            ):
+                raise ValueError("data_args.tasks must contain non-empty task names")
+        else:
+            raise ValueError("data_args.tasks must be a task name or list of names")
+        if self.num_samples is not None:
+            if isinstance(self.num_samples, bool) or int(self.num_samples) < 0:
+                raise ValueError("num_samples must be a non-negative integer")
+            self.num_samples = int(self.num_samples)
+        if self.pack_conversations:
+            raise ValueError("Standalone Edit ReGen supports unpacked text only")
+
+
+class TextTrainingArguments(HFTrainingArguments):
+    """Hugging Face training arguments plus project-specific settings."""
+
+    optim: str = "adamw_torch_fused"
+    remove_unused_columns: bool = False
+    cache_dir: str | None = None
+    trainer_class: str = "auto"
+    global_train_batch_size: int | None = None
+    lambda_copy: float = 1.0
+    lambda_edit: float = 1.0
+    lambda_token: float = 1.0
+    prediction_logging_steps: int | None = None
+    encoder_learning_rate: float | None = None
+    encoder_weight_decay: float = 0.01
+    projector_learning_rate: float | None = None
+    decoder_lora_learning_rate: float = 3e-4
+    decoder_lora_weight_decay: float = 0.01
+    copy_gate_learning_rate: float | None = None
+    copy_gate_weight_decay: float = 0.0
+    full_decoder_learning_rate: float | None = None
+    full_decoder_weight_decay: float = 0.01
+    fixed_noise_stats_path: str | None = None
+    fixed_noise_scale: float | None = None
+    fixed_noise_ramp_steps: int = 284
+    fixed_noise_checkpoint_era_lora: bool = True
+
+    def validate_regen_loss_weights(self) -> None:
+        for name in ("lambda_copy", "lambda_edit", "lambda_token"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            setattr(self, name, value)
+
+    def validate_prediction_logging(self) -> None:
+        """Validate the optional optimizer-step cadence for prediction tables."""
+        steps = self.prediction_logging_steps
+        if steps is None:
+            return
+        if isinstance(steps, bool) or int(steps) <= 0:
+            raise ValueError("prediction_logging_steps must be a positive integer")
+        self.prediction_logging_steps = int(steps)
+
+    def resolve_gradient_accumulation(self, world_size: int | None = None) -> None:
+        """Derive accumulation from the configured effective global batch."""
+        import os
+
+        if self.global_train_batch_size is None:
+            return
+        target = self.global_train_batch_size
+        if isinstance(target, bool) or int(target) <= 0:
+            raise ValueError("global_train_batch_size must be a positive integer")
+        target = int(target)
+        if world_size is None:
+            try:
+                world_size = int(os.environ.get("WORLD_SIZE", "1"))
+            except ValueError as error:
+                raise ValueError("WORLD_SIZE must be a positive integer") from error
+        if world_size <= 0:
+            raise ValueError("WORLD_SIZE must be a positive integer")
+        micro_batch = int(self.per_device_train_batch_size) * world_size
+        if target % micro_batch:
+            raise ValueError(
+                "global_train_batch_size must be divisible by "
+                "per_device_train_batch_size * WORLD_SIZE; "
+                f"got {target} and {micro_batch}"
+            )
+        self.global_train_batch_size = target
+        self.gradient_accumulation_steps = target // micro_batch
+
+    def validate_text(self) -> None:
+        if self.trainer_class not in {
+            "auto",
+            "Trainer",
+            "ReGenTrainer",
+            "ProfileEncodingTrainer",
+            "FixedNoiseProfileEncodingTrainer",
+            "ProfileConditionedReGenTrainer",
+        }:
+            raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
+        self.validate_regen_loss_weights()
+        self.validate_prediction_logging()
+        self.resolve_gradient_accumulation()
+        for name in (
+            "encoder_weight_decay",
+            "decoder_lora_weight_decay",
+            "copy_gate_weight_decay",
+            "full_decoder_weight_decay",
+        ):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            setattr(self, name, value)
+        if self.trainer_class == "FixedNoiseProfileEncodingTrainer":
+            if not self.fixed_noise_stats_path:
+                raise ValueError(
+                    "FixedNoiseProfileEncodingTrainer requires "
+                    "fixed_noise_stats_path"
+                )
+            if self.fixed_noise_scale is None:
+                raise ValueError(
+                    "FixedNoiseProfileEncodingTrainer requires fixed_noise_scale"
+                )
+            self.fixed_noise_scale = float(self.fixed_noise_scale)
+            if not math.isfinite(self.fixed_noise_scale) or self.fixed_noise_scale < 0:
+                raise ValueError("fixed_noise_scale must be finite and non-negative")
+            if (
+                isinstance(self.fixed_noise_ramp_steps, bool)
+                or int(self.fixed_noise_ramp_steps) < 2
+            ):
+                raise ValueError("fixed_noise_ramp_steps must be at least two")
+            self.fixed_noise_ramp_steps = int(self.fixed_noise_ramp_steps)
+            if not isinstance(self.fixed_noise_checkpoint_era_lora, bool):
+                raise ValueError("fixed_noise_checkpoint_era_lora must be boolean")
+        for name in (
+            "encoder_learning_rate",
+            "projector_learning_rate",
+            "decoder_lora_learning_rate",
+            "copy_gate_learning_rate",
+            "full_decoder_learning_rate",
+        ):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            value = float(value)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+            setattr(self, name, value)
