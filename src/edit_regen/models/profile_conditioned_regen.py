@@ -254,11 +254,16 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         cache_position=None,
         encoder_input_ids=None,
         encoder_attention_mask=None,
+        profile_code=None,
         **kwargs,
     ) -> Tensor:
         """Prepend a projected target profile and return story-aligned states."""
-        if encoder_input_ids is None:
-            raise ValueError("Profile-conditioned ReGen requires encoder_input_ids")
+        if encoder_input_ids is None and profile_code is None:
+            raise ValueError(
+                "Profile-conditioned ReGen requires encoder_input_ids or profile_code"
+            )
+        if encoder_input_ids is not None and profile_code is not None:
+            raise ValueError("Pass either encoder_input_ids or profile_code, not both")
         if input_ids is not None and inputs_embeds is not None:
             raise ValueError("Pass either input_ids or inputs_embeds, not both")
         if inputs_embeds is None:
@@ -268,8 +273,15 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         if inputs_embeds.ndim != 3:
             raise ValueError("Story embeddings must be shaped [batch, sequence, hidden]")
         batch_size, sequence_length, hidden_size = inputs_embeds.shape
-        if encoder_input_ids.shape[0] != batch_size:
+        if encoder_input_ids is not None and encoder_input_ids.shape[0] != batch_size:
             raise ValueError("Profile and story batch sizes must match")
+        if profile_code is not None and profile_code.shape != (
+            batch_size,
+            self.encoder.output_dim,
+        ):
+            raise ValueError(
+                "profile_code must be shaped [batch, encoder output width]"
+            )
         if attention_mask is None:
             attention_mask = torch.ones(
                 (batch_size, sequence_length),
@@ -279,7 +291,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         elif attention_mask.shape != (batch_size, sequence_length):
             raise ValueError("Story attention mask must match story inputs")
 
-        pooled = self.encoder(encoder_input_ids, encoder_attention_mask)
+        pooled = (
+            self.encoder(encoder_input_ids, encoder_attention_mask)
+            if profile_code is None
+            else profile_code
+        )
         projected = self.projector(pooled)
         if projected.shape != (batch_size, hidden_size):
             raise ValueError("Projected profiles must match the Qwen embedding width")

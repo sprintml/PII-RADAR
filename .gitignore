@@ -24,3 +24,4 @@ experiments/
 reports/
 *.csv
 *.json
+*.out

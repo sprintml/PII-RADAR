@@ -221,6 +221,7 @@ class TextDataArguments:
             raise ValueError("Standalone Edit ReGen supports unpacked text only")
 
 
+@dataclass
 class TextTrainingArguments(HFTrainingArguments):
     """Hugging Face training arguments plus project-specific settings."""
 
