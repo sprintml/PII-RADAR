@@ -12,6 +12,7 @@ from ._argument_helpers import (
     decoder_lora_config_from_config,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
+    profile_vae_config_from_config,
     trainable_components_config_from_config,
 )
 from ._argument_io import parse_args, save_args
@@ -20,6 +21,7 @@ from ._argument_types import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -36,6 +38,7 @@ __all__ = [
     "ModelArguments",
     "ProfileEncoderConfig",
     "ProfileProjectorConfig",
+    "ProfileVAEConfig",
     "TextDataArguments",
     "TextModelArguments",
     "TextTrainingArguments",
@@ -54,6 +57,7 @@ __all__ = [
     "parse_args",
     "profile_encoder_config_from_config",
     "profile_projector_config_from_config",
+    "profile_vae_config_from_config",
     "trainable_components_config_from_config",
     "save_args",
 ]

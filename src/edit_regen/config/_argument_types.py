@@ -173,6 +173,45 @@ class ProfileProjectorConfig:
 
 
 @dataclass
+class ProfileVAEConfig:
+    """Diagonal-Gaussian posterior settings for profile reconstruction."""
+
+    intermediate_dim: int = 1024
+    log_variance_init: float = -10.0
+    min_log_variance: float = -30.0
+    max_log_variance: float = 20.0
+
+    def validate(self) -> None:
+        if (
+            isinstance(self.intermediate_dim, bool)
+            or not isinstance(self.intermediate_dim, int)
+            or self.intermediate_dim <= 0
+        ):
+            raise ValueError("intermediate_dim must be a positive integer")
+        for name in (
+            "log_variance_init",
+            "min_log_variance",
+            "max_log_variance",
+        ):
+            value = float(getattr(self, name))
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+            setattr(self, name, value)
+        if self.min_log_variance >= self.max_log_variance:
+            raise ValueError(
+                "min_log_variance must be smaller than max_log_variance"
+            )
+        if not (
+            self.min_log_variance
+            <= self.log_variance_init
+            <= self.max_log_variance
+        ):
+            raise ValueError(
+                "log_variance_init must lie within the configured clamp"
+            )
+
+
+@dataclass
 class TextModelArguments:
     """Text architecture, pretrained model, and optional fine-tuned state."""
 
@@ -247,6 +286,9 @@ class TextTrainingArguments(HFTrainingArguments):
     fixed_noise_scale: float | None = None
     fixed_noise_ramp_steps: int = 284
     fixed_noise_checkpoint_era_lora: bool = True
+    posterior_learning_rate: float = 1.0e-4
+    posterior_weight_decay: float = 0.01
+    vae_kl_warmup_ratio: float = 0.1
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -297,6 +339,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "Trainer",
             "ReGenTrainer",
             "ProfileEncodingTrainer",
+            "VAEProfileEncodingTrainer",
             "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
         }:
@@ -309,11 +352,18 @@ class TextTrainingArguments(HFTrainingArguments):
             "decoder_lora_weight_decay",
             "copy_gate_weight_decay",
             "full_decoder_weight_decay",
+            "posterior_weight_decay",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
             setattr(self, name, value)
+        self.vae_kl_warmup_ratio = float(self.vae_kl_warmup_ratio)
+        if (
+            not math.isfinite(self.vae_kl_warmup_ratio)
+            or not 0.0 < self.vae_kl_warmup_ratio <= 1.0
+        ):
+            raise ValueError("vae_kl_warmup_ratio must be finite and in (0, 1]")
         if self.trainer_class == "FixedNoiseProfileEncodingTrainer":
             if not self.fixed_noise_stats_path:
                 raise ValueError(
@@ -341,6 +391,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "decoder_lora_learning_rate",
             "copy_gate_learning_rate",
             "full_decoder_learning_rate",
+            "posterior_learning_rate",
         ):
             value = getattr(self, name)
             if value is None:

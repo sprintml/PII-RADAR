@@ -26,6 +26,7 @@ config/
 │   ├── backbone/                     # pretrained checkpoints
 │   ├── profile_encoder/              # opt-in profile encoder settings
 │   ├── profile_projector/            # opt-in LLM-space projector settings
+│   ├── profile_vae/                  # opt-in Gaussian posterior settings
 │   ├── dataset/
 │   │   ├── privasis_synthetic/{full,smoke,precompute}.yaml
 │   │   └── privasis_profiles/{full,smoke,validation,precompute}.yaml
@@ -228,8 +229,31 @@ bash bash_scripts/regen/precompute_privasis_profiles.bash \
 ```
 
 Set `profile_encoder.decoder_is_causal=false` to use bidirectional attention in
-the frozen Qwen profile decoder. The base profile encoder configuration uses
-causal decoder attention.
+the frozen Qwen profile decoder. The ModernBERT reconstruction stacks select
+this explicitly.
+
+The variational reconstruction stack adds two 768→1024→768 posterior MLPs and
+trains with a token-summed negative ELBO. Training samples
+`z = mean + std * epsilon`; validation decodes `z = mean`. Its KL coefficient
+ramps from zero to one over the first 10% of optimizer updates:
+
+```bash
+torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
+  stack=profile_reconstruction_vae_modernbert
+```
+
+`stack=profile_reconstruction_vae_modernbert_warm_start` instead imports the
+topology-matching bidirectional rank-8 reconstruction adapter configured by
+`architecture.initialization_ckpt_path`. A VAE checkpoint is restored with
+`architecture.pretrained_ckpt_path`; the two settings have distinct contracts.
+
+Each training log window reports `vae_objective`, reconstruction NLL per
+profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,
+posterior standard-deviation range, posterior-mean norm, and KL range. It also
+reports active-dimension counts and fractions using both
+`Var_x(mean_j) > 0.01` and mean coordinate KL above `0.01` nat. These numeric
+diagnostics are reduced across ranks and are training-only; validation keeps
+the deterministic `z = mean` route and standard `eval_*` reporting.
 
 The profile recipe loads frozen Qwen in BF16 while keeping the encoder,
 projector, shared canvas, their gradients, and optimizer state in FP32. Adapter

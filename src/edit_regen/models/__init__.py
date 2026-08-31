@@ -9,6 +9,7 @@ from .checkpoints import (
     sha256_file,
     state_dict_sha256,
     warm_start_model_checkpoint,
+    warm_start_variational_model_checkpoint,
 )
 from .factory import (
     PROFILE_ENCODING_LLM_NAMES,
@@ -33,7 +34,12 @@ from .lora import (
     lora_state_dict,
     merge_qwen_attention_lora,
 )
-from .profile_encoder import ModernBertProfileEncoder, ProfileEncoder
+from .profile_encoder import (
+    GaussianProfileLatent,
+    GaussianProfilePosterior,
+    ModernBertProfileEncoder,
+    ProfileEncoder,
+)
 from .profile_encoder_decoder import ProfileDecodeOutput, ProfileEncoderDecoder
 from .profile_conditioned_regen import (
     ProfileConditionedQwen3RegenLM,
@@ -41,6 +47,10 @@ from .profile_conditioned_regen import (
     TARGET_PROFILE_SERIALIZATION,
 )
 from .profile_projector import ProfileProjector
+from .variational_profile_encoder_decoder import (
+    VariationalProfileEncoderDecoder,
+    VariationalProfileEncoderDecoderOutput,
+)
 from .regen import (
     COPY_TOKEN,
     Qwen3RegenLM,
@@ -60,10 +70,14 @@ __all__ = [
     "PROFILE_CONDITIONED_REGEN_LLM_NAMES",
     "ProfileDecodeOutput",
     "ModernBertProfileEncoder",
+    "GaussianProfileLatent",
+    "GaussianProfilePosterior",
     "ProfileEncoder",
     "ProfileEncoderDecoder",
     "ProfileConditionedQwen3RegenLM",
     "ProfileProjector",
+    "VariationalProfileEncoderDecoder",
+    "VariationalProfileEncoderDecoderOutput",
     "Qwen3RegenLM",
     "REGEN_LLM_NAMES",
     "RegenLM",
@@ -82,6 +96,7 @@ __all__ = [
     "sha256_file",
     "state_dict_sha256",
     "warm_start_model_checkpoint",
+    "warm_start_variational_model_checkpoint",
     "assert_fresh_lora",
     "inject_qwen_attention_lora",
     "lora_named_parameters",

@@ -9,6 +9,7 @@ from src.edit_regen.data import DataMode, build_data_bundle
 from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_encoding import ProfileEncodingTrainer
+from .vae_profile_encoding import VAEProfileEncodingTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .regen import ReGenTrainer
 
@@ -62,6 +63,13 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
             data_args,
             training_args,
         )
+    if training_args.trainer_class == "VAEProfileEncodingTrainer":
+        return get_vae_profile_encoding_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
     if training_args.trainer_class == "FixedNoiseProfileEncodingTrainer":
         return get_fixed_noise_profile_encoding_trainer(
             model,
@@ -87,6 +95,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
     raise ValueError(
         f"Unknown text trainer_class={training_args.trainer_class!r}; "
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
+        "'VAEProfileEncodingTrainer', "
         "'FixedNoiseProfileEncodingTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
@@ -132,6 +141,22 @@ def get_fixed_noise_profile_encoding_trainer(
 ) -> FixedNoiseProfileEncodingTrainer:
     return _get_trainer(
         FixedNoiseProfileEncodingTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        data_mode=DataMode.PROFILE_RECONSTRUCTION,
+    )
+
+
+def get_vae_profile_encoding_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> VAEProfileEncodingTrainer:
+    return _get_trainer(
+        VAEProfileEncodingTrainer,
         model,
         tokenizer,
         data_args,

@@ -12,12 +12,17 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileVAEConfig,
     TrainableComponentsConfig,
     TrainingArguments,
 )
 
-from .checkpoints import load_model_checkpoint
+from .checkpoints import (
+    load_model_checkpoint,
+    warm_start_variational_model_checkpoint,
+)
 from .profile_encoder_decoder import ProfileEncoderDecoder
+from .variational_profile_encoder_decoder import VariationalProfileEncoderDecoder
 from .profile_conditioned_regen import ProfileConditionedQwen3RegenLM
 from .regen import Qwen3RegenLM, RegenTokenizer
 
@@ -64,6 +69,7 @@ def load_model_and_tokenizer(
     *,
     profile_encoder_config: ProfileEncoderConfig | None = None,
     profile_projector_config: ProfileProjectorConfig | None = None,
+    profile_vae_config: ProfileVAEConfig | None = None,
     decoder_lora_config: DecoderLoRAConfig | None = None,
     trainable_components_config: TrainableComponentsConfig | None = None,
 ):
@@ -96,6 +102,26 @@ def load_model_and_tokenizer(
         raise ValueError(
             "profile_encoder/profile_projector settings require a "
             "profile-encoding architecture"
+        )
+    if profile_vae_config is not None and not profile_encoding:
+        raise ValueError(
+            "profile_vae settings require the profile-encoding architecture"
+        )
+    if (
+        training_args.trainer_class == "VAEProfileEncodingTrainer"
+    ) != (profile_vae_config is not None):
+        raise ValueError(
+            "VAEProfileEncodingTrainer and profile_vae configuration must be "
+            "selected together"
+        )
+    if (
+        profile_vae_config is not None
+        and model_args.initialization_ckpt_path is not None
+        and model_args.pretrained_ckpt_path is not None
+    ):
+        raise ValueError(
+            "Variational profile runs cannot combine initialization_ckpt_path "
+            "with pretrained_ckpt_path"
         )
 
     tokenizer_cls: Type = model_to_tokenizer[llm_name]
@@ -174,7 +200,15 @@ def load_model_and_tokenizer(
     if hasattr(tokenizer, "copy_token_id"):
         model.copy_token_id = int(tokenizer.copy_token_id)
     if profile_encoding:
-        model = ProfileEncoderDecoder(
+        profile_model_cls = (
+            VariationalProfileEncoderDecoder
+            if profile_vae_config is not None
+            else ProfileEncoderDecoder
+        )
+        profile_model_kwargs = {}
+        if profile_vae_config is not None:
+            profile_model_kwargs["vae_config"] = profile_vae_config
+        model = profile_model_cls(
             decoder=model,
             encoder_config=profile_encoder_config,
             projector_config=profile_projector_config,
@@ -185,8 +219,17 @@ def load_model_and_tokenizer(
             tokenizer_fingerprint=profile_tokenizer_fingerprint,
             encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
             profile_serialization=profile_serialization,
+            **profile_model_kwargs,
         )
         model.encoder_tokenizer = encoder_tokenizer
+        if profile_vae_config is not None and model_args.initialization_ckpt_path:
+            ancestry = warm_start_variational_model_checkpoint(
+                model,
+                model_args.initialization_ckpt_path,
+            )
+            model_args.initialization_ckpt_path = str(
+                ancestry["source_checkpoint"]
+            )
     elif profile_conditioned_regen:
         if decoder_lora_config is None or trainable_components_config is None:
             raise ValueError(

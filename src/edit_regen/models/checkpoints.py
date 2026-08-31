@@ -44,6 +44,9 @@ def checkpoint_component_hashes(
         "projector": {
             name: value for name, value in state_dict.items() if name.startswith("projector.")
         },
+        "posterior": {
+            name: value for name, value in state_dict.items() if name.startswith("posterior.")
+        },
         "canvas": {
             name: value
             for name, value in state_dict.items()
@@ -100,7 +103,14 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
     if callable(checkpoint_state) and callable(checkpoint_metadata):
         state_dict = checkpoint_state()
         metadata = dict(checkpoint_metadata())
-        if metadata.get("format_version") == 4:
+        if (
+            metadata.get("checkpoint_type") == "profile_encoder_decoder_adapter"
+            and metadata.get("format_version") == 4
+        ) or (
+            metadata.get("checkpoint_type")
+            == "variational_profile_encoder_decoder_adapter"
+            and metadata.get("format_version") == 1
+        ):
             metadata["component_hashes"] = checkpoint_component_hashes(state_dict)
         if metadata.get("checkpoint_type") == "profile_conditioned_regen":
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
@@ -145,7 +155,23 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
         comparison_metadata = dict(metadata)
         version = comparison_metadata.get("format_version")
         checkpoint_type = comparison_metadata.get("checkpoint_type")
-        if checkpoint_type != "profile_encoder_decoder_adapter":
+        if (
+            checkpoint_type == "variational_profile_encoder_decoder_adapter"
+            and version == 1
+        ):
+            stored_hashes = comparison_metadata.get("component_hashes")
+            actual_hashes = checkpoint_component_hashes(state_dict)
+            if stored_hashes != actual_hashes:
+                raise ValueError(
+                    "Variational adapter checkpoint component hashes are invalid: "
+                    f"stored={stored_hashes}, actual={actual_hashes}"
+                )
+            identity_keys = tuple(
+                key
+                for key in expected_metadata
+                if key not in {"component_hashes", "initialization_ancestry"}
+            )
+        elif checkpoint_type != "profile_encoder_decoder_adapter":
             if checkpoint_type == "profile_conditioned_regen" and version == 1:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
@@ -221,7 +247,14 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
             f"examples: {list(state_dict)[:10]}"
         )
     incompatible = model.load_state_dict(state_dict, strict=False)
-    if adapter_checkpoint and metadata.get("format_version") == 4:
+    if adapter_checkpoint and (
+        (
+            metadata.get("checkpoint_type") == "profile_encoder_decoder_adapter"
+            and metadata.get("format_version") == 4
+        )
+        or metadata.get("checkpoint_type")
+        == "variational_profile_encoder_decoder_adapter"
+    ):
         setattr(
             model,
             "initialization_ancestry",
@@ -326,6 +359,123 @@ def warm_start_model_checkpoint(
         "transferred_components": ["encoder", "projector", "canvas"],
         "optimizer_transferred": False,
         "lora_transferred": False,
+    }
+    model.initialization_ancestry = ancestry
+    return ancestry
+
+
+def warm_start_variational_model_checkpoint(
+    model,
+    checkpoint_path: str | Path,
+) -> dict[str, object]:
+    """Initialize a VAE from a topology-matching deterministic adapter."""
+    path = resolve_model_checkpoint(checkpoint_path)
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(payload, dict):
+        raise TypeError(f"Checkpoint {path} does not contain a mapping")
+    metadata = payload.get("metadata")
+    state_dict = payload.get("state_dict")
+    if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
+        raise ValueError("Variational warm-start requires an adapter checkpoint")
+    if (
+        metadata.get("checkpoint_type") != "profile_encoder_decoder_adapter"
+        or metadata.get("format_version") != 4
+    ):
+        raise ValueError(
+            "Variational warm-start requires a deterministic v4 profile adapter"
+        )
+    if metadata.get("component_hashes") != checkpoint_component_hashes(state_dict):
+        raise ValueError("Variational warm-start source component hashes are invalid")
+
+    current_metadata = dict(model.checkpoint_metadata())
+    if current_metadata.get("checkpoint_type") != (
+        "variational_profile_encoder_decoder_adapter"
+    ):
+        raise TypeError("Warm-start destination must be a variational profile model")
+    identity_keys = (
+        "base_model_name_or_path",
+        "qwen_revision",
+        "qwen_source_sha256",
+        "tokenizer_fingerprint",
+        "profile_serialization",
+        "trainable_dtype",
+        "decoder_is_causal",
+        "qwen_attention_mode",
+        "encoder_kind",
+        "encoder_repository",
+        "encoder_revision",
+        "encoder_pooling",
+        "encoder_pretrained_initialization",
+        "encoder_tokenizer_fingerprint",
+        "encoder_topology",
+        "projector_topology",
+        "lora_topology",
+    )
+    mismatches = {
+        key: (metadata.get(key), current_metadata.get(key))
+        for key in identity_keys
+        if metadata.get(key) != current_metadata.get(key)
+    }
+    if mismatches:
+        raise ValueError(
+            "Variational warm-start topology does not match the selected model: "
+            f"{mismatches}"
+        )
+
+    transfer_prefixes = ("encoder.", "projector.")
+    transfer = {
+        name: value
+        for name, value in state_dict.items()
+        if name.startswith(transfer_prefixes)
+        or name == "canvas_embedding"
+        or (
+            name.startswith("decoder.")
+            and (name.endswith(".lora_A") or name.endswith(".lora_B"))
+        )
+    }
+    destination_state = model.checkpoint_state_dict()
+    expected = {
+        name
+        for name in destination_state
+        if name.startswith(transfer_prefixes)
+        or name == "canvas_embedding"
+        or (
+            name.startswith("decoder.")
+            and (name.endswith(".lora_A") or name.endswith(".lora_B"))
+        )
+    }
+    if set(transfer) != expected:
+        raise ValueError(
+            "Variational warm-start adapter keys do not match destination; "
+            f"missing={sorted(expected - set(transfer))}, "
+            f"unexpected={sorted(set(transfer) - expected)}"
+        )
+    incompatible = model.load_state_dict(transfer, strict=False)
+    if incompatible.unexpected_keys:
+        raise ValueError(
+            "Variational warm-start produced unexpected keys: "
+            f"{incompatible.unexpected_keys}"
+        )
+    posterior_missing = {
+        name for name in destination_state if name.startswith("posterior.")
+    }
+    if not posterior_missing.issubset(set(incompatible.missing_keys)):
+        raise ValueError("Variational posterior heads were not kept fresh")
+
+    ancestry = {
+        "operation": "deterministic_to_variational_warm_start",
+        "source_checkpoint": str(path.resolve()),
+        "source_sha256": sha256_file(path),
+        "source_format_version": 4,
+        "source_attention_mode": metadata.get("qwen_attention_mode"),
+        "transferred_components": [
+            "encoder",
+            "projector",
+            "canvas",
+            "decoder_lora",
+        ],
+        "posterior_initialized_fresh": True,
+        "optimizer_transferred": False,
     }
     model.initialization_ancestry = ancestry
     return ancestry

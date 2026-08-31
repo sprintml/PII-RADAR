@@ -14,6 +14,7 @@ from ._argument_types import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -72,6 +73,19 @@ def profile_projector_config_from_config(
     projector_config = ProfileProjectorConfig(**values)
     projector_config.validate()
     return projector_config
+
+
+def profile_vae_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> ProfileVAEConfig | None:
+    """Return the optional, strictly validated profile-VAE config."""
+    payload = config_to_dict(config)
+    if "profile_vae" not in payload:
+        return None
+    values = _validated_component(payload, "profile_vae", ProfileVAEConfig)
+    vae_config = ProfileVAEConfig(**values)
+    vae_config.validate()
+    return vae_config
 
 
 def decoder_lora_config_from_config(

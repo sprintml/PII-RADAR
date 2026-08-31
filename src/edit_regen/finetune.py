@@ -11,6 +11,7 @@ from src.edit_regen.config import (
     parse_args,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
+    profile_vae_config_from_config,
     trainable_components_config_from_config,
 )
 from src.edit_regen.runtime import (
@@ -37,6 +38,11 @@ def train(config: DictConfig) -> None:
         if getattr(config, "profile_projector", None) is not None
         else None
     )
+    vae_config = (
+        profile_vae_config_from_config(config)
+        if getattr(config, "profile_vae", None) is not None
+        else None
+    )
     decoder_lora_config = (
         decoder_lora_config_from_config(config)
         if getattr(config, "decoder_lora", None) is not None
@@ -48,10 +54,15 @@ def train(config: DictConfig) -> None:
         else None
     )
     profile_kwargs = {}
-    if encoder_config is not None or projector_config is not None:
+    if (
+        encoder_config is not None
+        or projector_config is not None
+        or vae_config is not None
+    ):
         profile_kwargs = {
             "profile_encoder_config": encoder_config,
             "profile_projector_config": projector_config,
+            "profile_vae_config": vae_config,
             "decoder_lora_config": decoder_lora_config,
             "trainable_components_config": trainable_components_config,
         }

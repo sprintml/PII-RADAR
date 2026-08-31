@@ -1,0 +1,11 @@
+# @package recipe
+
+defaults:
+  - campaign_modernbert
+  - _self_
+
+name: vae
+trainer_class: VAEProfileEncodingTrainer
+posterior_learning_rate: 1.0e-4
+posterior_weight_decay: 0.01
+vae_kl_warmup_ratio: 0.1

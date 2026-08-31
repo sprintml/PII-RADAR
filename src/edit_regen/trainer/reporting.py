@@ -38,6 +38,9 @@ _WANDB_EDIT_COLUMNS = (
     "predicted_edit",
 )
 
+_VAE_ACTIVE_VARIANCE_THRESHOLD = 0.01
+_VAE_ACTIVE_KL_THRESHOLD = 0.01
+
 
 @dataclass(frozen=True)
 class ReGenReportBatch:
@@ -94,6 +97,17 @@ def _output_value(outputs: object, name: str):
         raise ValueError(f"Model outputs do not expose {name!r}") from error
 
 
+def _finite_output_scalar(outputs: object, name: str) -> Tensor:
+    """Read one finite scalar tensor from model outputs."""
+    value = _output_value(outputs, name)
+    if not isinstance(value, Tensor) or value.numel() != 1:
+        raise ValueError(f"Model output {name!r} must be a scalar tensor")
+    value = value.reshape(())
+    if not torch.isfinite(value.detach()).all():
+        raise FloatingPointError(f"Model output {name!r} is non-finite")
+    return value
+
+
 def _report_destinations(report_to) -> set[str]:
     """Normalize configured reporting integrations and discard disabled values."""
     destinations = (report_to,) if isinstance(report_to, str) else (report_to or ())
@@ -142,6 +156,46 @@ class _DistributedTensorAccumulator:
         reduced = trainer.accelerator.reduce(total, reduction="sum")
         self._total = None
         return reduced
+
+
+class _DistributedExtremaAccumulator:
+    """Accumulate fixed-shape minima/maxima and reduce them across ranks."""
+
+    def __init__(self) -> None:
+        self._minimum: Tensor | None = None
+        self._maximum: Tensor | None = None
+
+    def add(self, *, minima: Tensor, maxima: Tensor) -> None:
+        minima = minima.detach()
+        maxima = maxima.detach()
+        if minima.shape != maxima.shape:
+            raise ValueError("Extrema minima and maxima must have matching shapes")
+        if not torch.isfinite(minima).all() or not torch.isfinite(maxima).all():
+            raise FloatingPointError("Reporting extrema must be finite")
+        if not torch.all(minima <= maxima):
+            raise ValueError("Reporting minima cannot exceed maxima")
+        if self._minimum is None:
+            self._minimum = minima.clone()
+            self._maximum = maxima.clone()
+            return
+        if self._minimum.shape != minima.shape:
+            raise ValueError("Reporting extrema changed shape between batches")
+        self._minimum = torch.minimum(self._minimum, minima)
+        self._maximum = torch.maximum(self._maximum, maxima)
+
+    def reduce_and_reset(self, trainer) -> tuple[Tensor, Tensor] | None:
+        minimum = self._minimum
+        maximum = self._maximum
+        if minimum is None or maximum is None:
+            return None
+        # Accelerate supports distributed MAX but not MIN.  Reducing the
+        # negated minimum produces the global minimum without backend-specific
+        # collectives.
+        packed = torch.stack((maximum, -minimum))
+        reduced = trainer.accelerator.reduce(packed, reduction="max")
+        self._minimum = None
+        self._maximum = None
+        return -reduced[1], reduced[0]
 
 
 def _decode(
@@ -711,3 +765,287 @@ class ProfileReportingStrategy:
                     )
         if profile_count > 0:
             logs["profile_exact_match"] = exact_profiles / profile_count
+
+
+class VAEProfileReportingStrategy:
+    """Report reconstruction quality, ELBO terms, and posterior health."""
+
+    def __init__(self) -> None:
+        self._profile_metrics = ProfileReportingStrategy()
+        self._scalar_totals = _DistributedTensorAccumulator()
+        self._posterior_totals = _DistributedTensorAccumulator()
+        self._posterior_extrema = _DistributedExtremaAccumulator()
+        self._latent_dim: int | None = None
+
+    def should_capture(self, *, trainer, model) -> bool:
+        """Capture every training microbatch and never capture evaluation."""
+        del trainer
+        return bool(model.training)
+
+    @staticmethod
+    def _supervised_token_count(batch: ProfileReportBatch) -> Tensor:
+        labels = batch.labels
+        if not isinstance(labels, Tensor) or labels.ndim != 2:
+            raise ValueError(
+                "VAE profile labels must be a tensor with shape [batch, sequence]"
+            )
+        supervised = labels.ne(-100)
+        attention_mask = batch.attention_mask
+        if attention_mask is not None:
+            if (
+                not isinstance(attention_mask, Tensor)
+                or attention_mask.shape != labels.shape
+            ):
+                raise ValueError(
+                    "VAE profile attention_mask must match the labels shape"
+                )
+            if not torch.all((attention_mask == 0) | (attention_mask == 1)):
+                raise ValueError(
+                    "VAE profile attention_mask values must be 0/False or 1/True"
+                )
+            supervised &= attention_mask.to(
+                device=labels.device,
+                dtype=torch.bool,
+            )
+        token_count = supervised.sum()
+        if token_count.item() <= 0:
+            raise ValueError("VAE reporting requires supervised profile tokens")
+        return token_count
+
+    def _posterior_parameters(
+        self,
+        *,
+        outputs: object,
+        batch_size: int,
+    ) -> tuple[Tensor, Tensor]:
+        mean = _output_value(outputs, "posterior_mean")
+        log_variance = _output_value(outputs, "posterior_log_variance")
+        if (
+            not isinstance(mean, Tensor)
+            or not isinstance(log_variance, Tensor)
+            or mean.ndim != 2
+            or mean.shape != log_variance.shape
+        ):
+            raise ValueError(
+                "VAE posterior mean and log variance must be matching "
+                "[batch, latent] tensors"
+            )
+        if mean.shape[0] != batch_size or mean.shape[1] <= 0:
+            raise ValueError(
+                "VAE posterior tensors must match the profile batch and have "
+                "a positive latent width"
+            )
+        if not torch.isfinite(mean.detach()).all():
+            raise FloatingPointError("VAE posterior mean is non-finite")
+        if not torch.isfinite(log_variance.detach()).all():
+            raise FloatingPointError("VAE posterior log variance is non-finite")
+        latent_dim = int(mean.shape[1])
+        if self._latent_dim is None:
+            self._latent_dim = latent_dim
+        elif self._latent_dim != latent_dim:
+            raise ValueError("VAE posterior latent width changed between batches")
+        return mean, log_variance
+
+    def capture(
+        self,
+        *,
+        trainer,
+        model,
+        batch: ProfileReportBatch,
+    ) -> None:
+        """Accumulate one training microbatch of VAE sufficient statistics."""
+        if not self.should_capture(trainer=trainer, model=model):
+            return
+
+        labels = batch.labels
+        if not isinstance(labels, Tensor) or labels.ndim != 2:
+            raise ValueError(
+                "VAE profile labels must be a tensor with shape [batch, sequence]"
+            )
+        batch_size = int(labels.shape[0])
+        if batch_size <= 0:
+            raise ValueError("VAE reporting batches must be non-empty")
+        supervised_token_count = self._supervised_token_count(batch)
+        mean, log_variance = self._posterior_parameters(
+            outputs=batch.outputs,
+            batch_size=batch_size,
+        )
+
+        objective = _finite_output_scalar(batch.outputs, "loss")
+        reconstruction = _finite_output_scalar(
+            batch.outputs,
+            "reconstruction_loss",
+        )
+        kl = _finite_output_scalar(batch.outputs, "kl_loss")
+        negative_elbo = _finite_output_scalar(batch.outputs, "negative_elbo")
+        beta = _finite_output_scalar(batch.outputs, "kl_beta")
+        if beta.item() < 0.0:
+            raise ValueError("VAE KL beta must be non-negative")
+
+        with torch.no_grad(), torch.autocast(
+            device_type=mean.device.type,
+            enabled=False,
+        ):
+            mean_fp64 = mean.detach().to(dtype=torch.float64)
+            log_variance_fp64 = log_variance.detach().to(dtype=torch.float64)
+            coordinate_kl = 0.5 * (
+                mean_fp64.square()
+                + log_variance_fp64.exp()
+                - 1.0
+                - log_variance_fp64
+            )
+            coordinate_kl.clamp_min_(0.0)
+            sigma = torch.exp(0.5 * log_variance_fp64)
+            if not torch.isfinite(coordinate_kl).all():
+                raise FloatingPointError("VAE coordinate KL is non-finite")
+            if not torch.isfinite(sigma).all():
+                raise FloatingPointError(
+                    "VAE posterior standard deviation is non-finite"
+                )
+
+            profile_count = mean_fp64.new_tensor(float(batch_size))
+            token_count = supervised_token_count.to(
+                device=mean.device,
+                dtype=torch.float64,
+            )
+            scalar_totals = torch.stack(
+                (
+                    objective.detach().to(dtype=torch.float64) * profile_count,
+                    reconstruction.detach().to(dtype=torch.float64)
+                    * profile_count,
+                    kl.detach().to(dtype=torch.float64) * profile_count,
+                    negative_elbo.detach().to(dtype=torch.float64)
+                    * profile_count,
+                    beta.detach().to(dtype=torch.float64) * profile_count,
+                    beta.detach().to(dtype=torch.float64)
+                    * kl.detach().to(dtype=torch.float64)
+                    * profile_count,
+                    sigma.sum(),
+                    mean_fp64.norm(dim=1).sum(),
+                    profile_count,
+                    token_count,
+                )
+            )
+            posterior_totals = torch.stack(
+                (
+                    mean_fp64.sum(dim=0),
+                    mean_fp64.square().sum(dim=0),
+                    coordinate_kl.sum(dim=0),
+                )
+            )
+            kl_per_profile = coordinate_kl.sum(dim=1)
+            extrema_minima = torch.stack(
+                (kl_per_profile.min(), sigma.min())
+            )
+            extrema_maxima = torch.stack(
+                (kl_per_profile.max(), sigma.max())
+            )
+
+        self._scalar_totals.add(scalar_totals)
+        self._posterior_totals.add(posterior_totals)
+        self._posterior_extrema.add(
+            minima=extrema_minima,
+            maxima=extrema_maxima,
+        )
+        # Profile reconstruction accuracy remains sampled only on the logging
+        # step selected by ProfileReportingStrategy.
+        self._profile_metrics.capture(
+            trainer=trainer,
+            model=model,
+            batch=batch,
+        )
+
+    def flush(self, *, trainer, logs: dict[str, float]) -> None:
+        """Reduce one training window into tracker-compatible scalar metrics."""
+        self._profile_metrics.flush(trainer=trainer, logs=logs)
+        if "loss" not in logs:
+            return
+
+        scalar_totals = self._scalar_totals.reduce_and_reset(trainer)
+        if scalar_totals is None:
+            return
+        posterior_totals = self._posterior_totals.reduce_and_reset(trainer)
+        extrema = self._posterior_extrema.reduce_and_reset(trainer)
+        if posterior_totals is None or extrema is None:
+            raise RuntimeError("VAE reporting accumulators are out of sync")
+        if scalar_totals.shape != (10,):
+            raise ValueError("Reduced VAE scalar totals have an invalid shape")
+        if posterior_totals.ndim != 2 or posterior_totals.shape[0] != 3:
+            raise ValueError("Reduced VAE posterior totals have an invalid shape")
+
+        (
+            objective_sum,
+            reconstruction_sum,
+            kl_sum,
+            negative_elbo_sum,
+            beta_sum,
+            weighted_kl_sum,
+            sigma_sum,
+            posterior_mean_l2_sum,
+            profile_count,
+            supervised_token_count,
+        ) = scalar_totals
+        profile_count_value = float(profile_count.item())
+        supervised_token_count_value = float(supervised_token_count.item())
+        if profile_count_value <= 0.0:
+            raise ValueError("Reduced VAE profile count must be positive")
+        if supervised_token_count_value <= 0.0:
+            raise ValueError("Reduced VAE supervised token count must be positive")
+
+        latent_dim = int(posterior_totals.shape[1])
+        if latent_dim <= 0 or (
+            self._latent_dim is not None and latent_dim != self._latent_dim
+        ):
+            raise ValueError("Reduced VAE posterior width is invalid")
+        mean_sum, mean_square_sum, coordinate_kl_sum = posterior_totals
+        coordinate_mean = mean_sum / profile_count
+        coordinate_variance = (
+            mean_square_sum / profile_count - coordinate_mean.square()
+        ).clamp_min(0.0)
+        coordinate_kl_mean = coordinate_kl_sum / profile_count
+        active_dimensions = coordinate_variance.gt(
+            _VAE_ACTIVE_VARIANCE_THRESHOLD
+        ).sum()
+        kl_active_dimensions = coordinate_kl_mean.gt(
+            _VAE_ACTIVE_KL_THRESHOLD
+        ).sum()
+        extrema_minima, extrema_maxima = extrema
+        if extrema_minima.shape != (2,) or extrema_maxima.shape != (2,):
+            raise ValueError("Reduced VAE posterior extrema have an invalid shape")
+
+        profile_divisor = profile_count_value
+        logs.update(
+            {
+                "vae_objective": float(objective_sum.item()) / profile_divisor,
+                "vae_reconstruction_nll": float(reconstruction_sum.item())
+                / profile_divisor,
+                "vae_reconstruction_nll_per_token": float(
+                    reconstruction_sum.item()
+                )
+                / supervised_token_count_value,
+                "vae_kl": float(kl_sum.item()) / profile_divisor,
+                "vae_kl_per_latent_dimension": float(kl_sum.item())
+                / (profile_divisor * latent_dim),
+                "vae_weighted_kl": float(weighted_kl_sum.item())
+                / profile_divisor,
+                "vae_negative_elbo": float(negative_elbo_sum.item())
+                / profile_divisor,
+                "vae_beta": float(beta_sum.item()) / profile_divisor,
+                "vae_kl_per_profile_min": float(extrema_minima[0].item()),
+                "vae_kl_per_profile_max": float(extrema_maxima[0].item()),
+                "vae_posterior_std": float(sigma_sum.item())
+                / (profile_divisor * latent_dim),
+                "vae_posterior_std_min": float(extrema_minima[1].item()),
+                "vae_posterior_std_max": float(extrema_maxima[1].item()),
+                "vae_posterior_mean_l2": float(posterior_mean_l2_sum.item())
+                / profile_divisor,
+                "vae_active_dimensions": float(active_dimensions.item()),
+                "vae_active_fraction": float(active_dimensions.item())
+                / latent_dim,
+                "vae_kl_active_dimensions": float(
+                    kl_active_dimensions.item()
+                ),
+                "vae_kl_active_fraction": float(kl_active_dimensions.item())
+                / latent_dim,
+            }
+        )

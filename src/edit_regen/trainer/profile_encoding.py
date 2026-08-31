@@ -55,6 +55,7 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             return super().create_optimizer()
         grouped: dict[str, list[torch.nn.Parameter]] = {
             "encoder": [],
+            "posterior": [],
             "projector_canvas": [],
             "decoder_lora": [],
         }
@@ -64,6 +65,8 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
                 continue
             if name.startswith("encoder."):
                 grouped["encoder"].append(parameter)
+            elif name.startswith("posterior."):
+                grouped["posterior"].append(parameter)
             elif name.startswith("projector.") or name == "canvas_embedding":
                 grouped["projector_canvas"].append(parameter)
             elif name.startswith("decoder.") and (
@@ -96,13 +99,24 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
                 "lr": float(encoder_lr),
                 "weight_decay": float(self.args.encoder_weight_decay),
             },
+        ]
+        if grouped["posterior"]:
+            parameter_groups.append(
+                {
+                    "name": "posterior",
+                    "params": grouped["posterior"],
+                    "lr": float(self.args.posterior_learning_rate),
+                    "weight_decay": float(self.args.posterior_weight_decay),
+                }
+            )
+        parameter_groups.append(
             {
                 "name": "projector_canvas",
                 "params": grouped["projector_canvas"],
                 "lr": float(projector_lr),
                 "weight_decay": 0.0,
-            },
-        ]
+            }
+        )
         if grouped["decoder_lora"]:
             parameter_groups.append(
                 {

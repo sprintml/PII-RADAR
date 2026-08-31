@@ -6,6 +6,7 @@ from .arguments import (
     ModelArguments,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -19,6 +20,7 @@ from .arguments import (
     parse_args,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
+    profile_vae_config_from_config,
     trainable_components_config_from_config,
     save_args,
 )
@@ -29,6 +31,7 @@ __all__ = [
     "ModelArguments",
     "ProfileEncoderConfig",
     "ProfileProjectorConfig",
+    "ProfileVAEConfig",
     "TextDataArguments",
     "TextModelArguments",
     "TextTrainingArguments",
@@ -42,6 +45,7 @@ __all__ = [
     "parse_args",
     "profile_encoder_config_from_config",
     "profile_projector_config_from_config",
+    "profile_vae_config_from_config",
     "trainable_components_config_from_config",
     "save_args",
 ]

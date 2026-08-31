@@ -3,11 +3,162 @@
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
 
-from src.edit_regen.config import ProfileEncoderConfig
+from src.edit_regen.config import ProfileEncoderConfig, ProfileVAEConfig
+
+
+class GaussianProfilePosterior(NamedTuple):
+    """Parameters and selected state of a diagonal Gaussian posterior."""
+
+    mean: Tensor
+    log_variance: Tensor
+    standard_deviation: Tensor
+    latent: Tensor
+    kl_per_profile: Tensor
+
+
+class GaussianProfileLatent(nn.Module):
+    """Project pooled profile states into a diagonal Gaussian posterior."""
+
+    def __init__(self, input_dim: int, config: ProfileVAEConfig) -> None:
+        super().__init__()
+        if isinstance(input_dim, bool) or not isinstance(input_dim, int):
+            raise TypeError("input_dim must be an integer")
+        if input_dim <= 0:
+            raise ValueError("input_dim must be positive")
+        if not isinstance(config, ProfileVAEConfig):
+            raise TypeError("config must be a ProfileVAEConfig")
+        config.validate()
+
+        self.input_dim = int(input_dim)
+        self.output_dim = int(input_dim)
+        self.config = config
+        self.mean_projector = self._projector(config.intermediate_dim)
+        self.log_variance_projector = self._projector(config.intermediate_dim)
+        with torch.no_grad():
+            self.mean_projector[-1].weight.zero_()
+            self.mean_projector[-1].bias.zero_()
+            self.log_variance_projector[-1].weight.zero_()
+            self.log_variance_projector[-1].bias.fill_(
+                config.log_variance_init
+            )
+
+    def _projector(self, intermediate_dim: int) -> nn.Sequential:
+        return nn.Sequential(
+            nn.Linear(
+                self.input_dim,
+                intermediate_dim,
+                dtype=torch.float32,
+            ),
+            nn.SiLU(),
+            nn.Linear(
+                intermediate_dim,
+                self.output_dim,
+                dtype=torch.float32,
+            ),
+        )
+
+    def posterior_parameters(self, encoded_profiles: Tensor) -> tuple[Tensor, Tensor]:
+        """Return FP32 posterior mean and clamped log-variance."""
+        self._validate_encoded(encoded_profiles)
+        with torch.autocast(
+            device_type=encoded_profiles.device.type,
+            enabled=False,
+        ):
+            encoded = encoded_profiles.float()
+            mean = encoded + self.mean_projector(encoded)
+            log_variance = self.log_variance_projector(encoded).clamp(
+                self.config.min_log_variance,
+                self.config.max_log_variance,
+            )
+        return mean, log_variance
+
+    @staticmethod
+    def kl_divergence(mean: Tensor, log_variance: Tensor) -> Tensor:
+        """Return KL(q(z|x) || N(0,I)) summed over latent coordinates."""
+        if mean.shape != log_variance.shape or mean.ndim != 2:
+            raise ValueError(
+                "mean and log_variance must be matching [batch, latent] tensors"
+            )
+        with torch.autocast(device_type=mean.device.type, enabled=False):
+            mean_fp32 = mean.float()
+            log_variance_fp32 = log_variance.float()
+            kl = 0.5 * (
+                mean_fp32.square()
+                + log_variance_fp32.exp()
+                - 1.0
+                - log_variance_fp32
+            ).sum(dim=-1)
+        return kl.clamp_min(0.0)
+
+    @staticmethod
+    def reparameterize(
+        mean: Tensor,
+        log_variance: Tensor,
+        *,
+        sample: bool,
+        epsilon: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor]:
+        """Select the posterior mean or draw one differentiable sample."""
+        if mean.shape != log_variance.shape or mean.ndim != 2:
+            raise ValueError(
+                "mean and log_variance must be matching [batch, latent] tensors"
+            )
+        if not isinstance(sample, bool):
+            raise TypeError("sample must be a boolean")
+        if epsilon is not None and epsilon.shape != mean.shape:
+            raise ValueError("epsilon must match the posterior parameter shape")
+        with torch.autocast(device_type=mean.device.type, enabled=False):
+            mean_fp32 = mean.float()
+            standard_deviation = torch.exp(0.5 * log_variance.float())
+            if sample:
+                noise = (
+                    torch.randn_like(mean_fp32)
+                    if epsilon is None
+                    else epsilon.to(device=mean.device, dtype=torch.float32)
+                )
+                if not torch.isfinite(noise).all():
+                    raise ValueError("epsilon must contain only finite values")
+                latent = mean_fp32 + standard_deviation * noise
+            else:
+                latent = mean_fp32
+        return latent, standard_deviation
+
+    def forward(
+        self,
+        encoded_profiles: Tensor,
+        *,
+        sample: bool,
+        epsilon: Tensor | None = None,
+    ) -> GaussianProfilePosterior:
+        mean, log_variance = self.posterior_parameters(encoded_profiles)
+        latent, standard_deviation = self.reparameterize(
+            mean,
+            log_variance,
+            sample=sample,
+            epsilon=epsilon,
+        )
+        return GaussianProfilePosterior(
+            mean=mean,
+            log_variance=log_variance,
+            standard_deviation=standard_deviation,
+            latent=latent,
+            kl_per_profile=self.kl_divergence(mean, log_variance),
+        )
+
+    def _validate_encoded(self, encoded_profiles: Tensor) -> None:
+        if not isinstance(encoded_profiles, Tensor):
+            raise TypeError("encoded_profiles must be a Tensor")
+        if encoded_profiles.ndim != 2:
+            raise ValueError("encoded_profiles must be shaped [batch, hidden]")
+        if encoded_profiles.shape[-1] != self.input_dim:
+            raise ValueError(
+                "encoded profile width must match the posterior input width"
+            )
 
 
 def _sinusoidal_positions(

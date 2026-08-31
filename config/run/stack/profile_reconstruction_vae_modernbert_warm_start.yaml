@@ -1,0 +1,20 @@
+# @package _global_
+
+defaults:
+  - /architecture: profile_encoding_qwen3
+  - /backbone: qwen3_0_6b
+  - /dataset/privasis_profile_pairs: full
+  - /recipe/profile_encoding: vae
+  - /profile_encoder: modernbert_pretrained
+  - /profile_projector: base
+  - /profile_vae: base
+  - /decoder_lora: rank8
+  - _self_
+
+architecture:
+  initialization_ckpt_path: outputs/profile_reconstruction/modernbert_pretrained_qwen_bidi_lora_full_10ep/model.pth
+
+profile_encoder:
+  decoder_is_causal: false
+
+experiment_name: profile_reconstruction_vae_modernbert_warm_start_bidirectional
