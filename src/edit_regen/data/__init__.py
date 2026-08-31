@@ -35,6 +35,7 @@ _EXPORTS = {
     "TaskCatalog": (".registry", "TaskCatalog"),
     "resolve_target": (".registry", "resolve_target"),
     "PrivasisEvalDataset": (".profiles.evaluation", "PrivasisEvalDataset"),
+    "AI4PrivacyEvalDataset": (".pii_masking", "AI4PrivacyEvalDataset"),
     "PROFILE_KEYS": (".contracts", "PROFILE_KEYS"),
     "CachedPrivasisProfileDataset": (
         ".profiles.reconstruction",

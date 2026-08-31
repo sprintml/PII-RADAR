@@ -139,6 +139,10 @@ bash bash_scripts/regen/precompute_privasis_profiles.bash \
 python -m src.edit_regen.evaluate \
   recipe/regen=low_lr \
   evaluation.dataset_task=privasis_zero_vanilla_validation
+
+python -m src.edit_regen.evaluate \
+  stack=profile_conditioned_regen \
+  evaluation.dataset_task=ai4privacy_pii_masking_300k_english_validation
 ```
 
 Synthetic ReGen preprocessing emits multiple rows per story. It selects a
@@ -157,6 +161,20 @@ remain aggregate because non-PII tokens do not have a PII type.
 Synthetic and profile-conditioned caches include these token annotations.
 Caches created with the earlier schemas must be regenerated with the same
 precompute commands before cached profile-conditioned evaluation.
+
+The AI4Privacy evaluation tasks use the pinned Hugging Face validation files.
+`ai4privacy_pii_masking_300k_english_validation` evaluates the English file;
+`ai4privacy_pii_masking_300k_validation` evaluates all six languages. They
+derive token-aligned PII positions from each row's exact `privacy_mask`
+character offsets, preserve the dataset's label names in per-type metrics, and
+skip empty or inconsistent masks. For a profile-conditioned model, the mask
+label/value pairs are serialized as encoder input. Because the dataset does not
+provide token-aligned alternative profiles, replacement accuracy on these tasks
+is same-value reconstruction; TPR/TNR are the intended metrics.
+
+`ai4privacy_pii_masking_300k_english_10k` evaluates the first 10,000 usable
+English records from the pinned training file. It uses the training file because
+the English validation file contains fewer than 10,000 records.
 
 Inspect the fully resolved training config without loading data or a model:
 

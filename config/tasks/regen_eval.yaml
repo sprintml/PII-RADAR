@@ -37,3 +37,40 @@ privasis_zero_corpus_10k:
   streaming: true
   data_file: corpus.parquet
   num_samples: 10000
+
+ai4privacy_pii_masking_300k_english_validation:
+  _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
+  dataset_name: ai4privacy/pii-masking-300k
+  revision: c8c77895a005822682b66ab547fc0422579bc1d3
+  split: validation
+  language: English
+  data_file: data/validation/1english_openpii_8k.jsonl
+
+ai4privacy_pii_masking_300k_english_10k:
+  _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
+  dataset_name: ai4privacy/pii-masking-300k
+  revision: c8c77895a005822682b66ab547fc0422579bc1d3
+  split: train
+  language: English
+  data_file: data/train/1english_openpii_30k.jsonl
+  num_samples: 10000
+
+ai4privacy_pii_masking_300k_validation:
+  _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
+  dataset_name: ai4privacy/pii-masking-300k
+  revision: c8c77895a005822682b66ab547fc0422579bc1d3
+  split: validation
+  languages:
+    - English
+    - Dutch
+    - French
+    - German
+    - Italian
+    - Spanish
+  data_files:
+    - data/validation/1english_openpii_8k.jsonl
+    - data/validation/dutch_openpii_7k.jsonl
+    - data/validation/french_openpii_8k.jsonl
+    - data/validation/german_openpii_8k.jsonl
+    - data/validation/italian_openpiii_8k.jsonl
+    - data/validation/spanish_openpii_8k.jsonl

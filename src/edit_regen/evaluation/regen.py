@@ -655,6 +655,18 @@ def evaluate_configured_regen(
             "sample_count": len(dataset),
             "skipped_record_count": getattr(dataset, "skipped_record_count", 0),
         }
+        for metadata_key in (
+            "revision",
+            "language",
+            "languages",
+            "data_files",
+            "annotation_source",
+            "source_record_count",
+            "pii_types",
+        ):
+            metadata_value = getattr(dataset, metadata_key, None)
+            if metadata_value not in (None, [], ()):
+                dataset_metadata[metadata_key] = metadata_value
         if conditioned:
             from src.edit_regen.data.contracts import (
                 PROFILE_KEYS,
@@ -663,8 +675,14 @@ def evaluate_configured_regen(
 
             dataset_metadata.update(
                 {
-                    "conditioning_profile_fields": list(PROFILE_KEYS),
-                    "conditioning_profile_serialization": PROFILE_SERIALIZATION,
+                    "conditioning_profile_fields": list(
+                        getattr(dataset, "conditioning_profile_fields", PROFILE_KEYS)
+                    ),
+                    "conditioning_profile_serialization": getattr(
+                        dataset,
+                        "conditioning_profile_serialization",
+                        PROFILE_SERIALIZATION,
+                    ),
                 }
             )
     if conditioned:
