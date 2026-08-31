@@ -1,33 +1,33 @@
 privasis_zero_vanilla_validation:
-  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  _target_: src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset
   dataset_name: nvidia/Privasis-Zero
   revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
   subset: vanilla
   split: validation
 
 privasis_zero_vanilla_test:
-  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  _target_: src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset
   dataset_name: nvidia/Privasis-Zero
   revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
   subset: vanilla
   split: test
 
 privasis_zero_hard_validation:
-  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  _target_: src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset
   dataset_name: nvidia/Privasis-Zero
   revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
   subset: hard
   split: validation
 
 privasis_zero_hard_test:
-  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  _target_: src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset
   dataset_name: nvidia/Privasis-Zero
   revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
   subset: hard
   split: test
 
 privasis_zero_corpus_10k:
-  _target_: src.edit_regen.data.privasis_eval.PrivasisEvalDataset
+  _target_: src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset
   dataset_name: nvidia/Privasis-Zero
   revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
   subset: corpus

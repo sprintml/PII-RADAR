@@ -71,7 +71,7 @@ privasis_scrubadub_non_members:
     - onion_data/privasis_scrubadub/text_pretrain_non_members.json
 
 privasis_english_templates_on_the_fly:
-  _target_: src.edit_regen.data.synthetic_pii_cache.CachedSyntheticPIITextDataset
+  _target_: src.edit_regen.data.synthetic.cache.CachedSyntheticPIITextDataset
   stories_path: data/P4Ms/scrubbed/external/privasis_english.privasis_cleaner.json
   profiles_path: data/P4Ms/scrubbed/profiles/privasis_english.json
   cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_epoch0
@@ -79,7 +79,7 @@ privasis_english_templates_on_the_fly:
   seed: 123
 
 privasis_english_profile_conditioned:
-  _target_: src.edit_regen.data.profile_conditioned_synthetic.CachedProfileConditionedSyntheticDataset
+  _target_: src.edit_regen.data.synthetic.conditioned.CachedProfileConditionedSyntheticDataset
   cache_path: data/P4Ms/scrubbed/cache/profile_conditioned_regen_qwen3_0.6B/privasis_english_epoch0
   source_cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_epoch0
   stories_path: data/P4Ms/scrubbed/external/privasis_english.privasis_cleaner.json

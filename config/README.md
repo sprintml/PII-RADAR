@@ -129,11 +129,11 @@ canonical checkpoint `model.pth` there.
 Precomputation and evaluation use the same component selections:
 
 ```bash
-python -m src.edit_regen.data.commands.precompute_synthetic_pii \
+bash bash_scripts/regen/precompute.bash \
   dataset/privasis_synthetic=full \
   precompute.workers=8
 
-python -m src.edit_regen.data.commands.precompute_privasis_profiles \
+bash bash_scripts/regen/precompute_privasis_profiles.bash \
   precompute_profiles.workers=32
 
 python -m src.edit_regen.evaluate \
