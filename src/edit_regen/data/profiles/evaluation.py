@@ -9,11 +9,13 @@ from typing import Any
 
 import pyarrow.parquet as pq
 from huggingface_hub import HfFileSystem, hf_hub_download
-from transformers import PreTrainedTokenizer
+from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
 
 from ..base import TaskDataset
+from ..contracts import PROFILE_KEYS
+from .reconstruction import format_profile
 
 _DEFAULT_DATASET_NAME = "nvidia/Privasis-Zero"
 _PINNED_REVISION = "82b66bc75d0945ba1aec255fff857e83c2ed72ca"
@@ -103,6 +105,7 @@ class PrivasisEvalDataset(TaskDataset):
         tokenizer: PreTrainedTokenizer,
         subset: str,
         split: str,
+        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
         dataset_name: str = _DEFAULT_DATASET_NAME,
         revision: str = _PINNED_REVISION,
         cache_dir: str | None = None,
@@ -141,6 +144,7 @@ class PrivasisEvalDataset(TaskDataset):
             raise ValueError("streaming Privasis evaluation requires data_file")
 
         self.tokenizer = tokenizer
+        self.encoder_tokenizer = encoder_tokenizer
         self.copy_token_id = int(copy_token_id)
         self.dataset_name = str(dataset_name)
         self.subset = str(subset)
@@ -177,10 +181,20 @@ class PrivasisEvalDataset(TaskDataset):
         )
         self._records = pq.read_table(local_path, memory_map=True)
 
-        sample_count = len(self._records)
-        if self.num_samples is not None:
-            sample_count = min(sample_count, self.num_samples)
-        self.samples.extend(range(sample_count))
+        for source_index in range(len(self._records)):
+            row = self._row_at(source_index)
+            try:
+                _, _, profile_attributes, _ = self._record_profile(
+                    row, source_index
+                )
+                if self.encoder_tokenizer is not None:
+                    format_profile(profile_attributes)
+            except ValueError:
+                self.skipped_record_count += 1
+                continue
+            self.samples.append(source_index)
+            if self.num_samples is not None and len(self.samples) >= self.num_samples:
+                break
 
     def _load_bounded_parquet(self) -> list[dict[str, Any]]:
         """Read only enough remote parquet row groups for ``num_samples``."""
@@ -198,7 +212,11 @@ class PrivasisEvalDataset(TaskDataset):
                 table = parquet.read_row_group(row_group_index, columns=columns)
                 for row in table.to_pylist():
                     try:
-                        self._record_profile_spans(row, len(records))
+                        _, _, profile_attributes, _ = self._record_profile(
+                            row, len(records)
+                        )
+                        if self.encoder_tokenizer is not None:
+                            format_profile(profile_attributes)
                     except ValueError:
                         self.skipped_record_count += 1
                         continue
@@ -221,6 +239,22 @@ class PrivasisEvalDataset(TaskDataset):
         source_index: int,
     ) -> tuple[str, str, dict[str, list[tuple[int, int]]]]:
         """Validate one row and return its ID, text, and matched profile spans."""
+        record_id, text, _, character_spans = self._record_profile(
+            row, source_index
+        )
+        return record_id, text, character_spans
+
+    def _record_profile(
+        self,
+        row: Mapping[str, Any],
+        source_index: int,
+    ) -> tuple[
+        str,
+        str,
+        dict[str, Any],
+        dict[str, list[tuple[int, int]]],
+    ]:
+        """Return one record and its allowed, literally occurring profile fields."""
         record_id = str(row.get("id", source_index))
         text = row.get(self.record_field)
         if not isinstance(text, str) or not text:
@@ -233,10 +267,20 @@ class PrivasisEvalDataset(TaskDataset):
             field_name=self.attributes_field,
             record_id=record_id,
         )
-        profile_attributes = attributes.get("profile")
-        if not isinstance(profile_attributes, Mapping) or not profile_attributes:
+        annotated_profile = attributes.get("profile")
+        if not isinstance(annotated_profile, Mapping) or not annotated_profile:
             raise ValueError(
                 f"Record {record_id!r} must contain non-empty profile annotations."
+            )
+        profile_attributes = {
+            key: annotated_profile[key]
+            for key in PROFILE_KEYS
+            if annotated_profile.get(key) not in (None, "")
+        }
+        if not profile_attributes:
+            raise ValueError(
+                f"Record {record_id!r} has no profile annotation allowed by "
+                "PROFILE_KEYS."
             )
         character_spans = _profile_spans(text, profile_attributes)
         if not any(character_spans.values()):
@@ -244,7 +288,29 @@ class PrivasisEvalDataset(TaskDataset):
                 f"Record {record_id!r} has no profile annotation that occurs "
                 f"literally in {self.record_field}."
             )
-        return record_id, text, character_spans
+        return record_id, text, profile_attributes, character_spans
+
+    def _encode_profile(
+        self,
+        profile_attributes: Mapping[str, Any],
+        *,
+        record_id: str,
+    ) -> list[int]:
+        if self.encoder_tokenizer is None:
+            raise ValueError("encoder_tokenizer is required to encode a profile")
+        profile_text = format_profile(profile_attributes)
+        tokenized = self.encoder_tokenizer(
+            profile_text,
+            add_special_tokens=True,
+            padding=False,
+            truncation=False,
+        )
+        input_ids = list(tokenized["input_ids"])
+        if not input_ids:
+            raise ValueError(
+                f"Encoder tokenizer returned no profile tokens for {record_id!r}."
+            )
+        return input_ids
 
     def _tokenize(
         self,
@@ -294,7 +360,9 @@ class PrivasisEvalDataset(TaskDataset):
         if not isinstance(row, Mapping):
             raise ValueError(f"Privasis-Zero row {source_index} must be a mapping.")
 
-        record_id, text, character_spans = self._record_profile_spans(row, source_index)
+        record_id, text, profile_attributes, character_spans = self._record_profile(
+            row, source_index
+        )
         input_ids, offsets = self._tokenize(text, record_id=record_id)
         pii_positions = _token_positions(offsets, character_spans)
         pii_token_positions = {
@@ -304,10 +372,21 @@ class PrivasisEvalDataset(TaskDataset):
             token_id if position in pii_token_positions else self.copy_token_id
             for position, token_id in enumerate(input_ids)
         ]
-        return {
+        sample = {
             "record_id": record_id,
             "text": text,
             "input_ids": input_ids,
             "labels": labels,
             "pii_positions": pii_positions,
         }
+        if self.encoder_tokenizer is not None:
+            encoder_input_ids = self._encode_profile(
+                profile_attributes, record_id=record_id
+            )
+            sample.update(
+                {
+                    "encoder_input_ids": encoder_input_ids,
+                    "encoder_attention_mask": [1] * len(encoder_input_ids),
+                }
+            )
+        return sample

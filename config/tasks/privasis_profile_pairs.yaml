@@ -2,10 +2,10 @@ privasis_zero_profile_pairs_train:
   _target_: src.edit_regen.data.privasis_profile_pairs.CachedPairedPrivasisProfileDataset
   cache_path: data/Privasis-Zero/cache/modernbert_qwen3_0.6B/profile_pairs_v1
   split: train
-  precompute_command: uv run python -m src.edit_regen.data.precompute_privasis_profile_pairs --max-records-per-split 512
+  precompute_command: uv run python -m src.edit_regen.data.commands.precompute_privasis_profile_pairs --max-records-per-split 512
 
 privasis_zero_profile_pairs_validation:
   _target_: src.edit_regen.data.privasis_profile_pairs.CachedPairedPrivasisProfileDataset
   cache_path: data/Privasis-Zero/cache/modernbert_qwen3_0.6B/profile_pairs_v1
   split: validation
-  precompute_command: uv run python -m src.edit_regen.data.precompute_privasis_profile_pairs --max-records-per-split 512
+  precompute_command: uv run python -m src.edit_regen.data.commands.precompute_privasis_profile_pairs --max-records-per-split 512

@@ -70,7 +70,7 @@ def precompute(config: DictConfig) -> None:
         if options.workers is not None
         else min(8, available_cpus)
     )
-    build_command = "python -m src.edit_regen.data.precompute_synthetic_pii"
+    build_command = "python -m src.edit_regen.data.commands.precompute_synthetic_pii"
     print(
         f"Building {resolved.cache_path} with {workers} worker(s), "
         f"profile batch size {options.profile_batch_size}"

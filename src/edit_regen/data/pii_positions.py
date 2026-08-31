@@ -1,7 +1,7 @@
 """Helpers for locating inserted PII in tokenized synthetic text."""
 
 import re
-from typing import Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 
 PII_PLACEHOLDER_KEYS = {
@@ -17,6 +17,35 @@ CharacterSpan = Tuple[int, int]
 Offset = Tuple[int, int]
 
 _PLACEHOLDER_PATTERN = re.compile(r"\[[A-Z_]+\]")
+
+
+def normalize_pii_positions(value: Any) -> Dict[str, List[int]]:
+    """Normalize mappings and Arrow map values to plain token-position lists."""
+    if isinstance(value, Mapping):
+        items = value.items()
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        items = value
+    else:
+        raise ValueError("pii_positions must be a mapping")
+
+    normalized: Dict[str, List[int]] = {}
+    try:
+        for raw_key, raw_positions in items:
+            if not isinstance(raw_positions, Sequence) or isinstance(
+                raw_positions, (str, bytes)
+            ):
+                raise ValueError("PII token positions must be integer sequences")
+            positions = []
+            for raw_position in raw_positions:
+                if isinstance(raw_position, bool) or not isinstance(raw_position, int):
+                    raise ValueError("PII token positions must contain integers")
+                positions.append(int(raw_position))
+            normalized[str(raw_key)] = sorted(set(positions))
+    except (TypeError, ValueError) as error:
+        if isinstance(error, ValueError) and str(error).startswith("PII token"):
+            raise
+        raise ValueError("pii_positions must contain key-position pairs") from error
+    return normalized
 
 
 def replace_placeholders_with_spans(

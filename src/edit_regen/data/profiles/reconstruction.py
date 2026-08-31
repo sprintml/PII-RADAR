@@ -274,7 +274,7 @@ def build_privasis_profile_cache(
     map_batch_size: int = DEFAULT_MAP_BATCH_SIZE,
     force: bool = False,
     build_command: str = (
-        "python -m src.edit_regen.data.precompute_privasis_profiles"
+        "python -m src.edit_regen.data.commands.precompute_privasis_profiles"
     ),
 ) -> dict[str, Any]:
     """Build and atomically publish train/validation profile token caches."""

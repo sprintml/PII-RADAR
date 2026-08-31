@@ -129,17 +129,34 @@ canonical checkpoint `model.pth` there.
 Precomputation and evaluation use the same component selections:
 
 ```bash
-python -m src.edit_regen.data.precompute_synthetic_pii \
+python -m src.edit_regen.data.commands.precompute_synthetic_pii \
   dataset/privasis_synthetic=full \
   precompute.workers=8
 
-python -m src.edit_regen.data.precompute_privasis_profiles \
+python -m src.edit_regen.data.commands.precompute_privasis_profiles \
   precompute_profiles.workers=32
 
 python -m src.edit_regen.evaluate \
   recipe/regen=low_lr \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 ```
+
+Synthetic ReGen preprocessing emits multiple rows per story. It selects a
+seeded anchor profile, renders every exactly aligned compatible profile, then
+forms seeded disjoint source-target pairs and drops an unmatched odd profile.
+The manifest records both `story_count` and the expanded `record_count`.
+Rebuild the synthetic cache before rebuilding its profile-conditioned
+derivative so both datasets contain the same expanded rows.
+
+ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
+`metrics.pii_type_metrics`, keyed by the dataset's original PII annotation
+names. Each type reports edit-token TP, FN, TPR, and FNR; profile-conditioned
+runs additionally report replacement-token accuracy per type. Copy-token rates
+remain aggregate because non-PII tokens do not have a PII type.
+
+Synthetic and profile-conditioned caches include these token annotations.
+Caches created with the earlier schemas must be regenerated with the same
+precompute commands before cached profile-conditioned evaluation.
 
 Inspect the fully resolved training config without loading data or a model:
 
@@ -239,7 +256,8 @@ bash bash_scripts/regen/train.bash \
 
 The conditioned evaluator uses fresh aligned alternative-profile pairs and
 reports the normal copy/edit rates together with replacement-token accuracy,
-reconstructed-story token accuracy, and story exact match.
+reconstructed-story token accuracy, story exact match, and per-PII-type gate
+and replacement accuracy.
 
 ## Training reporting and memory
 

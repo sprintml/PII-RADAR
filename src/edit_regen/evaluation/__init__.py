@@ -8,6 +8,7 @@ from typing import Any
 
 __all__ = [
     "CopyEditMetrics",
+    "PIITypeMetrics",
     "ProfileConditionedMetrics",
     "evaluate_configured_regen",
     "evaluate_profile_conditioned_regen",

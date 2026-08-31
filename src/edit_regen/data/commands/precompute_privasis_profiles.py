@@ -82,7 +82,7 @@ def precompute(config: DictConfig) -> None:
         map_batch_size=int(options.map_batch_size),
         force=bool(options.force),
         build_command=(
-            "python -m src.edit_regen.data.precompute_privasis_profiles"
+            "python -m src.edit_regen.data.commands.precompute_privasis_profiles"
         ),
     )
     print(

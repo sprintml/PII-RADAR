@@ -29,16 +29,18 @@ from ..contracts import (
     TARGET_PROFILE_FIELDS,
     TARGET_PROFILE_SERIALIZATION,
 )
+from ..pii_positions import normalize_pii_positions
 
-from .generator import SyntheticPIITrainingDataset
-from .profiles import load_synthetic_profiles, normalized_profile_values
 from .cache import (
     CACHE_DATA_FILENAME,
     CACHE_MANIFEST_FILENAME,
+    CACHE_SCHEMA_VERSION,
 )
+from .generator import SyntheticPIITrainingDataset
+from .profiles import load_synthetic_profiles, normalized_profile_values
 
 
-CONDITIONED_CACHE_SCHEMA_VERSION = 1
+CONDITIONED_CACHE_SCHEMA_VERSION = 2
 CONDITIONED_CACHE_ALGORITHM = "profile-conditioned-regen-v1"
 CONDITIONED_CACHE_DATA_FILENAME = "data.arrow"
 
@@ -70,6 +72,11 @@ def _arrow_schema() -> pa.Schema:
             pa.field("length", pa.uint32(), nullable=False),
             pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
             pa.field("labels", pa.list_(pa.uint32()), nullable=False),
+            pa.field(
+                "pii_positions",
+                pa.map_(pa.string(), pa.list_(pa.uint32())),
+                nullable=False,
+            ),
             pa.field("encoder_length", pa.uint32(), nullable=False),
             pa.field("encoder_input_ids", pa.list_(pa.uint32()), nullable=False),
         ]
@@ -95,7 +102,7 @@ def build_profile_conditioned_cache(
     tokenizer_batch_size: int = 512,
     force: bool = False,
     build_command: str = (
-        "python -m src.edit_regen.data.precompute_profile_conditioned_synthetic"
+        "python -m src.edit_regen.data.commands.precompute_profile_conditioned_synthetic"
     ),
 ) -> dict[str, Any]:
     """Augment an existing aligned ReGen cache with target-profile tokens."""
@@ -110,6 +117,11 @@ def build_profile_conditioned_cache(
         source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Cannot read source ReGen cache: {error}") from error
+    if source_manifest.get("schema_version") != CACHE_SCHEMA_VERSION:
+        raise RuntimeError(
+            "Source ReGen cache has a stale schema; rebuild it before creating "
+            "the conditioned cache"
+        )
     if source_manifest.get("tokenizer_fingerprint") != tokenizer_fingerprint(
         qwen_tokenizer
     ):
@@ -219,7 +231,7 @@ class CachedProfileConditionedSyntheticDataset(TorchDataset):
         profiles_path: str | None = None,
         num_samples: int | None = None,
         precompute_command: str = (
-            "python -m src.edit_regen.data.precompute_profile_conditioned_synthetic"
+            "python -m src.edit_regen.data.commands.precompute_profile_conditioned_synthetic"
         ),
         **kwargs,
     ) -> None:
@@ -305,6 +317,7 @@ class CachedProfileConditionedSyntheticDataset(TorchDataset):
             "label_user_id": str(row["label_profile_id"]),
             "input_ids": list(row["input_ids"]),
             "labels": list(row["labels"]),
+            "pii_positions": normalize_pii_positions(row["pii_positions"]),
             "encoder_input_ids": list(row["encoder_input_ids"]),
             "encoder_attention_mask": [1] * int(row["encoder_length"]),
         }

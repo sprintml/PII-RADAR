@@ -115,7 +115,7 @@ def build_paired_profile_cache(
     tokenizer_batch_size: int = 512,
     max_records_per_split: int | None = None,
     force: bool = False,
-    build_command: str = "python -m src.edit_regen.data.precompute_privasis_profile_pairs",
+    build_command: str = "python -m src.edit_regen.data.commands.precompute_privasis_profile_pairs",
 ) -> dict[str, Any]:
     """Build a separate cache by losslessly decoding the existing Qwen cache."""
     _validate_tokenizers(qwen_tokenizer, encoder_tokenizer)
@@ -291,7 +291,7 @@ class CachedPairedPrivasisProfileDataset(TorchDataset):
         encoder_repository: str = MODERNBERT_REPOSITORY,
         encoder_revision: str = MODERNBERT_REVISION,
         precompute_command: str = (
-            "python -m src.edit_regen.data.precompute_privasis_profile_pairs"
+            "python -m src.edit_regen.data.commands.precompute_privasis_profile_pairs"
         ),
         **kwargs,
     ) -> None:

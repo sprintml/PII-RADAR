@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import math
 import random
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import torch
@@ -66,7 +67,7 @@ class SyntheticPIIGenerator:
         self.label_candidate_batch_size = label_candidate_batch_size
         # Shared memory keeps persistent DataLoader workers synchronized.
         self._epoch = torch.zeros((), dtype=torch.long).share_memory_()
-        self._profile_groups: list[tuple[str, ...]] | None = None
+        self._profile_group_by_id: dict[str, tuple[str, ...]] | None = None
         if prepare_pair_index:
             self.prepare_pair_index()
 
@@ -418,7 +419,7 @@ class SyntheticPIIGenerator:
 
     def prepare_pair_index(self) -> None:
         """Pre-index profiles by PII token lengths for fast offline pairing."""
-        if self._profile_groups is not None:
+        if self._profile_group_by_id is not None:
             return
 
         eligible_profiles = []
@@ -456,55 +457,16 @@ class SyntheticPIIGenerator:
                 self.profiles[profile_id].get("sex"),
             )
             groups.setdefault(signature, []).append(profile_id)
-        self._profile_groups = sorted(
+        compatible_groups = sorted(
             tuple(profile_ids)
             for profile_ids in groups.values()
             if len(profile_ids) >= 2
         )
-
-    def _profile_groups_for_index(self, index: int) -> Iterable[tuple[str, ...]]:
-        self.prepare_pair_index()
-        groups = self._profile_groups or []
-        if not groups:
-            return
-        start_key = f"{self.seed}:0:{index}:group-start".encode("utf-8")
-        start = int.from_bytes(hashlib.sha256(start_key).digest()[:8], "big")
-        start %= len(groups)
-        if len(groups) == 1:
-            yield groups[0]
-            return
-
-        step_key = f"{self.seed}:0:{index}:group-step".encode("utf-8")
-        step = int.from_bytes(hashlib.sha256(step_key).digest()[:8], "big")
-        step = 1 + step % (len(groups) - 1)
-        while math.gcd(step, len(groups)) != 1:
-            step = 1 + step % (len(groups) - 1)
-        for offset in range(len(groups)):
-            yield groups[(start + offset * step) % len(groups)]
-
-    def _profile_pair_from_group(
-        self,
-        index: int,
-        group: tuple[str, ...],
-        used_placeholders: tuple[str, ...],
-    ) -> tuple[str, str] | None:
-        pair_key = f"{self.seed}:0:{index}:group-pair:{group[0]}".encode("utf-8")
-        first = int.from_bytes(hashlib.sha256(pair_key).digest()[:8], "big")
-        first %= len(group)
-        input_profile_id = group[first]
-        input_values = self.pii_replacements(self.profiles[input_profile_id])
-        input_signature = tuple(
-            str(input_values[key]) for key in used_placeholders
-        )
-        for offset in range(1, len(group)):
-            label_profile_id = group[(first + offset) % len(group)]
-            label_values = self.pii_replacements(self.profiles[label_profile_id])
-            if (
-                tuple(str(label_values[key]) for key in used_placeholders)
-                != input_signature
-            ):
-                return input_profile_id, label_profile_id
-        return None
+        self._profile_group_by_id = {
+            profile_id: group
+            for group in compatible_groups
+            for profile_id in group
+        }
 
     @staticmethod
     def _alignment_signature(
@@ -512,69 +474,18 @@ class SyntheticPIIGenerator:
     ) -> tuple[int, tuple[tuple[int, ...], ...]]:
         return len(input_ids), tuple(tuple(positions[key]) for key in PII_KEYS)
 
-    def _try_indexed_pair(
-        self, index: int, template: str, used_placeholders: tuple[str, ...]
-    ) -> dict[str, Any] | None:
-        for group in self._profile_groups_for_index(index):
-            pair = self._profile_pair_from_group(index, group, used_placeholders)
-            if pair is None:
-                continue
-            records = []
-            for profile_id in pair:
-                try:
-                    text, spans = self.fill_template_with_pii_spans(
-                        template, profile_id
-                    )
-                except ValueError:
-                    break
-                records.append((profile_id, text, spans))
-            if len(records) != 2:
-                continue
-
-            exact_records = []
-            tokenized = self.tokenize_with_offsets([record[1] for record in records])
-            for (profile_id, _text, spans), (input_ids, offsets) in zip(
-                records, tokenized
-            ):
-                positions = token_positions_for_pii_spans(offsets, spans)
-                exact_records.append(
-                    (
-                        profile_id,
-                        input_ids,
-                        positions,
-                        self._alignment_signature(input_ids, positions),
-                    )
-                )
-            input_record, label_record = exact_records
-            if input_record[3] != label_record[3]:
-                continue
-            return {
-                "source_index": index,
-                "input_profile_id": input_record[0],
-                "label_profile_id": label_record[0],
-                "input_ids": input_record[1],
-                "labels": self._copy_masked_labels(
-                    label_record[1], label_record[2]
-                ),
-            }
-        return None
-
-    def _find_pair_exhaustively(
+    def _render_profiles(
         self,
-        index: int,
         template: str,
+        profile_ids: Sequence[str],
         used_placeholders: tuple[str, ...],
         profile_batch_size: int,
-    ) -> dict[str, Any]:
-        seen_signatures = {}
-        profile_ids = iter(self._profile_ids_for_pair_search(index))
-        while True:
-            records = []
-            for _ in range(profile_batch_size):
-                try:
-                    profile_id = next(profile_ids)
-                except StopIteration:
-                    break
+    ) -> dict[str, dict[str, Any]]:
+        """Render and tokenize a bounded candidate set exactly once."""
+        rendered: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(profile_ids), profile_batch_size):
+            pending = []
+            for profile_id in profile_ids[start : start + profile_batch_size]:
                 profile = self.profiles[profile_id]
                 try:
                     text, spans = self.fill_template_with_pii_spans(
@@ -582,56 +493,186 @@ class SyntheticPIIGenerator:
                     )
                 except ValueError:
                     continue
-                records.append((profile_id, profile, text, spans))
-            if not records:
-                break
+                pending.append((profile_id, profile, text, spans))
+            if not pending:
+                continue
 
-            tokenized = self.tokenize_with_offsets([record[2] for record in records])
+            tokenized = self.tokenize_with_offsets(
+                [record[2] for record in pending]
+            )
             for (profile_id, profile, _text, spans), (input_ids, offsets) in zip(
-                records, tokenized
+                pending, tokenized, strict=True
             ):
                 positions = token_positions_for_pii_spans(offsets, spans)
-                signature = self._alignment_signature(input_ids, positions)
                 values = self.pii_replacements(profile)
-                used_values = tuple(str(values[key]) for key in used_placeholders)
-                previous = seen_signatures.get(signature)
-                if previous is not None and previous[2] != used_values:
-                    input_profile_id, cached_input_ids, _ = previous
-                    return {
-                        "source_index": index,
-                        "input_profile_id": input_profile_id,
-                        "label_profile_id": profile_id,
-                        "input_ids": cached_input_ids,
-                        "labels": self._copy_masked_labels(input_ids, positions),
-                    }
-                if previous is None:
-                    seen_signatures[signature] = (
-                        profile_id,
-                        input_ids,
-                        used_values,
+                rendered[profile_id] = {
+                    "profile_id": profile_id,
+                    "sex": profile.get("sex"),
+                    "input_ids": input_ids,
+                    "pii_positions": positions,
+                    "alignment_signature": self._alignment_signature(
+                        input_ids, positions
+                    ),
+                    "used_values": tuple(
+                        str(values[key]) for key in used_placeholders
+                    ),
+                }
+        return rendered
+
+    def _pair_compatible_renderings(
+        self,
+        *,
+        index: int,
+        renderings: Sequence[dict[str, Any]],
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Build a maximum-size deterministic random matching without no-op pairs."""
+        selection_key = f"{self.seed}:0:{index}:multi-pair".encode("utf-8")
+        randomizer = random.Random(
+            int.from_bytes(hashlib.sha256(selection_key).digest()[:8], "big")
+        )
+        by_values: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        for rendering in renderings:
+            by_values.setdefault(rendering["used_values"], []).append(rendering)
+
+        value_groups = list(by_values.values())
+        randomizer.shuffle(value_groups)
+        heap: list[tuple[int, float, int, list[dict[str, Any]]]] = []
+        serial = 0
+        for group in value_groups:
+            randomizer.shuffle(group)
+            heapq.heappush(
+                heap, (-len(group), randomizer.random(), serial, group)
+            )
+            serial += 1
+
+        pairs = []
+        while len(heap) >= 2:
+            first = heapq.heappop(heap)
+            second = heapq.heappop(heap)
+            first_group = first[3]
+            second_group = second[3]
+            pair = (first_group.pop(), second_group.pop())
+            if randomizer.getrandbits(1):
+                pair = pair[::-1]
+            pairs.append(pair)
+            for group in (first_group, second_group):
+                if group:
+                    heapq.heappush(
+                        heap,
+                        (-len(group), randomizer.random(), serial, group),
                     )
-        raise ValueError(
-            "No pair of profiles produced token-aligned stories for story "
-            f"index {index}. Alignment requires equal sequence lengths and "
-            "identical PII token positions."
+                    serial += 1
+        randomizer.shuffle(pairs)
+        return pairs
+
+    def _pairs_for_source(
+        self,
+        *,
+        index: int,
+        source_profile_id: str,
+        rendered: Mapping[str, dict[str, Any]],
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        source = rendered.get(source_profile_id)
+        if source is None:
+            return []
+        compatible = [source]
+        compatible.extend(
+            candidate
+            for profile_id, candidate in rendered.items()
+            if profile_id != source_profile_id
+            and candidate["sex"] == source["sex"]
+            and candidate["alignment_signature"] == source["alignment_signature"]
+            and candidate["used_values"] != source["used_values"]
+        )
+        if len(compatible) < 2:
+            return []
+        return self._pair_compatible_renderings(
+            index=index, renderings=compatible
         )
 
-    def build_aligned_pair(
+    def build_aligned_pairs(
         self,
         index: int,
         template: str,
         profile_batch_size: int = 64,
-    ) -> dict[str, Any]:
-        """Build one deterministic aligned pair for an offline token cache."""
+    ) -> list[dict[str, Any]]:
+        """Build deterministic disjoint aligned pairs for one offline story."""
         profile_batch_size = int(profile_batch_size)
         if profile_batch_size <= 0:
             raise ValueError("profile_batch_size must be positive")
         used_placeholders = self._used_pii_placeholders(index, template)
-        indexed = self._try_indexed_pair(index, template, used_placeholders)
-        if indexed is not None:
-            return indexed
-        return self._find_pair_exhaustively(
-            index, template, used_placeholders, profile_batch_size
+        self.prepare_pair_index()
+        profile_group_by_id = self._profile_group_by_id or {}
+        rendered_groups: dict[
+            tuple[str, ...], dict[str, dict[str, Any]]
+        ] = {}
+
+        profile_order = tuple(self._profile_ids_for_pair_search(index))
+        for source_profile_id in profile_order:
+            group = profile_group_by_id.get(source_profile_id)
+            if group is None:
+                continue
+            rendered = rendered_groups.get(group)
+            if rendered is None:
+                rendered = self._render_profiles(
+                    template,
+                    group,
+                    used_placeholders,
+                    profile_batch_size,
+                )
+                rendered_groups[group] = rendered
+            pairs = self._pairs_for_source(
+                index=index,
+                source_profile_id=source_profile_id,
+                rendered=rendered,
+            )
+            if pairs:
+                return [
+                    {
+                        "source_index": index,
+                        "input_profile_id": source["profile_id"],
+                        "label_profile_id": target["profile_id"],
+                        "input_ids": source["input_ids"],
+                        "pii_positions": source["pii_positions"],
+                        "labels": self._copy_masked_labels(
+                            target["input_ids"], target["pii_positions"]
+                        ),
+                    }
+                    for source, target in pairs
+                ]
+
+        # Preserve the previous exhaustive fallback for unusual tokenizer-context
+        # alignments that are not captured by standalone PII token lengths.
+        rendered = self._render_profiles(
+            template,
+            self.profile_ids,
+            used_placeholders,
+            profile_batch_size,
+        )
+        for source_profile_id in profile_order:
+            pairs = self._pairs_for_source(
+                index=index,
+                source_profile_id=source_profile_id,
+                rendered=rendered,
+            )
+            if pairs:
+                return [
+                    {
+                        "source_index": index,
+                        "input_profile_id": source["profile_id"],
+                        "label_profile_id": target["profile_id"],
+                        "input_ids": source["input_ids"],
+                        "pii_positions": source["pii_positions"],
+                        "labels": self._copy_masked_labels(
+                            target["input_ids"], target["pii_positions"]
+                        ),
+                    }
+                    for source, target in pairs
+                ]
+        raise ValueError(
+            "No compatible profiles produced token-aligned pairs for story "
+            f"index {index}. Alignment requires equal sequence lengths, "
+            "identical PII token positions, matching sex, and changed PII values."
         )
 
 

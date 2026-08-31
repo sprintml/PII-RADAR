@@ -50,6 +50,7 @@ class TextSample(TypedDict):
 
 class ReGenSample(TextSample):
     labels: list[int]
+    pii_positions: dict[str, list[int]]
     user_id: NotRequired[str]
     label_user_id: NotRequired[str]
 

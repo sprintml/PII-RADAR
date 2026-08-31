@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -20,6 +21,79 @@ from src.edit_regen.models.losses import label_masks
 
 
 @dataclass
+class PIITypeMetrics:
+    """Edit-token metrics for one PII annotation type."""
+
+    true_positives: int = 0
+    false_negatives: int = 0
+    sample_count: int = 0
+    replacement_correct: int | None = None
+    replacement_count: int | None = None
+
+    @property
+    def edit_count(self) -> int:
+        return self.true_positives + self.false_negatives
+
+    @property
+    def tpr(self) -> float | None:
+        return CopyEditMetrics._rate(self.true_positives, self.edit_count)
+
+    @property
+    def fnr(self) -> float | None:
+        return CopyEditMetrics._rate(self.false_negatives, self.edit_count)
+
+    def update(
+        self,
+        *,
+        predicted_copy: torch.Tensor,
+        type_mask: torch.Tensor,
+        replacement_correct: torch.Tensor | None = None,
+    ) -> None:
+        """Accumulate predictions at positions belonging to this PII type."""
+        if predicted_copy.shape != type_mask.shape:
+            raise ValueError("Prediction and PII type masks must have matching shapes.")
+        if (
+            replacement_correct is not None
+            and replacement_correct.shape != type_mask.shape
+        ):
+            raise ValueError(
+                "Replacement correctness and PII type masks must have matching shapes."
+            )
+        self.true_positives += int((~predicted_copy & type_mask).sum().item())
+        self.false_negatives += int((predicted_copy & type_mask).sum().item())
+        self.sample_count += int(type_mask.any(dim=1).sum().item())
+        if replacement_correct is not None:
+            if self.replacement_correct is None:
+                self.replacement_correct = 0
+                self.replacement_count = 0
+            self.replacement_correct += int(
+                (replacement_correct & type_mask).sum().item()
+            )
+            self.replacement_count += int(type_mask.sum().item())
+
+    def to_dict(self) -> dict[str, int | float | None]:
+        result: dict[str, int | float | None] = {
+            "true_positives": self.true_positives,
+            "false_negatives": self.false_negatives,
+            "sample_count": self.sample_count,
+            "edit_count": self.edit_count,
+            "tpr": self.tpr,
+            "fnr": self.fnr,
+        }
+        if self.replacement_count is not None:
+            result.update(
+                {
+                    "replacement_correct": self.replacement_correct,
+                    "replacement_count": self.replacement_count,
+                    "replacement_accuracy": CopyEditMetrics._rate(
+                        int(self.replacement_correct or 0), self.replacement_count
+                    ),
+                }
+            )
+        return result
+
+
+@dataclass
 class CopyEditMetrics:
     """Token-level confusion counts with edit treated as the positive class."""
 
@@ -28,6 +102,7 @@ class CopyEditMetrics:
     false_positives: int = 0
     false_negatives: int = 0
     sample_count: int = 0
+    pii_type_metrics: dict[str, PIITypeMetrics] = field(default_factory=dict)
 
     @staticmethod
     def _rate(numerator: int, denominator: int) -> float | None:
@@ -67,6 +142,8 @@ class CopyEditMetrics:
         predicted_copy: torch.Tensor,
         copy_mask: torch.Tensor,
         edit_mask: torch.Tensor,
+        pii_type_masks: Mapping[str, torch.Tensor] | None = None,
+        replacement_correct: torch.Tensor | None = None,
     ) -> None:
         """Accumulate one batch of operation predictions and ground truth."""
         if not (predicted_copy.shape == copy_mask.shape == edit_mask.shape):
@@ -76,11 +153,21 @@ class CopyEditMetrics:
         self.false_positives += int((~predicted_copy & copy_mask).sum().item())
         self.true_negatives += int((predicted_copy & copy_mask).sum().item())
         self.sample_count += int(predicted_copy.shape[0])
+        for pii_type, type_mask in (pii_type_masks or {}).items():
+            self.pii_type_metrics.setdefault(str(pii_type), PIITypeMetrics()).update(
+                predicted_copy=predicted_copy,
+                type_mask=type_mask,
+                replacement_correct=replacement_correct,
+            )
 
-    def to_dict(self) -> dict[str, int | float | None]:
+    def to_dict(self) -> dict[str, Any]:
         """Return counts and rates in a JSON-serializable mapping."""
         return {
-            **asdict(self),
+            "true_positives": self.true_positives,
+            "true_negatives": self.true_negatives,
+            "false_positives": self.false_positives,
+            "false_negatives": self.false_negatives,
+            "sample_count": self.sample_count,
             "edit_count": self.edit_count,
             "copy_count": self.copy_count,
             "token_count": self.token_count,
@@ -88,6 +175,10 @@ class CopyEditMetrics:
             "tnr": self.tnr,
             "fpr": self.fpr,
             "fnr": self.fnr,
+            "pii_type_metrics": {
+                pii_type: self.pii_type_metrics[pii_type].to_dict()
+                for pii_type in sorted(self.pii_type_metrics)
+            },
         }
 
 
@@ -102,7 +193,7 @@ class ProfileConditionedMetrics:
     story_token_count: int = 0
     story_exact_match: int = 0
 
-    def to_dict(self) -> dict[str, int | float | None]:
+    def to_dict(self) -> dict[str, Any]:
         result = self.gate.to_dict()
         result.update(
             {
@@ -129,6 +220,90 @@ class ProfileConditionedMetrics:
             }
         )
         return result
+
+
+def _pii_type_masks(
+    *,
+    batch: Mapping[str, Any],
+    valid_mask: torch.Tensor,
+    edit_mask: torch.Tensor,
+    padding_side: str,
+) -> dict[str, torch.Tensor]:
+    """Align unpadded per-sample PII positions with a padded token batch."""
+    if valid_mask.shape != edit_mask.shape or valid_mask.ndim != 2:
+        raise ValueError("Valid and edit masks must have matching [B, T] shapes.")
+    if padding_side not in {"left", "right"}:
+        raise ValueError(f"Unsupported padding side {padding_side!r}.")
+    other_fields = batch.get("other_fields")
+    annotations = (
+        other_fields.get("pii_positions")
+        if isinstance(other_fields, Mapping)
+        else None
+    )
+    if not isinstance(annotations, Sequence) or isinstance(
+        annotations, (str, bytes)
+    ):
+        raise ValueError("ReGen evaluation samples must provide pii_positions.")
+    batch_size, width = edit_mask.shape
+    if len(annotations) != batch_size:
+        raise ValueError("pii_positions must contain one mapping per batch sample.")
+
+    masks: dict[str, torch.Tensor] = {}
+    valid_lengths = valid_mask.sum(dim=1).tolist()
+    for row_index, (positions_by_type, valid_length) in enumerate(
+        zip(annotations, valid_lengths, strict=True)
+    ):
+        if not isinstance(positions_by_type, Mapping):
+            try:
+                positions_by_type = dict(positions_by_type)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    "Each pii_positions annotation must be a mapping."
+                ) from error
+        valid_length = int(valid_length)
+        padding_offset = width - valid_length if padding_side == "left" else 0
+        expected_valid = torch.zeros(width, dtype=torch.bool, device=edit_mask.device)
+        expected_valid[padding_offset : padding_offset + valid_length] = True
+        if not torch.equal(valid_mask[row_index], expected_valid):
+            raise ValueError(
+                "ReGen evaluation requires contiguous padding matching padding_side."
+            )
+        for raw_type, raw_positions in positions_by_type.items():
+            pii_type = str(raw_type)
+            if not isinstance(raw_positions, Sequence) or isinstance(
+                raw_positions, (str, bytes)
+            ):
+                raise ValueError(
+                    f"PII positions for {pii_type!r} must be an integer sequence."
+                )
+            positions: set[int] = set()
+            for raw_position in raw_positions:
+                if isinstance(raw_position, bool) or not isinstance(raw_position, int):
+                    raise ValueError(
+                        f"PII positions for {pii_type!r} must contain integers."
+                    )
+                position = int(raw_position)
+                if position < 0 or position >= valid_length:
+                    raise ValueError(
+                        f"PII position {position} for {pii_type!r} is outside a "
+                        f"sequence of length {valid_length}."
+                    )
+                positions.add(position + padding_offset)
+            if not positions:
+                continue
+            type_mask = masks.setdefault(
+                pii_type, torch.zeros_like(edit_mask, dtype=torch.bool)
+            )
+            type_mask[row_index, sorted(positions)] = True
+
+    union = torch.zeros_like(edit_mask, dtype=torch.bool)
+    for type_mask in masks.values():
+        union |= type_mask
+    if not torch.equal(union, edit_mask):
+        raise ValueError(
+            "The union of pii_positions must exactly match ground-truth edit tokens."
+        )
+    return masks
 
 
 @torch.inference_mode()
@@ -196,10 +371,17 @@ def evaluate_regen_copy_gate(
             vocab_size=int(vocab_size),
             copy_token_id=int(copy_token_id),
         )
+        pii_type_masks = _pii_type_masks(
+            batch=batch,
+            valid_mask=copy_mask | edit_mask,
+            edit_mask=edit_mask,
+            padding_side=collator.tokenizer.padding_side,
+        )
         metrics.update(
             predicted_copy=predicted_ids.eq(int(copy_token_id)),
             copy_mask=copy_mask,
             edit_mask=edit_mask,
+            pii_type_masks=pii_type_masks,
         )
     return metrics
 
@@ -261,15 +443,23 @@ def evaluate_profile_conditioned_regen(
             vocab_size=vocab_size,
             copy_token_id=copy_token_id,
         )
-        metrics.gate.update(
-            predicted_copy=predicted_ids.eq(copy_token_id),
-            copy_mask=copy_mask,
-            edit_mask=edit_mask,
-        )
         target = model_inputs["input_ids"].clone()
         target[edit_mask] = labels[edit_mask]
         valid = copy_mask | edit_mask
         correct = sequences.eq(target) & valid
+        pii_type_masks = _pii_type_masks(
+            batch=batch,
+            valid_mask=valid,
+            edit_mask=edit_mask,
+            padding_side=collator.tokenizer.padding_side,
+        )
+        metrics.gate.update(
+            predicted_copy=predicted_ids.eq(copy_token_id),
+            copy_mask=copy_mask,
+            edit_mask=edit_mask,
+            pii_type_masks=pii_type_masks,
+            replacement_correct=correct,
+        )
         metrics.replacement_correct += int(correct[edit_mask].sum().item())
         metrics.replacement_count += int(edit_mask.sum().item())
         metrics.story_correct += int(correct.sum().item())
@@ -348,11 +538,6 @@ def evaluate_configured_regen(
                 "a different seed to rematch story templates and profiles."
             )
     else:
-        if conditioned:
-            raise ValueError(
-                "Profile-conditioned evaluation currently requires fresh synthetic "
-                "alternative-profile pairs"
-            )
         task_config = TASKS.get(dataset_task)
         if not isinstance(task_config, Mapping):
             raise KeyError(f"Dataset task {dataset_task!r} was not found")
@@ -457,6 +642,9 @@ def evaluate_configured_regen(
             dataset_task,
             args=data_args,
             tokenizer=tokenizer,
+            encoder_tokenizer=(
+                model.encoder_tokenizer if conditioned else None
+            ),
             num_samples=num_samples,
         )
         dataset_metadata = {
@@ -467,6 +655,18 @@ def evaluate_configured_regen(
             "sample_count": len(dataset),
             "skipped_record_count": getattr(dataset, "skipped_record_count", 0),
         }
+        if conditioned:
+            from src.edit_regen.data.contracts import (
+                PROFILE_KEYS,
+                PROFILE_SERIALIZATION,
+            )
+
+            dataset_metadata.update(
+                {
+                    "conditioning_profile_fields": list(PROFILE_KEYS),
+                    "conditioning_profile_serialization": PROFILE_SERIALIZATION,
+                }
+            )
     if conditioned:
         collator = ProfileConditionedRegenDataCollator(
             tokenizer=tokenizer,
@@ -488,7 +688,7 @@ def evaluate_configured_regen(
         show_progress=show_progress,
     )
     return {
-        "schema_version": 3 if conditioned else 2,
+        "schema_version": 4 if conditioned else 3,
         "evaluator": (
             "profile_conditioned_regen" if conditioned else "regen_copy_edit"
         ),
@@ -526,6 +726,21 @@ def _print_results(result: Mapping[str, Any]) -> None:
             )
         )
     )
+    for pii_type, pii_metrics in metrics["pii_type_metrics"].items():
+        values = [
+            f"pii_type={pii_type!r}",
+            f"samples={pii_metrics['sample_count']}",
+            f"TP={pii_metrics['true_positives']}",
+            f"FN={pii_metrics['false_negatives']}",
+            f"TPR={_format_rate(pii_metrics['tpr'])}",
+            f"FNR={_format_rate(pii_metrics['fnr'])}",
+        ]
+        if "replacement_accuracy" in pii_metrics:
+            values.append(
+                "replacement_accuracy="
+                f"{_format_rate(pii_metrics['replacement_accuracy'])}"
+            )
+        print(" ".join(values))
     if "replacement_accuracy" in metrics:
         print(
             " ".join(

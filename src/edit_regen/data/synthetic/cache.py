@@ -29,6 +29,7 @@ from ..cache_utils import (
     source_identity,
     tokenizer_fingerprint,
 )
+from ..pii_positions import normalize_pii_positions
 from .generator import (
     SyntheticPIIGenerator,
     load_story_templates,
@@ -36,8 +37,9 @@ from .generator import (
 )
 
 
-CACHE_SCHEMA_VERSION = 3
-CACHE_ALGORITHM = "token-signature-pair-index-v2"
+CACHE_SCHEMA_VERSION = 4
+CACHE_ALGORITHM = "token-signature-disjoint-multi-pair-v3"
+PAIRING_POLICY = "seeded-shuffle-disjoint-drop-odd-v1"
 CACHE_DATA_FILENAME = "data.arrow"
 CACHE_MANIFEST_FILENAME = "manifest.json"
 DEFAULT_PROFILE_BATCH_SIZE = 64
@@ -51,6 +53,7 @@ def cache_manifest(
     stories_path: str,
     profiles_path: str,
     seed: int,
+    story_count: int,
     record_count: int,
     profile_batch_size: int,
     build_command: str,
@@ -64,7 +67,9 @@ def cache_manifest(
         "seed": int(seed),
         "copy_token_id": int(tokenizer.copy_token_id),
         "tokenizer_fingerprint": tokenizer_fingerprint(tokenizer),
+        "story_count": int(story_count),
         "record_count": int(record_count),
+        "pairing_policy": PAIRING_POLICY,
         "profile_batch_size": int(profile_batch_size),
         "build_command": build_command,
         "sources": {
@@ -84,6 +89,14 @@ def _validate_uint32_tokens(record: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{key} contains a value outside uint32")
     if len(record["input_ids"]) != len(record["labels"]):
         raise ValueError("Cached input_ids and labels must have equal lengths")
+    positions = normalize_pii_positions(record.get("pii_positions"))
+    if any(
+        position < 0 or position >= len(record["input_ids"])
+        for type_positions in positions.values()
+        for position in type_positions
+    ):
+        raise ValueError("pii_positions contains an out-of-bounds token position")
+    record["pii_positions"] = positions
     record["length"] = len(record["input_ids"])
     return record
 
@@ -94,23 +107,25 @@ def _iter_records(
     profile_batch_size: int,
     workers: int,
 ) -> Iterable[dict[str, Any]]:
-    def build(index_and_template: tuple[int, str]) -> dict[str, Any]:
+    def build(index_and_template: tuple[int, str]) -> list[dict[str, Any]]:
         index, template = index_and_template
-        return _validate_uint32_tokens(
-            generator.build_aligned_pair(
+        return [
+            _validate_uint32_tokens(record)
+            for record in generator.build_aligned_pairs(
                 index=index,
                 template=template,
                 profile_batch_size=profile_batch_size,
             )
-        )
+        ]
 
     indexed_templates = list(enumerate(templates))
     if workers == 1:
-        yield from tqdm(
+        for records in tqdm(
             map(build, indexed_templates),
             total=len(indexed_templates),
             desc="Building ReGen cache",
-        )
+        ):
+            yield from records
         return
 
     executor = ThreadPoolExecutor(max_workers=workers)
@@ -122,9 +137,9 @@ def _iter_records(
 
         with tqdm(total=len(indexed_templates), desc="Building ReGen cache") as progress:
             while pending:
-                record = pending.popleft().result()
+                records = pending.popleft().result()
                 progress.update()
-                yield record
+                yield from records
                 try:
                     item = next(template_iterator)
                 except StopIteration:
@@ -143,6 +158,11 @@ def _arrow_schema() -> pa.Schema:
             pa.field("length", pa.uint32(), nullable=False),
             pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
             pa.field("labels", pa.list_(pa.uint32()), nullable=False),
+            pa.field(
+                "pii_positions",
+                pa.map_(pa.string(), pa.list_(pa.uint32())),
+                nullable=False,
+            ),
         ]
     )
 
@@ -184,7 +204,7 @@ def build_cache(
     profile_batch_size: int = DEFAULT_PROFILE_BATCH_SIZE,
     workers: int = 1,
     force: bool = False,
-    build_command: str = "python -m src.edit_regen.data.precompute_synthetic_pii",
+    build_command: str = "python -m src.edit_regen.data.commands.precompute_synthetic_pii",
 ) -> dict[str, Any]:
     """Build and atomically publish a complete Arrow cache."""
     if getattr(tokenizer, "copy_token_id", None) is None:
@@ -225,9 +245,9 @@ def build_cache(
                 workers=min(workers, max(1, len(templates))),
             ),
         )
-        if record_count != len(templates):
+        if record_count < len(templates):
             raise RuntimeError(
-                f"Cache wrote {record_count} rows for {len(templates)} stories"
+                f"Cache wrote only {record_count} rows for {len(templates)} stories"
             )
 
         cached_dataset = _ArrowRows(temp_path / CACHE_DATA_FILENAME)
@@ -239,6 +259,7 @@ def build_cache(
             stories_path=stories_path,
             profiles_path=profiles_path,
             seed=seed,
+            story_count=len(templates),
             record_count=record_count,
             profile_batch_size=profile_batch_size,
             build_command=build_command,
@@ -335,6 +356,7 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             "seed": int(seed),
             "copy_token_id": int(tokenizer.copy_token_id),
             "tokenizer_fingerprint": tokenizer_fingerprint(tokenizer),
+            "pairing_policy": PAIRING_POLICY,
         }
         require_manifest_values(
             manifest, expected_values, fail=self._cache_error
@@ -355,8 +377,12 @@ class CachedSyntheticPIITextDataset(TorchDataset):
                         f"{source_name} source {key} changed since preprocessing"
                     )
 
-        if not isinstance(manifest.get("record_count"), int):
-            self._cache_error("manifest record_count is invalid")
+        for count_name in ("story_count", "record_count"):
+            count = manifest.get(count_name)
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                self._cache_error(f"manifest {count_name} is invalid")
+        if manifest["record_count"] < manifest["story_count"]:
+            self._cache_error("manifest has fewer records than stories")
         return manifest
 
     def set_epoch(self, epoch: int) -> None:
@@ -375,4 +401,5 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             "label_user_id": row["label_profile_id"],
             "input_ids": row["input_ids"],
             "labels": row["labels"],
+            "pii_positions": normalize_pii_positions(row["pii_positions"]),
         }
