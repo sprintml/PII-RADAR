@@ -23,8 +23,12 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   stack=profile_encoding
 
-# Train the conditional DDIM over frozen VAE posterior means.
-python -m src.edit_regen.finetune stack=vae_profile_ddim
+# Train the conditional DDIM over frozen VAE posterior means on CISPA Slurm.
+sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash
+
+# Append Hydra overrides directly after the training script.
+sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash \
+  recipe.max_steps=1000 experiment_name=vae_profile_ddim_1k
 
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
