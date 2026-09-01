@@ -27,7 +27,7 @@ dataloader_persistent_workers: true
 logging_steps: 1
 eval_strategy: steps
 eval_steps: 100
-save_strategy: no
+save_strategy: "no"
 report_to: wandb
 seed: 2137
 
