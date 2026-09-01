@@ -5,6 +5,23 @@ from typing import Any, Dict, List, Mapping, Sequence
 import torch
 from transformers import DataCollatorForLanguageModeling
 
+from .pii_positions import PII_KEYS
+from .contracts import PROFILE_KEYS, PROFILE_TOKEN_ROLE_VALUE
+
+
+_PII_TO_REPLACEMENT_FIELD_ID = {
+    pii_key: field_id
+    for field_id, pii_key in enumerate(
+        (
+            "name",
+            "email",
+            "phone_number",
+            "ip_address",
+            "credit_card|number",
+        )
+    )
+}
+
 
 def _pad_aligned_sequences(
     sequences: Sequence[Sequence[int]],
@@ -139,6 +156,49 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
             raise ValueError("Conditioned ReGen requires an encoder tokenizer with PAD")
         self.encoder_tokenizer = encoder_tokenizer
 
+    def _replacement_field_ids(
+        self,
+        features: Sequence[Mapping[str, Any]],
+        story_width: int,
+    ) -> list[list[int]]:
+        """Pad per-story PII positions into field IDs for balanced loss."""
+        padded_rows = []
+        for row, feature in enumerate(features):
+            input_ids = list(feature["input_ids"])
+            if len(input_ids) > story_width:
+                raise ValueError(
+                    f"Story row {row} exceeds the padded story width"
+                )
+            positions_by_key = feature.get("pii_positions")
+            if not isinstance(positions_by_key, Mapping):
+                raise ValueError(
+                    "Field-balanced replacement loss requires pii_positions "
+                    "for every conditioned story"
+                )
+            offset = (
+                story_width - len(input_ids)
+                if self.tokenizer.padding_side == "left"
+                else 0
+            )
+            field_ids = [-1] * story_width
+            for pii_key in PII_KEYS:
+                field_id = _PII_TO_REPLACEMENT_FIELD_ID[pii_key]
+                for raw_position in positions_by_key.get(pii_key, ()):
+                    position = int(raw_position)
+                    if position < 0 or position >= len(input_ids):
+                        raise ValueError(
+                            f"PII token position {position} is outside story row {row}"
+                        )
+                    padded_position = offset + position
+                    previous = field_ids[padded_position]
+                    if previous not in {-1, field_id}:
+                        raise ValueError(
+                            "A replacement token belongs to multiple fields"
+                        )
+                    field_ids[padded_position] = field_id
+            padded_rows.append(field_ids)
+        return padded_rows
+
     def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         normalized = []
         encoder_features = []
@@ -172,6 +232,13 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
         )
         batch["encoder_input_ids"] = encoder_ids_batch
         batch["encoder_attention_mask"] = encoder_mask_batch
+        if all("pii_positions" in feature for feature in features):
+            batch.setdefault("other_fields", {})[
+                "replacement_field_ids"
+            ] = self._replacement_field_ids(
+                features,
+                batch["labels"].shape[1],
+            )
         return batch
 
 
@@ -274,3 +341,81 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
             batch["encoder_input_ids"] = batch["input_ids"].clone()
             batch["encoder_attention_mask"] = batch["attention_mask"].clone()
         return batch
+
+
+class VAEProfileDDIMDataCollator:
+    """Pad only ModernBERT inputs and derive layout conditioning in-cache."""
+
+    def __init__(self, *, encoder_tokenizer, **kwargs):
+        del kwargs
+        if encoder_tokenizer is None or encoder_tokenizer.pad_token_id is None:
+            raise ValueError("Profile DDIM requires a ModernBERT tokenizer with PAD")
+        if encoder_tokenizer.padding_side != "right":
+            raise ValueError("Profile DDIM requires right-padded ModernBERT inputs")
+        self.encoder_tokenizer = encoder_tokenizer
+        # Trainer uses the processing class for serialization; this collator
+        # intentionally has no Qwen tokenizer and never pads Qwen IDs.
+        self.tokenizer = encoder_tokenizer
+
+    def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        if not features:
+            raise ValueError("Cannot collate an empty profile-DDIM batch")
+        encoder_rows: list[list[int]] = []
+        encoder_masks: list[list[int]] = []
+        layout_rows: list[list[int]] = []
+        total_lengths: list[int] = []
+        source_indices: list[int] = []
+        for row, feature in enumerate(features):
+            if not isinstance(feature, Mapping):
+                raise TypeError("Profile-DDIM features must be mappings")
+            try:
+                encoder_ids = list(feature["encoder_input_ids"])
+                qwen_ids = list(feature["input_ids"])
+                roles = list(feature["profile_token_roles"])
+                field_ids = list(feature["profile_field_ids"])
+                source_index = int(feature["source_index"])
+            except KeyError as error:
+                raise ValueError(
+                    f"Profile-DDIM feature is missing {error.args[0]!r}"
+                ) from error
+            encoder_mask = list(
+                feature.get("encoder_attention_mask", [1] * len(encoder_ids))
+            )
+            if not encoder_ids or len(encoder_ids) != len(encoder_mask):
+                raise ValueError("Encoder IDs and masks must be non-empty and aligned")
+            if not qwen_ids or not (
+                len(qwen_ids) == len(roles) == len(field_ids)
+            ):
+                raise ValueError("Qwen IDs and cached annotations must be aligned")
+            counts = [0] * len(PROFILE_KEYS)
+            for role, field_id in zip(roles, field_ids, strict=True):
+                if int(role) != PROFILE_TOKEN_ROLE_VALUE:
+                    continue
+                field_id = int(field_id)
+                if not 0 <= field_id < len(PROFILE_KEYS):
+                    raise ValueError(
+                        f"Value token in row {row} has invalid field ID {field_id}"
+                    )
+                counts[field_id] += 1
+            if source_index < 0:
+                raise ValueError("source_index must be non-negative")
+            encoder_rows.append(encoder_ids)
+            encoder_masks.append(encoder_mask)
+            layout_rows.append(counts)
+            total_lengths.append(len(qwen_ids))
+            source_indices.append(source_index)
+        encoder_ids, encoder_attention = _pad_aligned_sequences(
+            encoder_rows,
+            masks=encoder_masks,
+            pad_token_id=int(self.encoder_tokenizer.pad_token_id),
+            padding_side="right",
+        )
+        return {
+            "encoder_input_ids": encoder_ids,
+            "encoder_attention_mask": encoder_attention,
+            "layout_value_token_counts": torch.tensor(
+                layout_rows, dtype=torch.long
+            ),
+            "qwen_total_lengths": torch.tensor(total_lengths, dtype=torch.long),
+            "source_indices": torch.tensor(source_indices, dtype=torch.long),
+        }

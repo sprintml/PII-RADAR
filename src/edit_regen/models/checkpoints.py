@@ -114,6 +114,8 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
             metadata["component_hashes"] = checkpoint_component_hashes(state_dict)
         if metadata.get("checkpoint_type") == "profile_conditioned_regen":
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
+        if metadata.get("checkpoint_type") == "vae_profile_ddim":
+            metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         payload = {
             "metadata": metadata,
             "state_dict": {
@@ -172,7 +174,16 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                 if key not in {"component_hashes", "initialization_ancestry"}
             )
         elif checkpoint_type != "profile_encoder_decoder_adapter":
-            if checkpoint_type == "profile_conditioned_regen" and version == 1:
+            if checkpoint_type == "vae_profile_ddim" and version == 1:
+                actual_hash = state_dict_sha256(state_dict)
+                if comparison_metadata.get("state_dict_sha256") != actual_hash:
+                    raise ValueError("Profile DDIM checkpoint hash is invalid")
+                identity_keys = tuple(
+                    key
+                    for key in expected_metadata
+                    if key not in {"state_dict_sha256", "source_vae_checkpoint"}
+                )
+            elif checkpoint_type == "profile_conditioned_regen" and version == 1:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
                     raise ValueError("Conditioned ReGen checkpoint hash is invalid")

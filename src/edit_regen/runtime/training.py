@@ -26,4 +26,8 @@ def save_training_checkpoint(trainer, training_args) -> Path | None:
     model = trainer.accelerator.unwrap_model(trainer.model)
     checkpoint_path = save_model_checkpoint(model, training_args.output_dir)
     print(f"Saved model checkpoint to {checkpoint_path}")
+    finalize = getattr(trainer, "finalize_training_artifacts", None)
+    if callable(finalize):
+        summary_path = finalize(checkpoint_path)
+        print(f"Saved training summary to {summary_path}")
     return checkpoint_path

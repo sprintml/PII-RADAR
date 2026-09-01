@@ -1,0 +1,42 @@
+# @package recipe
+
+name: base
+trainer_class: VAEProfileDDIMTrainer
+output_dir: outputs/profile_ddim/${experiment_name}
+run_name: ${experiment_name}
+
+max_steps: 500
+num_train_epochs: 1
+learning_rate: 1.0e-4
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 25
+max_grad_norm: 1.0
+
+global_train_batch_size: 512
+per_device_train_batch_size: 32
+per_device_eval_batch_size: 32
+train_sampling_strategy: group_by_length
+gradient_checkpointing: false
+bf16: false
+fp16: false
+ddp_find_unused_parameters: false
+dataloader_num_workers: 4
+dataloader_persistent_workers: true
+
+logging_steps: 1
+eval_strategy: steps
+eval_steps: 100
+save_strategy: steps
+save_steps: 500
+save_total_limit: 2
+report_to: wandb
+seed: 2137
+
+ddim_decode_logging_steps: 100
+ddim_decode_samples: 10
+ddim_monitor_cohort_seed: 2137
+ddim_monitor_noise_seed: 7331
+ddim_validation_seed: 9173
+ddim_validation_samples: 512
+ddim_sliced_wasserstein_projections: 128

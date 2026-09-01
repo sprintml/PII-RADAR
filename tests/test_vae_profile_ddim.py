@@ -1,0 +1,241 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+from torch import nn
+
+from src.edit_regen.config import ProfileDDIMConfig
+from src.edit_regen.data.collator import VAEProfileDDIMDataCollator
+from src.edit_regen.models.checkpoints import (
+    load_model_checkpoint,
+    save_model_checkpoint,
+)
+from src.edit_regen.models.vae_profile_ddim import (
+    VAEProfileDDIM,
+    cosine_beta_schedule,
+)
+from src.edit_regen.config import TextTrainingArguments
+from src.edit_regen.trainer.factory import _stable_hash_subset
+from src.edit_regen.trainer.vae_profile_ddim import VAEProfileDDIMTrainer
+
+
+class _Encoder(nn.Module):
+    def __init__(self, width: int):
+        super().__init__()
+        self.output_dim = width
+        self.embedding = nn.Embedding(32, width)
+
+    def forward(self, input_ids, attention_mask=None):
+        hidden = self.embedding(input_ids).float()
+        mask = (
+            torch.ones_like(input_ids, dtype=torch.bool)
+            if attention_mask is None
+            else attention_mask.bool()
+        )
+        weights = mask.unsqueeze(-1).float()
+        return (hidden * weights).sum(1) / weights.sum(1)
+
+
+class _Posterior(nn.Module):
+    def __init__(self, width: int):
+        super().__init__()
+        self.output_dim = width
+        self.projection = nn.Linear(width, width)
+
+    def forward(self, encoded, *, sample):
+        assert sample is False
+        return SimpleNamespace(mean=self.projection(encoded))
+
+
+def _config():
+    return ProfileDDIMConfig(
+        latent_dim=4,
+        model_width=16,
+        depth=2,
+        timestep_embedding_dim=8,
+        layout_fields=20,
+        diffusion_steps=20,
+        ddim_sampling_steps=5,
+    )
+
+
+def _model():
+    config = _config()
+    return VAEProfileDDIM(
+        _Encoder(config.latent_dim),
+        _Posterior(config.latent_dim),
+        config,
+        source_vae_path="source/model.pth",
+        source_vae_sha256="a" * 64,
+        source_component_hashes={"encoder": "b" * 64, "posterior": "c" * 64},
+        source_metadata={
+            "encoder_repository": "test/encoder",
+            "encoder_revision": "revision",
+        },
+    )
+
+
+def _conditions(batch=2):
+    counts = torch.zeros(batch, 20, dtype=torch.long)
+    counts[:, :2] = torch.tensor([2, 3])
+    return counts, torch.full((batch,), 17, dtype=torch.long)
+
+
+def test_cosine_schedule_is_finite_and_monotone():
+    betas = cosine_beta_schedule(1000)
+    alpha_bar = torch.cumprod(1 - betas, dim=0)
+    assert betas.shape == (1000,)
+    assert torch.all((betas > 0) & (betas < 1))
+    assert torch.all(alpha_bar[1:] < alpha_bar[:-1])
+
+
+def test_target_is_exact_frozen_posterior_mean_and_padding_invariant():
+    model = _model()
+    model.train()
+    ids = torch.tensor([[1, 2], [1, 2]])
+    padded = torch.tensor([[1, 2, 0], [1, 2, 9]])
+    masks = torch.tensor([[1, 1, 0], [1, 1, 0]])
+    expected = model.posterior(model.encoder(ids), sample=False).mean
+    target = model.encode_target(padded, masks)
+    assert torch.equal(target, expected)
+    assert not target.requires_grad
+    assert target.grad_fn is None
+    assert not model.encoder.training
+    assert not model.posterior.training
+
+
+def test_v_target_and_forward_diffusion_identity():
+    model = _model()
+    for parameter in model.denoiser.parameters():
+        parameter.data.zero_()
+    target = torch.arange(8, dtype=torch.float32).view(2, 4) / 10
+    noise = torch.flip(target, dims=(1,))
+    timesteps = torch.tensor([0, 19])
+    counts, lengths = _conditions()
+    output = model.diffusion_loss(
+        target, counts, lengths, timesteps=timesteps, noise=noise
+    )
+    alpha = model.alpha_bars[timesteps].unsqueeze(1)
+    expected_noisy = alpha.sqrt() * target + (1 - alpha).sqrt() * noise
+    expected_velocity = alpha.sqrt() * noise - (1 - alpha).sqrt() * target
+    assert torch.allclose(output.noisy_latent, expected_noisy)
+    assert torch.allclose(output.target_velocity, expected_velocity)
+    assert torch.allclose(
+        output.per_example_loss, expected_velocity.square().mean(dim=1)
+    )
+
+
+def test_eta_zero_sampling_is_deterministic_and_condition_sensitive():
+    torch.manual_seed(7)
+    model = _model().eval()
+    counts, lengths = _conditions()
+    noise = torch.randn(2, 4)
+    first = model.sample(counts, lengths, initial_noise=noise)
+    second = model.sample(counts, lengths, initial_noise=noise)
+    changed = counts.clone()
+    changed[:, 4] = 5
+    conditioned = model.sample(changed, lengths, initial_noise=noise)
+    assert torch.equal(first, second)
+    assert not torch.equal(first, conditioned)
+
+
+def test_ddim_checkpoint_round_trip_and_source_binding(tmp_path: Path):
+    model = _model()
+    checkpoint = save_model_checkpoint(model, tmp_path)
+    restored = _model()
+    load_model_checkpoint(restored, checkpoint)
+    assert set(model.checkpoint_state_dict()) == set(restored.checkpoint_state_dict())
+    for name, value in model.checkpoint_state_dict().items():
+        assert torch.equal(value, restored.checkpoint_state_dict()[name])
+    payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    payload["metadata"]["source_vae_sha256"] = "d" * 64
+    torch.save(payload, checkpoint)
+    with pytest.raises(ValueError, match="metadata does not match"):
+        load_model_checkpoint(_model(), checkpoint)
+
+
+def test_ddim_collator_discards_qwen_ids_and_preserves_layout_and_length():
+    tokenizer = SimpleNamespace(pad_token_id=99, padding_side="right")
+    collator = VAEProfileDDIMDataCollator(encoder_tokenizer=tokenizer)
+    roles = [0, 2, 2, 0, 2]
+    fields = [-1, 0, 0, -1, 3]
+    feature = {
+        "source_index": 42,
+        "input_ids": [10, 11, 12, 13, 14],
+        "profile_token_roles": roles,
+        "profile_field_ids": fields,
+        "encoder_input_ids": [1, 2, 3],
+        "encoder_attention_mask": [1, 1, 1],
+    }
+    shorter = {
+        **feature,
+        "source_index": 7,
+        "input_ids": [10, 11],
+        "profile_token_roles": [0, 0],
+        "profile_field_ids": [-1, -1],
+        "encoder_input_ids": [4],
+        "encoder_attention_mask": [1],
+    }
+    batch = collator([feature, shorter])
+    assert "input_ids" not in batch
+    assert batch["encoder_input_ids"].tolist() == [[1, 2, 3], [4, 99, 99]]
+    assert batch["qwen_total_lengths"].tolist() == [5, 2]
+    assert batch["source_indices"].tolist() == [42, 7]
+    assert batch["layout_value_token_counts"][0, 0] == 2
+    assert batch["layout_value_token_counts"][0, 3] == 1
+    assert not batch["layout_value_token_counts"][1].any()
+
+
+def test_validation_subset_is_stable_hash_selected():
+    class _Rows(torch.utils.data.Dataset):
+        def __len__(self):
+            return 20
+
+        def __getitem__(self, index):
+            return {"source_index": 1000 - index}
+
+        def stable_source_indices(self):
+            return tuple(1000 - index for index in range(20))
+
+    dataset = torch.utils.data.ConcatDataset([_Rows()])
+    first = _stable_hash_subset(dataset, 5, seed=17)
+    second = _stable_hash_subset(dataset, 5, seed=17)
+    changed = _stable_hash_subset(dataset, 5, seed=18)
+    assert first.indices == second.indices
+    assert first.indices != changed.indices
+
+
+def test_trainer_optimizer_history_and_atomic_summary(tmp_path: Path):
+    model = _model()
+    args = TextTrainingArguments(
+        output_dir=str(tmp_path),
+        use_cpu=True,
+        report_to="none",
+        per_device_train_batch_size=1,
+    )
+    trainer = VAEProfileDDIMTrainer(model=model, args=args)
+    optimizer = trainer.create_optimizer()
+    assert [group["name"] for group in optimizer.param_groups] == ["ddim"]
+    optimized = {
+        id(parameter)
+        for group in optimizer.param_groups
+        for parameter in group["params"]
+    }
+    assert optimized == {
+        id(parameter)
+        for name, parameter in model.named_parameters()
+        if name.startswith("denoiser.")
+    }
+    trainer.state.global_step = 3
+    trainer.log({"loss": 1.25, "grad_norm": 2.0, "learning_rate": 1e-4})
+    history = tmp_path / "ddim_training_history.jsonl"
+    assert json.loads(history.read_text().splitlines()[-1])["step"] == 3
+    checkpoint = save_model_checkpoint(model, tmp_path)
+    summary = trainer.finalize_training_artifacts(checkpoint)
+    payload = json.loads(summary.read_text())
+    assert payload["source_bindings"]["vae_sha256"] == "a" * 64
+    assert payload["ddim_parameter_count"] > 0
+    assert payload["final_checkpoint_sha256"]
+    trainer.accelerator.end_training()

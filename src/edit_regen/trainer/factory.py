@@ -1,8 +1,11 @@
 """Trainer construction helpers for Edit ReGen."""
 
+import hashlib
+from dataclasses import replace
 from typing import TypeVar
 
 from transformers import Trainer
+from torch.utils.data import ConcatDataset, Subset
 
 from src.edit_regen.data import DataMode, build_data_bundle
 
@@ -10,10 +13,47 @@ from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_encoding import ProfileEncodingTrainer
 from .vae_profile_encoding import VAEProfileEncodingTrainer
+from .vae_profile_ddim import VAEProfileDDIMTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .regen import ReGenTrainer
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
+
+
+def _stable_hash_subset(dataset, count: int, seed: int):
+    """Select a deterministic cohort using cached source indices."""
+    count = int(count)
+    candidates: list[tuple[str, int]] = []
+    if isinstance(dataset, ConcatDataset):
+        offset = 0
+        for child in dataset.datasets:
+            source_indices = getattr(child, "stable_source_indices", None)
+            if callable(source_indices):
+                values = source_indices()
+            else:
+                values = tuple(
+                    int(child[index]["source_index"])
+                    for index in range(len(child))
+                )
+            for local_index, source_index in enumerate(values):
+                digest = hashlib.sha256(
+                    f"{int(seed)}:{source_index}".encode("ascii")
+                ).hexdigest()
+                candidates.append((digest, offset + local_index))
+            offset += len(child)
+    else:
+        for index in range(len(dataset)):
+            source_index = int(dataset[index]["source_index"])
+            digest = hashlib.sha256(
+                f"{int(seed)}:{source_index}".encode("ascii")
+            ).hexdigest()
+            candidates.append((digest, index))
+    if count <= 0 or count > len(candidates):
+        raise ValueError(
+            f"Requested {count} validation rows from {len(candidates)} candidates"
+        )
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return Subset(dataset, [index for _, index in candidates[:count]])
 
 
 def _get_trainer(
@@ -31,6 +71,7 @@ def _get_trainer(
         in {
             DataMode.PROFILE_RECONSTRUCTION,
             DataMode.PROFILE_CONDITIONED_REGEN,
+            DataMode.VAE_PROFILE_DDIM,
         }
         else None
     )
@@ -40,11 +81,33 @@ def _get_trainer(
         mode=data_mode,
         encoder_tokenizer=encoder_tokenizer,
     )
+    eval_dataset = None
+    if data_mode is DataMode.VAE_PROFILE_DDIM:
+        if data_args.eval_tasks is None:
+            raise ValueError("VAEProfileDDIMTrainer requires data_args.eval_tasks")
+        eval_args = replace(
+            data_args,
+            tasks=data_args.eval_tasks,
+            num_samples=None,
+            is_test=True,
+        )
+        full_eval_dataset = build_data_bundle(
+            data_args=eval_args,
+            tokenizer=tokenizer,
+            mode=data_mode,
+            encoder_tokenizer=encoder_tokenizer,
+        ).dataset
+        eval_dataset = _stable_hash_subset(
+            full_eval_dataset,
+            int(data_args.eval_num_samples or training_args.ddim_validation_samples),
+            int(training_args.ddim_validation_seed),
+        )
     trainer = trainer_class(
         model=model,
         processing_class=tokenizer,
         args=training_args,
         train_dataset=bundle.dataset,
+        eval_dataset=eval_dataset,
         data_collator=bundle.collator,
         callbacks=[DatasetEpochCallback()],
         **(trainer_kwargs or {}),
@@ -65,6 +128,13 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         )
     if training_args.trainer_class == "VAEProfileEncodingTrainer":
         return get_vae_profile_encoding_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
+    if training_args.trainer_class == "VAEProfileDDIMTrainer":
+        return get_vae_profile_ddim_trainer(
             model,
             tokenizer,
             data_args,
@@ -96,6 +166,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         f"Unknown text trainer_class={training_args.trainer_class!r}; "
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
         "'VAEProfileEncodingTrainer', "
+        "'VAEProfileDDIMTrainer', "
         "'FixedNoiseProfileEncodingTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
@@ -165,6 +236,22 @@ def get_vae_profile_encoding_trainer(
     )
 
 
+def get_vae_profile_ddim_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> VAEProfileDDIMTrainer:
+    return _get_trainer(
+        VAEProfileDDIMTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        data_mode=DataMode.VAE_PROFILE_DDIM,
+    )
+
+
 def get_profile_conditioned_regen_trainer(
     model,
     tokenizer,
@@ -182,5 +269,8 @@ def get_profile_conditioned_regen_trainer(
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,
             "lambda_token": training_args.lambda_token,
+            "field_balanced_replacement_loss": getattr(
+                training_args, "field_balanced_replacement_loss", False
+            ),
         },
     )

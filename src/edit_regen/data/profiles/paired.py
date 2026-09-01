@@ -62,7 +62,8 @@ def _sequence_sha256(values: list[Any]) -> str:
     return digest.hexdigest()
 
 
-def _paired_arrow_schema() -> pa.Schema:
+def paired_arrow_schema() -> pa.Schema:
+    """Return the canonical schema shared by paired-profile readers."""
     return pa.schema(
         [
             pa.field("source_index", pa.uint32(), nullable=False),
@@ -171,7 +172,7 @@ def build_paired_profile_cache(
             source_indices: list[int] = []
             written = 0
             with pa.OSFile(str(data_path), "wb") as sink:
-                with pa.ipc.new_stream(sink, _paired_arrow_schema()) as writer:
+                with pa.ipc.new_stream(sink, paired_arrow_schema()) as writer:
                     for start in range(0, selected_count, tokenizer_batch_size):
                         stop = min(start + tokenizer_batch_size, selected_count)
                         rows = [source_rows[index] for index in range(start, stop)]
@@ -222,7 +223,7 @@ def build_paired_profile_cache(
                             )
                         writer.write_batch(
                             pa.RecordBatch.from_pylist(
-                                records, schema=_paired_arrow_schema()
+                                records, schema=paired_arrow_schema()
                             )
                         )
                         written += len(records)
@@ -332,7 +333,7 @@ class CachedPairedPrivasisProfileDataset(TorchDataset):
         arrow_path = self.cache_path / str(split_manifest.get("filename"))
         self._dataset = open_arrow_cache(
             arrow_path,
-            schema=_paired_arrow_schema(),
+            schema=paired_arrow_schema(),
             expected_rows=split_manifest.get("record_count"),
             fail=self._cache_error,
             rows_class=_ArrowRows,
@@ -365,6 +366,16 @@ class CachedPairedPrivasisProfileDataset(TorchDataset):
     @property
     def sequence_lengths(self) -> tuple[int, ...]:
         return self._sequence_lengths
+
+    def stable_source_indices(self) -> tuple[int, ...]:
+        """Return stable source indices without materializing token-list columns."""
+        values = self._dataset.column_values(
+            "source_index", stop=self._index.base_length
+        )
+        return tuple(
+            int(values[self._index.resolve(index)])
+            for index in range(len(self._index))
+        )
 
     def set_epoch(self, epoch: int) -> None:
         if int(epoch) < 0:

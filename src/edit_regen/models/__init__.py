@@ -14,6 +14,7 @@ from .checkpoints import (
 from .factory import (
     PROFILE_ENCODING_LLM_NAMES,
     PROFILE_CONDITIONED_REGEN_LLM_NAMES,
+    VAE_PROFILE_DDIM_LLM_NAMES,
     REGEN_LLM_NAMES,
     STANDARD_LLM_NAMES,
     AutoConfig,
@@ -34,6 +35,18 @@ from .lora import (
     lora_state_dict,
     merge_qwen_attention_lora,
 )
+from .direct_profile_generator import (
+    CHECKPOINT_FORMAT,
+    DirectProfileGenerator,
+    LORA_ALPHA,
+    LORA_RANK,
+    LORA_TARGETS,
+    load_adapter_checkpoint,
+    load_tokenizer,
+    QWEN_TOKENIZER_FINGERPRINT,
+    resolve_pinned_qwen_snapshot,
+    save_adapter_checkpoint,
+)
 from .profile_encoder import (
     GaussianProfileLatent,
     GaussianProfilePosterior,
@@ -50,6 +63,14 @@ from .profile_projector import ProfileProjector
 from .variational_profile_encoder_decoder import (
     VariationalProfileEncoderDecoder,
     VariationalProfileEncoderDecoderOutput,
+)
+from .vae_profile_ddim import (
+    ConditionalVelocityMLP,
+    VAEProfileDDIM,
+    VAEProfileDDIMOutput,
+    VAEProfileMonitorDecoder,
+    cosine_beta_schedule,
+    load_vae_monitor_decoder,
 )
 from .regen import (
     COPY_TOKEN,
@@ -78,6 +99,13 @@ __all__ = [
     "ProfileProjector",
     "VariationalProfileEncoderDecoder",
     "VariationalProfileEncoderDecoderOutput",
+    "ConditionalVelocityMLP",
+    "VAEProfileDDIM",
+    "VAEProfileDDIMOutput",
+    "VAEProfileMonitorDecoder",
+    "VAE_PROFILE_DDIM_LLM_NAMES",
+    "cosine_beta_schedule",
+    "load_vae_monitor_decoder",
     "Qwen3RegenLM",
     "REGEN_LLM_NAMES",
     "RegenLM",
@@ -104,4 +132,14 @@ __all__ = [
     "merge_qwen_attention_lora",
     "TARGET_PROFILE_FIELDS",
     "TARGET_PROFILE_SERIALIZATION",
+    "CHECKPOINT_FORMAT",
+    "DirectProfileGenerator",
+    "LORA_ALPHA",
+    "LORA_RANK",
+    "LORA_TARGETS",
+    "load_adapter_checkpoint",
+    "load_tokenizer",
+    "QWEN_TOKENIZER_FINGERPRINT",
+    "resolve_pinned_qwen_snapshot",
+    "save_adapter_checkpoint",
 ]

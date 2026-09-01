@@ -9,6 +9,7 @@ from src.edit_regen import models
 from src.edit_regen.config import (
     decoder_lora_config_from_config,
     parse_args,
+    profile_ddim_config_from_config,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
     profile_vae_config_from_config,
@@ -53,6 +54,11 @@ def train(config: DictConfig) -> None:
         if getattr(config, "trainable_components", None) is not None
         else None
     )
+    ddim_config = (
+        profile_ddim_config_from_config(config)
+        if getattr(config, "profile_ddim", None) is not None
+        else None
+    )
     profile_kwargs = {}
     if (
         encoder_config is not None
@@ -66,6 +72,8 @@ def train(config: DictConfig) -> None:
             "decoder_lora_config": decoder_lora_config,
             "trainable_components_config": trainable_components_config,
         }
+    if ddim_config is not None:
+        profile_kwargs["profile_ddim_config"] = ddim_config
     model, tokenizer = models.load_model_and_tokenizer(
         model_args,
         training_args,

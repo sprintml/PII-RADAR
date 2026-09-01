@@ -212,6 +212,49 @@ class ProfileVAEConfig:
 
 
 @dataclass
+class ProfileDDIMConfig:
+    """Native posterior-space conditional diffusion topology."""
+
+    latent_dim: int = 768
+    model_width: int = 1024
+    depth: int = 8
+    timestep_embedding_dim: int = 256
+    layout_fields: int = 20
+    diffusion_steps: int = 1000
+    schedule: str = "cosine"
+    prediction_type: str = "v_prediction"
+    ddim_sampling_steps: int = 50
+    ddim_eta: float = 0.0
+
+    def validate(self) -> None:
+        for name in (
+            "latent_dim",
+            "model_width",
+            "depth",
+            "timestep_embedding_dim",
+            "layout_fields",
+            "diffusion_steps",
+            "ddim_sampling_steps",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.timestep_embedding_dim % 2:
+            raise ValueError("timestep_embedding_dim must be even")
+        if self.layout_fields != 20:
+            raise ValueError("profile DDIM layout_fields must match the 20-field schema")
+        if self.ddim_sampling_steps > self.diffusion_steps:
+            raise ValueError("ddim_sampling_steps cannot exceed diffusion_steps")
+        if self.schedule != "cosine":
+            raise ValueError("profile DDIM requires the cosine schedule")
+        if self.prediction_type != "v_prediction":
+            raise ValueError("profile DDIM requires v_prediction")
+        self.ddim_eta = float(self.ddim_eta)
+        if self.ddim_eta != 0.0:
+            raise ValueError("deterministic profile DDIM requires ddim_eta=0")
+
+
+@dataclass
 class TextModelArguments:
     """Text architecture, pretrained model, and optional fine-tuned state."""
 
@@ -220,6 +263,7 @@ class TextModelArguments:
     llm_name: str | None = None
     pretrained_ckpt_path: str | None = None
     initialization_ckpt_path: str | None = None
+    vae_checkpoint_path: str | None = None
     trust_remote_code: bool = False
     attn_implementation: str = "sdpa"
 
@@ -238,6 +282,8 @@ class TextDataArguments:
 
     tasks: str | list[str] | None = None
     num_samples: int | None = None
+    eval_tasks: str | list[str] | None = None
+    eval_num_samples: int | None = None
     is_test: bool = False
     pack_conversations: bool = False
 
@@ -256,6 +302,25 @@ class TextDataArguments:
             if isinstance(self.num_samples, bool) or int(self.num_samples) < 0:
                 raise ValueError("num_samples must be a non-negative integer")
             self.num_samples = int(self.num_samples)
+        if self.eval_tasks is not None:
+            if isinstance(self.eval_tasks, str):
+                if not self.eval_tasks.strip():
+                    raise ValueError("eval_tasks must contain at least one task")
+            elif isinstance(self.eval_tasks, list):
+                if not self.eval_tasks or any(
+                    not isinstance(task, str) or not task.strip()
+                    for task in self.eval_tasks
+                ):
+                    raise ValueError("eval_tasks must contain non-empty task names")
+            else:
+                raise ValueError("eval_tasks must be a task name or list of names")
+        if self.eval_num_samples is not None:
+            if (
+                isinstance(self.eval_num_samples, bool)
+                or int(self.eval_num_samples) <= 0
+            ):
+                raise ValueError("eval_num_samples must be a positive integer")
+            self.eval_num_samples = int(self.eval_num_samples)
         if self.pack_conversations:
             raise ValueError("Standalone Edit ReGen supports unpacked text only")
 
@@ -272,6 +337,7 @@ class TextTrainingArguments(HFTrainingArguments):
     lambda_copy: float = 1.0
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
+    field_balanced_replacement_loss: bool = False
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
@@ -289,6 +355,13 @@ class TextTrainingArguments(HFTrainingArguments):
     posterior_learning_rate: float = 1.0e-4
     posterior_weight_decay: float = 0.01
     vae_kl_warmup_ratio: float = 0.1
+    ddim_decode_logging_steps: int = 100
+    ddim_decode_samples: int = 10
+    ddim_monitor_cohort_seed: int = 2137
+    ddim_monitor_noise_seed: int = 7331
+    ddim_validation_seed: int = 9173
+    ddim_validation_samples: int = 512
+    ddim_sliced_wasserstein_projections: int = 128
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -342,10 +415,13 @@ class TextTrainingArguments(HFTrainingArguments):
             "VAEProfileEncodingTrainer",
             "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
+            "VAEProfileDDIMTrainer",
         }:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
         self.validate_prediction_logging()
+        if not isinstance(self.field_balanced_replacement_loss, bool):
+            raise ValueError("field_balanced_replacement_loss must be a boolean")
         self.resolve_gradient_accumulation()
         for name in (
             "encoder_weight_decay",
@@ -364,6 +440,25 @@ class TextTrainingArguments(HFTrainingArguments):
             or not 0.0 < self.vae_kl_warmup_ratio <= 1.0
         ):
             raise ValueError("vae_kl_warmup_ratio must be finite and in (0, 1]")
+        for name in (
+            "ddim_decode_logging_steps",
+            "ddim_decode_samples",
+            "ddim_validation_samples",
+            "ddim_sliced_wasserstein_projections",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or int(value) <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+            setattr(self, name, int(value))
+        for name in (
+            "ddim_monitor_cohort_seed",
+            "ddim_monitor_noise_seed",
+            "ddim_validation_seed",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool):
+                raise ValueError(f"{name} must be an integer")
+            setattr(self, name, int(value))
         if self.trainer_class == "FixedNoiseProfileEncodingTrainer":
             if not self.fixed_noise_stats_path:
                 raise ValueError(

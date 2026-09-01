@@ -1,0 +1,474 @@
+"""Trainer, validation diagnostics, and rank-zero Qwen monitor for DDIM."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import Tensor
+from transformers import Trainer, TrainerCallback
+
+from src.edit_regen.data.contracts import PROFILE_KEYS
+from src.edit_regen.evaluation.generation import parse_eos_truncated_profile
+from src.edit_regen.models.checkpoints import sha256_file
+from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
+
+from .profile_encoding import ProfileEncodingTrainer
+from .reporting import DDIMReportingStrategy
+
+
+_MONITOR_COLUMNS = (
+    "optimizer_step",
+    "monitor_index",
+    "source_index",
+    "requested_field_layout",
+    "qwen_total_length",
+    "decoded_profile_text",
+    "parse_valid",
+    "schema_valid",
+    "eos_valid",
+    "field_presence_match",
+    "exact_requested_layout_match",
+)
+
+
+def _wandb_enabled(report_to: Any) -> bool:
+    values = (report_to,) if isinstance(report_to, str) else (report_to or ())
+    return "wandb" in {str(value).strip().lower() for value in values}
+
+
+class _DDIMMonitorCallback(TrainerCallback):
+    def __init__(self, trainer: "VAEProfileDDIMTrainer") -> None:
+        self.trainer = trainer
+
+    def on_step_end(self, args, state, control, **kwargs):
+        del args, kwargs
+        self.trainer._maybe_run_monitor(int(state.global_step))
+        return control
+
+
+class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
+    """Optimize only the FP32 conditional denoiser over frozen VAE means."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.model_accepts_loss_kwargs = False
+        self._reporting_strategy = DDIMReportingStrategy()
+        adapter = self._adapter_model()
+        if adapter.__class__.__name__ != "VAEProfileDDIM":
+            raise TypeError("VAEProfileDDIMTrainer requires VAEProfileDDIM")
+        adapter.assert_frozen_source()
+        trainable = [
+            name for name, value in adapter.named_parameters() if value.requires_grad
+        ]
+        if not trainable or any(not name.startswith("denoiser.") for name in trainable):
+            raise ValueError(
+                "Profile DDIM may optimize only denoiser parameters; "
+                f"found {trainable[:20]}"
+            )
+        self._history_path = Path(self.args.output_dir) / (
+            "ddim_training_history.jsonl"
+        )
+        self._latest_validation: dict[str, float] = {}
+        self._monitor_decoder = None
+        self._monitor_tokenizer = None
+        self._monitor_table = None
+        self._last_monitor_step = -1
+        self._monitor_records: list[dict[str, Any]] = []
+        self._monitor_initial_noise: Tensor | None = None
+        if _wandb_enabled(self.args.report_to):
+            self._initialize_monitor_cohort()
+            self.add_callback(_DDIMMonitorCallback(self))
+
+    def _initialize_monitor_cohort(self) -> None:
+        if self.eval_dataset is None:
+            raise ValueError("W&B DDIM monitoring requires an evaluation dataset")
+        count = int(self.args.ddim_decode_samples)
+        if len(self.eval_dataset) < count:
+            raise ValueError(
+                f"DDIM monitor needs {count} validation rows, found "
+                f"{len(self.eval_dataset)}"
+            )
+        ranked: list[tuple[str, int, dict[str, Any]]] = []
+        for dataset_index in range(len(self.eval_dataset)):
+            record = self.eval_dataset[dataset_index]
+            source_index = int(record["source_index"])
+            digest = hashlib.sha256(
+                f"{self.args.ddim_monitor_cohort_seed}:{source_index}".encode(
+                    "ascii"
+                )
+            ).hexdigest()
+            ranked.append((digest, dataset_index, record))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        self._monitor_records = [item[2] for item in ranked[:count]]
+        generator = torch.Generator(device="cpu")
+        generator.manual_seed(int(self.args.ddim_monitor_noise_seed))
+        self._monitor_initial_noise = torch.randn(
+            count,
+            int(self._adapter_model().ddim_config.latent_dim),
+            generator=generator,
+            dtype=torch.float32,
+        )
+
+    def create_optimizer(self):
+        """Create one explicit AdamW group containing DDIM parameters only."""
+        if self.optimizer is not None:
+            return self.optimizer
+        adapter = self._adapter_model()
+        adapter.assert_frozen_source()
+        named = [
+            (name, parameter)
+            for name, parameter in adapter.named_parameters()
+            if parameter.requires_grad
+        ]
+        if not named or any(not name.startswith("denoiser.") for name, _ in named):
+            raise ValueError("DDIM optimizer membership is invalid")
+        if any(parameter.dtype is not torch.float32 for _, parameter in named):
+            raise ValueError("DDIM optimizer parameters must be FP32")
+        self.optimizer = torch.optim.AdamW(
+            [
+                {
+                    "name": "ddim",
+                    "params": [parameter for _, parameter in named],
+                    "lr": float(self.args.learning_rate),
+                    "weight_decay": float(self.args.weight_decay),
+                }
+            ],
+            betas=(float(self.args.adam_beta1), float(self.args.adam_beta2)),
+            eps=float(self.args.adam_epsilon),
+        )
+        return self.optimizer
+
+    def compute_loss(
+        self,
+        model,
+        inputs,
+        return_outputs=False,
+        num_items_in_batch=None,
+    ):
+        del num_items_in_batch
+        model_inputs = dict(inputs)
+        model_inputs.pop("source_indices", None)
+        outputs = model(**model_inputs)
+        loss = outputs.loss
+        if not isinstance(loss, Tensor) or loss.numel() == 0:
+            raise ValueError("Profile DDIM must return a non-empty loss tensor")
+        # nn.DataParallel gathers one scalar per visible device.
+        loss = loss.mean()
+        if model.training:
+            self._reporting_strategy.capture(
+                trainer=self, model=model, outputs=outputs
+            )
+        return (loss, outputs) if return_outputs else loss
+
+    def log(self, logs, start_time=None):
+        self._reporting_strategy.flush(trainer=self, logs=logs)
+        Trainer.log(self, logs, start_time)
+        if self.is_world_process_zero():
+            self._history_path.parent.mkdir(parents=True, exist_ok=True)
+            record = {"step": int(self.state.global_step), **dict(logs)}
+            with self._history_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+    @torch.no_grad()
+    def evaluate(
+        self,
+        eval_dataset=None,
+        ignore_keys=None,
+        metric_key_prefix="eval",
+    ):
+        """Evaluate fixed-noise denoising and generated/reference moments."""
+        del ignore_keys
+        dataset = self.eval_dataset if eval_dataset is None else eval_dataset
+        if dataset is None:
+            return {}
+        dataloader = self.get_eval_dataloader(dataset)
+        adapter = self._adapter_model(self.model_wrapped)
+        was_training = adapter.training
+        adapter.eval()
+        device = self.args.device
+        generator = torch.Generator(device=device)
+        generator.manual_seed(
+            int(self.args.ddim_validation_seed) + int(self.args.process_index)
+        )
+        references = []
+        generated = []
+        losses = []
+        for batch in dataloader:
+            encoder_ids = batch["encoder_input_ids"]
+            encoder_mask = batch["encoder_attention_mask"]
+            layouts = batch["layout_value_token_counts"]
+            lengths = batch["qwen_total_lengths"]
+            target = adapter.encode_target(encoder_ids, encoder_mask)
+            timesteps = torch.randint(
+                adapter.ddim_config.diffusion_steps,
+                (target.shape[0],),
+                device=device,
+                generator=generator,
+            )
+            loss_noise = torch.randn(
+                target.shape,
+                device=device,
+                dtype=torch.float32,
+                generator=generator,
+            )
+            outputs = adapter.diffusion_loss(
+                target,
+                layouts,
+                lengths,
+                timesteps=timesteps,
+                noise=loss_noise,
+            )
+            sample_noise = torch.randn(
+                target.shape,
+                device=device,
+                dtype=torch.float32,
+                generator=generator,
+            )
+            samples = adapter.sample(
+                layouts, lengths, initial_noise=sample_noise
+            )
+            gathered = self.accelerator.gather_for_metrics(
+                (target, samples, outputs.per_example_loss)
+            )
+            references.append(gathered[0].float().cpu())
+            generated.append(gathered[1].float().cpu())
+            losses.append(gathered[2].float().cpu())
+        reference = torch.cat(references)[: int(self.args.ddim_validation_samples)]
+        samples = torch.cat(generated)[: int(self.args.ddim_validation_samples)]
+        loss_values = torch.cat(losses)[: int(self.args.ddim_validation_samples)]
+        finite_rows = torch.isfinite(samples).all(dim=1)
+        finite_rate = float(finite_rows.float().mean())
+        safe_samples = samples[finite_rows]
+        safe_reference = reference[finite_rows]
+        if safe_samples.numel() == 0:
+            raise FloatingPointError("DDIM validation generated no finite samples")
+        reference_mean = safe_reference.mean(dim=0)
+        generated_mean = safe_samples.mean(dim=0)
+        reference_std = safe_reference.std(dim=0, unbiased=False)
+        generated_std = safe_samples.std(dim=0, unbiased=False)
+        normalized_drift = (
+            (generated_mean - reference_mean).norm()
+            / reference_mean.norm().clamp_min(1.0e-8)
+        )
+        diagonal_std_error = (
+            (generated_std - reference_std).norm()
+            / reference_std.norm().clamp_min(1.0e-8)
+        )
+        projection_generator = torch.Generator(device="cpu")
+        projection_generator.manual_seed(int(self.args.ddim_validation_seed) + 1)
+        projections = torch.randn(
+            int(self.args.ddim_sliced_wasserstein_projections),
+            reference.shape[1],
+            generator=projection_generator,
+            dtype=torch.float32,
+        )
+        projections = projections / projections.norm(dim=1, keepdim=True).clamp_min(
+            1.0e-8
+        )
+        reference_projection = safe_reference @ projections.T
+        generated_projection = safe_samples @ projections.T
+        sliced_wasserstein = (
+            reference_projection.sort(dim=0).values
+            - generated_projection.sort(dim=0).values
+        ).abs().mean()
+        metrics = {
+            f"{metric_key_prefix}_ddim_loss": float(loss_values.mean()),
+            f"{metric_key_prefix}_reference_coordinate_mean": float(
+                reference_mean.mean()
+            ),
+            f"{metric_key_prefix}_reference_coordinate_std": float(
+                reference_std.mean()
+            ),
+            f"{metric_key_prefix}_generated_coordinate_mean": float(
+                generated_mean.mean()
+            ),
+            f"{metric_key_prefix}_generated_coordinate_std": float(
+                generated_std.mean()
+            ),
+            f"{metric_key_prefix}_normalized_mean_drift": float(normalized_drift),
+            f"{metric_key_prefix}_diagonal_std_error": float(diagonal_std_error),
+            f"{metric_key_prefix}_sliced_wasserstein": float(sliced_wasserstein),
+            f"{metric_key_prefix}_finite_sample_rate": finite_rate,
+            f"{metric_key_prefix}_samples": int(reference.shape[0]),
+        }
+        self._latest_validation = dict(metrics)
+        self.log(metrics)
+        self.control = self.callback_handler.on_evaluate(
+            self.args, self.state, self.control, metrics
+        )
+        if was_training:
+            adapter.train()
+        return metrics
+
+    def _maybe_run_monitor(self, optimizer_step: int) -> None:
+        cadence = int(self.args.ddim_decode_logging_steps)
+        if (
+            not _wandb_enabled(self.args.report_to)
+            or optimizer_step <= 0
+            or optimizer_step % cadence
+            or optimizer_step == self._last_monitor_step
+        ):
+            return
+        self._last_monitor_step = optimizer_step
+        self.accelerator.wait_for_everyone()
+        monitor_error: BaseException | None = None
+        if self.is_world_process_zero():
+            try:
+                self._run_rank_zero_monitor(optimizer_step)
+            except BaseException as error:
+                monitor_error = error
+        failed = torch.tensor(
+            [monitor_error is not None], device=self.args.device, dtype=torch.long
+        )
+        failed = self.accelerator.reduce(failed, reduction="max")
+        self.accelerator.wait_for_everyone()
+        if monitor_error is not None:
+            raise monitor_error
+        if int(failed.item()):
+            raise RuntimeError("Rank-zero DDIM monitor execution failed")
+
+    @torch.no_grad()
+    def _run_rank_zero_monitor(self, optimizer_step: int) -> None:
+        import wandb
+
+        if wandb.run is None:
+            return
+        started = time.perf_counter()
+        adapter = self._adapter_model(self.model_wrapped)
+        if self._monitor_decoder is None:
+            self._monitor_decoder, self._monitor_tokenizer = (
+                load_vae_monitor_decoder(
+                    adapter.source_vae_path,
+                    device=self.args.device,
+                    cache_dir=self.args.cache_dir,
+                )
+            )
+        batch = self.data_collator(self._monitor_records)
+        layouts = batch["layout_value_token_counts"].to(self.args.device)
+        lengths = batch["qwen_total_lengths"].to(self.args.device)
+        latents = adapter.sample(
+            layouts,
+            lengths,
+            initial_noise=self._monitor_initial_noise.to(self.args.device),
+        )
+        decoded = self._monitor_decoder.decode_prior(latents, lengths)
+        predicted = decoded.logits[:, :-1].argmax(dim=-1)
+        if self._monitor_table is None:
+            self._monitor_table = wandb.Table(
+                columns=list(_MONITOR_COLUMNS), log_mode="INCREMENTAL"
+            )
+        rows = []
+        for monitor_index, record in enumerate(self._monitor_records):
+            length = int(lengths[monitor_index])
+            token_ids = predicted[monitor_index, :length].detach().cpu().tolist()
+            parsed = parse_eos_truncated_profile(
+                token_ids,
+                eos_token_id=int(self._monitor_tokenizer.eos_token_id),
+                pad_token_id=int(self._monitor_tokenizer.pad_token_id),
+                decode_tokens=lambda values: self._monitor_tokenizer.decode(
+                    values,
+                    skip_special_tokens=False,
+                    clean_up_tokenization_spaces=False,
+                ),
+                encode_text=lambda text: self._monitor_tokenizer.encode(
+                    text, add_special_tokens=False
+                ),
+            )
+            layout_counts = layouts[monitor_index].tolist()
+            requested = tuple(
+                PROFILE_KEYS[field_id]
+                for field_id, count in enumerate(layout_counts)
+                if count > 0
+            )
+            requested_layout = [
+                {"field": PROFILE_KEYS[field_id], "value_tokens": int(count)}
+                for field_id, count in enumerate(layout_counts)
+                if count > 0
+            ]
+            present = tuple(key for key, _ in parsed.entries)
+            row = {
+                "optimizer_step": optimizer_step,
+                "monitor_index": monitor_index,
+                "source_index": int(record["source_index"]),
+                "requested_field_layout": json.dumps(requested_layout),
+                "qwen_total_length": length,
+                "decoded_profile_text": parsed.text,
+                "parse_valid": parsed.parse_valid,
+                "schema_valid": parsed.schema_valid,
+                "eos_valid": parsed.eos_valid,
+                "field_presence_match": set(present) == set(requested),
+                "exact_requested_layout_match": present == requested,
+            }
+            self._monitor_table.add_data(
+                *(row[column] for column in _MONITOR_COLUMNS)
+            )
+            rows.append(row)
+        wandb.run.log(
+            {"ddim_monitor/samples": self._monitor_table}, commit=False
+        )
+        metrics = {
+            f"ddim_monitor/{name}_rate": sum(bool(row[name]) for row in rows)
+            / len(rows)
+            for name in (
+                "parse_valid",
+                "schema_valid",
+                "eos_valid",
+                "field_presence_match",
+                "exact_requested_layout_match",
+            )
+        }
+        metrics["ddim_monitor/runtime_seconds"] = time.perf_counter() - started
+        self.log(metrics)
+
+    def finalize_training_artifacts(self, checkpoint_path: str | Path) -> Path:
+        """Atomically write the final source-bound DDIM training summary."""
+        adapter = self._adapter_model()
+        checkpoint_path = Path(checkpoint_path)
+        resolved_path = Path(self.args.output_dir) / "resolved_config.yaml"
+        resolved: Any = None
+        if resolved_path.is_file():
+            import yaml
+
+            with resolved_path.open("r", encoding="utf-8") as handle:
+                resolved = yaml.safe_load(handle)
+        final_metrics: dict[str, Any] = {}
+        for record in self.state.log_history:
+            for name, value in record.items():
+                if isinstance(value, (bool, int, float)):
+                    final_metrics[name] = value
+        trainable_parameters = sum(
+            parameter.numel()
+            for parameter in adapter.parameters()
+            if parameter.requires_grad
+        )
+        payload = {
+            "source_bindings": {
+                "vae_checkpoint": adapter.source_vae_path,
+                "vae_sha256": adapter.source_vae_sha256,
+                "encoder_sha256": adapter.source_component_hashes["encoder"],
+                "posterior_sha256": adapter.source_component_hashes["posterior"],
+            },
+            "resolved_configuration": resolved,
+            "final_metrics": final_metrics,
+            "latest_validation_diagnostics": self._latest_validation,
+            "ddim_parameter_count": trainable_parameters,
+            "final_checkpoint": str(checkpoint_path.resolve()),
+            "final_checkpoint_sha256": sha256_file(checkpoint_path),
+        }
+        destination = Path(self.args.output_dir) / "ddim_training_summary.json"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_suffix(".json.tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(temporary, destination)
+        return destination
+
+
+__all__ = ["VAEProfileDDIMTrainer"]

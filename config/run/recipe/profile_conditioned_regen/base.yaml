@@ -13,3 +13,6 @@ per_device_train_batch_size: 8
 # Emit decoded W&B examples several times during the default 177-step epoch.
 # The reporting strategy additionally captures the first optimizer step.
 prediction_logging_steps: 50
+
+# Opt in to equal weighting of replacement fields within each story.
+field_balanced_replacement_loss: false

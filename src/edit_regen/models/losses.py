@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import torch
 from torch import Tensor
 from torch.nn import functional as F
 from torch.nn.utils.rnn import pad_sequence
@@ -161,3 +162,52 @@ def token_cross_entropy(logits: Tensor, labels: Tensor | None) -> Tensor:
         labels.reshape(-1),
         ignore_index=LABEL_IGNORE_INDEX,
     )
+
+
+def field_balanced_replacement_loss(
+    *,
+    logits: Tensor,
+    labels: Tensor,
+    attention_mask: Tensor,
+    field_ids: Tensor,
+    copy_token_id: int,
+    field_count: int,
+) -> Tensor:
+    """Average replacement-token CE within fields, then across stories.
+
+    ``logits`` use the compact edit-token layout returned by
+    :func:`prepare_loss_inputs`, while ``labels`` and ``field_ids`` retain the
+    full padded story layout.  Each story therefore contributes equally, and
+    each replacement field present in that story contributes equally within
+    it, regardless of its number of tokens.
+    """
+    if field_ids.shape != labels.shape:
+        raise ValueError("Replacement field IDs must align with story labels")
+    _, edit_mask = label_masks(
+        labels,
+        attention_mask,
+        logits.shape[-1],
+        copy_token_id,
+    )
+    editable_rows = edit_mask.any(dim=1)
+    if int(editable_rows.sum()) != logits.shape[0]:
+        raise ValueError("Compacted logits do not match editable story rows")
+
+    profile_losses = []
+    compact_row = 0
+    for row in range(labels.shape[0]):
+        if not editable_rows[row]:
+            continue
+        row_labels = labels[row][edit_mask[row]]
+        row_fields = field_ids[row][edit_mask[row]]
+        row_logits = logits[compact_row, : row_labels.numel()].float()
+        compact_row += 1
+        if row_fields.lt(0).any() or row_fields.ge(int(field_count)).any():
+            raise ValueError("Every edit token must have one valid field ID")
+        token_losses = F.cross_entropy(row_logits, row_labels, reduction="none")
+        present = row_fields.unique(sorted=True)
+        field_losses = [token_losses[row_fields.eq(field)].mean() for field in present]
+        profile_losses.append(torch.stack(field_losses).mean())
+    if not profile_losses:
+        return logits.sum() * 0.0
+    return torch.stack(profile_losses).mean()

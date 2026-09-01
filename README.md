@@ -23,6 +23,9 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   stack=profile_encoding
 
+# Train the conditional DDIM over frozen VAE posterior means.
+python -m src.edit_regen.finetune stack=vae_profile_ddim
+
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation

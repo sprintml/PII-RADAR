@@ -1,20 +1,146 @@
 """Trainer for the profile-conditioned ReGen extension."""
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import torch
 from transformers.trainer import TRAINING_ARGS_NAME
 
+from src.edit_regen.data.pii_positions import PII_KEYS
 from src.edit_regen.models.checkpoints import (
     load_model_checkpoint,
     save_model_checkpoint,
 )
+from src.edit_regen.models.losses import field_balanced_replacement_loss
 
 from .regen import ReGenTrainer
 
 
+_REPLACEMENT_FIELD_NAMES = (
+    "name",
+    "email",
+    "phone_number",
+    "ip_address",
+    "credit_card_number",
+)
+_PII_TO_FIELD_ID = {
+    pii_key: field_id
+    for field_id, pii_key in enumerate(
+        (
+            "name",
+            "email",
+            "phone_number",
+            "ip_address",
+            "credit_card|number",
+        )
+    )
+}
+
+
+def _field_ids_from_pii_positions(
+    pii_positions: Sequence[Mapping[str, Sequence[int]]],
+    *,
+    labels: torch.Tensor,
+    attention_mask: torch.Tensor | None,
+) -> torch.Tensor:
+    """Expand unpadded PII positions into full padded story field IDs."""
+    if labels.ndim != 2:
+        raise ValueError("Story labels must be a two-dimensional tensor")
+    if attention_mask is not None and attention_mask.shape != labels.shape:
+        raise ValueError("Story attention mask must align with labels")
+    if len(pii_positions) != labels.shape[0]:
+        raise ValueError("PII position rows must align with the story batch")
+
+    valid_mask = (
+        attention_mask.to(dtype=torch.bool)
+        if attention_mask is not None
+        else labels.ne(-100)
+    )
+    field_ids = torch.full_like(labels, -1)
+    for row, positions_by_key in enumerate(pii_positions):
+        if not isinstance(positions_by_key, Mapping):
+            raise ValueError("Each PII position row must be a mapping")
+        valid_positions = valid_mask[row].nonzero(as_tuple=False).flatten()
+        for pii_key in PII_KEYS:
+            field_id = _PII_TO_FIELD_ID[pii_key]
+            for raw_position in positions_by_key.get(pii_key, ()):
+                position = int(raw_position)
+                if position < 0 or position >= valid_positions.numel():
+                    raise ValueError(
+                        f"PII token position {position} is outside story row {row}"
+                    )
+                padded_position = int(valid_positions[position])
+                previous = int(field_ids[row, padded_position])
+                if previous not in {-1, field_id}:
+                    raise ValueError("A replacement token belongs to multiple fields")
+                field_ids[row, padded_position] = field_id
+    return field_ids
+
+
 class ProfileConditionedReGenTrainer(ReGenTrainer):
     """ReGen loss/reporting with explicit profile-component optimizer groups."""
+
+    def __init__(
+        self,
+        *args,
+        field_balanced_replacement_loss: bool = False,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        if not isinstance(field_balanced_replacement_loss, bool):
+            raise TypeError("field_balanced_replacement_loss must be a boolean")
+        self.field_balanced_replacement_loss = field_balanced_replacement_loss
+
+    def _token_loss(
+        self,
+        outputs,
+        *,
+        model,
+        model_inputs: Mapping[str, Any],
+        other_fields: Mapping[str, Any],
+    ):
+        if not self.field_balanced_replacement_loss:
+            return super()._token_loss(
+                outputs,
+                model=model,
+                model_inputs=model_inputs,
+                other_fields=other_fields,
+            )
+
+        pii_positions = other_fields.get("pii_positions")
+        if pii_positions is None:
+            raise ValueError(
+                "Field-balanced replacement loss requires pii_positions in the "
+                "profile-conditioned dataset"
+            )
+        copy_token_id = self._copy_token_id(model)
+        if copy_token_id is None:
+            raise ValueError(
+                "Field-balanced replacement loss requires model.copy_token_id"
+            )
+        logits = outputs["logits"] if isinstance(outputs, Mapping) else outputs.logits
+        field_ids = other_fields.get("replacement_field_ids")
+        if field_ids is not None:
+            field_ids = torch.as_tensor(
+                field_ids,
+                dtype=model_inputs["labels"].dtype,
+                device=model_inputs["labels"].device,
+            )
+        else:
+            field_ids = _field_ids_from_pii_positions(
+                pii_positions,
+                labels=model_inputs["labels"],
+                attention_mask=model_inputs.get("attention_mask"),
+            )
+        return field_balanced_replacement_loss(
+            logits=logits,
+            labels=model_inputs["labels"],
+            attention_mask=model_inputs["attention_mask"],
+            field_ids=field_ids,
+            copy_token_id=copy_token_id,
+            field_count=len(_REPLACEMENT_FIELD_NAMES),
+        )
 
     def create_optimizer(self):
         if self.optimizer is not None:

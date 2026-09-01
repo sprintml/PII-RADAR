@@ -10,6 +10,7 @@ from ._argument_constants import (
 from ._argument_helpers import (
     args_from_config,
     decoder_lora_config_from_config,
+    profile_ddim_config_from_config,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
     profile_vae_config_from_config,
@@ -19,6 +20,7 @@ from ._argument_io import parse_args, save_args
 from ._argument_parsing import compose_config, config_to_dict, experiment_name
 from ._argument_types import (
     DecoderLoRAConfig,
+    ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
     ProfileVAEConfig,
@@ -35,6 +37,7 @@ TrainingArguments = TextTrainingArguments
 __all__ = [
     "DataArguments",
     "DecoderLoRAConfig",
+    "ProfileDDIMConfig",
     "ModelArguments",
     "ProfileEncoderConfig",
     "ProfileProjectorConfig",
@@ -53,6 +56,7 @@ __all__ = [
     "compose_config",
     "config_to_dict",
     "decoder_lora_config_from_config",
+    "profile_ddim_config_from_config",
     "experiment_name",
     "parse_args",
     "profile_encoder_config_from_config",

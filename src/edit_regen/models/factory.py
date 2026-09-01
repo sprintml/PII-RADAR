@@ -10,6 +10,7 @@ from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoTokeni
 from src.edit_regen.config import (
     ModelArguments,
     DecoderLoRAConfig,
+    ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
     ProfileVAEConfig,
@@ -23,6 +24,7 @@ from .checkpoints import (
 )
 from .profile_encoder_decoder import ProfileEncoderDecoder
 from .variational_profile_encoder_decoder import VariationalProfileEncoderDecoder
+from .vae_profile_ddim import VAEProfileDDIM
 from .profile_conditioned_regen import ProfileConditionedQwen3RegenLM
 from .regen import Qwen3RegenLM, RegenTokenizer
 
@@ -37,6 +39,7 @@ STANDARD_LLM_NAMES = {
 REGEN_LLM_NAMES = {"regen_qwen3", "regen_qwen3_0.6B"}
 PROFILE_ENCODING_LLM_NAMES = {"profile_encoding_qwen3"}
 PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"profile_conditioned_regen_qwen3"}
+VAE_PROFILE_DDIM_LLM_NAMES = {"vae_profile_ddim"}
 
 model_to_cfg = {
     name: AutoConfig
@@ -72,9 +75,89 @@ def load_model_and_tokenizer(
     profile_vae_config: ProfileVAEConfig | None = None,
     decoder_lora_config: DecoderLoRAConfig | None = None,
     trainable_components_config: TrainableComponentsConfig | None = None,
+    profile_ddim_config: ProfileDDIMConfig | None = None,
 ):
     """Load supported text models with native SDPA and optional BF16/FP16."""
     llm_name = model_args.llm_name
+    if llm_name in VAE_PROFILE_DDIM_LLM_NAMES:
+        if profile_ddim_config is None:
+            raise ValueError("vae_profile_ddim requires profile_ddim configuration")
+        if training_args.trainer_class != "VAEProfileDDIMTrainer":
+            raise ValueError("vae_profile_ddim requires VAEProfileDDIMTrainer")
+        if not model_args.vae_checkpoint_path:
+            raise ValueError("vae_profile_ddim requires vae_checkpoint_path")
+        if any(
+            value is not None
+            for value in (
+                profile_encoder_config,
+                profile_projector_config,
+                profile_vae_config,
+                decoder_lora_config,
+                trainable_components_config,
+            )
+        ):
+            raise ValueError(
+                "vae_profile_ddim derives its frozen VAE topology from the source "
+                "checkpoint and cannot combine profile encoder/decoder groups"
+            )
+        shared = {
+            "cache_dir": training_args.cache_dir,
+            "trust_remote_code": False,
+            "revision": model_args.revision,
+        }
+        shared = {key: value for key, value in shared.items() if value is not None}
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_args.model_name_or_path,
+            padding_side="right",
+            use_fast=True,
+            **shared,
+        )
+        if tokenizer.pad_token_id is None:
+            raise ValueError("Pinned ModernBERT tokenizer has no pad token")
+        encoder_model = AutoModel.from_pretrained(
+            model_args.model_name_or_path,
+            dtype=torch.float32,
+            attn_implementation="sdpa",
+            **shared,
+        )
+        encoder_config = ProfileEncoderConfig(
+            kind="modernbert",
+            hidden_dim=profile_ddim_config.latent_dim,
+            depth=int(encoder_model.config.num_hidden_layers),
+            num_attention_heads=int(encoder_model.config.num_attention_heads),
+            feedforward_dim=int(encoder_model.config.intermediate_size),
+            dropout=0.0,
+            max_position_embeddings=int(encoder_model.config.max_position_embeddings),
+            repository=str(model_args.model_name_or_path),
+            revision=str(model_args.revision),
+            pretrained=True,
+            pooling="mean",
+        )
+        encoder_config.validate()
+        model = VAEProfileDDIM.from_vae_checkpoint(
+            encoder_model=encoder_model,
+            encoder_config=encoder_config,
+            ddim_config=profile_ddim_config,
+            checkpoint_path=model_args.vae_checkpoint_path,
+        )
+        from src.edit_regen.data.cache_utils import tokenizer_fingerprint
+
+        encoder_fingerprint = tokenizer_fingerprint(tokenizer)
+        if model.source_metadata.get("encoder_tokenizer_fingerprint") != (
+            encoder_fingerprint
+        ):
+            raise ValueError("Source VAE ModernBERT tokenizer identity is stale")
+        model.encoder_tokenizer = tokenizer
+        model_args.vae_checkpoint_path = model.source_vae_path
+        if model_args.pretrained_ckpt_path is not None:
+            restored = load_model_checkpoint(model, model_args.pretrained_ckpt_path)
+            model_args.pretrained_ckpt_path = str(restored)
+        print(f"Initialized posterior DDIM from VAE: {model.source_vae_path}")
+        return model, tokenizer
+    if profile_ddim_config is not None:
+        raise ValueError("profile_ddim settings require llm_name='vae_profile_ddim'")
+    if model_args.vae_checkpoint_path is not None:
+        raise ValueError("vae_checkpoint_path requires llm_name='vae_profile_ddim'")
     if llm_name not in model_to_tokenizer:
         raise ValueError(
             f"Unknown llm_name={llm_name!r}; expected one of "

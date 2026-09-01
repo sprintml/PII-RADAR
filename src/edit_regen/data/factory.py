@@ -14,6 +14,7 @@ from .collator import (
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
     TextDocumentDataCollator,
+    VAEProfileDDIMDataCollator,
 )
 from .registry import TASKS, instantiate_task
 
@@ -25,6 +26,7 @@ class DataMode(str, Enum):
     REGEN = "regen"
     PROFILE_RECONSTRUCTION = "profile_reconstruction"
     PROFILE_CONDITIONED_REGEN = "profile_conditioned_regen"
+    VAE_PROFILE_DDIM = "vae_profile_ddim"
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ _COLLATORS = {
     DataMode.REGEN: RegenTextDocumentDataCollator,
     DataMode.PROFILE_RECONSTRUCTION: ProfileTextDocumentDataCollator,
     DataMode.PROFILE_CONDITIONED_REGEN: ProfileConditionedRegenDataCollator,
+    DataMode.VAE_PROFILE_DDIM: VAEProfileDDIMDataCollator,
 }
 
 
@@ -132,12 +135,23 @@ def build_data_bundle(
         # sides, but conditioned ReGen always requires a native encoder tokenizer.
         if mode is DataMode.PROFILE_CONDITIONED_REGEN:
             raise ValueError("Profile-conditioned ReGen requires encoder_tokenizer")
+    if mode is DataMode.VAE_PROFILE_DDIM and encoder_tokenizer is None:
+        raise ValueError("Profile DDIM requires encoder_tokenizer")
     dataset = build_dataset(
         data_args,
-        tokenizer=tokenizer,
+        # DDIM consumes cached Qwen annotations but must not load or validate a
+        # Qwen tokenizer in its ordinary training path.
+        tokenizer=None if mode is DataMode.VAE_PROFILE_DDIM else tokenizer,
         encoder_tokenizer=encoder_tokenizer,
         catalog=catalog,
     )
+    if mode is DataMode.VAE_PROFILE_DDIM:
+        return DataBundle(
+            dataset=dataset,
+            collator=VAEProfileDDIMDataCollator(
+                encoder_tokenizer=encoder_tokenizer
+            ),
+        )
     kwargs = {"tokenizer": tokenizer, "mlm": False}
     if mode in {
         DataMode.PROFILE_RECONSTRUCTION,

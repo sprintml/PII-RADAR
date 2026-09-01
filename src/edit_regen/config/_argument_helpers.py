@@ -12,6 +12,7 @@ from omegaconf import DictConfig
 from ._argument_parsing import config_to_dict
 from ._argument_types import (
     DecoderLoRAConfig,
+    ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
     ProfileVAEConfig,
@@ -88,6 +89,19 @@ def profile_vae_config_from_config(
     return vae_config
 
 
+def profile_ddim_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> ProfileDDIMConfig | None:
+    """Return the optional, strictly validated posterior-DDIM config."""
+    payload = config_to_dict(config)
+    if "profile_ddim" not in payload:
+        return None
+    values = _validated_component(payload, "profile_ddim", ProfileDDIMConfig)
+    ddim_config = ProfileDDIMConfig(**values)
+    ddim_config.validate()
+    return ddim_config
+
+
 def decoder_lora_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> DecoderLoRAConfig | None:
@@ -132,6 +146,8 @@ def _validate_and_constrain(
         llm_name = str(model_args.llm_name or "")
         if llm_name.startswith("profile_conditioned_regen_"):
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
+        elif llm_name == "vae_profile_ddim":
+            training_args.trainer_class = "VAEProfileDDIMTrainer"
         elif llm_name.startswith("regen_"):
             training_args.trainer_class = "ReGenTrainer"
         elif llm_name.startswith("profile_encoding_"):

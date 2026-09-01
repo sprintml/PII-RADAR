@@ -49,6 +49,7 @@ class ReGenReportBatch:
     model_inputs: Mapping[str, Any]
     outputs: object
     copy_token_id: int | None
+    token_loss: Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,116 @@ class ReportingStrategy(Protocol[_ReportBatchT]):
 
     def flush(self, *, trainer, logs: dict[str, float]) -> None:
         """Add pending values to one Trainer log event."""
+
+
+class DDIMReportingStrategy:
+    """Reduce posterior-DDIM diagnostics over each Trainer logging window."""
+
+    def __init__(self) -> None:
+        self._scalar_stats = _DistributedTensorAccumulator()
+        self._coordinate_stats = _DistributedTensorAccumulator()
+        self._timestep_extrema = _DistributedExtremaAccumulator()
+
+    def should_capture(self, *, trainer, model) -> bool:
+        del trainer
+        return bool(model.training)
+
+    def capture(self, *, trainer, model, outputs: object) -> None:
+        del trainer, model
+        per_loss = _output_value(outputs, "per_example_loss").detach().float()
+        timesteps = _output_value(outputs, "timesteps").detach().float()
+        snr = _output_value(outputs, "snr").detach().float()
+        target = _output_value(outputs, "target_velocity").detach().float()
+        predicted = _output_value(outputs, "predicted_velocity").detach().float()
+        noisy = _output_value(outputs, "noisy_latent").detach().float()
+        posterior = _output_value(outputs, "posterior_mean").detach().float()
+        if per_loss.ndim != 1 or timesteps.shape != per_loss.shape:
+            raise ValueError("DDIM per-example reporting tensors are misaligned")
+        if any(value.shape != target.shape for value in (predicted, noisy, posterior)):
+            raise ValueError("DDIM latent reporting tensors must align")
+        if not all(
+            torch.isfinite(value).all()
+            for value in (per_loss, timesteps, snr, target, predicted, noisy, posterior)
+        ):
+            raise FloatingPointError("DDIM reporting received non-finite values")
+        count = per_loss.numel()
+        coordinate_count = posterior.numel()
+        low = snr < 0.1
+        middle = (snr >= 0.1) & (snr < 10.0)
+        high = snr >= 10.0
+        stats = torch.stack(
+            (
+                per_loss.sum(),
+                per_loss.new_tensor(count),
+                timesteps.sum(),
+                target.square().sum(),
+                predicted.square().sum(),
+                noisy.square().sum(),
+                posterior.sum(),
+                posterior.square().sum(),
+                posterior.norm(dim=1).sum(),
+                per_loss.new_tensor(coordinate_count),
+                (per_loss * low).sum(),
+                low.sum().to(per_loss.dtype),
+                (per_loss * middle).sum(),
+                middle.sum().to(per_loss.dtype),
+                (per_loss * high).sum(),
+                high.sum().to(per_loss.dtype),
+            )
+        )
+        self._scalar_stats.add(stats)
+        self._coordinate_stats.add(
+            torch.stack(
+                (
+                    posterior.sum(dim=0),
+                    posterior.square().sum(dim=0),
+                    posterior.new_full((posterior.shape[1],), posterior.shape[0]),
+                )
+            )
+        )
+        self._timestep_extrema.add(
+            minima=timesteps.min().reshape(1),
+            maxima=timesteps.max().reshape(1),
+        )
+
+    def flush(self, *, trainer, logs: dict[str, float]) -> None:
+        stats = self._scalar_stats.reduce_and_reset(trainer)
+        coordinates = self._coordinate_stats.reduce_and_reset(trainer)
+        extrema = self._timestep_extrema.reduce_and_reset(trainer)
+        if stats is None or coordinates is None or extrema is None:
+            return
+        count = stats[1].clamp_min(1.0)
+        coordinate_count = stats[9].clamp_min(1.0)
+        posterior_mean = stats[6] / coordinate_count
+        posterior_variance = (stats[7] / coordinate_count) - posterior_mean.square()
+        coordinate_means = coordinates[0] / coordinates[2].clamp_min(1.0)
+        coordinate_variances = (
+            coordinates[1] / coordinates[2].clamp_min(1.0)
+            - coordinate_means.square()
+        ).clamp_min(0.0)
+        values = {
+            "ddim/diffusion_loss": stats[0] / count,
+            "ddim/timestep_mean": stats[2] / count,
+            "ddim/timestep_min": extrema[0][0],
+            "ddim/timestep_max": extrema[1][0],
+            "ddim/target_velocity_rms": (stats[3] / coordinate_count).sqrt(),
+            "ddim/predicted_velocity_rms": (stats[4] / coordinate_count).sqrt(),
+            "ddim/noisy_latent_rms": (stats[5] / coordinate_count).sqrt(),
+            "ddim/posterior_mean": posterior_mean,
+            "ddim/posterior_std": posterior_variance.clamp_min(0.0).sqrt(),
+            "ddim/posterior_l2_norm": stats[8] / count,
+            "ddim/active_coordinate_count": coordinate_variances.gt(1.0e-4).sum(),
+        }
+        for name, loss_index, count_index in (
+            ("low", 10, 11),
+            ("mid", 12, 13),
+            ("high", 14, 15),
+        ):
+            if float(stats[count_index]) > 0:
+                values[f"ddim/snr_{name}_loss"] = (
+                    stats[loss_index] / stats[count_index]
+                )
+        logs.update({name: float(value) for name, value in values.items()})
 
 
 def _output_value(outputs: object, name: str):
@@ -404,7 +515,11 @@ class ReGenReportingStrategy:
 
         copy_loss = _output_value(batch.outputs, "copy_loss")
         edit_loss = _output_value(batch.outputs, "edit_loss")
-        token_loss = _output_value(batch.outputs, "token_loss")
+        token_loss = (
+            batch.token_loss
+            if batch.token_loss is not None
+            else _output_value(batch.outputs, "token_loss")
+        )
         component_losses = torch.stack(
             (
                 copy_loss.detach().mean(),

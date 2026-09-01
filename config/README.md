@@ -27,12 +27,14 @@ config/
 │   ├── profile_encoder/              # opt-in profile encoder settings
 │   ├── profile_projector/            # opt-in LLM-space projector settings
 │   ├── profile_vae/                  # opt-in Gaussian posterior settings
+│   ├── profile_ddim/                 # posterior-space diffusion settings
 │   ├── dataset/
 │   │   ├── privasis_synthetic/{full,smoke,precompute}.yaml
 │   │   └── privasis_profiles/{full,smoke,validation,precompute}.yaml
 │   └── recipe/
 │       ├── regen/{base,low_lr}.yaml
-│       └── profile_encoding/{base,overfit}.yaml
+│       ├── profile_encoding/{base,overfit}.yaml
+│       └── profile_ddim/base.yaml
 └── tasks/                            # low-level dataset task catalog
     ├── privasis.yaml
     └── regen_eval.yaml

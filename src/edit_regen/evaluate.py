@@ -44,6 +44,10 @@ def evaluate(config: DictConfig) -> Path:
         num_samples=(
             int(options.num_samples) if options.num_samples is not None else None
         ),
+        matched_shuffled_conditioning=bool(
+            options.get("matched_shuffled_conditioning", False)
+        ),
+        matched_shuffled_seed=int(options.get("matched_shuffled_seed", 21337)),
     )
     _print_results(result)
     output_path = _output_path(

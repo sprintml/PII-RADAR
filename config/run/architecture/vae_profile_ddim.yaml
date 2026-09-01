@@ -1,0 +1,10 @@
+# Posterior-space conditional DDIM. Qwen is monitor-only and loaded lazily.
+name: vae_profile_ddim
+llm_name: vae_profile_ddim
+model_name_or_path: answerdotai/ModernBERT-base
+revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
+vae_checkpoint_path: outputs/profile_reconstruction/profile_reconstruction_vae_modernbert_warm_start_bidirectional_20ep/model.pth
+pretrained_ckpt_path: null
+initialization_ckpt_path: null
+attn_implementation: sdpa
+trust_remote_code: false

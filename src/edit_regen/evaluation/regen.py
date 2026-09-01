@@ -510,6 +510,8 @@ def evaluate_configured_regen(
     copy_threshold: float = 0.5,
     num_samples: int | None = None,
     show_progress: bool = True,
+    matched_shuffled_conditioning: bool = False,
+    matched_shuffled_seed: int = 21_337,
 ) -> dict[str, Any]:
     """Load a configured ReGen checkpoint and evaluate one dataset task."""
     from src.edit_regen import models
@@ -526,6 +528,10 @@ def evaluate_configured_regen(
 
     model_args, data_args, training_args = args_from_config(config)
     conditioned = str(model_args.llm_name).startswith("profile_conditioned_regen_")
+    if matched_shuffled_conditioning and not conditioned:
+        raise ValueError(
+            "Matched/shuffled conditioning requires a profile-conditioned ReGen model"
+        )
     configured_experiment = experiment_name(config)
     seed = int(seed)
     task = None
@@ -695,17 +701,36 @@ def evaluate_configured_regen(
     else:
         collator = RegenTextDocumentDataCollator(tokenizer=tokenizer, mlm=False)
         evaluation_function = evaluate_regen_copy_gate
-    metrics = evaluation_function(
-        model=model,
-        dataset=dataset,
-        collator=collator,
-        device=device,
-        batch_size=batch_size,
-        dataloader_num_workers=dataloader_num_workers,
-        copy_threshold=copy_threshold,
-        show_progress=show_progress,
-    )
-    return {
+    conditioning_control = None
+    if matched_shuffled_conditioning:
+        from src.edit_regen.evaluation.conditioning import (
+            evaluate_matched_shuffled_conditioning,
+        )
+
+        conditioning_control = evaluate_matched_shuffled_conditioning(
+            model=model,
+            dataset=dataset,
+            collator=collator,
+            device=device,
+            batch_size=batch_size,
+            dataloader_num_workers=dataloader_num_workers,
+            copy_threshold=copy_threshold,
+            show_progress=show_progress,
+            seed=matched_shuffled_seed,
+        )
+        metrics = conditioning_control.matched
+    else:
+        metrics = evaluation_function(
+            model=model,
+            dataset=dataset,
+            collator=collator,
+            device=device,
+            batch_size=batch_size,
+            dataloader_num_workers=dataloader_num_workers,
+            copy_threshold=copy_threshold,
+            show_progress=show_progress,
+        )
+    result = {
         "schema_version": 4 if conditioned else 3,
         "evaluator": (
             "profile_conditioned_regen" if conditioned else "regen_copy_edit"
@@ -723,9 +748,14 @@ def evaluate_configured_regen(
             "copy_threshold": copy_threshold,
             "batch_size": batch_size,
             "num_samples": num_samples,
+            "matched_shuffled_conditioning": bool(matched_shuffled_conditioning),
+            "matched_shuffled_seed": int(matched_shuffled_seed),
         },
         "metrics": metrics.to_dict(),
     }
+    if conditioning_control is not None:
+        result["conditioning_control"] = conditioning_control.to_dict()
+    return result
 
 
 def _format_rate(value: float | None) -> str:

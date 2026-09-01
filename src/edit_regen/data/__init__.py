@@ -21,6 +21,10 @@ _EXPORTS = {
         "ProfileTextDocumentDataCollator",
     ),
     "TextDocumentDataCollator": (".collator", "TextDocumentDataCollator"),
+    "VAEProfileDDIMDataCollator": (
+        ".collator",
+        "VAEProfileDDIMDataCollator",
+    ),
     "build_dataset": (".factory", "build_dataset"),
     "build_data_bundle": (".factory", "build_data_bundle"),
     "DataBundle": (".factory", "DataBundle"),
@@ -53,6 +57,7 @@ _EXPORTS = {
         ".profiles.paired",
         "build_paired_profile_cache",
     ),
+    "paired_arrow_schema": (".profiles.paired", "paired_arrow_schema"),
     "format_profile": (".profiles.reconstruction", "format_profile"),
     "SyntheticPIIGenerator": (".synthetic.generator", "SyntheticPIIGenerator"),
     "SyntheticPIIEvaluationDataset": (
@@ -68,6 +73,32 @@ _EXPORTS = {
         "CachedSyntheticPIITextDataset",
     ),
     "build_cache": (".synthetic.cache", "build_cache"),
+    "canonical_audit_tokens": (".direct_profile", "canonical_audit_tokens"),
+    "canonicalize_dependency_text": (
+        ".direct_profile",
+        "canonicalize_dependency_text",
+    ),
+    "canonical_annotations_from_values": (
+        ".direct_profile",
+        "canonical_annotations_from_values",
+    ),
+    "DEPENDENCY_PROFILE_KEYS": (".direct_profile", "DEPENDENCY_PROFILE_KEYS"),
+    "DirectProfileDataset": (".direct_profile", "DirectProfileDataset"),
+    "format_layout_prompt": (".direct_profile", "format_layout_prompt"),
+    "parse_dependency_profile_text": (
+        ".direct_profile",
+        "parse_dependency_profile_text",
+    ),
+    "ProfileCausalCollator": (".direct_profile", "ProfileCausalCollator"),
+    "render_profile": (".direct_profile", "render_profile"),
+    "tokenize_dependency_profile": (
+        ".direct_profile",
+        "tokenize_dependency_profile",
+    ),
+    "value_lengths_from_annotations": (
+        ".direct_profile",
+        "value_lengths_from_annotations",
+    ),
     "CachedProfileConditionedSyntheticDataset": (
         ".synthetic.conditioned",
         "CachedProfileConditionedSyntheticDataset",

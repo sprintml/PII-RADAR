@@ -1,0 +1,11 @@
+# @package _global_
+
+defaults:
+  - /architecture: vae_profile_ddim
+  - /backbone: modernbert_base
+  - /dataset/privasis_profile_pairs: ddim
+  - /recipe/profile_ddim: base
+  - /profile_ddim: base
+  - _self_
+
+experiment_name: vae_profile_ddim
