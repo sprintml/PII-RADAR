@@ -17,6 +17,7 @@ from src.edit_regen.models.vae_profile_ddim import (
     cosine_beta_schedule,
 )
 from src.edit_regen.config import TextTrainingArguments
+from src.edit_regen.trainer.callbacks import _console_logs
 from src.edit_regen.trainer.factory import _stable_hash_subset
 from src.edit_regen.trainer.vae_profile_ddim import VAEProfileDDIMTrainer
 
@@ -207,6 +208,38 @@ def test_validation_subset_is_stable_hash_selected():
     assert first.indices != changed.indices
 
 
+def test_console_hides_ddim_diagnostics_without_mutating_full_log_payload():
+    logs = {
+        "loss": 0.5309,
+        "ddim/diffusion_loss": 0.5309,
+        "ddim/timestep_mean": 510.2,
+        "ddim/timestep_min": 2.0,
+        "ddim/timestep_max": 997.0,
+        "ddim/target_velocity_rms": 0.7293,
+        "ddim/predicted_velocity_rms": 0.06699,
+        "ddim/noisy_latent_rms": 0.7558,
+        "ddim/posterior_mean": 0.005747,
+        "ddim/posterior_std": 0.322,
+        "ddim/posterior_l2_norm": 8.908,
+        "ddim/active_coordinate_count": 768,
+        "ddim/snr_low_loss": 0.1348,
+        "ddim/snr_mid_loss": 0.5264,
+        "ddim/snr_high_loss": 0.9552,
+        "epoch": 0.04354,
+        "learning_rate": 9.428e-5,
+        "grad_norm": 0.1576,
+    }
+    original = dict(logs)
+
+    assert _console_logs(logs) == {
+        "loss": 0.5309,
+        "epoch": 0.04354,
+        "learning_rate": 9.428e-5,
+        "grad_norm": 0.1576,
+    }
+    assert logs == original
+
+
 def test_trainer_optimizer_history_and_atomic_summary(tmp_path: Path):
     model = _model()
     args = TextTrainingArguments(
@@ -238,4 +271,40 @@ def test_trainer_optimizer_history_and_atomic_summary(tmp_path: Path):
     assert payload["source_bindings"]["vae_sha256"] == "a" * 64
     assert payload["ddim_parameter_count"] > 0
     assert payload["final_checkpoint_sha256"]
+    trainer.accelerator.end_training()
+
+
+def test_rank_zero_monitor_logging_bypasses_distributed_training_flush(
+    tmp_path: Path,
+    monkeypatch,
+):
+    model = _model()
+    args = TextTrainingArguments(
+        output_dir=str(tmp_path),
+        use_cpu=True,
+        report_to="none",
+        per_device_train_batch_size=1,
+    )
+    trainer = VAEProfileDDIMTrainer(model=model, args=args)
+    flush_calls = []
+    monkeypatch.setattr(
+        trainer._reporting_strategy,
+        "flush",
+        lambda **kwargs: flush_calls.append(kwargs),
+    )
+    trainer.state.global_step = 100
+
+    trainer._log_rank_zero_monitor_metrics(
+        {"ddim_monitor/parse_valid_rate": 0.8}
+    )
+
+    assert flush_calls == []
+    assert trainer.state.log_history[-1]["ddim_monitor/parse_valid_rate"] == 0.8
+    history = tmp_path / "ddim_training_history.jsonl"
+    record = json.loads(history.read_text().splitlines()[-1])
+    assert record == {
+        "ddim_monitor/parse_valid_rate": 0.8,
+        "epoch": 0,
+        "step": 100,
+    }
     trainer.accelerator.end_training()

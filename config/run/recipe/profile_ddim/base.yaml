@@ -6,15 +6,15 @@ output_dir: outputs/profile_ddim/${experiment_name}
 run_name: ${experiment_name}
 
 max_steps: 500
-num_train_epochs: 1
+num_train_epochs: 10
 learning_rate: 1.0e-4
 weight_decay: 0.01
 lr_scheduler_type: cosine
-warmup_steps: 25
+warmup_steps: 0.3
 max_grad_norm: 1.0
 
-global_train_batch_size: 512
-per_device_train_batch_size: 32
+global_train_batch_size: 4096
+per_device_train_batch_size: 256
 per_device_eval_batch_size: 32
 train_sampling_strategy: group_by_length
 gradient_checkpointing: false
@@ -27,9 +27,7 @@ dataloader_persistent_workers: true
 logging_steps: 1
 eval_strategy: steps
 eval_steps: 100
-save_strategy: steps
-save_steps: 500
-save_total_limit: 2
+save_strategy: no
 report_to: wandb
 seed: 2137
 

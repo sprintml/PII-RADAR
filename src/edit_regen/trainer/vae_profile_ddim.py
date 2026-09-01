@@ -169,11 +169,26 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
     def log(self, logs, start_time=None):
         self._reporting_strategy.flush(trainer=self, logs=logs)
         Trainer.log(self, logs, start_time)
+        self._append_history_record(logs)
+
+    def _append_history_record(self, logs: dict[str, Any]) -> None:
+        """Persist one already-reduced rank-zero metric payload."""
         if self.is_world_process_zero():
             self._history_path.parent.mkdir(parents=True, exist_ok=True)
             record = {"step": int(self.state.global_step), **dict(logs)}
             with self._history_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+    def _log_rank_zero_monitor_metrics(self, metrics: dict[str, float]) -> None:
+        """Log monitor metrics without entering training-stat collectives."""
+        if not self.is_world_process_zero():
+            raise RuntimeError("DDIM monitor metrics may be logged only by rank zero")
+        # VAEProfileDDIMTrainer.log() flushes distributed training-window
+        # accumulators. The other ranks are waiting in the monitor status
+        # collective here, so bypass that override while retaining Trainer
+        # history, integration callbacks (including W&B), and JSONL output.
+        Trainer.log(self, metrics)
+        self._append_history_record(metrics)
 
     @torch.no_grad()
     def evaluate(
@@ -318,7 +333,15 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
         self._last_monitor_step = optimizer_step
         self.accelerator.wait_for_everyone()
         monitor_error: BaseException | None = None
-        if self.is_world_process_zero():
+        distributed_rank = int(self.args.process_index)
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            distributed_rank = torch.distributed.get_rank()
+            if distributed_rank != int(self.args.process_index):
+                raise RuntimeError(
+                    "Trainer and torch.distributed disagree about the global rank: "
+                    f"{self.args.process_index} != {distributed_rank}"
+                )
+        if distributed_rank == 0:
             try:
                 self._run_rank_zero_monitor(optimizer_step)
             except BaseException as error:
@@ -342,12 +365,24 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
         started = time.perf_counter()
         adapter = self._adapter_model(self.model_wrapped)
         if self._monitor_decoder is None:
+            print(
+                f"DDIM monitor step {optimizer_step}: loading rank-zero Qwen "
+                f"decoder on {os.uname().nodename}",
+                flush=True,
+            )
+            load_started = time.perf_counter()
             self._monitor_decoder, self._monitor_tokenizer = (
                 load_vae_monitor_decoder(
                     adapter.source_vae_path,
                     device=self.args.device,
                     cache_dir=self.args.cache_dir,
                 )
+            )
+            print(
+                f"DDIM monitor step {optimizer_step}: decoder ready after "
+                f"{time.perf_counter() - load_started:.1f}s; generating "
+                f"{len(self._monitor_records)} samples",
+                flush=True,
             )
         batch = self.data_collator(self._monitor_records)
         layouts = batch["layout_value_token_counts"].to(self.args.device)
@@ -424,7 +459,12 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             )
         }
         metrics["ddim_monitor/runtime_seconds"] = time.perf_counter() - started
-        self.log(metrics)
+        self._log_rank_zero_monitor_metrics(metrics)
+        print(
+            f"DDIM monitor step {optimizer_step}: completed "
+            f"{len(rows)} samples in {metrics['ddim_monitor/runtime_seconds']:.1f}s",
+            flush=True,
+        )
 
     def finalize_training_artifacts(self, checkpoint_path: str | Path) -> Path:
         """Atomically write the final source-bound DDIM training summary."""

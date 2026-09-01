@@ -18,20 +18,6 @@ _CONSOLE_LOG_KEYS = frozenset(
         "eval_runtime",
         "eval_samples_per_second",
         "eval_steps_per_second",
-        "ddim/diffusion_loss",
-        "ddim/timestep_min",
-        "ddim/timestep_mean",
-        "ddim/timestep_max",
-        "ddim/snr_low_loss",
-        "ddim/snr_mid_loss",
-        "ddim/snr_high_loss",
-        "ddim/target_velocity_rms",
-        "ddim/predicted_velocity_rms",
-        "ddim/noisy_latent_rms",
-        "ddim/posterior_mean",
-        "ddim/posterior_std",
-        "ddim/posterior_l2_norm",
-        "ddim/active_coordinate_count",
         "eval_ddim_loss",
         "eval_normalized_mean_drift",
         "eval_diagonal_std_error",
@@ -42,7 +28,7 @@ _CONSOLE_LOG_KEYS = frozenset(
 
 
 def _console_logs(logs: dict | None) -> dict:
-    """Return the intentionally small subset rendered in terminal logs."""
+    """Return a compact display copy without changing integration payloads."""
     if logs is None:
         return {}
     selected = {
