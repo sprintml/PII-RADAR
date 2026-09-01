@@ -179,16 +179,20 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             with self._history_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
 
-    def _log_rank_zero_monitor_metrics(self, metrics: dict[str, float]) -> None:
-        """Log monitor metrics without entering training-stat collectives."""
+    def _record_rank_zero_monitor_metrics(self, metrics: dict[str, float]) -> None:
+        """Record monitor metrics without invoking Trainer callbacks."""
         if not self.is_world_process_zero():
             raise RuntimeError("DDIM monitor metrics may be logged only by rank zero")
-        # VAEProfileDDIMTrainer.log() flushes distributed training-window
-        # accumulators. The other ranks are waiting in the monitor status
-        # collective here, so bypass that override while retaining Trainer
-        # history, integration callbacks (including W&B), and JSONL output.
-        Trainer.log(self, metrics)
-        self._append_history_record(metrics)
+        # Any Trainer callback invoked only on rank zero may mutate its control
+        # flags and make ranks enter different logging/evaluation collectives.
+        # Update history directly; the caller commits this payload to W&B.
+        record = dict(metrics)
+        if self.state.epoch is not None:
+            record["epoch"] = self.state.epoch
+        self.state.log_history.append(
+            {**record, "step": int(self.state.global_step)}
+        )
+        self._append_history_record(record)
 
     @torch.no_grad()
     def evaluate(
@@ -459,7 +463,12 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             )
         }
         metrics["ddim_monitor/runtime_seconds"] = time.perf_counter() - started
-        self._log_rank_zero_monitor_metrics(metrics)
+        self._record_rank_zero_monitor_metrics(metrics)
+        # This commits the incremental table logged above without invoking
+        # Trainer callbacks or changing rank-zero-only Trainer control state.
+        wandb.run.log(
+            {**metrics, "train/global_step": int(self.state.global_step)}
+        )
         print(
             f"DDIM monitor step {optimizer_step}: completed "
             f"{len(rows)} samples in {metrics['ddim_monitor/runtime_seconds']:.1f}s",

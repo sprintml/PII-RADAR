@@ -274,7 +274,7 @@ def test_trainer_optimizer_history_and_atomic_summary(tmp_path: Path):
     trainer.accelerator.end_training()
 
 
-def test_rank_zero_monitor_logging_bypasses_distributed_training_flush(
+def test_rank_zero_monitor_recording_bypasses_callbacks_and_training_flush(
     tmp_path: Path,
     monkeypatch,
 ):
@@ -293,12 +293,18 @@ def test_rank_zero_monitor_logging_bypasses_distributed_training_flush(
         lambda **kwargs: flush_calls.append(kwargs),
     )
     trainer.state.global_step = 100
+    trainer.control.should_log = True
+    trainer.control.should_evaluate = True
+    trainer.control.should_save = True
 
-    trainer._log_rank_zero_monitor_metrics(
+    trainer._record_rank_zero_monitor_metrics(
         {"ddim_monitor/parse_valid_rate": 0.8}
     )
 
     assert flush_calls == []
+    assert trainer.control.should_log is True
+    assert trainer.control.should_evaluate is True
+    assert trainer.control.should_save is True
     assert trainer.state.log_history[-1]["ddim_monitor/parse_valid_rate"] == 0.8
     history = tmp_path / "ddim_training_history.jsonl"
     record = json.loads(history.read_text().splitlines()[-1])
