@@ -10,11 +10,50 @@ IMAGE=projects.cispa.saarland:5005#c02anko/dooooooooo:regen-v1
 
 set -euo pipefail
 
-# Pyxis creates container-local veth interfaces which NCCL may otherwise pick
-# for inter-node traffic.  The CISPA GPU nodes communicate over eno12399.
-# Keep these as defaults so callers can override them for another partition.
-export NCCL_SOCKET_IFNAME="${NCCL_SOCKET_IFNAME:-eno12399}"
-export GLOO_SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-${NCCL_SOCKET_IFNAME}}"
+# Select the routable host interface instead of assuming one interface name
+# across all CISPA GPU partitions. /proc/net/route is available on the host
+# even when the training container does not include the `ip` command.
+detect_default_route_interface() {
+    awk '
+        NR > 1 && $2 == "00000000" &&
+        $1 != "lo" && $1 !~ /^docker/ && $1 !~ /^veth/ && $1 !~ /^virbr/ {
+            metric = $7 + 0
+            if (!found || metric < best_metric) {
+                interface = $1
+                best_metric = metric
+                found = 1
+            }
+        }
+        END {
+            if (found) {
+                print interface
+            }
+        }
+    ' /proc/net/route
+}
+
+if [[ -z ${NCCL_SOCKET_IFNAME:-} ]]; then
+    NCCL_SOCKET_IFNAME=$(detect_default_route_interface)
+    if [[ -z $NCCL_SOCKET_IFNAME ]]; then
+        echo "Could not detect a routable NCCL interface from /proc/net/route." >&2
+        echo "Set NCCL_SOCKET_IFNAME and GLOO_SOCKET_IFNAME explicitly." >&2
+        exit 1
+    fi
+fi
+export NCCL_SOCKET_IFNAME
+
+# Gloo requires one concrete interface name. Its automatic default should be
+# the same route-selected interface, even if a caller gives NCCL a prefix list.
+if [[ -z ${GLOO_SOCKET_IFNAME:-} ]]; then
+    GLOO_SOCKET_IFNAME=$(detect_default_route_interface)
+    if [[ -z $GLOO_SOCKET_IFNAME ]]; then
+        echo "Could not detect a routable Gloo interface from /proc/net/route." >&2
+        echo "Set GLOO_SOCKET_IFNAME explicitly." >&2
+        exit 1
+    fi
+fi
+export GLOO_SOCKET_IFNAME
+
 export NCCL_IB_DISABLE="${NCCL_IB_DISABLE:-1}"
 export TORCH_NCCL_ASYNC_ERROR_HANDLING="${TORCH_NCCL_ASYNC_ERROR_HANDLING:-1}"
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}"
