@@ -14,6 +14,7 @@ _EXPORTS = {
     "PIITypeMetrics": ".regen",
     "ProfileConditionedMetrics": ".regen",
     "evaluate_configured_regen": ".regen",
+    "evaluate_configured_profile_ddim": ".ddim",
     "evaluate_profile_conditioned_regen": ".regen",
     "evaluate_regen_copy_gate": ".regen",
     "PackedProfileTargets": ".variational",
