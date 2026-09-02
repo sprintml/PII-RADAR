@@ -54,7 +54,12 @@ export GLOO_SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-ib0}"
 export MASTER_PORT="${MASTER_PORT:-$(shuf -i 2000-65000 -n 1)}"
 
 export HF_HUB_OFFLINE=1
-export WANDB_DISABLED=1
+# Keep W&B enabled locally while preventing any compute-node upload. An
+# inherited WANDB_DISABLED would suppress the local run files entirely.
+unset WANDB_DISABLED
+export WANDB_MODE=offline
+export WANDB_DIR="${WANDB_DIR:-$PWD/wandb}"
+mkdir -p "$WANDB_DIR"
 
 jutil env activate -p hai_1179
 
