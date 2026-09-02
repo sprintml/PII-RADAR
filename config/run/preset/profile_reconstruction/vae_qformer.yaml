@@ -4,7 +4,6 @@ defaults:
   - /preset/profile_reconstruction/vae
   - /model/qformer: base
   - override /model/encoder: modernbert_pretrained_qformer
-  - override /model/lora: rank8
   - _self_
 
 model:

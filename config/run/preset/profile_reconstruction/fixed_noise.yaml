@@ -3,7 +3,6 @@
 defaults:
   - /preset/profile_reconstruction/base
   - override /trainer/profile: fixed_noise_10ep
-  - override /model/lora: rank8
   - _self_
 
 model:

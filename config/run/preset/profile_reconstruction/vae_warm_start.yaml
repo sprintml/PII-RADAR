@@ -2,7 +2,6 @@
 
 defaults:
   - /preset/profile_reconstruction/vae
-  - override /model/lora: rank8
   - _self_
 
 model:
