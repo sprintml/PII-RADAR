@@ -30,6 +30,9 @@ sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash
 sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash \
   recipe.max_steps=1000 experiment_name=vae_profile_ddim_1k
 
+# Run the same entry point on JURECA (the first argument is the repo script).
+sbatch bash_scripts/jureca_run.bash bash_scripts/profile_ddim/train.bash
+
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation
