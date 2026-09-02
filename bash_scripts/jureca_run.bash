@@ -53,8 +53,8 @@ export NCCL_SOCKET_IFNAME="${NCCL_SOCKET_IFNAME:-ib0}"
 export GLOO_SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-ib0}"
 export MASTER_PORT="${MASTER_PORT:-$(shuf -i 2000-65000 -n 1)}"
 
-export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
-export WANDB_DISABLED="${WANDB_DISABLED:-1}"
+export HF_HUB_OFFLINE=1
+export WANDB_DISABLED=1
 
 jutil env activate -p hai_1179
 
