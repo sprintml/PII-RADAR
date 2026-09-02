@@ -2,6 +2,7 @@
 
 defaults:
   - /preset/profile_reconstruction/base
+  - /model/qformer: base
   - override /model/encoder: modernbert_pretrained_qformer
   - _self_
 
