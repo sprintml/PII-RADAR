@@ -13,3 +13,5 @@ defaults:
   - /model/projector: base
   - /model/lora: rank8
   - _self_
+
+num_train_epochs: 10
