@@ -130,8 +130,9 @@ config/
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen.yaml  profile_encoding.yaml  vae_profile_ddim.yaml
 │   │   ├── profile_conditioned_regen.yaml
-│   │   └── profile_reconstruction/{base,modernbert,fixed_noise,vae,
-│   │       vae_warm_start,vae_qformer,vae_qformer_warm_start,
+│   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
+│   │       modernbert_sample_canvas,fixed_noise,vae,vae_warm_start,
+│   │       vae_qformer,vae_qformer_warm_start,
 │   │       vae_qformer_sampled_canvas}.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
@@ -146,15 +147,14 @@ config/
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   ├── regen/{base,low_lr}.yaml
-│   │   ├── profile/{base,campaign_modernbert,campaign_scratch,overfit,
-│   │   │   vae,fixed_noise_10ep}.yaml
+│   │   ├── profile/{base,campaign_modernbert,overfit,vae,fixed_noise_10ep}.yaml
 │   │   ├── conditioned_regen/base.yaml
 │   │   └── ddim/base.yaml
 │   └── data/
 │       ├── synthetic/{full,smoke,precompute}.yaml
-│       ├── profiles/{full,smoke,validation,precompute}.yaml
-│       ├── profile_pairs/{full,ddim,sampled_canvas,validation}.yaml
-│       └── conditioned/{full,smoke,precompute}.yaml
+│       ├── profiles/{full,smoke,precompute}.yaml
+│       ├── profile_pairs/{full,ddim,sampled_canvas}.yaml
+│       └── conditioned/{full,precompute}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── privasis.yaml  privasis_profiles.yaml
     ├── privasis_profile_pairs.yaml  regen_eval.yaml

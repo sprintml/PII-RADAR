@@ -1,8 +1,0 @@
-# @package data
-
-defaults:
-  - full
-  - _self_
-
-name: privasis_profile_conditioned_smoke
-num_samples: 512
