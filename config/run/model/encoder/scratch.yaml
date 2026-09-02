@@ -1,6 +1,6 @@
 # @package model.encoder
 
-name: base
+name: scratch
 kind: scratch
 hidden_dim: 256
 depth: 4
