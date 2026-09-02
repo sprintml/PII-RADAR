@@ -36,8 +36,10 @@ class ProfileEncoderConfig:
     pooling: str = "mean"
 
     def validate(self) -> None:
-        if self.kind not in {"scratch", "modernbert"}:
-            raise ValueError("kind must be either 'scratch' or 'modernbert'")
+        if self.kind not in {"scratch", "modernbert", "modernbert_qformer"}:
+            raise ValueError(
+                "kind must be 'scratch', 'modernbert', or 'modernbert_qformer'"
+            )
         for name in (
             "hidden_dim",
             "depth",
@@ -73,7 +75,7 @@ class ProfileEncoderConfig:
             raise ValueError("decoder_is_causal must be a boolean")
         if not isinstance(self.pretrained, bool):
             raise ValueError("pretrained must be a boolean")
-        if self.kind == "modernbert":
+        if self.kind in {"modernbert", "modernbert_qformer"}:
             if self.hidden_dim != MODERNBERT_HIDDEN_SIZE:
                 raise ValueError(
                     "ModernBERT-base hidden_dim must be "
@@ -87,8 +89,34 @@ class ProfileEncoderConfig:
                 raise ValueError(
                     "ModernBERT revision must match the pinned immutable snapshot"
                 )
-            if self.pooling != "mean":
-                raise ValueError("ModernBERT pooling must be 'mean'")
+            expected = "qformer" if self.kind == "modernbert_qformer" else "mean"
+            if self.pooling != expected:
+                raise ValueError(f"{self.kind} pooling must be {expected!r}")
+
+
+@dataclass
+class ProfileQFormerConfig:
+    """Lightweight learned-query pooling for ModernBERT profile states."""
+
+    num_query_tokens: int = 4
+    num_attention_heads: int = 1
+    intermediate_dim: int = 768
+    dropout: float = 0.0
+    layer_norm_eps: float = 1e-5
+
+    def validate(self) -> None:
+        for name in ("num_query_tokens", "num_attention_heads", "intermediate_dim"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.num_attention_heads != 1:
+            raise ValueError("The lightweight profile Q-Former requires one head")
+        self.dropout = float(self.dropout)
+        if self.dropout != 0.0:
+            raise ValueError("The lightweight profile Q-Former requires zero dropout")
+        self.layer_norm_eps = float(self.layer_norm_eps)
+        if not math.isfinite(self.layer_norm_eps) or self.layer_norm_eps <= 0:
+            raise ValueError("layer_norm_eps must be finite and positive")
 
 
 @dataclass
@@ -216,6 +244,7 @@ class ProfileDDIMConfig:
     """Native posterior-space conditional diffusion topology."""
 
     latent_dim: int = 768
+    latent_slots: int = 1
     model_width: int = 1024
     depth: int = 8
     timestep_embedding_dim: int = 256
@@ -229,6 +258,7 @@ class ProfileDDIMConfig:
     def validate(self) -> None:
         for name in (
             "latent_dim",
+            "latent_slots",
             "model_width",
             "depth",
             "timestep_embedding_dim",

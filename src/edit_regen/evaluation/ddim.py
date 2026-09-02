@@ -64,10 +64,13 @@ def _representation_metrics(
     seed: int,
     projections: int = 128,
 ) -> dict[str, float | int | str]:
-    if reference.shape != generated.shape or reference.ndim != 2:
-        raise ValueError("Reference and generated representations must match [N, D]")
-    reference = reference.float()
-    generated = generated.float()
+    if reference.shape != generated.shape or reference.ndim not in {2, 3}:
+        raise ValueError(
+            "Reference and generated representations must match [N,D] or [N,K,D]"
+        )
+    latent_shape = tuple(reference.shape[1:])
+    reference = reference.float().flatten(start_dim=1)
+    generated = generated.float().flatten(start_dim=1)
     finite = torch.isfinite(generated).all(dim=1)
     if not finite.all():
         raise ValueError("DDIM generated non-finite representations")
@@ -99,6 +102,7 @@ def _representation_metrics(
     return {
         "samples": int(reference.shape[0]),
         "dimensions": int(reference.shape[1]),
+        "latent_shape": list(latent_shape),
         "finite_sample_rate": float(finite.float().mean()),
         "reference_coordinate_mean": float(reference_mean.mean()),
         "reference_coordinate_std": float(reference_std.mean()),
@@ -212,10 +216,14 @@ def evaluate_configured_profile_ddim(
         initial_noise = deterministic_standard_normal(
             rows,
             0,
-            model.ddim_config.latent_dim,
+            model.ddim_config.latent_slots * model.ddim_config.latent_dim,
             base_seed=int(seed),
             stream="profile-ddim-evaluation",
             device=device,
+        ).reshape(
+            batch_count,
+            model.ddim_config.latent_slots,
+            model.ddim_config.latent_dim,
         )
         sample_started = time.perf_counter()
         reference = model.encode_target(
@@ -232,7 +240,7 @@ def evaluate_configured_profile_ddim(
         sample_seconds += time.perf_counter() - sample_started
         decode_started = time.perf_counter()
         decoded = decoder.decode_prior(sampled, batch["qwen_total_lengths"])
-        predicted = decoded.logits[:, :-1].argmax(dim=-1).cpu()
+        predicted = decoded.target_logits.argmax(dim=-1).cpu()
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         decode_seconds += time.perf_counter() - decode_started

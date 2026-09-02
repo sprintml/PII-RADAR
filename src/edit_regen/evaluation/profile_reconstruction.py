@@ -106,11 +106,11 @@ def evaluate_profile_reconstruction(
         valid = batch["attention_mask"].bool()
         lengths = valid.sum(dim=1)
         decoded = model.decode(codes[start : start + len(local_records)], lengths)
-        maximum = decoded.logits.shape[1] - 1
+        maximum = decoded.target_logits.shape[1]
         targets = _packed(batch["input_ids"], valid, maximum, -100)
         roles = _packed(batch["profile_token_roles"], valid, maximum, 0)
         fields = _packed(batch["profile_field_ids"], valid, maximum, -1)
-        logits = decoded.logits[:, :-1].float()
+        logits = decoded.target_logits.float()
         predicted = logits.argmax(dim=-1)
         target_valid = targets.ne(-100)
         correct = predicted.eq(targets)
@@ -172,7 +172,7 @@ def evaluate_profile_reconstruction(
         valid = batch["attention_mask"].bool()
         lengths = valid.sum(dim=1)
         shuffled_codes = codes[permutation[start : start + len(local_records)]]
-        logits = model.decode(shuffled_codes, lengths).logits[:, :-1].float()
+        logits = model.decode(shuffled_codes, lengths).target_logits.float()
         targets = _packed(batch["input_ids"], valid, logits.shape[1], -100)
         mask = targets.ne(-100)
         losses = F.cross_entropy(
@@ -223,8 +223,10 @@ def evaluate_profile_reconstruction(
     selected_codes = codes[torch.tensor(selected, device=device)]
     matrix_rows = []
     for code in selected_codes:
-        repeated = code.unsqueeze(0).expand(32, -1)
-        logits = model.decode(repeated, target_valid.sum(dim=1)).logits[:, :-1].float()
+        repeated = code.unsqueeze(0).expand(32, *code.shape)
+        logits = model.decode(
+            repeated, target_valid.sum(dim=1)
+        ).target_logits.float()
         packed_targets = _packed(target_ids, target_valid, logits.shape[1], -100)
         packed_values = _packed(target_values.long(), target_valid, logits.shape[1], 0).bool()
         losses = F.cross_entropy(

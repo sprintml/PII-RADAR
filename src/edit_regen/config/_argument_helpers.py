@@ -15,6 +15,7 @@ from ._argument_types import (
     ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
     ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
@@ -74,6 +75,19 @@ def profile_projector_config_from_config(
     projector_config = ProfileProjectorConfig(**values)
     projector_config.validate()
     return projector_config
+
+
+def profile_qformer_config_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> ProfileQFormerConfig | None:
+    """Return the optional, strictly validated profile Q-Former config."""
+    payload = config_to_dict(config)
+    if "profile_qformer" not in payload:
+        return None
+    values = _validated_component(payload, "profile_qformer", ProfileQFormerConfig)
+    qformer_config = ProfileQFormerConfig(**values)
+    qformer_config.validate()
+    return qformer_config
 
 
 def profile_vae_config_from_config(

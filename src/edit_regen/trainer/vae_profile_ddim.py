@@ -110,6 +110,7 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
         generator.manual_seed(int(self.args.ddim_monitor_noise_seed))
         self._monitor_initial_noise = torch.randn(
             count,
+            int(self._adapter_model().ddim_config.latent_slots),
             int(self._adapter_model().ddim_config.latent_dim),
             generator=generator,
             dtype=torch.float32,
@@ -261,6 +262,8 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
         reference = torch.cat(references)[: int(self.args.ddim_validation_samples)]
         samples = torch.cat(generated)[: int(self.args.ddim_validation_samples)]
         loss_values = torch.cat(losses)[: int(self.args.ddim_validation_samples)]
+        reference = reference.flatten(start_dim=1)
+        samples = samples.flatten(start_dim=1)
         finite_rows = torch.isfinite(samples).all(dim=1)
         finite_rate = float(finite_rows.float().mean())
         safe_samples = samples[finite_rows]
@@ -397,7 +400,7 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             initial_noise=self._monitor_initial_noise.to(self.args.device),
         )
         decoded = self._monitor_decoder.decode_prior(latents, lengths)
-        predicted = decoded.logits[:, :-1].argmax(dim=-1)
+        predicted = decoded.target_logits.argmax(dim=-1)
         if self._monitor_table is None:
             self._monitor_table = wandb.Table(
                 columns=list(_MONITOR_COLUMNS), log_mode="INCREMENTAL"

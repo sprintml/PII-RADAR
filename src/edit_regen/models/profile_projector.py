@@ -73,9 +73,9 @@ class ProfileProjector(nn.Module):
         """Return projected states shaped ``[batch, decoder embedding]``."""
         if not isinstance(pooled_representation, Tensor):
             raise TypeError("pooled_representation must be a Tensor")
-        if pooled_representation.ndim != 2:
+        if pooled_representation.ndim != 3:
             raise ValueError(
-                "pooled_representation must be shaped [batch, input_dim]"
+                "pooled_representation must be shaped [batch, slots, input_dim]"
             )
         if pooled_representation.shape[-1] != self.input_dim:
             raise ValueError(

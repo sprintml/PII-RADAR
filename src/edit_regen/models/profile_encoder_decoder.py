@@ -14,6 +14,7 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
 )
 
 from .lora import LoRAInventory, inject_qwen_attention_lora
@@ -21,7 +22,11 @@ from .fixed_noise import (
     apply_fixed_empirical_noise,
     load_fixed_noise_statistics,
 )
-from .profile_encoder import ModernBertProfileEncoder, ProfileEncoder
+from .profile_encoder import (
+    ModernBERTwQFormer,
+    ModernBertProfileEncoder,
+    ProfileEncoder,
+)
 from .profile_projector import ProfileProjector
 
 
@@ -30,6 +35,14 @@ class ProfileDecodeOutput(NamedTuple):
 
     logits: Tensor
     prediction_mask: Tensor
+    prefix_length: int
+
+    @property
+    def target_logits(self) -> Tensor:
+        """Return the L next-token logits aligned one-to-one with targets."""
+        start = int(self.prefix_length) - 1
+        width = int(self.prediction_mask.shape[1])
+        return self.logits[:, start : start + width]
 
 
 def _valid_attention_mask(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor:
@@ -68,6 +81,7 @@ class ProfileEncoderDecoder(nn.Module):
         projector_config: ProfileProjectorConfig,
         *,
         encoder_model: nn.Module | None = None,
+        qformer_config: ProfileQFormerConfig | None = None,
         decoder_lora_config: DecoderLoRAConfig | None = None,
         base_model_name_or_path: str | None = None,
         qwen_revision: str | None = None,
@@ -166,13 +180,25 @@ class ProfileEncoderDecoder(nn.Module):
             }
 
         if encoder_config.kind == "scratch":
+            if qformer_config is not None:
+                raise ValueError("scratch encoders cannot receive qformer_config")
             if encoder_model is not None:
                 raise ValueError("scratch profile encoders cannot receive encoder_model")
             self.encoder = ProfileEncoder(embedding_layer, encoder_config)
-        else:
+        elif encoder_config.kind == "modernbert":
+            if qformer_config is not None:
+                raise ValueError("mean-pooled ModernBERT cannot receive qformer_config")
             if encoder_model is None:
                 raise ValueError("ModernBERT profile encoders require encoder_model")
             self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
+        else:
+            if encoder_model is None or qformer_config is None:
+                raise ValueError(
+                    "ModernBERT Q-Former encoders require encoder_model and qformer_config"
+                )
+            self.encoder = ModernBERTwQFormer(
+                encoder_model, encoder_config, qformer_config
+            )
         self.projector = ProfileProjector(
             self.encoder.output_dim,
             embedding_layer,
@@ -243,6 +269,10 @@ class ProfileEncoderDecoder(nn.Module):
     def project(self, encoded_profiles: Tensor) -> Tensor:
         """Return profile representations in the LLM token embedding space."""
         return self.projector(encoded_profiles)
+
+    @property
+    def output_slots(self) -> int:
+        return int(self.encoder.output_slots)
 
     @property
     def fixed_noise_enabled(self) -> bool:
@@ -351,9 +381,13 @@ class ProfileEncoderDecoder(nn.Module):
         output_lengths: Tensor | Sequence[int],
     ) -> ProfileDecodeOutput:
         """Decode projected profiles into all target-token logits in one pass."""
-        if projected_profiles.ndim != 2:
-            raise ValueError("projected_profiles must be shaped [batch, embedding]")
-        if projected_profiles.shape[1] != self.embedding_dim:
+        if projected_profiles.ndim != 3:
+            raise ValueError(
+                "projected_profiles must be shaped [batch, slots, embedding]"
+            )
+        if projected_profiles.shape[1] <= 0:
+            raise ValueError("projected_profiles must contain at least one slot")
+        if projected_profiles.shape[2] != self.embedding_dim:
             raise ValueError(
                 "projected profile width must match the decoder embedding width"
             )
@@ -369,10 +403,11 @@ class ProfileEncoderDecoder(nn.Module):
 
         max_length = int(lengths.max().item())
         decoder_limit = getattr(self.config, "max_position_embeddings", None)
-        if decoder_limit is not None and max_length + 1 > int(decoder_limit):
+        prefix_length = int(projected_profiles.shape[1])
+        if decoder_limit is not None and max_length + prefix_length > int(decoder_limit):
             raise ValueError(
                 "decoder sequence length exceeds max_position_embeddings: "
-                f"{max_length + 1} > {decoder_limit}"
+                f"{max_length + prefix_length} > {decoder_limit}"
             )
 
         positions = torch.arange(max_length, device=projected_profiles.device)
@@ -381,7 +416,7 @@ class ProfileEncoderDecoder(nn.Module):
             (
                 torch.ones(
                     projected_profiles.shape[0],
-                    1,
+                    prefix_length,
                     device=projected_profiles.device,
                     dtype=torch.bool,
                 ),
@@ -393,7 +428,7 @@ class ProfileEncoderDecoder(nn.Module):
             projected_profiles.shape[0], max_length, -1
         )
         decoder_inputs = torch.cat(
-            (projected_profiles.unsqueeze(1), canvas),
+            (projected_profiles, canvas),
             dim=1,
         )
         decoder_dtype = self.get_input_embeddings().weight.dtype
@@ -408,7 +443,11 @@ class ProfileEncoderDecoder(nn.Module):
             return_dict=True,
         )
         logits = self._dense_logits(decoder_outputs.last_hidden_state)
-        return ProfileDecodeOutput(logits=logits, prediction_mask=prediction_mask)
+        return ProfileDecodeOutput(
+            logits=logits,
+            prediction_mask=prediction_mask,
+            prefix_length=prefix_length,
+        )
 
     def forward(
         self,
@@ -455,9 +494,11 @@ class ProfileEncoderDecoder(nn.Module):
             packed_labels = _pack_labels(
                 labels,
                 valid_mask,
-                decoded.logits.shape[1] - 1,
+                decoded.target_logits.shape[1],
             )
-            ignored_prefix = packed_labels.new_full((labels.shape[0], 1), -100)
+            ignored_prefix = packed_labels.new_full(
+                (labels.shape[0], decoded.prefix_length), -100
+            )
             expanded_labels = torch.cat((ignored_prefix, packed_labels), dim=1)
             loss = self.decoder.loss_function(
                 logits=decoded.logits,
@@ -473,7 +514,7 @@ class ProfileEncoderDecoder(nn.Module):
         lora_inventory = self.decoder_lora_inventory
         metadata = {
             "checkpoint_type": "profile_encoder_decoder_adapter",
-            "format_version": 4,
+            "format_version": 5,
             "base_model_name_or_path": self.base_model_name_or_path,
             "qwen_revision": self.qwen_revision,
             "qwen_source_sha256": self.qwen_source_sha256,
@@ -486,13 +527,19 @@ class ProfileEncoderDecoder(nn.Module):
             ),
             "encoder_kind": self.encoder_kind,
             "encoder_repository": (
-                encoder_config.repository if self.encoder_kind == "modernbert" else None
+                encoder_config.repository
+                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                else None
             ),
             "encoder_revision": (
-                encoder_config.revision if self.encoder_kind == "modernbert" else None
+                encoder_config.revision
+                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                else None
             ),
             "encoder_pooling": (
-                encoder_config.pooling if self.encoder_kind == "modernbert" else "masked_mean"
+                encoder_config.pooling
+                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                else "masked_mean"
             ),
             "encoder_pretrained_initialization": bool(
                 encoder_config.pretrained
@@ -501,13 +548,14 @@ class ProfileEncoderDecoder(nn.Module):
             "encoder_topology": {
                 "kind": self.encoder_kind,
                 "output_dim": int(self.encoder.output_dim),
+                "output_slots": int(self.encoder.output_slots),
                 "depth": int(
                     getattr(
                         getattr(self.encoder, "model", None),
                         "config",
                         encoder_config,
                     ).num_hidden_layers
-                    if self.encoder_kind == "modernbert"
+                    if self.encoder_kind in {"modernbert", "modernbert_qformer"}
                     else encoder_config.depth
                 ),
             },
@@ -527,6 +575,16 @@ class ProfileEncoderDecoder(nn.Module):
             },
             "initialization_ancestry": dict(self.initialization_ancestry),
         }
+        if self.encoder_kind == "modernbert_qformer":
+            qformer = self.encoder.qformer_config
+            metadata["qformer_topology"] = {
+                "num_query_tokens": qformer.num_query_tokens,
+                "num_attention_heads": qformer.num_attention_heads,
+                "intermediate_dim": qformer.intermediate_dim,
+                "dropout": qformer.dropout,
+                "layer_norm_eps": qformer.layer_norm_eps,
+                "depth": 1,
+            }
         if self._fixed_noise_enabled:
             metadata["fixed_noise"] = {
                 "kind": "empirical_coordinate_gaussian",

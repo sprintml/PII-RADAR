@@ -50,6 +50,7 @@ from .direct_profile_generator import (
 from .profile_encoder import (
     GaussianProfileLatent,
     GaussianProfilePosterior,
+    ModernBERTwQFormer,
     ModernBertProfileEncoder,
     ProfileEncoder,
 )
@@ -60,6 +61,7 @@ from .profile_conditioned_regen import (
     TARGET_PROFILE_SERIALIZATION,
 )
 from .profile_projector import ProfileProjector
+from .qformer import ProfileQFormer
 from .variational_profile_encoder_decoder import (
     VariationalProfileEncoderDecoder,
     VariationalProfileEncoderDecoderOutput,
@@ -91,12 +93,14 @@ __all__ = [
     "PROFILE_CONDITIONED_REGEN_LLM_NAMES",
     "ProfileDecodeOutput",
     "ModernBertProfileEncoder",
+    "ModernBERTwQFormer",
     "GaussianProfileLatent",
     "GaussianProfilePosterior",
     "ProfileEncoder",
     "ProfileEncoderDecoder",
     "ProfileConditionedQwen3RegenLM",
     "ProfileProjector",
+    "ProfileQFormer",
     "VariationalProfileEncoderDecoder",
     "VariationalProfileEncoderDecoderOutput",
     "ConditionalVelocityMLP",

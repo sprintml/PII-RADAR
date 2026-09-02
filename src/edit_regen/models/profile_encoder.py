@@ -8,7 +8,13 @@ from typing import NamedTuple
 import torch
 from torch import Tensor, nn
 
-from src.edit_regen.config import ProfileEncoderConfig, ProfileVAEConfig
+from src.edit_regen.config import (
+    ProfileEncoderConfig,
+    ProfileQFormerConfig,
+    ProfileVAEConfig,
+)
+
+from .qformer import ProfileQFormer
 
 
 class GaussianProfilePosterior(NamedTuple):
@@ -80,9 +86,9 @@ class GaussianProfileLatent(nn.Module):
     @staticmethod
     def kl_divergence(mean: Tensor, log_variance: Tensor) -> Tensor:
         """Return KL(q(z|x) || N(0,I)) summed over latent coordinates."""
-        if mean.shape != log_variance.shape or mean.ndim != 2:
+        if mean.shape != log_variance.shape or mean.ndim != 3:
             raise ValueError(
-                "mean and log_variance must be matching [batch, latent] tensors"
+                "mean and log_variance must be matching [batch, slots, latent] tensors"
             )
         with torch.autocast(device_type=mean.device.type, enabled=False):
             mean_fp32 = mean.float()
@@ -92,7 +98,7 @@ class GaussianProfileLatent(nn.Module):
                 + log_variance_fp32.exp()
                 - 1.0
                 - log_variance_fp32
-            ).sum(dim=-1)
+            ).sum(dim=(-2, -1))
         return kl.clamp_min(0.0)
 
     @staticmethod
@@ -104,9 +110,9 @@ class GaussianProfileLatent(nn.Module):
         epsilon: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Select the posterior mean or draw one differentiable sample."""
-        if mean.shape != log_variance.shape or mean.ndim != 2:
+        if mean.shape != log_variance.shape or mean.ndim != 3:
             raise ValueError(
-                "mean and log_variance must be matching [batch, latent] tensors"
+                "mean and log_variance must be matching [batch, slots, latent] tensors"
             )
         if not isinstance(sample, bool):
             raise TypeError("sample must be a boolean")
@@ -153,8 +159,10 @@ class GaussianProfileLatent(nn.Module):
     def _validate_encoded(self, encoded_profiles: Tensor) -> None:
         if not isinstance(encoded_profiles, Tensor):
             raise TypeError("encoded_profiles must be a Tensor")
-        if encoded_profiles.ndim != 2:
-            raise ValueError("encoded_profiles must be shaped [batch, hidden]")
+        if encoded_profiles.ndim != 3:
+            raise ValueError(
+                "encoded_profiles must be shaped [batch, slots, hidden]"
+            )
         if encoded_profiles.shape[-1] != self.input_dim:
             raise ValueError(
                 "encoded profile width must match the posterior input width"
@@ -209,6 +217,7 @@ class ProfileEncoder(nn.Module):
         self.embedding_layer.requires_grad_(False)
         self.embedding_dim = int(embedding_layer.embedding_dim)
         self.output_dim = int(config.hidden_dim)
+        self.output_slots = 1
 
         factory_kwargs = {
             "device": embedding_layer.weight.device,
@@ -300,7 +309,8 @@ class ProfileEncoder(nn.Module):
             hidden_states = self.final_norm(hidden_states)
 
             pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden_states.dtype)
-            return (hidden_states * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+            pooled = (hidden_states * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+            return pooled.unsqueeze(1)
 
 
 class ModernBertProfileEncoder(nn.Module):
@@ -344,6 +354,7 @@ class ModernBertProfileEncoder(nn.Module):
         self.model.requires_grad_(True)
         self.config = config
         self.output_dim = int(model_config.hidden_size)
+        self.output_slots = 1
 
     def forward(
         self,
@@ -376,4 +387,90 @@ class ModernBertProfileEncoder(nn.Module):
             pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden.dtype)
             # This is the released Transformers classifier_pooling="mean"
             # operation, used directly without its task-specific head.
-            return (hidden * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+            pooled = (hidden * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
+            return pooled.unsqueeze(1)
+
+
+class ModernBERTwQFormer(nn.Module):
+    """Official ModernBERT followed by lightweight learned-query pooling."""
+
+    is_causal = False
+    kind = "modernbert_qformer"
+
+    def __init__(
+        self,
+        model: nn.Module,
+        config: ProfileEncoderConfig,
+        qformer_config: ProfileQFormerConfig,
+    ) -> None:
+        super().__init__()
+        if config.kind != "modernbert_qformer":
+            raise ValueError("ModernBERTwQFormer requires kind='modernbert_qformer'")
+        config.validate()
+        qformer_config.validate()
+        model_config = getattr(model, "config", None)
+        if model_config is None or getattr(model_config, "model_type", None) != "modernbert":
+            raise TypeError("model must be an official Transformers ModernBERT model")
+        if int(getattr(model_config, "hidden_size", -1)) != config.hidden_dim:
+            raise ValueError("ModernBERT hidden size does not match encoder config")
+        get_input_embeddings = getattr(model, "get_input_embeddings", None)
+        input_embeddings = get_input_embeddings() if callable(get_input_embeddings) else None
+        input_width = getattr(input_embeddings, "embedding_dim", None)
+        final_norm = getattr(model, "final_norm", None)
+        normalized_shape = getattr(final_norm, "normalized_shape", None)
+        output_width = (
+            int(normalized_shape[-1])
+            if normalized_shape is not None and len(normalized_shape) == 1
+            else None
+        )
+        if input_width != config.hidden_dim or output_width != config.hidden_dim:
+            raise ValueError(
+                "ModernBERT input/output widths do not match encoder config: "
+                f"input={input_width}, output={output_width}, "
+                f"expected={config.hidden_dim}"
+            )
+        self.model = model.float()
+        self.model.requires_grad_(True)
+        self.qformer = ProfileQFormer(config.hidden_dim, qformer_config)
+        self.config = config
+        self.qformer_config = qformer_config
+        self.output_dim = int(model_config.hidden_size)
+        self.output_slots = int(qformer_config.num_query_tokens)
+
+    def forward(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+    ) -> Tensor:
+        if input_ids.ndim != 2:
+            raise ValueError("encoder_input_ids must be shaped [batch, sequence]")
+        if attention_mask is None:
+            valid_mask = torch.ones_like(input_ids, dtype=torch.bool)
+        else:
+            if attention_mask.shape != input_ids.shape:
+                raise ValueError(
+                    "encoder_attention_mask and encoder_input_ids must match"
+                )
+            if attention_mask.dtype != torch.bool and not torch.all(
+                (attention_mask == 0) | (attention_mask == 1)
+            ):
+                raise ValueError("encoder_attention_mask values must be zero or one")
+            valid_mask = attention_mask.to(device=input_ids.device, dtype=torch.bool)
+        if not valid_mask.any(dim=1).all():
+            raise ValueError("each ModernBERT profile must contain a valid token")
+        with torch.autocast(device_type=input_ids.device.type, enabled=False):
+            hidden = self.model(
+                input_ids=input_ids,
+                attention_mask=valid_mask,
+                return_dict=True,
+            ).last_hidden_state.float()
+            return self.qformer(hidden, valid_mask)
+
+
+__all__ = [
+    "GaussianProfileLatent",
+    "GaussianProfilePosterior",
+    "ModernBertProfileEncoder",
+    "ModernBERTwQFormer",
+    "ProfileEncoder",
+]

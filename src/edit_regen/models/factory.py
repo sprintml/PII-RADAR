@@ -13,6 +13,7 @@ from src.edit_regen.config import (
     ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
     ProfileVAEConfig,
     TrainableComponentsConfig,
     TrainingArguments,
@@ -72,6 +73,7 @@ def load_model_and_tokenizer(
     *,
     profile_encoder_config: ProfileEncoderConfig | None = None,
     profile_projector_config: ProfileProjectorConfig | None = None,
+    profile_qformer_config: ProfileQFormerConfig | None = None,
     profile_vae_config: ProfileVAEConfig | None = None,
     decoder_lora_config: DecoderLoRAConfig | None = None,
     trainable_components_config: TrainableComponentsConfig | None = None,
@@ -91,6 +93,7 @@ def load_model_and_tokenizer(
             for value in (
                 profile_encoder_config,
                 profile_projector_config,
+                profile_qformer_config,
                 profile_vae_config,
                 decoder_lora_config,
                 trainable_components_config,
@@ -186,6 +189,14 @@ def load_model_and_tokenizer(
             "profile_encoder/profile_projector settings require a "
             "profile-encoding architecture"
         )
+    if profile_qformer_config is not None and not uses_profile_stack:
+        raise ValueError("profile_qformer settings require a profile architecture")
+    if uses_profile_stack and profile_encoder_config is not None:
+        requires_qformer = profile_encoder_config.kind == "modernbert_qformer"
+        if requires_qformer != (profile_qformer_config is not None):
+            raise ValueError(
+                "modernbert_qformer and profile_qformer configuration must be selected together"
+            )
     if profile_vae_config is not None and not profile_encoding:
         raise ValueError(
             "profile_vae settings require the profile-encoding architecture"
@@ -228,7 +239,7 @@ def load_model_and_tokenizer(
 
         profile_serialization = PROFILE_SERIALIZATION
         profile_tokenizer_fingerprint = tokenizer_fingerprint(tokenizer)
-        if profile_encoder_config.kind == "modernbert":
+        if profile_encoder_config.kind in {"modernbert", "modernbert_qformer"}:
             encoder_shared_kwargs = {
                 "cache_dir": training_args.cache_dir,
                 "trust_remote_code": False,
@@ -296,6 +307,7 @@ def load_model_and_tokenizer(
             encoder_config=profile_encoder_config,
             projector_config=profile_projector_config,
             encoder_model=encoder_model,
+            qformer_config=profile_qformer_config,
             decoder_lora_config=decoder_lora_config,
             base_model_name_or_path=model_args.model_name_or_path,
             qwen_revision=model_args.revision,
@@ -331,6 +343,7 @@ def load_model_and_tokenizer(
             encoder_model=encoder_model,
             encoder_config=profile_encoder_config,
             projector_config=profile_projector_config,
+            qformer_config=profile_qformer_config,
             decoder_lora_config=decoder_lora_config,
             trainable_config=trainable_components_config,
             base_model_name_or_path=model_args.model_name_or_path,

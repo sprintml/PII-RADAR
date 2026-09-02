@@ -26,6 +26,7 @@ class _Encoder(nn.Module):
     def __init__(self, width: int):
         super().__init__()
         self.output_dim = width
+        self.output_slots = 1
         self.embedding = nn.Embedding(32, width)
 
     def forward(self, input_ids, attention_mask=None):
@@ -36,7 +37,7 @@ class _Encoder(nn.Module):
             else attention_mask.bool()
         )
         weights = mask.unsqueeze(-1).float()
-        return (hidden * weights).sum(1) / weights.sum(1)
+        return ((hidden * weights).sum(1) / weights.sum(1)).unsqueeze(1)
 
 
 class _Posterior(nn.Module):
@@ -111,20 +112,20 @@ def test_v_target_and_forward_diffusion_identity():
     model = _model()
     for parameter in model.denoiser.parameters():
         parameter.data.zero_()
-    target = torch.arange(8, dtype=torch.float32).view(2, 4) / 10
-    noise = torch.flip(target, dims=(1,))
+    target = torch.arange(8, dtype=torch.float32).view(2, 1, 4) / 10
+    noise = torch.flip(target, dims=(2,))
     timesteps = torch.tensor([0, 19])
     counts, lengths = _conditions()
     output = model.diffusion_loss(
         target, counts, lengths, timesteps=timesteps, noise=noise
     )
-    alpha = model.alpha_bars[timesteps].unsqueeze(1)
+    alpha = model.alpha_bars[timesteps].view(2, 1, 1)
     expected_noisy = alpha.sqrt() * target + (1 - alpha).sqrt() * noise
     expected_velocity = alpha.sqrt() * noise - (1 - alpha).sqrt() * target
     assert torch.allclose(output.noisy_latent, expected_noisy)
     assert torch.allclose(output.target_velocity, expected_velocity)
     assert torch.allclose(
-        output.per_example_loss, expected_velocity.square().mean(dim=1)
+        output.per_example_loss, expected_velocity.square().mean(dim=(1, 2))
     )
 
 
@@ -132,7 +133,7 @@ def test_eta_zero_sampling_is_deterministic_and_condition_sensitive():
     torch.manual_seed(7)
     model = _model().eval()
     counts, lengths = _conditions()
-    noise = torch.randn(2, 4)
+    noise = torch.randn(2, 1, 4)
     first = model.sample(counts, lengths, initial_noise=noise)
     second = model.sample(counts, lengths, initial_noise=noise)
     changed = counts.clone()
@@ -140,6 +141,45 @@ def test_eta_zero_sampling_is_deterministic_and_condition_sensitive():
     conditioned = model.sample(changed, lengths, initial_noise=noise)
     assert torch.equal(first, second)
     assert not torch.equal(first, conditioned)
+
+
+def test_multislot_ddim_preserves_slots_and_mixes_them():
+    config = ProfileDDIMConfig(
+        latent_dim=4,
+        latent_slots=3,
+        model_width=12,
+        depth=2,
+        timestep_embedding_dim=8,
+        layout_fields=20,
+        diffusion_steps=20,
+        ddim_sampling_steps=5,
+    )
+    encoder = _Encoder(config.latent_dim)
+    encoder.output_slots = config.latent_slots
+
+    def encode_slots(input_ids, attention_mask=None):
+        base = _Encoder.forward(encoder, input_ids, attention_mask)
+        return base.expand(-1, config.latent_slots, -1)
+
+    encoder.forward = encode_slots
+    model = VAEProfileDDIM(
+        encoder,
+        _Posterior(config.latent_dim),
+        config,
+        source_vae_path="source/model.pth",
+        source_vae_sha256="a" * 64,
+        source_component_hashes={"encoder": "b" * 64, "posterior": "c" * 64},
+        source_metadata={},
+    ).eval()
+    counts, lengths = _conditions()
+    noise = torch.randn(2, 3, 4)
+
+    sampled = model.sample(counts, lengths, initial_noise=noise)
+
+    assert sampled.shape == (2, 3, 4)
+    assert model.denoiser.slot_embeddings.shape == (3, 12)
+    assert len(model.denoiser.slot_mixers) == config.depth
+    assert all(mixer.num_heads == 1 for mixer in model.denoiser.slot_mixers)
 
 
 def test_ddim_checkpoint_round_trip_and_source_binding(tmp_path: Path):

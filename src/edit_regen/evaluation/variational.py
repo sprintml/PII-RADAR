@@ -426,6 +426,9 @@ def _packed_from_batch(batch: Mapping[str, Tensor]) -> PackedProfileTargets:
 def _extract_logits(output: Any) -> Tensor:
     if isinstance(output, Tensor):
         return output
+    target_logits = getattr(output, "target_logits", None)
+    if isinstance(target_logits, Tensor):
+        return target_logits
     if isinstance(output, Mapping):
         logits = output.get("logits")
     else:

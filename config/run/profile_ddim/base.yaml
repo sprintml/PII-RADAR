@@ -2,6 +2,7 @@
 
 name: base
 latent_dim: 768
+latent_slots: 1
 model_width: 1024
 depth: 8
 timestep_embedding_dim: 256

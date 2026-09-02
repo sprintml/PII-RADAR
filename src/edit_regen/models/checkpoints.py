@@ -105,11 +105,11 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
         metadata = dict(checkpoint_metadata())
         if (
             metadata.get("checkpoint_type") == "profile_encoder_decoder_adapter"
-            and metadata.get("format_version") == 4
+            and metadata.get("format_version") in {4, 5}
         ) or (
             metadata.get("checkpoint_type")
             == "variational_profile_encoder_decoder_adapter"
-            and metadata.get("format_version") == 1
+            and metadata.get("format_version") in {1, 2}
         ):
             metadata["component_hashes"] = checkpoint_component_hashes(state_dict)
         if metadata.get("checkpoint_type") == "profile_conditioned_regen":
@@ -159,7 +159,7 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
         checkpoint_type = comparison_metadata.get("checkpoint_type")
         if (
             checkpoint_type == "variational_profile_encoder_decoder_adapter"
-            and version == 1
+            and version in {1, 2}
         ):
             stored_hashes = comparison_metadata.get("component_hashes")
             actual_hashes = checkpoint_component_hashes(state_dict)
@@ -168,25 +168,51 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     "Variational adapter checkpoint component hashes are invalid: "
                     f"stored={stored_hashes}, actual={actual_hashes}"
                 )
+            if version == 1:
+                comparison_metadata["format_version"] = expected_metadata.get(
+                    "format_version"
+                )
+                topology = comparison_metadata.get("encoder_topology")
+                if isinstance(topology, Mapping):
+                    topology = dict(topology)
+                    topology.setdefault("output_slots", 1)
+                    comparison_metadata["encoder_topology"] = topology
+                posterior = comparison_metadata.get("posterior_topology")
+                if isinstance(posterior, Mapping):
+                    posterior = dict(posterior)
+                    posterior.setdefault("slots", 1)
+                    comparison_metadata["posterior_topology"] = posterior
             identity_keys = tuple(
                 key
                 for key in expected_metadata
                 if key not in {"component_hashes", "initialization_ancestry"}
             )
         elif checkpoint_type != "profile_encoder_decoder_adapter":
-            if checkpoint_type == "vae_profile_ddim" and version == 1:
+            if checkpoint_type == "vae_profile_ddim" and version in {1, 2}:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
                     raise ValueError("Profile DDIM checkpoint hash is invalid")
+                if version == 1:
+                    comparison_metadata["format_version"] = expected_metadata.get(
+                        "format_version"
+                    )
+                    comparison_metadata.setdefault("latent_slots", 1)
                 identity_keys = tuple(
                     key
                     for key in expected_metadata
                     if key not in {"state_dict_sha256", "source_vae_checkpoint"}
                 )
-            elif checkpoint_type == "profile_conditioned_regen" and version == 1:
+            elif checkpoint_type == "profile_conditioned_regen" and version in {1, 2}:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
                     raise ValueError("Conditioned ReGen checkpoint hash is invalid")
+                if version == 1:
+                    comparison_metadata["format_version"] = expected_metadata.get(
+                        "format_version"
+                    )
+                    comparison_metadata.setdefault("encoder_kind", "modernbert")
+                    comparison_metadata.setdefault("encoder_output_slots", 1)
+                    comparison_metadata.setdefault("qformer_topology", None)
                 identity_keys = tuple(
                     key
                     for key in expected_metadata
@@ -198,7 +224,7 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                 )
             else:
                 identity_keys = tuple(expected_metadata)
-        elif version == 4:
+        elif version in {4, 5}:
             stored_hashes = comparison_metadata.get("component_hashes")
             actual_hashes = checkpoint_component_hashes(state_dict)
             if stored_hashes != actual_hashes:
@@ -206,6 +232,15 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     f"Adapter checkpoint component hashes are invalid: "
                     f"stored={stored_hashes}, actual={actual_hashes}"
                 )
+            if version == 4:
+                comparison_metadata["format_version"] = expected_metadata.get(
+                    "format_version"
+                )
+                topology = comparison_metadata.get("encoder_topology")
+                if isinstance(topology, Mapping):
+                    topology = dict(topology)
+                    topology.setdefault("output_slots", 1)
+                    comparison_metadata["encoder_topology"] = topology
             identity_keys = tuple(
                 key
                 for key in expected_metadata
@@ -261,7 +296,7 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
     if adapter_checkpoint and (
         (
             metadata.get("checkpoint_type") == "profile_encoder_decoder_adapter"
-            and metadata.get("format_version") == 4
+            and metadata.get("format_version") in {4, 5}
         )
         or metadata.get("checkpoint_type")
         == "variational_profile_encoder_decoder_adapter"
@@ -301,10 +336,10 @@ def warm_start_model_checkpoint(
     state_dict = payload.get("state_dict")
     if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
         raise ValueError("Selective warm-start requires an adapter checkpoint")
-    if metadata.get("format_version") not in {3, 4}:
-        raise ValueError("Selective warm-start supports legacy-v3 and v4 adapters")
+    if metadata.get("format_version") not in {3, 4, 5}:
+        raise ValueError("Selective warm-start supports legacy-v3 and v4/v5 adapters")
     current_metadata = dict(model.checkpoint_metadata())
-    if metadata.get("format_version") == 4:
+    if metadata.get("format_version") in {4, 5}:
         source_hashes = metadata.get("component_hashes")
         if source_hashes != checkpoint_component_hashes(state_dict):
             raise ValueError("Warm-start source component hashes are invalid")
@@ -388,12 +423,20 @@ def warm_start_variational_model_checkpoint(
     state_dict = payload.get("state_dict")
     if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
         raise ValueError("Variational warm-start requires an adapter checkpoint")
-    if (
-        metadata.get("checkpoint_type") != "profile_encoder_decoder_adapter"
-        or metadata.get("format_version") != 4
-    ):
+    source_type = metadata.get("checkpoint_type")
+    source_version = metadata.get("format_version")
+    deterministic_source = (
+        source_type == "profile_encoder_decoder_adapter"
+        and source_version in {4, 5}
+    )
+    variational_source = (
+        source_type == "variational_profile_encoder_decoder_adapter"
+        and source_version in {1, 2}
+    )
+    if not deterministic_source and not variational_source:
         raise ValueError(
-            "Variational warm-start requires a deterministic v4 profile adapter"
+            "Variational warm-start requires a deterministic v4/v5 or "
+            "variational v1/v2 profile adapter"
         )
     if metadata.get("component_hashes") != checkpoint_component_hashes(state_dict):
         raise ValueError("Variational warm-start source component hashes are invalid")
@@ -403,6 +446,123 @@ def warm_start_variational_model_checkpoint(
         "variational_profile_encoder_decoder_adapter"
     ):
         raise TypeError("Warm-start destination must be a variational profile model")
+    if variational_source:
+        if metadata.get("encoder_kind") != "modernbert" or current_metadata.get(
+            "encoder_kind"
+        ) != "modernbert_qformer":
+            raise ValueError(
+                "Cross-topology VAE warm-start requires modernbert -> "
+                "modernbert_qformer"
+            )
+        shared_identity = (
+            "base_model_name_or_path",
+            "qwen_revision",
+            "qwen_source_sha256",
+            "tokenizer_fingerprint",
+            "profile_serialization",
+            "trainable_dtype",
+            "decoder_is_causal",
+            "qwen_attention_mode",
+            "encoder_repository",
+            "encoder_revision",
+            "encoder_pretrained_initialization",
+            "encoder_tokenizer_fingerprint",
+            "projector_topology",
+            "lora_topology",
+        )
+        mismatches = {
+            key: (metadata.get(key), current_metadata.get(key))
+            for key in shared_identity
+            if metadata.get(key) != current_metadata.get(key)
+        }
+        source_posterior = metadata.get("posterior_topology")
+        destination_posterior = current_metadata.get("posterior_topology")
+        if not isinstance(source_posterior, Mapping) or not isinstance(
+            destination_posterior, Mapping
+        ):
+            mismatches["posterior_topology"] = (
+                source_posterior,
+                destination_posterior,
+            )
+        else:
+            for key in (
+                "input_dim",
+                "intermediate_dim",
+                "output_dim",
+                "activation",
+                "mean_parameterization",
+                "scale_parameterization",
+                "log_variance_init",
+                "min_log_variance",
+                "max_log_variance",
+                "prior",
+            ):
+                if source_posterior.get(key) != destination_posterior.get(key):
+                    mismatches[f"posterior_topology.{key}"] = (
+                        source_posterior.get(key),
+                        destination_posterior.get(key),
+                    )
+        if mismatches:
+            raise ValueError(
+                "Cross-topology VAE warm-start identity mismatch: "
+                f"{mismatches}"
+            )
+        transfer = {
+            name: value
+            for name, value in state_dict.items()
+            if name.startswith("encoder.model.")
+            or name.startswith(("posterior.", "projector."))
+            or name == "canvas_embedding"
+            or (
+                name.startswith("decoder.")
+                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
+            )
+        }
+        destination_state = model.checkpoint_state_dict()
+        expected = {
+            name
+            for name in destination_state
+            if name.startswith("encoder.model.")
+            or name.startswith(("posterior.", "projector."))
+            or name == "canvas_embedding"
+            or (
+                name.startswith("decoder.")
+                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
+            )
+        }
+        if set(transfer) != expected:
+            raise ValueError(
+                "Cross-topology VAE warm-start keys are incompatible; "
+                f"missing={sorted(expected - set(transfer))}, "
+                f"unexpected={sorted(set(transfer) - expected)}"
+            )
+        fresh = set(destination_state) - expected
+        if not fresh or not all(name.startswith("encoder.qformer.") for name in fresh):
+            raise ValueError("Only Q-Former parameters may remain fresh")
+        incompatible = model.load_state_dict(transfer, strict=False)
+        if incompatible.unexpected_keys:
+            raise ValueError(
+                "Cross-topology VAE warm-start produced unexpected keys: "
+                f"{incompatible.unexpected_keys}"
+            )
+        ancestry = {
+            "operation": "variational_to_qformer_warm_start",
+            "source_checkpoint": str(path.resolve()),
+            "source_sha256": sha256_file(path),
+            "source_format_version": source_version,
+            "source_attention_mode": metadata.get("qwen_attention_mode"),
+            "transferred_components": [
+                "modernbert",
+                "posterior",
+                "projector",
+                "canvas",
+                "decoder_lora",
+            ],
+            "qformer_initialized_fresh": True,
+            "optimizer_transferred": False,
+        }
+        model.initialization_ancestry = ancestry
+        return ancestry
     identity_keys = (
         "base_model_name_or_path",
         "qwen_revision",
@@ -477,7 +637,7 @@ def warm_start_variational_model_checkpoint(
         "operation": "deterministic_to_variational_warm_start",
         "source_checkpoint": str(path.resolve()),
         "source_sha256": sha256_file(path),
-        "source_format_version": 4,
+        "source_format_version": source_version,
         "source_attention_mode": metadata.get("qwen_attention_mode"),
         "transferred_components": [
             "encoder",

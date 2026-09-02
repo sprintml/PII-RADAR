@@ -18,6 +18,7 @@ from src.edit_regen.config import (
     ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
     ProfileVAEConfig,
 )
 
@@ -28,7 +29,11 @@ from .checkpoints import (
     state_dict_sha256,
 )
 from .lora import inject_qwen_attention_lora
-from .profile_encoder import GaussianProfileLatent, ModernBertProfileEncoder
+from .profile_encoder import (
+    GaussianProfileLatent,
+    ModernBERTwQFormer,
+    ModernBertProfileEncoder,
+)
 from .profile_projector import ProfileProjector
 
 
@@ -124,6 +129,31 @@ class ConditionalVelocityMLP(nn.Module):
         self.blocks = nn.ModuleList(
             FiLMResidualBlock(config.model_width) for _ in range(config.depth)
         )
+        if config.latent_slots > 1:
+            self.slot_embeddings = nn.Parameter(
+                torch.empty(
+                    config.latent_slots, config.model_width, dtype=torch.float32
+                )
+            )
+            nn.init.normal_(self.slot_embeddings, mean=0.0, std=0.02)
+            self.slot_norms = nn.ModuleList(
+                nn.LayerNorm(config.model_width, dtype=torch.float32)
+                for _ in range(config.depth)
+            )
+            self.slot_mixers = nn.ModuleList(
+                nn.MultiheadAttention(
+                    config.model_width,
+                    1,
+                    dropout=0.0,
+                    batch_first=True,
+                    dtype=torch.float32,
+                )
+                for _ in range(config.depth)
+            )
+        else:
+            self.register_parameter("slot_embeddings", None)
+            self.slot_norms = nn.ModuleList()
+            self.slot_mixers = nn.ModuleList()
         self.output_norm = nn.LayerNorm(config.model_width, dtype=torch.float32)
         self.output_projection = nn.Linear(
             config.model_width, config.latent_dim, dtype=torch.float32
@@ -158,10 +188,13 @@ class ConditionalVelocityMLP(nn.Module):
         layout_value_token_counts: Tensor,
         qwen_total_lengths: Tensor,
     ) -> Tensor:
-        if noisy_latent.ndim != 2 or noisy_latent.shape[1] != self.config.latent_dim:
-            raise ValueError("noisy_latent must be shaped [batch, latent_dim]")
+        if noisy_latent.ndim != 3 or noisy_latent.shape[1:] != (
+            self.config.latent_slots,
+            self.config.latent_dim,
+        ):
+            raise ValueError("noisy_latent must be shaped [batch, slots, latent_dim]")
         if timesteps.shape != noisy_latent.shape[:1]:
-            raise ValueError("timesteps must contain one value per latent")
+            raise ValueError("timesteps must contain one value per profile")
         with torch.autocast(device_type=noisy_latent.device.type, enabled=False):
             time = sinusoidal_timestep_embedding(
                 timesteps, self.config.timestep_embedding_dim
@@ -169,10 +202,20 @@ class ConditionalVelocityMLP(nn.Module):
             layout = self._layout_features(
                 layout_value_token_counts, qwen_total_lengths
             )
-            context = self.time_projection(time) + self.layout_projection(layout)
+            context = (
+                self.time_projection(time) + self.layout_projection(layout)
+            ).unsqueeze(1)
             hidden = self.latent_projection(noisy_latent.float())
-            for block in self.blocks:
+            if self.slot_embeddings is not None:
+                hidden = hidden + self.slot_embeddings.unsqueeze(0)
+            for index, block in enumerate(self.blocks):
                 hidden = block(hidden, context)
+                if self.slot_embeddings is not None:
+                    normalized = self.slot_norms[index](hidden)
+                    mixed, _ = self.slot_mixers[index](
+                        normalized, normalized, normalized, need_weights=False
+                    )
+                    hidden = hidden + mixed
             return self.output_projection(self.output_norm(hidden))
 
 
@@ -187,9 +230,9 @@ def _source_payload(checkpoint_path: str | Path) -> tuple[Path, dict, dict]:
         raise ValueError("Source VAE must use the adapter checkpoint envelope")
     if metadata.get("checkpoint_type") != (
         "variational_profile_encoder_decoder_adapter"
-    ) or metadata.get("format_version") != 1:
+    ) or metadata.get("format_version") not in {1, 2}:
         raise ValueError("Source checkpoint is not a supported trained profile VAE")
-    if metadata.get("encoder_kind") != "modernbert":
+    if metadata.get("encoder_kind") not in {"modernbert", "modernbert_qformer"}:
         raise ValueError("Profile DDIM requires a ModernBERT VAE encoder")
     return path, dict(metadata), state_dict
 
@@ -244,6 +287,8 @@ class VAEProfileDDIM(nn.Module):
         ddim_config.validate()
         if int(getattr(encoder, "output_dim", -1)) != ddim_config.latent_dim:
             raise ValueError("encoder output width must match DDIM latent_dim")
+        if int(getattr(encoder, "output_slots", -1)) != ddim_config.latent_slots:
+            raise ValueError("encoder output slots must match DDIM latent_slots")
         if int(getattr(posterior, "output_dim", -1)) != ddim_config.latent_dim:
             raise ValueError("posterior output width must match DDIM latent_dim")
         self.encoder = encoder.float()
@@ -280,7 +325,6 @@ class VAEProfileDDIM(nn.Module):
         identity = {
             "encoder_repository": encoder_config.repository,
             "encoder_revision": encoder_config.revision,
-            "encoder_pooling": encoder_config.pooling,
         }
         mismatches = {
             key: (metadata.get(key), value)
@@ -316,7 +360,35 @@ class VAEProfileDDIM(nn.Module):
             min_log_variance=float(posterior_topology["min_log_variance"]),
             max_log_variance=float(posterior_topology["max_log_variance"]),
         )
-        encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
+        encoder_topology = metadata.get("encoder_topology")
+        if not isinstance(encoder_topology, Mapping):
+            raise ValueError("Source VAE has no encoder topology")
+        source_slots = int(encoder_topology.get("output_slots", 1))
+        if source_slots != ddim_config.latent_slots:
+            raise ValueError("Source VAE slot count does not match DDIM latent_slots")
+        if metadata.get("encoder_kind") == "modernbert_qformer":
+            topology = metadata.get("qformer_topology")
+            if not isinstance(topology, Mapping):
+                raise ValueError("Source Q-Former VAE has no Q-Former topology")
+            qformer_config = ProfileQFormerConfig(
+                num_query_tokens=int(topology["num_query_tokens"]),
+                num_attention_heads=int(topology["num_attention_heads"]),
+                intermediate_dim=int(topology["intermediate_dim"]),
+                dropout=float(topology["dropout"]),
+                layer_norm_eps=float(topology["layer_norm_eps"]),
+            )
+            source_encoder_config = ProfileEncoderConfig(
+                **{
+                    **encoder_config.__dict__,
+                    "kind": "modernbert_qformer",
+                    "pooling": "qformer",
+                }
+            )
+            encoder = ModernBERTwQFormer(
+                encoder_model, source_encoder_config, qformer_config
+            )
+        else:
+            encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         posterior = GaussianProfileLatent(ddim_config.latent_dim, vae_config)
         hashes = _validate_component_hashes(
             metadata, source_state, ("encoder", "posterior")
@@ -390,7 +462,7 @@ class VAEProfileDDIM(nn.Module):
 
     def _schedule_values(self, values: Tensor, timesteps: Tensor) -> Tensor:
         selected = values.to(device=timesteps.device)[timesteps.long()]
-        return selected.unsqueeze(1)
+        return selected.view(-1, 1, 1)
 
     def diffusion_loss(
         self,
@@ -402,8 +474,11 @@ class VAEProfileDDIM(nn.Module):
         noise: Tensor | None = None,
     ) -> VAEProfileDDIMOutput:
         """Apply cosine forward diffusion and the v-prediction MSE objective."""
-        if target.ndim != 2 or target.shape[1] != self.ddim_config.latent_dim:
-            raise ValueError("target must be shaped [batch, latent_dim]")
+        if target.ndim != 3 or target.shape[1:] != (
+            self.ddim_config.latent_slots,
+            self.ddim_config.latent_dim,
+        ):
+            raise ValueError("target must be shaped [batch, slots, latent_dim]")
         batch_size = target.shape[0]
         device = target.device
         if timesteps is None:
@@ -437,8 +512,8 @@ class VAEProfileDDIM(nn.Module):
                 layout_value_token_counts,
                 qwen_total_lengths,
             )
-            per_example = (predicted - velocity).square().mean(dim=1)
-            snr = (alpha_bar / (1.0 - alpha_bar).clamp_min(1.0e-12)).squeeze(1)
+            per_example = (predicted - velocity).square().mean(dim=(1, 2))
+            snr = (alpha_bar / (1.0 - alpha_bar).clamp_min(1.0e-12)).flatten()
         return VAEProfileDDIMOutput(
             loss=per_example.mean(),
             per_example_loss=per_example,
@@ -487,6 +562,7 @@ class VAEProfileDDIM(nn.Module):
         if initial_noise is None:
             latent = torch.randn(
                 batch_size,
+                self.ddim_config.latent_slots,
                 self.ddim_config.latent_dim,
                 device=device,
                 dtype=torch.float32,
@@ -494,8 +570,12 @@ class VAEProfileDDIM(nn.Module):
             )
         else:
             latent = initial_noise.to(device=device, dtype=torch.float32).clone()
-        if latent.shape != (batch_size, self.ddim_config.latent_dim):
-            raise ValueError("initial_noise must be shaped [batch, latent_dim]")
+        if latent.shape != (
+            batch_size,
+            self.ddim_config.latent_slots,
+            self.ddim_config.latent_dim,
+        ):
+            raise ValueError("initial_noise must be shaped [batch, slots, latent_dim]")
         schedule = torch.linspace(
             self.ddim_config.diffusion_steps - 1,
             0,
@@ -543,7 +623,7 @@ class VAEProfileDDIM(nn.Module):
         config = self.ddim_config
         return {
             "checkpoint_type": "vae_profile_ddim",
-            "format_version": 1,
+            "format_version": 2,
             "source_vae_sha256": self.source_vae_sha256,
             "source_encoder_sha256": self.source_component_hashes["encoder"],
             "source_posterior_sha256": self.source_component_hashes["posterior"],
@@ -551,6 +631,7 @@ class VAEProfileDDIM(nn.Module):
             "encoder_repository": self.source_metadata.get("encoder_repository"),
             "encoder_revision": self.source_metadata.get("encoder_revision"),
             "latent_dim": config.latent_dim,
+            "latent_slots": config.latent_slots,
             "topology": {
                 "model_width": config.model_width,
                 "depth": config.depth,
@@ -572,6 +653,12 @@ class VAEProfileDDIM(nn.Module):
 class ProfileMonitorDecodeOutput(NamedTuple):
     logits: Tensor
     prediction_mask: Tensor
+    prefix_length: int
+
+    @property
+    def target_logits(self) -> Tensor:
+        start = self.prefix_length - 1
+        return self.logits[:, start : start + self.prediction_mask.shape[1]]
 
 
 class VAEProfileMonitorDecoder(nn.Module):
@@ -610,7 +697,10 @@ class VAEProfileMonitorDecoder(nn.Module):
         decoder_mask = torch.cat(
             (
                 torch.ones(
-                    projected.shape[0], 1, device=projected.device, dtype=torch.bool
+                    projected.shape[0],
+                    projected.shape[1],
+                    device=projected.device,
+                    dtype=torch.bool,
                 ),
                 prediction_mask,
             ),
@@ -619,7 +709,7 @@ class VAEProfileMonitorDecoder(nn.Module):
         canvas = self.canvas_embedding.view(1, 1, -1).expand(
             projected.shape[0], maximum, -1
         )
-        inputs = torch.cat((projected.unsqueeze(1), canvas), dim=1).to(
+        inputs = torch.cat((projected, canvas), dim=1).to(
             dtype=self.decoder.get_input_embeddings().weight.dtype
         )
         position_ids = decoder_mask.long().cumsum(dim=1) - 1
@@ -633,7 +723,7 @@ class VAEProfileMonitorDecoder(nn.Module):
         ).last_hidden_state
         output = self.decoder.get_output_embeddings()
         logits = F.linear(hidden, output.weight, output.bias)
-        return ProfileMonitorDecodeOutput(logits, prediction_mask)
+        return ProfileMonitorDecodeOutput(logits, prediction_mask, projected.shape[1])
 
 
 def load_vae_monitor_decoder(

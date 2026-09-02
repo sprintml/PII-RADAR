@@ -117,6 +117,7 @@ class DDIMReportingStrategy:
             raise FloatingPointError("DDIM reporting received non-finite values")
         count = per_loss.numel()
         coordinate_count = posterior.numel()
+        flat_posterior = posterior.flatten(start_dim=1)
         low = snr < 0.1
         middle = (snr >= 0.1) & (snr < 10.0)
         high = snr >= 10.0
@@ -130,7 +131,7 @@ class DDIMReportingStrategy:
                 noisy.square().sum(),
                 posterior.sum(),
                 posterior.square().sum(),
-                posterior.norm(dim=1).sum(),
+                flat_posterior.norm(dim=1).sum(),
                 per_loss.new_tensor(coordinate_count),
                 (per_loss * low).sum(),
                 low.sum().to(per_loss.dtype),
@@ -144,9 +145,11 @@ class DDIMReportingStrategy:
         self._coordinate_stats.add(
             torch.stack(
                 (
-                    posterior.sum(dim=0),
-                    posterior.square().sum(dim=0),
-                    posterior.new_full((posterior.shape[1],), posterior.shape[0]),
+                    flat_posterior.sum(dim=0),
+                    flat_posterior.square().sum(dim=0),
+                    posterior.new_full(
+                        (flat_posterior.shape[1],), posterior.shape[0]
+                    ),
                 )
             )
         )
@@ -699,7 +702,7 @@ class ProfileReportingStrategy:
         if not isinstance(logits, Tensor) or logits.ndim != 3:
             raise ValueError(
                 "Profile model outputs must contain dense logits with shape "
-                "[batch, max_valid_sequence + 1, vocabulary]"
+                "[batch, profile_slots + max_valid_sequence, vocabulary]"
             )
         if not isinstance(labels, Tensor) or labels.ndim != 2:
             raise ValueError(
@@ -762,12 +765,11 @@ class ProfileReportingStrategy:
         max_valid_length = (
             int(valid_lengths.max().item()) if valid_lengths.numel() else 0
         )
-        expected_logit_length = max_valid_length + 1
-        if logits.shape[1] != expected_logit_length:
+        prefix_length = int(logits.shape[1]) - max_valid_length
+        if prefix_length <= 0:
             raise ValueError(
-                "Profile logits sequence dimension must equal the longest "
-                "attention-valid label sequence plus one; "
-                f"expected {expected_logit_length}, got {logits.shape[1]}"
+                "Profile logits must contain at least one profile-prefix position "
+                "in addition to the target canvas"
             )
 
         packed_labels = labels.new_full(
@@ -802,7 +804,10 @@ class ProfileReportingStrategy:
                 compact_positions[attention_valid],
             ] = field_ids[attention_valid]
 
-        predicted_ids = logits[:, :-1].detach().argmax(dim=-1)
+        start = prefix_length - 1
+        predicted_ids = logits[
+            :, start : start + max_valid_length
+        ].detach().argmax(dim=-1)
         packed_labels = packed_labels.to(device=predicted_ids.device)
         valid_mask = packed_labels.ne(-100)
         correct_mask = predicted_ids.eq(packed_labels)
@@ -891,6 +896,7 @@ class VAEProfileReportingStrategy:
         self._posterior_totals = _DistributedTensorAccumulator()
         self._posterior_extrema = _DistributedExtremaAccumulator()
         self._latent_dim: int | None = None
+        self._latent_slots: int | None = None
 
     def should_capture(self, *, trainer, model) -> bool:
         """Capture every training microbatch and never capture evaluation."""
@@ -938,14 +944,14 @@ class VAEProfileReportingStrategy:
         if (
             not isinstance(mean, Tensor)
             or not isinstance(log_variance, Tensor)
-            or mean.ndim != 2
+            or mean.ndim != 3
             or mean.shape != log_variance.shape
         ):
             raise ValueError(
                 "VAE posterior mean and log variance must be matching "
-                "[batch, latent] tensors"
+                "[batch, slots, latent] tensors"
             )
-        if mean.shape[0] != batch_size or mean.shape[1] <= 0:
+        if mean.shape[0] != batch_size or mean.shape[1] <= 0 or mean.shape[2] <= 0:
             raise ValueError(
                 "VAE posterior tensors must match the profile batch and have "
                 "a positive latent width"
@@ -954,7 +960,12 @@ class VAEProfileReportingStrategy:
             raise FloatingPointError("VAE posterior mean is non-finite")
         if not torch.isfinite(log_variance.detach()).all():
             raise FloatingPointError("VAE posterior log variance is non-finite")
-        latent_dim = int(mean.shape[1])
+        latent_slots = int(mean.shape[1])
+        latent_dim = int(mean.shape[2])
+        if self._latent_slots is None:
+            self._latent_slots = latent_slots
+        elif self._latent_slots != latent_slots:
+            raise ValueError("VAE posterior slot count changed between batches")
         if self._latent_dim is None:
             self._latent_dim = latent_dim
         elif self._latent_dim != latent_dim:
@@ -1003,6 +1014,7 @@ class VAEProfileReportingStrategy:
         ):
             mean_fp64 = mean.detach().to(dtype=torch.float64)
             log_variance_fp64 = log_variance.detach().to(dtype=torch.float64)
+            flat_mean = mean_fp64.flatten(start_dim=1)
             coordinate_kl = 0.5 * (
                 mean_fp64.square()
                 + log_variance_fp64.exp()
@@ -1036,19 +1048,19 @@ class VAEProfileReportingStrategy:
                     * kl.detach().to(dtype=torch.float64)
                     * profile_count,
                     sigma.sum(),
-                    mean_fp64.norm(dim=1).sum(),
+                    flat_mean.norm(dim=1).sum(),
                     profile_count,
                     token_count,
                 )
             )
             posterior_totals = torch.stack(
                 (
-                    mean_fp64.sum(dim=0),
-                    mean_fp64.square().sum(dim=0),
-                    coordinate_kl.sum(dim=0),
+                    flat_mean.sum(dim=0),
+                    flat_mean.square().sum(dim=0),
+                    coordinate_kl.flatten(start_dim=1).sum(dim=0),
                 )
             )
-            kl_per_profile = coordinate_kl.sum(dim=1)
+            kl_per_profile = coordinate_kl.sum(dim=(1, 2))
             extrema_minima = torch.stack(
                 (kl_per_profile.min(), sigma.min())
             )
@@ -1107,11 +1119,11 @@ class VAEProfileReportingStrategy:
         if supervised_token_count_value <= 0.0:
             raise ValueError("Reduced VAE supervised token count must be positive")
 
-        latent_dim = int(posterior_totals.shape[1])
-        if latent_dim <= 0 or (
-            self._latent_dim is not None and latent_dim != self._latent_dim
-        ):
-            raise ValueError("Reduced VAE posterior width is invalid")
+        latent_coordinates = int(posterior_totals.shape[1])
+        if latent_coordinates <= 0 or self._latent_dim is None or self._latent_slots is None:
+            raise ValueError("Reduced VAE posterior topology is invalid")
+        if latent_coordinates != self._latent_dim * self._latent_slots:
+            raise ValueError("Reduced VAE posterior coordinate count is invalid")
         mean_sum, mean_square_sum, coordinate_kl_sum = posterior_totals
         coordinate_mean = mean_sum / profile_count
         coordinate_variance = (
@@ -1140,7 +1152,7 @@ class VAEProfileReportingStrategy:
                 / supervised_token_count_value,
                 "vae_kl": float(kl_sum.item()) / profile_divisor,
                 "vae_kl_per_latent_dimension": float(kl_sum.item())
-                / (profile_divisor * latent_dim),
+                / (profile_divisor * latent_coordinates),
                 "vae_weighted_kl": float(weighted_kl_sum.item())
                 / profile_divisor,
                 "vae_negative_elbo": float(negative_elbo_sum.item())
@@ -1149,18 +1161,21 @@ class VAEProfileReportingStrategy:
                 "vae_kl_per_profile_min": float(extrema_minima[0].item()),
                 "vae_kl_per_profile_max": float(extrema_maxima[0].item()),
                 "vae_posterior_std": float(sigma_sum.item())
-                / (profile_divisor * latent_dim),
+                / (profile_divisor * latent_coordinates),
                 "vae_posterior_std_min": float(extrema_minima[1].item()),
                 "vae_posterior_std_max": float(extrema_maxima[1].item()),
                 "vae_posterior_mean_l2": float(posterior_mean_l2_sum.item())
                 / profile_divisor,
                 "vae_active_dimensions": float(active_dimensions.item()),
                 "vae_active_fraction": float(active_dimensions.item())
-                / latent_dim,
+                / latent_coordinates,
                 "vae_kl_active_dimensions": float(
                     kl_active_dimensions.item()
                 ),
                 "vae_kl_active_fraction": float(kl_active_dimensions.item())
-                / latent_dim,
+                / latent_coordinates,
+                "vae_latent_slots": float(self._latent_slots),
+                "vae_latent_width": float(self._latent_dim),
+                "vae_latent_coordinates": float(latent_coordinates),
             }
         )

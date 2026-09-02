@@ -12,6 +12,7 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
     TrainableComponentsConfig,
 )
 from src.edit_regen.data.contracts import (
@@ -29,7 +30,7 @@ from .lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from .profile_encoder import ModernBertProfileEncoder
+from .profile_encoder import ModernBERTwQFormer, ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
 from .regen import Qwen3RegenLM
 
@@ -43,6 +44,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         encoder_model: nn.Module,
         encoder_config: ProfileEncoderConfig,
         projector_config: ProfileProjectorConfig,
+        qformer_config: ProfileQFormerConfig | None,
         decoder_lora_config: DecoderLoRAConfig,
         trainable_config: TrainableComponentsConfig,
         base_model_name_or_path: str,
@@ -53,14 +55,23 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         """Attach the profile stack before importing its trained initialization."""
         if hasattr(self, "encoder"):
             raise RuntimeError("Profile conditioning is already attached")
-        if encoder_config.kind != "modernbert":
+        if encoder_config.kind not in {"modernbert", "modernbert_qformer"}:
             raise ValueError("Conditioned ReGen currently requires ModernBERT")
         decoder_lora_config.validate()
         trainable_config.validate()
         if decoder_lora_config.rank != 8:
             raise ValueError("Conditioned ReGen initialization requires rank-8 LoRA")
 
-        self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
+        if encoder_config.kind == "modernbert_qformer":
+            if qformer_config is None:
+                raise ValueError("ModernBERT Q-Former conditioning requires qformer_config")
+            self.encoder = ModernBERTwQFormer(
+                encoder_model, encoder_config, qformer_config
+            )
+        else:
+            if qformer_config is not None:
+                raise ValueError("Mean-pooled ModernBERT cannot receive qformer_config")
+            self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         self.projector = ProfileProjector(
             self.encoder.output_dim,
             self.get_input_embeddings(),
@@ -92,7 +103,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         self,
         checkpoint_path: str | Path,
     ) -> Path:
-        """Import encoder, projector, and decoder LoRAs from a v4 profile model."""
+        """Import encoder, projector, and decoder LoRAs from a profile model."""
         if not hasattr(self, "encoder"):
             raise RuntimeError("Attach profile conditioning before initialization")
         path = resolve_model_checkpoint(checkpoint_path)
@@ -103,13 +114,14 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         source_state = payload.get("state_dict")
         if not isinstance(metadata, Mapping) or not isinstance(source_state, dict):
             raise ValueError("Profile initialization requires an adapter checkpoint")
+        if metadata.get("format_version") not in {4, 5}:
+            raise ValueError("Profile initialization requires a v4/v5 adapter")
         required_metadata = {
             "checkpoint_type": "profile_encoder_decoder_adapter",
-            "format_version": 4,
             "base_model_name_or_path": self.base_model_name_or_path,
             "qwen_revision": self.qwen_revision,
             "qwen_attention_mode": "bidirectional",
-            "encoder_kind": "modernbert",
+            "encoder_kind": self.encoder.kind,
             "encoder_repository": self.encoder.config.repository,
             "encoder_revision": self.encoder.config.revision,
             "encoder_pooling": self.encoder.config.pooling,
@@ -123,6 +135,16 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
                 "normalization": type(self.projector.output_norm).__name__,
             },
         }
+        if self.encoder.kind == "modernbert_qformer":
+            qformer = self.encoder.qformer_config
+            required_metadata["qformer_topology"] = {
+                "num_query_tokens": qformer.num_query_tokens,
+                "num_attention_heads": qformer.num_attention_heads,
+                "intermediate_dim": qformer.intermediate_dim,
+                "dropout": qformer.dropout,
+                "layer_norm_eps": qformer.layer_norm_eps,
+                "depth": 1,
+            }
         mismatches = {
             key: (metadata.get(key), expected)
             for key, expected in required_metadata.items()
@@ -277,10 +299,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             raise ValueError("Profile and story batch sizes must match")
         if profile_code is not None and profile_code.shape != (
             batch_size,
+            self.encoder.output_slots,
             self.encoder.output_dim,
         ):
             raise ValueError(
-                "profile_code must be shaped [batch, encoder output width]"
+                "profile_code must be shaped [batch, slots, encoder output width]"
             )
         if attention_mask is None:
             attention_mask = torch.ones(
@@ -297,12 +320,16 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             else profile_code
         )
         projected = self.projector(pooled)
-        if projected.shape != (batch_size, hidden_size):
+        if projected.shape != (
+            batch_size,
+            self.encoder.output_slots,
+            hidden_size,
+        ):
             raise ValueError("Projected profiles must match the Qwen embedding width")
-        prefix = projected.to(dtype=inputs_embeds.dtype).unsqueeze(1)
+        prefix = projected.to(dtype=inputs_embeds.dtype)
         combined_embeds = torch.cat((prefix, inputs_embeds), dim=1)
         prefix_mask = torch.ones(
-            (batch_size, 1),
+            (batch_size, self.encoder.output_slots),
             device=attention_mask.device,
             dtype=attention_mask.dtype,
         )
@@ -325,13 +352,13 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             cache_position=None,
             **kwargs,
         )
-        return hidden[:, 1:, :]
+        return hidden[:, self.encoder.output_slots :, :]
 
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity and initialization metadata for conditioned checkpoints."""
         return {
             "checkpoint_type": "profile_conditioned_regen",
-            "format_version": 1,
+            "format_version": 2,
             "base_model_name_or_path": self.base_model_name_or_path,
             "qwen_revision": self.qwen_revision,
             "qwen_attention_mode": "bidirectional",
@@ -339,6 +366,20 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             "encoder_repository": self.encoder.config.repository,
             "encoder_revision": self.encoder.config.revision,
             "encoder_tokenizer_fingerprint": self.encoder_tokenizer_fingerprint,
+            "encoder_kind": self.encoder.kind,
+            "encoder_output_slots": self.encoder.output_slots,
+            "qformer_topology": (
+                {
+                    "num_query_tokens": self.encoder.qformer_config.num_query_tokens,
+                    "num_attention_heads": self.encoder.qformer_config.num_attention_heads,
+                    "intermediate_dim": self.encoder.qformer_config.intermediate_dim,
+                    "dropout": self.encoder.qformer_config.dropout,
+                    "layer_norm_eps": self.encoder.qformer_config.layer_norm_eps,
+                    "depth": 1,
+                }
+                if self.encoder.kind == "modernbert_qformer"
+                else None
+            ),
             "projector_topology": {
                 "input_dim": self.projector.input_dim,
                 "intermediate_dim": self.projector.config.intermediate_dim,

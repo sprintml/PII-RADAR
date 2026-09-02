@@ -128,14 +128,16 @@ def apply_fixed_empirical_noise(
     scale = float(scale)
     if not math.isfinite(scale) or scale < 0:
         raise ValueError("scale must be finite and non-negative")
-    if encoded.ndim != 2:
-        raise ValueError("encoded must have shape [batch, latent_dimension]")
+    if encoded.ndim != 3:
+        raise ValueError(
+            "encoded must have shape [batch, slots, latent_dimension]"
+        )
     std = torch.as_tensor(
         coordinate_std,
         dtype=torch.float32,
         device=encoded.device,
     ).flatten()
-    if std.shape != (encoded.shape[1],) or not std.gt(0).all():
+    if std.shape != (encoded.shape[-1],) or not std.gt(0).all():
         raise ValueError("coordinate_std is incompatible with encoded states")
     encoded_fp32 = encoded.float()
     if scale == 0.0:
@@ -161,4 +163,3 @@ __all__ = [
     "fixed_noise_scale_for_step",
     "load_fixed_noise_statistics",
 ]
-

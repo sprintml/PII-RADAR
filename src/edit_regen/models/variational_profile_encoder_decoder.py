@@ -15,6 +15,7 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
+    ProfileQFormerConfig,
     ProfileVAEConfig,
 )
 
@@ -55,6 +56,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         vae_config: ProfileVAEConfig,
         *,
         encoder_model: nn.Module | None = None,
+        qformer_config: ProfileQFormerConfig | None = None,
         decoder_lora_config: DecoderLoRAConfig | None = None,
         base_model_name_or_path: str | None = None,
         qwen_revision: str | None = None,
@@ -72,6 +74,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
             encoder_config=encoder_config,
             projector_config=projector_config,
             encoder_model=encoder_model,
+            qformer_config=qformer_config,
             decoder_lora_config=decoder_lora_config,
             base_model_name_or_path=base_model_name_or_path,
             qwen_revision=qwen_revision,
@@ -214,10 +217,10 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
             packed_labels = _pack_labels(
                 labels,
                 valid_mask,
-                decoded.logits.shape[1] - 1,
+                decoded.target_logits.shape[1],
             )
             reconstruction_per_profile = self._reconstruction_nll(
-                decoded.logits[:, :-1],
+                decoded.target_logits,
                 packed_labels,
             )
             reconstruction_loss = reconstruction_per_profile.mean()
@@ -247,9 +250,10 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         metadata.update(
             {
                 "checkpoint_type": "variational_profile_encoder_decoder_adapter",
-                "format_version": 1,
+                "format_version": 2,
                 "posterior_topology": {
                     "input_dim": self.posterior.input_dim,
+                    "slots": self.output_slots,
                     "intermediate_dim": self.vae_config.intermediate_dim,
                     "output_dim": self.posterior.output_dim,
                     "activation": "SiLU",

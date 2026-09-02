@@ -12,6 +12,7 @@ from src.edit_regen.config import (
     profile_ddim_config_from_config,
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
+    profile_qformer_config_from_config,
     profile_vae_config_from_config,
     trainable_components_config_from_config,
 )
@@ -39,6 +40,11 @@ def train(config: DictConfig) -> None:
         if getattr(config, "profile_projector", None) is not None
         else None
     )
+    qformer_config = (
+        profile_qformer_config_from_config(config)
+        if getattr(config, "profile_qformer", None) is not None
+        else None
+    )
     vae_config = (
         profile_vae_config_from_config(config)
         if getattr(config, "profile_vae", None) is not None
@@ -64,10 +70,12 @@ def train(config: DictConfig) -> None:
         encoder_config is not None
         or projector_config is not None
         or vae_config is not None
+        or qformer_config is not None
     ):
         profile_kwargs = {
             "profile_encoder_config": encoder_config,
             "profile_projector_config": projector_config,
+            "profile_qformer_config": qformer_config,
             "profile_vae_config": vae_config,
             "decoder_lora_config": decoder_lora_config,
             "trainable_components_config": trainable_components_config,
