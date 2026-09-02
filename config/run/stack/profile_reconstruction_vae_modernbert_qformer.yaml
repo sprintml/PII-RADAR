@@ -19,3 +19,9 @@ dataset:
   num_samples: null
 
 experiment_name: profile_reconstruction_vae_modernbert_qformer_k4_fresh
+
+global_train_batch_size: 2048
+per_device_train_batch_size: 32
+save_strategy: "no"
+num_train_epochs: 10
+max_steps: null
