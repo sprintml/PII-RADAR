@@ -70,7 +70,7 @@ def _pack_labels(labels: Tensor, valid_mask: Tensor, max_length: int) -> Tensor:
 
 
 class ProfileEncoderDecoder(nn.Module):
-    """Map profiles to one proto-token and reconstruct them in one LLM pass."""
+    """Map profiles to fixed-count proto-tokens and reconstruct in one LLM pass."""
 
     main_input_name = "input_ids"
 
@@ -263,7 +263,7 @@ class ProfileEncoderDecoder(nn.Module):
         input_ids: Tensor,
         attention_mask: Tensor | None = None,
     ) -> Tensor:
-        """Return pooled encoder-width profile representations."""
+        """Return profile slots shaped ``[batch, slots, encoder width]``."""
         return self.encoder(input_ids, attention_mask)
 
     def project(self, encoded_profiles: Tensor) -> Tensor:
@@ -404,7 +404,10 @@ class ProfileEncoderDecoder(nn.Module):
         max_length = int(lengths.max().item())
         decoder_limit = getattr(self.config, "max_position_embeddings", None)
         prefix_length = int(projected_profiles.shape[1])
-        if decoder_limit is not None and max_length + prefix_length > int(decoder_limit):
+        if (
+            decoder_limit is not None
+            and max_length + prefix_length > int(decoder_limit)
+        ):
             raise ValueError(
                 "decoder sequence length exceeds max_position_embeddings: "
                 f"{max_length + prefix_length} > {decoder_limit}"

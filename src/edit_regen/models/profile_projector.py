@@ -18,7 +18,7 @@ def _embedding_rms(embedding_layer: nn.Embedding) -> Tensor:
 
 
 class ProfileProjector(nn.Module):
-    """Map one pooled encoder state into the decoder token-embedding space."""
+    """Map profile slots into the decoder token-embedding space."""
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class ProfileProjector(nn.Module):
         self.alpha = nn.Parameter(initial_alpha)
 
     def forward(self, pooled_representation: Tensor) -> Tensor:
-        """Return projected states shaped ``[batch, decoder embedding]``."""
+        """Return states shaped ``[batch, slots, decoder embedding]``."""
         if not isinstance(pooled_representation, Tensor):
             raise TypeError("pooled_representation must be a Tensor")
         if pooled_representation.ndim != 3:

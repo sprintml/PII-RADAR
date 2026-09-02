@@ -195,7 +195,7 @@ def _sinusoidal_positions(
 
 
 class ProfileEncoder(nn.Module):
-    """Encode a tokenized profile into one hidden-width representation."""
+    """Encode a tokenized profile into one hidden-width profile slot."""
 
     is_causal = False
     kind = "scratch"
@@ -264,7 +264,7 @@ class ProfileEncoder(nn.Module):
         input_ids: Tensor,
         attention_mask: Tensor | None = None,
     ) -> Tensor:
-        """Return one mask-pooled representation shaped ``[batch, hidden]``."""
+        """Return one mask-pooled slot shaped ``[batch, 1, hidden]``."""
         if input_ids.ndim != 2:
             raise ValueError("input_ids must be shaped [batch, sequence]")
         batch_size, sequence_length = input_ids.shape
@@ -406,6 +406,8 @@ class ModernBERTwQFormer(nn.Module):
         super().__init__()
         if config.kind != "modernbert_qformer":
             raise ValueError("ModernBERTwQFormer requires kind='modernbert_qformer'")
+        if not isinstance(qformer_config, ProfileQFormerConfig):
+            raise TypeError("qformer_config must be a ProfileQFormerConfig")
         config.validate()
         qformer_config.validate()
         model_config = getattr(model, "config", None)
@@ -414,7 +416,9 @@ class ModernBERTwQFormer(nn.Module):
         if int(getattr(model_config, "hidden_size", -1)) != config.hidden_dim:
             raise ValueError("ModernBERT hidden size does not match encoder config")
         get_input_embeddings = getattr(model, "get_input_embeddings", None)
-        input_embeddings = get_input_embeddings() if callable(get_input_embeddings) else None
+        input_embeddings = (
+            get_input_embeddings() if callable(get_input_embeddings) else None
+        )
         input_width = getattr(input_embeddings, "embedding_dim", None)
         final_norm = getattr(model, "final_norm", None)
         normalized_shape = getattr(final_norm, "normalized_shape", None)

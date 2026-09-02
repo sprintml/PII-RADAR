@@ -414,7 +414,7 @@ def warm_start_variational_model_checkpoint(
     model,
     checkpoint_path: str | Path,
 ) -> dict[str, object]:
-    """Initialize a VAE from a topology-matching deterministic adapter."""
+    """Initialize a VAE from a compatible deterministic or one-slot VAE adapter."""
     path = resolve_model_checkpoint(checkpoint_path)
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict):

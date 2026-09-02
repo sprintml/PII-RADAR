@@ -366,6 +366,9 @@ class VAEProfileDDIM(nn.Module):
         source_slots = int(encoder_topology.get("output_slots", 1))
         if source_slots != ddim_config.latent_slots:
             raise ValueError("Source VAE slot count does not match DDIM latent_slots")
+        posterior_slots = int(posterior_topology.get("slots", 1))
+        if posterior_slots != source_slots:
+            raise ValueError("Source VAE encoder and posterior slot counts differ")
         if metadata.get("encoder_kind") == "modernbert_qformer":
             topology = metadata.get("qformer_topology")
             if not isinstance(topology, Mapping):

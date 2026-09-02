@@ -36,7 +36,7 @@ from .regen import Qwen3RegenLM
 
 
 class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
-    """ReGen whose story states attend to one projected target-profile token."""
+    """ReGen whose story states attend to projected target-profile slots."""
 
     def attach_profile_conditioning(
         self,
@@ -44,7 +44,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         encoder_model: nn.Module,
         encoder_config: ProfileEncoderConfig,
         projector_config: ProfileProjectorConfig,
-        qformer_config: ProfileQFormerConfig | None,
+        qformer_config: ProfileQFormerConfig | None = None,
         decoder_lora_config: DecoderLoRAConfig,
         trainable_config: TrainableComponentsConfig,
         base_model_name_or_path: str,
@@ -64,13 +64,17 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
 
         if encoder_config.kind == "modernbert_qformer":
             if qformer_config is None:
-                raise ValueError("ModernBERT Q-Former conditioning requires qformer_config")
+                raise ValueError(
+                    "ModernBERT Q-Former conditioning requires qformer_config"
+                )
             self.encoder = ModernBERTwQFormer(
                 encoder_model, encoder_config, qformer_config
             )
         else:
             if qformer_config is not None:
-                raise ValueError("Mean-pooled ModernBERT cannot receive qformer_config")
+                raise ValueError(
+                    "Mean-pooled ModernBERT cannot receive qformer_config"
+                )
             self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         self.projector = ProfileProjector(
             self.encoder.output_dim,
@@ -203,7 +207,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             "operation": "profile_reconstruction_warm_start",
             "source_checkpoint": str(path.resolve()),
             "source_sha256": sha256_file(path),
-            "source_format_version": 4,
+            "source_format_version": metadata.get("format_version"),
             "transferred_components": ["encoder", "projector", "decoder_lora"],
             "discarded_components": ["canvas"],
         }

@@ -1120,7 +1120,11 @@ class VAEProfileReportingStrategy:
             raise ValueError("Reduced VAE supervised token count must be positive")
 
         latent_coordinates = int(posterior_totals.shape[1])
-        if latent_coordinates <= 0 or self._latent_dim is None or self._latent_slots is None:
+        if (
+            latent_coordinates <= 0
+            or self._latent_dim is None
+            or self._latent_slots is None
+        ):
             raise ValueError("Reduced VAE posterior topology is invalid")
         if latent_coordinates != self._latent_dim * self._latent_slots:
             raise ValueError("Reduced VAE posterior coordinate count is invalid")
