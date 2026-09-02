@@ -24,19 +24,19 @@ def main() -> None:
         raise RuntimeError("DDIM preflight requires exactly one visible GPU")
     config = compose_config(
         overrides=(
-            "stack=vae_profile_ddim",
-            "dataset.num_samples=1",
-            "dataset.eval_num_samples=1",
-            "recipe.global_train_batch_size=1",
-            "recipe.per_device_train_batch_size=1",
-            "recipe.per_device_eval_batch_size=1",
-            "recipe.report_to=none",
-            "recipe.dataloader_num_workers=0",
-            "recipe.dataloader_persistent_workers=false",
-            "profile_ddim.model_width=16",
-            "profile_ddim.depth=1",
-            "profile_ddim.timestep_embedding_dim=8",
-            "profile_ddim.ddim_sampling_steps=2",
+            "preset=vae_profile_ddim",
+            "data.num_samples=1",
+            "data.eval_num_samples=1",
+            "trainer.global_train_batch_size=1",
+            "trainer.per_device_train_batch_size=1",
+            "trainer.per_device_eval_batch_size=1",
+            "trainer.report_to=none",
+            "trainer.dataloader_num_workers=0",
+            "trainer.dataloader_persistent_workers=false",
+            "model.ddim.model_width=16",
+            "model.ddim.depth=1",
+            "model.ddim.timestep_embedding_dim=8",
+            "model.ddim.ddim_sampling_steps=2",
         )
     )
     model_args, data_args, training_args = args_from_config(config)

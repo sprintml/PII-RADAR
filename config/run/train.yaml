@@ -1,15 +1,3 @@
 defaults:
-  - _self_
-  - stack: regen
-  - override hydra/job_logging: disabled
-  - override hydra/hydra_logging: disabled
-
-# Override this directly when a shorter human-readable name is preferable.
-experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
-
-hydra:
-  job:
-    chdir: false
-  output_subdir: null
-  run:
-    dir: .
+  - _hydra
+  - preset: regen

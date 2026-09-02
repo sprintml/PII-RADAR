@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /model/architecture: regen_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/synthetic: full
+  - /trainer/regen: base
+  - _self_

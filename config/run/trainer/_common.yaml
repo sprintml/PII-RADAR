@@ -1,0 +1,24 @@
+# @package trainer
+
+# Trainer settings that every recipe family shares. A family base inherits this
+# and then sets only what it actually changes: output_dir, batch sizes, epochs,
+# schedule, and its own trainer_class.
+
+run_name: ${experiment_name}
+learning_rate: 0.0001
+lr_scheduler_type: cosine
+
+per_device_eval_batch_size: 32
+train_sampling_strategy: group_by_length
+
+# The default 0.6B backbone fits comfortably without activation recomputation.
+# Enable this in a larger-model recipe or with recipe.gradient_checkpointing=true.
+gradient_checkpointing: false
+fp16: false
+ddp_find_unused_parameters: false
+dataloader_num_workers: 4
+dataloader_persistent_workers: true
+
+save_strategy: "no"
+report_to: wandb
+seed: 2137

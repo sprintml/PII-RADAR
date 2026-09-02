@@ -1,0 +1,19 @@
+# @package model.encoder
+
+name: modernbert_pretrained_qformer
+kind: modernbert_qformer
+hidden_dim: 768
+depth: 22
+num_attention_heads: 12
+feedforward_dim: 1152
+dropout: 0.0
+activation: gelu
+layer_norm_eps: 1.0e-5
+norm_first: true
+max_position_embeddings: 8192
+freeze_embedding: true
+decoder_is_causal: false
+repository: answerdotai/ModernBERT-base
+revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
+pretrained: true
+pooling: qformer

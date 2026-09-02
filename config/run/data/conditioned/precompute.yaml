@@ -1,0 +1,10 @@
+# @package _global_
+
+defaults:
+  - /_hydra
+  - /preset: profile_conditioned_regen
+  - _self_
+
+precompute_profile_conditioned:
+  tokenizer_batch_size: 512
+  force: false

@@ -1,0 +1,7 @@
+# @package model.vae
+
+name: base
+intermediate_dim: 1024
+log_variance_init: -10.0
+min_log_variance: -30.0
+max_log_variance: 20.0

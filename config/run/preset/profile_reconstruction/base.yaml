@@ -1,0 +1,15 @@
+# @package _global_
+
+# Shared skeleton for every profile-reconstruction run. Variants below override
+# only the trainer recipe, encoder pooling, LoRA rank, dataset variant, and any extra
+# adapter groups they need.
+
+defaults:
+  - /model/architecture: profile_encoding_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/profile_pairs: full
+  - /trainer/profile: campaign_modernbert
+  - /model/encoder: modernbert_pretrained
+  - /model/projector: base
+  - /model/lora: rank8
+  - _self_

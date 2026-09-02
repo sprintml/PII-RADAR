@@ -1,0 +1,8 @@
+# @package model.qformer
+
+name: base
+num_query_tokens: 4
+num_attention_heads: 1
+intermediate_dim: 768
+dropout: 0.0
+layer_norm_eps: 1.0e-5

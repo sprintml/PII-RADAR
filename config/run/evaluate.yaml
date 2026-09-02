@@ -1,15 +1,12 @@
 defaults:
   - _self_
-  - stack: regen
-  - override hydra/job_logging: disabled
-  - override hydra/hydra_logging: disabled
-
-experiment_name: ${architecture.name}__${backbone.name}__${dataset.name}__${recipe.name}
+  - _hydra
+  - preset: regen
 
 evaluation:
   dataset_task: null
   output_dir: evaluation_outputs
-  target_ckpt_path: ${recipe.output_dir}/model.pth
+  target_ckpt_path: ${trainer.output_dir}/model.pth
   seed: 42
   batch_size: 16
   dataloader_num_workers: 1
@@ -21,10 +18,3 @@ evaluation:
   matched_shuffled_seed: 21337
   cache_path: null
   source_cache_path: null
-
-hydra:
-  job:
-    chdir: false
-  output_subdir: null
-  run:
-    dir: .

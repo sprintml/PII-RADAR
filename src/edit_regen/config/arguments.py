@@ -8,7 +8,11 @@ from ._argument_constants import (
     PROJECT_ROOT,
 )
 from ._argument_helpers import (
+    OPTIONAL_COMPONENT_SECTIONS,
+    ROOT_KEYS,
+    SECTION_SCHEMAS,
     args_from_config,
+    component_configs_from_config,
     decoder_lora_config_from_config,
     profile_ddim_config_from_config,
     profile_encoder_config_from_config,
@@ -37,6 +41,9 @@ DataArguments = TextDataArguments
 TrainingArguments = TextTrainingArguments
 
 __all__ = [
+    "OPTIONAL_COMPONENT_SECTIONS",
+    "ROOT_KEYS",
+    "SECTION_SCHEMAS",
     "DataArguments",
     "DecoderLoRAConfig",
     "ProfileDDIMConfig",
@@ -56,6 +63,7 @@ __all__ = [
     "MODERNBERT_REVISION",
     "MODERNBERT_HIDDEN_SIZE",
     "args_from_config",
+    "component_configs_from_config",
     "compose_config",
     "config_to_dict",
     "decoder_lora_config_from_config",

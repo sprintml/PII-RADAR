@@ -1,0 +1,10 @@
+# @package _global_
+
+defaults:
+  - /model/architecture: profile_encoding_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/profiles: full
+  - /trainer/profile: base
+  - /model/encoder: scratch
+  - /model/projector: base
+  - _self_

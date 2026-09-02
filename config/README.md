@@ -1,119 +1,205 @@
 # Configuration
 
-Hydra composes a run from four independent choices:
+Every setting lives under one of three names:
 
-```text
-architecture + backbone + dataset source/variant + training recipe = run
+| | holds | override path |
+| --- | --- | --- |
+| `model` | what is built — architecture, backbone, and each adapter | `model.encoder.hidden_dim=768` |
+| `trainer` | how it is optimized — the recipe | `trainer.learning_rate=3e-5` |
+| `data` | what it is trained on | `data.num_samples=1000` |
+
+A **preset** bundles one complete choice of all three, plus the adapters that
+choice needs. `train.yaml` defaults to `preset: regen`; picking a different
+preset is normally the whole command:
+
+```bash
+bash bash_scripts/regen/train.bash preset=profile_reconstruction/vae_qformer
 ```
 
-`train.yaml` is the single training root. Its `stack` choice bundles coordinated
-architecture, dataset, and recipe groups; individual groups can still be
-overridden for one-off variants.
+Individual groups stay overridable on top of a preset, so a one-off variant
+never needs a new file:
+
+```bash
+bash bash_scripts/regen/train.bash \
+  preset=profile_reconstruction/vae_qformer \
+  trainer/profile=overfit \
+  data/profile_pairs=sampled_canvas \
+  model/encoder=modernbert_pretrained \
+  trainer.learning_rate=3e-5 \
+  experiment_name=lr_probe
+```
+
+Give any run with direct overrides its own `experiment_name`, or it writes into
+another run's output directory.
+
+## Finding the key you want
+
+`list_params` composes the run and prints every path you can type, with its
+type, its resolved value, and whether it needs the `+` prefix (see below):
+
+```bash
+python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae_qformer
+python -m src.edit_regen.config.list_params preset=regen --filter steps
+python -m src.edit_regen.config.list_params --all          # + inherited HF fields
+python -m src.edit_regen.config.list_params --groups       # every group and its options
+```
+
+To see the fully resolved config without loading data or a model:
+
+```bash
+python -m src.edit_regen.finetune --cfg job --resolve preset=regen
+```
+
+### The `+` prefix
+
+Hydra accepts a bare `path=value` override only for a key some selected YAML
+file writes. For anything else — most of the Hugging Face trainer surface —
+prefix it with `+`:
+
+```bash
++trainer.max_steps=500          # not written by any recipe
++trainer.resume_from_checkpoint=true
++data.canvas_max_length=512     # unless the sampled-canvas variant is selected
+trainer.learning_rate=3e-5      # written by every recipe, so no +
+```
+
+`list_params` marks each key `needs +` exactly when the bare form would fail —
+and the reverse also errors, so `+trainer.max_steps=3` is rejected on a preset
+whose recipe already sets `max_steps`. `++path=value` works in both cases if you
+would rather not check.
+
+### Wrong-level overrides are rejected
+
+Only `experiment_name`, `model`, `trainer`, `data`, `evaluation` and the
+`precompute*` blocks are read at the config root. Anything else there used to be
+accepted and silently ignored; now it raises and names the path you meant:
+
+```text
+$ ... num_train_epochs=5
+ValueError: Unknown top-level config key 'num_train_epochs'.
+Did you mean 'trainer.num_train_epochs'?
+```
+
+## The knobs most often tuned
+
+| setting | path |
+| --- | --- |
+| learning rate | `trainer.learning_rate` |
+| epochs / step cap | `trainer.num_train_epochs`, `trainer.max_steps` |
+| effective batch across ranks | `trainer.global_train_batch_size` |
+| per-device microbatch | `trainer.per_device_train_batch_size` |
+| schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
+| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
+| KL warmup fraction | `trainer.vae_kl_warmup_ratio` |
+| logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
+| checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
+| W&B on/off | `trainer.report_to` |
+| training rows | `data.num_samples`, `data.eval_num_samples` |
+| dataset tasks | `data.tasks`, `data.eval_tasks` |
+| sampled canvas width | `data.canvas_max_length`, `data.full_canvas_probability` |
+| encoder size | `model.encoder.hidden_dim`, `model.encoder.depth` |
+| encoder attention direction | `model.encoder.decoder_is_causal` |
+| Q-Former query count (k) | `model.qformer.num_query_tokens` |
+| decoder LoRA rank | `model.lora.rank` |
+| posterior width | `model.vae.intermediate_dim` |
+| trainable parts | `model.trainable.components` |
+| resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
+| import an adapter to start from | `model.architecture.initialization_ckpt_path` |
+| frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
+
+`trainer.global_train_batch_size` is the effective batch across ranks and
+accumulation; Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and
+rejects non-divisible combinations, so changing cluster size cannot silently
+change the intended batch.
+
+`trainer.trainer_class` defaults to `auto`, which picks the trainer from
+`model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for
+`profile_conditioned_regen_*`, `VAEProfileDDIMTrainer` for `vae_profile_ddim`,
+`ReGenTrainer` for `regen_*`, `ProfileEncodingTrainer` for `profile_encoding_*`,
+and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
+that inference.
 
 ## Layout
 
 ```text
 config/
-├── run/                              # Hydra's configuration root
-│   ├── train.yaml                    # training command
-│   ├── evaluate.yaml                 # evaluation command and its options
-│   ├── base.yaml                     # default component selections
-│   ├── stack/                         # complete training-stack selections
-│   │   ├── regen.yaml
-│   │   ├── profile_encoding.yaml
-│   │   └── profile_encoding_overfit.yaml
-│   ├── architecture/                 # Python implementation choices
-│   ├── backbone/                     # pretrained checkpoints
-│   ├── profile_encoder/              # opt-in profile encoder settings
-│   ├── profile_projector/            # opt-in LLM-space projector settings
-│   ├── profile_vae/                  # opt-in Gaussian posterior settings
-│   ├── profile_ddim/                 # posterior-space diffusion settings
-│   ├── dataset/
-│   │   ├── privasis_synthetic/{full,smoke,precompute}.yaml
-│   │   └── privasis_profiles/{full,smoke,validation,precompute}.yaml
-│   └── recipe/
-│       ├── regen/{base,low_lr}.yaml
-│       ├── profile_encoding/{base,overfit}.yaml
-│       └── profile_ddim/base.yaml
-└── tasks/                            # low-level dataset task catalog
-    ├── privasis.yaml
-    └── regen_eval.yaml
+├── run/                        # Hydra's configuration root
+│   ├── train.yaml              # training command
+│   ├── evaluate.yaml           # evaluation command and its options
+│   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
+│   ├── preset/                 # complete run bundles
+│   │   ├── regen.yaml  profile_encoding.yaml  vae_profile_ddim.yaml
+│   │   ├── profile_conditioned_regen.yaml
+│   │   └── profile_reconstruction/{base,modernbert,fixed_noise,vae,
+│   │       vae_warm_start,vae_qformer,vae_qformer_warm_start,
+│   │       vae_qformer_sampled_canvas}.yaml
+│   ├── model/
+│   │   ├── architecture/       # Python model + tokenizer implementation
+│   │   ├── backbone/           # pinned pretrained checkpoint
+│   │   ├── encoder/            # profile encoder
+│   │   ├── qformer/            # learned-query pooling
+│   │   ├── projector/          # LLM-space projector
+│   │   ├── vae/                # Gaussian posterior
+│   │   ├── ddim/               # posterior-space diffusion
+│   │   ├── lora/               # frozen-decoder LoRA rank
+│   │   └── trainable/          # which parts get gradients
+│   ├── trainer/
+│   │   ├── _common.yaml        # settings every recipe family shares
+│   │   ├── regen/{base,low_lr}.yaml
+│   │   ├── profile/{base,campaign_modernbert,campaign_scratch,overfit,
+│   │   │   vae,fixed_noise_10ep}.yaml
+│   │   ├── conditioned_regen/base.yaml
+│   │   └── ddim/base.yaml
+│   └── data/
+│       ├── synthetic/{full,smoke,precompute}.yaml
+│       ├── profiles/{full,smoke,validation,precompute}.yaml
+│       ├── profile_pairs/{full,ddim,sampled_canvas,validation}.yaml
+│       └── conditioned/{full,smoke,precompute}.yaml
+└── tasks/                      # low-level dataset task catalog
+    ├── privasis.yaml  privasis_profiles.yaml
+    ├── privasis_profile_pairs.yaml  regen_eval.yaml
 ```
 
-The names are intentionally distinct. A `backbone` config identifies a
-pretrained model, while `src/edit_regen/models/` contains Python code. A
-`dataset` config selects training data and sampling policy, while `tasks/`
-contains the paths and constructor settings for individually loadable tasks.
-Each precompute command lives beside the variants for the dataset it builds.
-Evaluation remains a root command because it can select across dataset groups.
+The distinction between neighbours: a `model/backbone` config identifies a
+pretrained checkpoint, `model/architecture` selects the Python implementation in
+`src/edit_regen/models/`, a `data/` config selects training data and sampling
+policy, and `tasks/` holds the paths and constructor settings for individually
+loadable tasks. Each precompute command lives beside the variants of the dataset
+it builds. Evaluation is a root command because it can select across data
+groups.
 
-## Selecting variants
+## Adding a variant
 
-The normal Privasis synthetic dataset is the default. Select its bounded smoke
-variant with the nested Hydra group:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  dataset/privasis_synthetic=smoke
-```
-
-Selections compose independently:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  architecture=regen_qwen3 \
-  backbone=qwen3_0_6b \
-  dataset/privasis_synthetic=full \
-  recipe/regen=low_lr
-```
-
-The defaults may all be omitted. For one-off probes, override resolved values
-instead of creating another YAML:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  recipe.learning_rate=3e-5 \
-  dataset.num_samples=10000 \
-  experiment_name=lr_probe_10k
-```
-
-Give direct recipe or dataset overrides a unique `experiment_name` so the run
-cannot accidentally reuse another output directory.
-
-`recipe.trainer_class` defaults to `auto`, which selects `ReGenTrainer` for a
-`regen_` architecture, `ProfileEncodingTrainer` for a `profile_encoding_`
-architecture, and the standard Hugging Face `Trainer` otherwise. Set it
-explicitly to `Trainer`, `ReGenTrainer`, or `ProfileEncodingTrainer` to bypass
-that inference. Profile encoding continues to use the standard text collator.
-
-## Adding datasets and recipes
-
-Give every data source its own directory under `run/dataset/`, with a complete
-`full.yaml` and small variants that inherit it. For example:
-
-```text
-run/dataset/
-├── privasis_synthetic/{full,smoke}.yaml
-└── another_source/{full,smoke,filtered}.yaml
-```
-
-A variant contains only its differences:
+A new option contains only its differences from the file it inherits:
 
 ```yaml
-# @package dataset
-
+# @package data
 defaults:
   - full
   - _self_
 
-name: privasis_smoke
+name: privasis_profile_pairs_tiny
 num_samples: 512
 ```
 
-Use the same pattern for recipe families. A new optimizer schedule for ReGen
-belongs under `run/recipe/regen/`; a recipe for another architecture gets its
-own family directory. Add an entry to `tasks/` only when a dataset constructor,
-path, split, or other loading detail is new.
+Same pattern for trainer recipes: a new schedule for ReGen belongs under
+`run/trainer/regen/`; a recipe for another architecture gets its own family
+directory, inheriting `/trainer/_common`. Add an entry to `tasks/` only when a
+dataset constructor, path, or split is new.
+
+A new preset lists the groups it selects, `@package _global_`, with additions
+before any `override` entries:
+
+```yaml
+# @package _global_
+defaults:
+  - /preset/profile_reconstruction/vae   # absolute, for a nested sibling
+  - /model/qformer: base                 # additions first
+  - override /model/encoder: modernbert_pretrained_qformer
+  - _self_
+
+experiment_name: my_variant
+```
 
 ## Run names and outputs
 
@@ -123,215 +209,51 @@ The default name is derived from the four selected components:
 regen__qwen3_0_6b__privasis__base
 ```
 
-It controls both the Hugging Face run name and `models/<name>`. Each completed
-training run writes `saved_config.json`, `resolved_config.yaml`, and the
-canonical checkpoint `model.pth` there.
+It controls both the Hugging Face run name and the output directory; a preset
+usually sets a literal `experiment_name` instead. Each completed training run
+writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
+`model.pth` there.
+
+`evaluate.yaml` derives `evaluation.target_ckpt_path` from
+`${trainer.output_dir}`, so evaluating a run means composing it with the same
+preset (and the same `experiment_name=` if a script injected one).
+
+## Couplings the config cannot enforce
+
+These are checked in Python, after the model starts loading, and are the ones
+worth knowing before launching a long job:
+
+- `model.encoder.kind == "modernbert_qformer"` requires `model/qformer` to be
+  selected, and vice versa (`src/edit_regen/models/factory.py`).
+- `trainer.trainer_class == "VAEProfileEncodingTrainer"` requires `model/vae`
+  to be selected, and vice versa.
+- `model.ddim.latent_slots` must equal the Q-Former `num_query_tokens` baked
+  into the checkpoint at `model.architecture.vae_checkpoint_path`
+  (`src/edit_regen/models/vae_profile_ddim.py`).
+- `model.encoder.freeze_embedding=false` is rejected outright, so no Qwen
+  parameter can enter the optimizer.
 
 ## Other commands
 
-Precomputation and evaluation use the same component selections:
+Precomputation and evaluation take the same selections:
 
 ```bash
 bash bash_scripts/regen/precompute.bash \
-  dataset/privasis_synthetic=full \
+  data/synthetic=full \
   precompute.workers=8
 
 bash bash_scripts/regen/precompute_privasis_profiles.bash \
   precompute_profiles.workers=32
 
 python -m src.edit_regen.evaluate \
-  recipe/regen=low_lr \
+  trainer/regen=low_lr \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 
 python -m src.edit_regen.evaluate \
-  stack=profile_conditioned_regen \
+  preset=profile_conditioned_regen \
   evaluation.dataset_task=ai4privacy_pii_masking_300k_english_validation
 ```
 
-Synthetic ReGen preprocessing emits multiple rows per story. It selects a
-seeded anchor profile, renders every exactly aligned compatible profile, then
-forms seeded disjoint source-target pairs and drops an unmatched odd profile.
-The manifest records both `story_count` and the expanded `record_count`.
-Rebuild the synthetic cache before rebuilding its profile-conditioned
-derivative so both datasets contain the same expanded rows.
-
-ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
-`metrics.pii_type_metrics`, keyed by the dataset's original PII annotation
-names. Each type reports edit-token TP, FN, TPR, and FNR; profile-conditioned
-runs additionally report replacement-token accuracy per type. Copy-token rates
-remain aggregate because non-PII tokens do not have a PII type.
-
-Synthetic and profile-conditioned caches include these token annotations.
-Caches created with the earlier schemas must be regenerated with the same
-precompute commands before cached profile-conditioned evaluation.
-
-The AI4Privacy evaluation tasks use the pinned Hugging Face validation files.
-`ai4privacy_pii_masking_300k_english_validation` evaluates the English file;
-`ai4privacy_pii_masking_300k_validation` evaluates all six languages. They
-derive token-aligned PII positions from each row's exact `privacy_mask`
-character offsets, preserve the dataset's label names in per-type metrics, and
-skip empty or inconsistent masks. For a profile-conditioned model, the mask
-label/value pairs are serialized as encoder input. Because the dataset does not
-provide token-aligned alternative profiles, replacement accuracy on these tasks
-is same-value reconstruction; TPR/TNR are the intended metrics.
-
-`ai4privacy_pii_masking_300k_english_10k` evaluates the first 10,000 usable
-English records from the pinned training file. It uses the training file because
-the English validation file contains fewer than 10,000 records.
-
-Inspect the fully resolved training config without loading data or a model:
-
-```bash
-python -m src.edit_regen.finetune --cfg job --resolve \
-  dataset/privasis_synthetic=smoke recipe/regen=low_lr
-```
-
-## Attention backend
-
-The ReGen Qwen architecture selects `attn_implementation: sdpa`. PyTorch's
-scaled dot-product attention dispatcher automatically chooses a compatible
-fused CUDA implementation where the device, dtype, shape, and attention mask
-permit it. The implementation falls back safely when a fused kernel cannot
-represent a particular mask.
-
-## Profile encoding configuration
-
-The bidirectional profile encoder and LLM-space projector are selected together
-by the profile stack, along with the full profile dataset and its
-architecture-specific base recipe:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  stack=profile_encoding
-```
-
-The overfit canary inherits that preset and overrides only the dataset and
-profile-encoding recipe variants:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  stack=profile_encoding_overfit
-```
-
-`ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
-maps it through a two-layer SiLU MLP and RMSNorm into the LLM token-embedding
-space. The combined model places that vector before one shared trainable canvas
-vector per target token and reconstructs the profile with one frozen,
-Qwen pass. Profiles use ordinary text such as
-`age: 42; email: ada@example.com; first_name: Ada`; field names are not special
-tokens and every output logit uses the frozen pretrained unembedding. Profile
-checkpoints contain only the trainable adapter state plus backbone, tokenizer,
-and serialization identity; the frozen backbone is reloaded from
-`backbone.model_name_or_path`. Marker-based profile caches and checkpoints are
-incompatible with this serialization. Rebuild an existing cache atomically with:
-
-```bash
-bash bash_scripts/regen/precompute_privasis_profiles.bash \
-  precompute_profiles.force=true
-```
-
-Set `profile_encoder.decoder_is_causal=false` to use bidirectional attention in
-the frozen Qwen profile decoder. The ModernBERT reconstruction stacks select
-this explicitly.
-
-The variational reconstruction stack adds two 768→1024→768 posterior MLPs and
-trains with a token-summed negative ELBO. Training samples
-`z = mean + std * epsilon`; validation decodes `z = mean`. Its KL coefficient
-ramps from zero to one over the first 10% of optimizer updates:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  stack=profile_reconstruction_vae_modernbert
-```
-
-`stack=profile_reconstruction_vae_modernbert_warm_start` instead imports the
-topology-matching bidirectional rank-8 reconstruction adapter configured by
-`architecture.initialization_ckpt_path`. A VAE checkpoint is restored with
-`architecture.pretrained_ckpt_path`; the two settings have distinct contracts.
-
-Each training log window reports `vae_objective`, reconstruction NLL per
-profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,
-posterior standard-deviation range, posterior-mean norm, and KL range. The
-reconstruction NLL is also split by target token into
-`vae_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`,
-with `vae_target_token_fraction/*` giving each bucket's share of the supervised
-targets. Qwen closes a profile with `<|im_end|>` and pads with `<|endoftext|>`,
-so the two suffixes are reported separately; a tokenizer that maps PAD onto EOS
-collapses them into one `eos_pad_tokens` bucket. It also
-reports active-dimension counts and fractions using both
-`Var_x(mean_j) > 0.01` and mean coordinate KL above `0.01` nat. These numeric
-diagnostics are reduced across ranks and are training-only; validation keeps
-the deterministic `z = mean` route and standard `eval_*` reporting.
-
-The profile recipe loads frozen Qwen in BF16 while keeping the encoder,
-projector, shared canvas, their gradients, and optimizer state in FP32. Adapter
-operations explicitly leave autocast, then the projected proto-token and canvas
-are cast to Qwen's dtype at the frozen decoder boundary. Setting
-`profile_encoder.freeze_embedding=false` is rejected so no Qwen parameter can
-enter the optimizer.
-
-`global_train_batch_size` is the effective batch across ranks and accumulation.
-Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
-non-divisible combinations, so changing cluster size cannot silently change the
-intended batch.
-
-## Profile-conditioned ReGen
-
-The profile-conditioned stack is an extension of ReGen; selecting it does not
-change the existing `regen_qwen3` architecture or datasets:
-
-```bash
-bash bash_scripts/regen/precompute_profile_conditioned.bash
-bash bash_scripts/regen/train.bash stack=profile_conditioned_regen
-```
-
-It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
-Qwen LoRAs from `architecture.initialization_ckpt_path`. Each training row keeps
-the original story and copy/edit labels while adding ModernBERT tokens for the
-alternative target profile. The projected profile is prepended as one Qwen
-embedding and is removed from the output sequence before the ordinary ReGen
-heads and losses run.
-
-`trainable_components.components` selects any of `encoder`, `projector`,
-`loras`, `full_decoder`, and `copy_gate`; the default is `[loras, copy_gate]`.
-`loras` and `full_decoder` are mutually exclusive. Full-decoder runs merge the
-imported LoRA updates into Qwen's dense projections before optimizing the whole
-LM. For example:
-
-```bash
-bash bash_scripts/regen/train.bash \
-  stack=profile_conditioned_regen \
-  trainable_components=full_decoder_copy_gate
-```
-
-The conditioned evaluator uses fresh aligned alternative-profile pairs and
-reports the normal copy/edit rates together with replacement-token accuracy,
-reconstructed-story token accuracy, story exact match, and per-PII-type gate
-and replacement accuracy.
-
-## Training reporting and memory
-
-The base ReGen recipe reduces and reports scalar metrics every 25 optimizer
-steps. Decoded prediction and edit tables use the independent
-`prediction_logging_steps` cadence (500 by default), because rendering them
-requires device-to-host transfers and tokenizer work. Set it to `null` to
-disable prediction tables while retaining scalar reporting.
-
-Gradient checkpointing defaults off for the 0.6B backbone. It remains available
-for larger models through a recipe or a one-off override:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  recipe.gradient_checkpointing=true
-```
-
-`ProfileEncodingTrainer` reports overall, key-token, value-token, and exact-match
-scalars at the normal `logging_steps` cadence, plus the reconstruction NLL split
-by target token into
-`profile_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`
-with `profile_target_token_fraction/*` shares. Unlike the VAE scalars, these are
-sampled on the logging step rather than accumulated over the whole window. With
-W&B enabled, it also reports per-field value-token accuracy, such as
-`train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
-profile values to reporting integrations. Key, value, and field membership comes
-from structural annotations stored alongside the cached token IDs.
+For what the models, datasets, and evaluators actually do at runtime — cache
+schemas, metric names, reporting cadences, AI4Privacy task semantics — see
+[`docs/training_behaviour.md`](../docs/training_behaviour.md).

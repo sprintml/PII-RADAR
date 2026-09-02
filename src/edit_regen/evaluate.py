@@ -33,7 +33,7 @@ def evaluate(config: DictConfig) -> Path:
     num_samples = (
         int(options.num_samples) if options.num_samples is not None else None
     )
-    if str(config.architecture.llm_name) == "vae_profile_ddim":
+    if str(config.model.architecture.llm_name) == "vae_profile_ddim":
         if (
             dataset_task is not None
             or cache_path is not None

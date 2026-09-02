@@ -1,0 +1,13 @@
+# @package data
+
+defaults:
+  - full
+  - _self_
+
+name: privasis_profile_pairs_sampled_canvas
+num_samples: null
+# Collate every batch onto one sampled canvas so the decoder learns to close
+# the profile with EOS and hold PAD across the remaining positions.
+canvas_max_length: 256
+canvas_padding_multiple: 8
+full_canvas_probability: 0.15

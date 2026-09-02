@@ -16,5 +16,5 @@ cd "$REPOSITORY_ROOT"
 # The shared launcher owns torchrun/Slurm setup. Arguments appended by the
 # caller are forwarded as Hydra overrides and therefore can replace defaults.
 exec bash "$REPOSITORY_ROOT/bash_scripts/regen/train.bash" \
-    stack=vae_profile_ddim \
+    preset=vae_profile_ddim \
     "$@"

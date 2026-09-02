@@ -1,0 +1,21 @@
+# @package trainer
+
+defaults:
+  - /trainer/_common
+  - _self_
+
+name: base
+output_dir: models/${experiment_name}
+trainer_class: auto
+
+num_train_epochs: 1
+warmup_steps: 0.03
+
+global_train_batch_size: 128
+per_device_train_batch_size: 32
+
+bf16: true
+
+logging_steps: 25
+# Profile encoding never renders decoded prediction tables.
+prediction_logging_steps: null

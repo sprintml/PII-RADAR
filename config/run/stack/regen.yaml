@@ -1,8 +1,0 @@
-# @package _global_
-
-defaults:
-  - /architecture: regen_qwen3
-  - /backbone: qwen3_0_6b
-  - /dataset/privasis_synthetic: full
-  - /recipe/regen: base
-  - _self_

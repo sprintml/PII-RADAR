@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import difflib
+from collections.abc import Mapping, Sequence
 from dataclasses import fields
 from typing import Any
-from collections.abc import Sequence
 
 from omegaconf import DictConfig
 
@@ -23,9 +23,107 @@ from ._argument_types import (
     TrainableComponentsConfig,
 )
 
+# Every config section the commands actually read, and the dataclass that
+# defines its keys. Nothing else at the config root is consumed, so this table
+# is also what rejects a mistyped or wrongly nested override.
+SECTION_SCHEMAS: dict[str, type] = {
+    "model.architecture": TextModelArguments,
+    "model.backbone": TextModelArguments,
+    "data": TextDataArguments,
+    "trainer": TextTrainingArguments,
+    "model.encoder": ProfileEncoderConfig,
+    "model.qformer": ProfileQFormerConfig,
+    "model.projector": ProfileProjectorConfig,
+    "model.vae": ProfileVAEConfig,
+    "model.ddim": ProfileDDIMConfig,
+    "model.lora": DecoderLoRAConfig,
+    "model.trainable": TrainableComponentsConfig,
+}
+
+# The optional model-component sections, mapped to the keyword argument the
+# model factory expects. A section that is absent from the composed config means
+# "this component is not part of the selected model".
+OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
+    "model.encoder": "profile_encoder_config",
+    "model.qformer": "profile_qformer_config",
+    "model.projector": "profile_projector_config",
+    "model.vae": "profile_vae_config",
+    "model.ddim": "profile_ddim_config",
+    "model.lora": "decoder_lora_config",
+    "model.trainable": "trainable_components_config",
+}
+
+# Sections a command reads directly off the DictConfig, with no dataclass of
+# their own. Their keys are therefore not checked against a schema.
+UNSCHEMED_SECTIONS = frozenset(
+    {
+        "evaluation",
+        "precompute",
+        "precompute_profiles",
+        "precompute_profile_conditioned",
+    }
+)
+
+# Only the first segment of a section path can appear at the config root.
+ROOT_KEYS = frozenset(
+    {
+        "experiment_name",
+        *(section.split(".", 1)[0] for section in SECTION_SCHEMAS),
+        *UNSCHEMED_SECTIONS,
+    }
+)
+
 
 def _field_names(dataclass_type: type) -> set[str]:
     return {item.name for item in fields(dataclass_type) if item.init}
+
+
+def _override_paths() -> dict[str, list[str]]:
+    """Return every overridable ``section.field`` path, keyed by field name."""
+    paths: dict[str, list[str]] = {}
+    for section, dataclass_type in SECTION_SCHEMAS.items():
+        for name in _field_names(dataclass_type):
+            paths.setdefault(name, []).append(f"{section}.{name}")
+    return paths
+
+
+def _validate_root(payload: Mapping[str, Any]) -> None:
+    """Reject root keys no command reads, suggesting the section they belong in.
+
+    Hydra happily accepts ``num_train_epochs=5`` at the config root, where it is
+    then silently ignored because only ``trainer.*`` is read. Catch that here and
+    name the path the user meant.
+    """
+    unknown = sorted(set(payload) - ROOT_KEYS)
+    if not unknown:
+        return
+    paths = _override_paths()
+    messages = []
+    for key in unknown:
+        suggestions = paths.get(key)
+        if suggestions is None:
+            close = difflib.get_close_matches(key, paths, n=1, cutoff=0.7)
+            suggestions = paths[close[0]] if close else None
+        hint = (
+            f" Did you mean {' or '.join(repr(item) for item in suggestions)}?"
+            if suggestions
+            else ""
+        )
+        messages.append(f"Unknown top-level config key {key!r}.{hint}")
+    messages.append(
+        "Top-level keys the commands read: " + ", ".join(sorted(ROOT_KEYS)) + "."
+    )
+    raise ValueError(" ".join(messages))
+
+
+def _section(payload: Mapping[str, Any], path: str) -> Any | None:
+    """Return the value at a dotted section path, or None if any level is absent."""
+    node: Any = payload
+    for part in path.split("."):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(part)
+    return node
 
 
 def _validated_component(
@@ -33,7 +131,7 @@ def _validated_component(
     component_name: str,
     dataclass_type: type,
 ) -> dict[str, Any]:
-    values = payload.get(component_name)
+    values = _section(payload, component_name)
     if not isinstance(values, Mapping):
         raise ValueError(f"{component_name} must be a mapping")
     values = {key: value for key, value in values.items() if key != "name"}
@@ -43,111 +141,80 @@ def _validated_component(
     return dict(values)
 
 
+def _component_from_payload(
+    payload: Mapping[str, Any],
+    section: str,
+) -> Any | None:
+    """Build one optional component, or None when the section is not selected."""
+    if _section(payload, section) is None:
+        return None
+    dataclass_type = SECTION_SCHEMAS[section]
+    component = dataclass_type(**_validated_component(payload, section, dataclass_type))
+    component.validate()
+    return component
+
+
+def component_configs_from_config(
+    config: Mapping[str, Any] | DictConfig,
+) -> dict[str, Any]:
+    """Return every optional component config, keyed by model-factory argument.
+
+    A component the selected model does not use maps to None.
+    """
+    payload = config_to_dict(config)
+    return {
+        argument: _component_from_payload(payload, section)
+        for section, argument in OPTIONAL_COMPONENT_SECTIONS.items()
+    }
+
+
 def profile_encoder_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileEncoderConfig | None:
     """Return the optional, strictly validated profile-encoder config."""
-    payload = config_to_dict(config)
-    if "profile_encoder" not in payload:
-        return None
-    values = _validated_component(
-        payload,
-        "profile_encoder",
-        ProfileEncoderConfig,
-    )
-    encoder_config = ProfileEncoderConfig(**values)
-    encoder_config.validate()
-    return encoder_config
+    return _component_from_payload(config_to_dict(config), "model.encoder")
 
 
 def profile_projector_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileProjectorConfig | None:
     """Return the optional, strictly validated profile-projector config."""
-    payload = config_to_dict(config)
-    if "profile_projector" not in payload:
-        return None
-    values = _validated_component(
-        payload,
-        "profile_projector",
-        ProfileProjectorConfig,
-    )
-    projector_config = ProfileProjectorConfig(**values)
-    projector_config.validate()
-    return projector_config
+    return _component_from_payload(config_to_dict(config), "model.projector")
 
 
 def profile_qformer_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileQFormerConfig | None:
     """Return the optional, strictly validated profile Q-Former config."""
-    payload = config_to_dict(config)
-    if "profile_qformer" not in payload:
-        return None
-    values = _validated_component(payload, "profile_qformer", ProfileQFormerConfig)
-    qformer_config = ProfileQFormerConfig(**values)
-    qformer_config.validate()
-    return qformer_config
+    return _component_from_payload(config_to_dict(config), "model.qformer")
 
 
 def profile_vae_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileVAEConfig | None:
     """Return the optional, strictly validated profile-VAE config."""
-    payload = config_to_dict(config)
-    if "profile_vae" not in payload:
-        return None
-    values = _validated_component(payload, "profile_vae", ProfileVAEConfig)
-    vae_config = ProfileVAEConfig(**values)
-    vae_config.validate()
-    return vae_config
+    return _component_from_payload(config_to_dict(config), "model.vae")
 
 
 def profile_ddim_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileDDIMConfig | None:
     """Return the optional, strictly validated posterior-DDIM config."""
-    payload = config_to_dict(config)
-    if "profile_ddim" not in payload:
-        return None
-    values = _validated_component(payload, "profile_ddim", ProfileDDIMConfig)
-    ddim_config = ProfileDDIMConfig(**values)
-    ddim_config.validate()
-    return ddim_config
+    return _component_from_payload(config_to_dict(config), "model.ddim")
 
 
 def decoder_lora_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> DecoderLoRAConfig | None:
     """Return the optional, strictly validated decoder-LoRA config."""
-    payload = config_to_dict(config)
-    if "decoder_lora" not in payload:
-        return None
-    values = _validated_component(
-        payload,
-        "decoder_lora",
-        DecoderLoRAConfig,
-    )
-    lora_config = DecoderLoRAConfig(**values)
-    lora_config.validate()
-    return lora_config
+    return _component_from_payload(config_to_dict(config), "model.lora")
 
 
 def trainable_components_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> TrainableComponentsConfig | None:
     """Return the optional profile-conditioned trainability selection."""
-    payload = config_to_dict(config)
-    if "trainable_components" not in payload:
-        return None
-    values = _validated_component(
-        payload,
-        "trainable_components",
-        TrainableComponentsConfig,
-    )
-    selection = TrainableComponentsConfig(**values)
-    selection.validate()
-    return selection
+    return _component_from_payload(config_to_dict(config), "model.trainable")
 
 
 def _validate_and_constrain(
@@ -188,14 +255,15 @@ def args_from_config(
     elif overrides:
         raise ValueError("overrides cannot be combined with an existing config")
     payload = config_to_dict(config)
+    _validate_root(payload)
     model_values = _validated_component(
-        payload, "architecture", TextModelArguments
+        payload, "model.architecture", TextModelArguments
     )
     model_values.update(
-        _validated_component(payload, "backbone", TextModelArguments)
+        _validated_component(payload, "model.backbone", TextModelArguments)
     )
-    data_values = _validated_component(payload, "dataset", TextDataArguments)
-    training_values = _validated_component(payload, "recipe", TextTrainingArguments)
+    data_values = _validated_component(payload, "data", TextDataArguments)
+    training_values = _validated_component(payload, "trainer", TextTrainingArguments)
     unknown_overrides = sorted(
         set(training_overrides) - _field_names(TextTrainingArguments)
     )

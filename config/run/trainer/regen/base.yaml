@@ -1,0 +1,23 @@
+# @package trainer
+
+defaults:
+  - /trainer/_common
+  - _self_
+
+name: base
+output_dir: models/${experiment_name}
+trainer_class: auto
+
+num_train_epochs: 1
+warmup_steps: 0.03
+
+# Effective batch across all ranks and accumulation steps. Python derives
+# gradient_accumulation_steps from WORLD_SIZE.
+global_train_batch_size: 128
+per_device_train_batch_size: 32
+
+bf16: true
+
+# Scalar reductions happen at this cadence; decoded W&B tables are independent.
+logging_steps: 25
+prediction_logging_steps: 500

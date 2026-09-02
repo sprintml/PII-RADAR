@@ -1,0 +1,16 @@
+# @package model.encoder
+
+name: big
+kind: scratch
+hidden_dim: 512
+depth: 8
+num_attention_heads: 16
+feedforward_dim: 1024
+dropout: 0.1
+activation: gelu
+layer_norm_eps: 1.0e-5
+norm_first: true
+max_position_embeddings: 384
+freeze_embedding: true
+# Use causal attention in the frozen Qwen profile decoder.
+decoder_is_causal: true

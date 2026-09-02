@@ -1,8 +1,0 @@
-# @package profile_encoder
-
-defaults:
-  - modernbert_pretrained
-  - _self_
-
-name: modernbert_random
-pretrained: false

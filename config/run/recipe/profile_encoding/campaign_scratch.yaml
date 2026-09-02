@@ -1,8 +1,0 @@
-# @package recipe
-
-defaults:
-  - campaign_modernbert
-  - _self_
-
-name: campaign_scratch
-encoder_learning_rate: 1.0e-3

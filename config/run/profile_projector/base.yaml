@@ -1,6 +1,0 @@
-# @package profile_projector
-
-name: base
-intermediate_dim: 1024
-rms_norm_eps: 1.0e-6
-alpha_init: null

@@ -1,0 +1,16 @@
+# @package _global_
+
+defaults:
+  - /_hydra
+  - /model/architecture: profile_encoding_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/profiles: full
+  - /trainer/regen: base
+  - _self_
+
+precompute_profiles:
+  workers: null
+  map_batch_size: 512
+  split_seed: 123
+  validation_fraction: 0.1
+  force: false

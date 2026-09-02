@@ -1,0 +1,31 @@
+# @package trainer
+
+defaults:
+  - /trainer/_common
+  - _self_
+
+name: base
+output_dir: outputs/profile_ddim/${experiment_name}
+trainer_class: VAEProfileDDIMTrainer
+
+num_train_epochs: 10
+weight_decay: 0.01
+warmup_steps: 0.3
+max_grad_norm: 1.0
+
+global_train_batch_size: 4096
+per_device_train_batch_size: 256
+
+bf16: false
+
+logging_steps: 1
+eval_strategy: steps
+eval_steps: 100
+
+ddim_decode_logging_steps: 100
+ddim_decode_samples: 10
+ddim_monitor_cohort_seed: 2137
+ddim_monitor_noise_seed: 7331
+ddim_validation_seed: 9173
+ddim_validation_samples: 512
+ddim_sliced_wasserstein_projections: 128

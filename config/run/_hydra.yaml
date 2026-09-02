@@ -1,0 +1,19 @@
+# @package _global_
+
+# Hydra's own behaviour and the default run name, shared by every root command
+# (train, evaluate, and the precompute commands). Hydra writes nothing: no
+# working-directory change, no output subdir, no log files.
+
+defaults:
+  - override /hydra/job_logging: disabled
+  - override /hydra/hydra_logging: disabled
+
+# Override this directly when a shorter human-readable name is preferable.
+experiment_name: ${model.architecture.name}__${model.backbone.name}__${data.name}__${trainer.name}
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .

@@ -18,7 +18,7 @@ _CONFIG_PATH = str(Path(__file__).resolve().parents[4] / "config" / "run")
 
 
 def _resolve_config(config: DictConfig) -> SimpleNamespace:
-    configured_tasks = OmegaConf.to_container(config.dataset.tasks, resolve=True)
+    configured_tasks = OmegaConf.to_container(config.data.tasks, resolve=True)
     task = resolve_single_task(
         SimpleNamespace(tasks=configured_tasks),
         required=("cache_path",),
@@ -26,15 +26,15 @@ def _resolve_config(config: DictConfig) -> SimpleNamespace:
     )
     dataset_config = task.config
     model_name_or_path = OmegaConf.select(config, "backbone.model_name_or_path")
-    llm_name = OmegaConf.select(config, "architecture.llm_name")
+    llm_name = OmegaConf.select(config, "model.architecture.llm_name")
     if not model_name_or_path:
         raise ValueError("backbone.model_name_or_path must be configured")
     if not llm_name:
-        raise ValueError("architecture.llm_name must be configured")
+        raise ValueError("model.architecture.llm_name must be configured")
     return SimpleNamespace(
         model_name_or_path=str(model_name_or_path),
         llm_name=str(llm_name),
-        tokenizer_cache_dir=OmegaConf.select(config, "recipe.cache_dir"),
+        tokenizer_cache_dir=OmegaConf.select(config, "trainer.cache_dir"),
         profile_cache_path=dataset_config["cache_path"],
     )
 
@@ -96,7 +96,7 @@ def precompute(config: DictConfig) -> None:
 @hydra.main(
     version_base="1.3",
     config_path=_CONFIG_PATH,
-    config_name="dataset/privasis_profiles/precompute",
+    config_name="data/profiles/precompute",
 )
 def main(config: DictConfig) -> None:
     precompute(config)

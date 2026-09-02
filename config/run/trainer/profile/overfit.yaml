@@ -1,0 +1,13 @@
+# @package trainer
+
+defaults:
+  - base
+  - _self_
+
+name: overfit_512
+global_train_batch_size: 512
+max_steps: 500
+learning_rate: 0.001
+lr_scheduler_type: constant
+warmup_steps: 0
+logging_steps: 1

@@ -1,0 +1,4 @@
+# @package model.trainable
+
+name: full_decoder_copy_gate
+components: [full_decoder, copy_gate]

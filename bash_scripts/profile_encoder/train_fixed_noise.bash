@@ -9,8 +9,8 @@ FIXED_NOISE_SCALE=${FIXED_NOISE_SCALE:-0.03}
 FIXED_NOISE_RAMP_STEPS=${FIXED_NOISE_RAMP_STEPS:-284}
 
 exec bash "$REPOSITORY_ROOT/bash_scripts/profile_encoder/train.bash" \
-    stack=profile_reconstruction_fixed_noise \
+    preset=profile_reconstruction/fixed_noise \
     experiment_name=modernbert_pretrained_qwen_bidi_lora_fixed_noise_10ep \
-    recipe.fixed_noise_scale="$FIXED_NOISE_SCALE" \
-    recipe.fixed_noise_ramp_steps="$FIXED_NOISE_RAMP_STEPS" \
+    trainer.fixed_noise_scale="$FIXED_NOISE_SCALE" \
+    trainer.fixed_noise_ramp_steps="$FIXED_NOISE_RAMP_STEPS" \
     "$@"

@@ -1,0 +1,11 @@
+# @package _global_
+
+defaults:
+  - /model/architecture: vae_profile_ddim
+  - /model/backbone: modernbert_base
+  - /data/profile_pairs: ddim
+  - /trainer/ddim: base
+  - /model/ddim: base
+  - _self_
+
+experiment_name: vae_profile_ddim

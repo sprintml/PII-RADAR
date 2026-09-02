@@ -1,0 +1,11 @@
+# @package _global_
+
+defaults:
+  - /_hydra
+  - /preset: regen
+  - _self_
+
+precompute:
+  workers: null
+  profile_batch_size: 64
+  force: false
