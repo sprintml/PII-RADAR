@@ -1,13 +1,11 @@
 # @package _global_
 
 defaults:
-  - /preset/profile_reconstruction/vae
+  - /preset/profile_reconstruction/base
+  - /model/vae: base
+  - override /trainer/profile: vae
   - /model/qformer: base
   - override /model/encoder: modernbert_pretrained_qformer
   - _self_
 
-model:
-  architecture:
-    initialization_ckpt_path: null
-
-experiment_name: profile_reconstruction_vae_modernbert_qformer_k4_fresh
+experiment_name: profile_reconstruction_vae_qformer_k4
