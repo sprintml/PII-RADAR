@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /preset/profile_reconstruction/base
+  - override /data/profile_pairs: sampled_canvas
+  - _self_
+
+experiment_name: profile_reconstruction_deterministic_sample_canvas

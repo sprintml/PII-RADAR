@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /preset/profile_reconstruction/base
+  - override /model/encoder: modernbert_pretrained_qformer
+  - _self_
+
+experiment_name: profile_reconstruction_deterministic_qformer_k4
