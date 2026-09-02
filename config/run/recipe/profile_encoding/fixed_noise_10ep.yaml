@@ -8,7 +8,6 @@ name: fixed_noise_10ep
 trainer_class: FixedNoiseProfileEncodingTrainer
 output_dir: outputs/profile_reconstruction/${experiment_name}
 run_name: ${experiment_name}
-max_steps: -1
 num_train_epochs: 10
 global_train_batch_size: 1024
 per_device_train_batch_size: 32

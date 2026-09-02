@@ -3,6 +3,5 @@
 name: privasis_profile_pairs
 tasks:
   - privasis_zero_profile_pairs_train
-num_samples: 512
 is_test: false
 pack_conversations: false

@@ -7,7 +7,6 @@ defaults:
 name: campaign_modernbert
 output_dir: outputs/profile_reconstruction/${experiment_name}
 run_name: ${experiment_name}
-max_steps: 500
 num_train_epochs: 1
 global_train_batch_size: 512
 per_device_train_batch_size: 32
