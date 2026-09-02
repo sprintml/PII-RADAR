@@ -12,25 +12,6 @@ TORCHRUN_BIN=${TORCHRUN_BIN:-torchrun}
 SRUN_BIN=${SRUN_BIN:-srun}
 SCONTROL_BIN=${SCONTROL_BIN:-scontrol}
 
-# These defaults launch the full-data experiment requested for pretrained
-# ModernBERT and fresh decoder LoRA. Additional command-line overrides are
-# appended, so a caller can replace any value without editing this script.
-HYDRA_OVERRIDES=(
-    stack=profile_reconstruction_modernbert
-    decoder_lora=rank8
-    profile_encoder.decoder_is_causal=false
-    dataset.num_samples=null
-    recipe.max_steps=-1
-    recipe.num_train_epochs=10
-    recipe.global_train_batch_size=1024
-    recipe.per_device_train_batch_size=32
-    recipe.save_strategy=steps
-    recipe.save_steps=2500
-    recipe.save_total_limit=1
-    experiment_name=modernbert_pretrained_qwen_bidi_lora_full_10ep
-    "$@"
-)
-
 gpu_count() {
     if [[ -n ${PROFILE_ENCODER_GPUS_PER_NODE:-} ]]; then
         printf '%s\n' "$PROFILE_ENCODER_GPUS_PER_NODE"
@@ -126,7 +107,7 @@ launch_torchrun() {
             --master_addr "$master_addr" \
             --master_port "$master_port" \
             --module src.edit_regen.finetune \
-            "${HYDRA_OVERRIDES[@]}"
+            "$@"
     fi
 
     echo "Non-Slurm launch: one node, ${nproc_per_node} GPUs"
@@ -135,7 +116,7 @@ launch_torchrun() {
         --nnodes 1 \
         --nproc_per_node "$nproc_per_node" \
         --module src.edit_regen.finetune \
-        "${HYDRA_OVERRIDES[@]}"
+        "$@"
 }
 
 if [[ -n ${SLURM_JOB_ID:-} && -z ${PROFILE_ENCODER_SLURM_WORKER:-} && -z ${SLURM_PROCID:-} ]]; then
@@ -167,4 +148,4 @@ if [[ -n ${SLURM_JOB_ID:-} && -n ${SLURM_PROCID:-} ]]; then
     fi
 fi
 
-launch_torchrun
+launch_torchrun "$@"
