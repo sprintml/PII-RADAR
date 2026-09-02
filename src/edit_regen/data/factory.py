@@ -13,6 +13,7 @@ from .collator import (
     ProfileConditionedRegenDataCollator,
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
+    SampledCanvasProfileTextDocumentDataCollator,
     TextDocumentDataCollator,
     VAEProfileDDIMDataCollator,
 )
@@ -158,7 +159,25 @@ def build_data_bundle(
         DataMode.PROFILE_CONDITIONED_REGEN,
     }:
         kwargs["encoder_tokenizer"] = encoder_tokenizer
-    return DataBundle(dataset=dataset, collator=_COLLATORS[mode](**kwargs))
+    collator_class = _COLLATORS[mode]
+    canvas_max_length = getattr(data_args, "canvas_max_length", None)
+    if canvas_max_length is not None:
+        # A configured canvas width selects the sampled shared canvas, which is
+        # a profile-reconstruction collation contract only.
+        if mode is not DataMode.PROFILE_RECONSTRUCTION:
+            raise ValueError(
+                "canvas_max_length only applies to profile reconstruction; "
+                f"got mode {mode.value!r}"
+            )
+        collator_class = SampledCanvasProfileTextDocumentDataCollator
+        kwargs["canvas_max_length"] = int(canvas_max_length)
+        kwargs["canvas_padding_multiple"] = int(
+            getattr(data_args, "canvas_padding_multiple", 8)
+        )
+        kwargs["full_canvas_probability"] = float(
+            getattr(data_args, "full_canvas_probability", 0.15)
+        )
+    return DataBundle(dataset=dataset, collator=collator_class(**kwargs))
 
 
 def get_dataset_and_collator(

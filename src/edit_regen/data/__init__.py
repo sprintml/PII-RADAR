@@ -20,6 +20,10 @@ _EXPORTS = {
         ".collator",
         "ProfileTextDocumentDataCollator",
     ),
+    "SampledCanvasProfileTextDocumentDataCollator": (
+        ".collator",
+        "SampledCanvasProfileTextDocumentDataCollator",
+    ),
     "TextDocumentDataCollator": (".collator", "TextDocumentDataCollator"),
     "VAEProfileDDIMDataCollator": (
         ".collator",

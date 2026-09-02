@@ -316,6 +316,11 @@ class TextDataArguments:
     eval_num_samples: int | None = None
     is_test: bool = False
     pack_conversations: bool = False
+    # Profile reconstruction collates onto a sampled shared canvas whenever a
+    # maximum canvas width is configured.
+    canvas_max_length: int | None = None
+    canvas_padding_multiple: int = 8
+    full_canvas_probability: float = 0.15
 
     def validate(self) -> None:
         if isinstance(self.tasks, str):
@@ -353,6 +358,28 @@ class TextDataArguments:
             self.eval_num_samples = int(self.eval_num_samples)
         if self.pack_conversations:
             raise ValueError("Standalone Edit ReGen supports unpacked text only")
+        self.validate_sampled_canvas()
+
+    def validate_sampled_canvas(self) -> None:
+        """Validate the optional sampled-canvas profile collation settings."""
+        if self.canvas_max_length is not None:
+            if (
+                isinstance(self.canvas_max_length, bool)
+                or int(self.canvas_max_length) <= 0
+            ):
+                raise ValueError("canvas_max_length must be a positive integer")
+            self.canvas_max_length = int(self.canvas_max_length)
+        if (
+            isinstance(self.canvas_padding_multiple, bool)
+            or int(self.canvas_padding_multiple) not in {8, 16}
+        ):
+            raise ValueError("canvas_padding_multiple must be either 8 or 16")
+        self.canvas_padding_multiple = int(self.canvas_padding_multiple)
+        self.full_canvas_probability = float(self.full_canvas_probability)
+        if not math.isfinite(self.full_canvas_probability) or not (
+            0.1 <= self.full_canvas_probability <= 0.2
+        ):
+            raise ValueError("full_canvas_probability must be between 0.1 and 0.2")
 
 
 @dataclass

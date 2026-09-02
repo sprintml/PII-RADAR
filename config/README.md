@@ -251,7 +251,13 @@ topology-matching bidirectional rank-8 reconstruction adapter configured by
 
 Each training log window reports `vae_objective`, reconstruction NLL per
 profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,
-posterior standard-deviation range, posterior-mean norm, and KL range. It also
+posterior standard-deviation range, posterior-mean norm, and KL range. The
+reconstruction NLL is also split by target token into
+`vae_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`,
+with `vae_target_token_fraction/*` giving each bucket's share of the supervised
+targets. Qwen closes a profile with `<|im_end|>` and pads with `<|endoftext|>`,
+so the two suffixes are reported separately; a tokenizer that maps PAD onto EOS
+collapses them into one `eos_pad_tokens` bucket. It also
 reports active-dimension counts and fractions using both
 `Var_x(mean_j) > 0.01` and mean coordinate KL above `0.01` nat. These numeric
 diagnostics are reduced across ranks and are training-only; validation keeps

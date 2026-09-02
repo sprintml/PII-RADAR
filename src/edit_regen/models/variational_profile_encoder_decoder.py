@@ -35,6 +35,7 @@ class VariationalProfileEncoderDecoderOutput(ModelOutput):
     loss: Tensor | None = None
     logits: Tensor | None = None
     reconstruction_loss: Tensor | None = None
+    reconstruction_token_nll: Tensor | None = None
     kl_loss: Tensor | None = None
     negative_elbo: Tensor | None = None
     kl_beta: Tensor | None = None
@@ -95,6 +96,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         ignored_at_inference.update(
             {
                 "reconstruction_loss",
+                "reconstruction_token_nll",
                 "kl_loss",
                 "negative_elbo",
                 "kl_beta",
@@ -128,11 +130,11 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         return self.decode(self.project(latent), output_lengths)
 
     @staticmethod
-    def _reconstruction_nll(
+    def _reconstruction_token_nll(
         logits: Tensor,
         packed_labels: Tensor,
     ) -> Tensor:
-        """Return token-summed negative log likelihood for each profile."""
+        """Return per-token negative log likelihood, zero where ignored."""
         if logits.ndim != 3 or packed_labels.ndim != 2:
             raise ValueError("logits and packed_labels have invalid ranks")
         if logits.shape[:2] != packed_labels.shape:
@@ -148,7 +150,16 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
                 reduction="none",
             ).reshape_as(safe_labels)
             token_nll = token_nll * supervised.to(dtype=torch.float32)
-        return token_nll.sum(dim=1)
+        return token_nll
+
+    @classmethod
+    def _reconstruction_nll(
+        cls,
+        logits: Tensor,
+        packed_labels: Tensor,
+    ) -> Tensor:
+        """Return token-summed negative log likelihood for each profile."""
+        return cls._reconstruction_token_nll(logits, packed_labels).sum(dim=1)
 
     def forward(
         self,
@@ -207,6 +218,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         )
         kl_loss = posterior.kl_per_profile.mean()
         reconstruction_loss = None
+        reconstruction_token_nll = None
         negative_elbo = None
         loss = None
         if labels is not None:
@@ -219,11 +231,15 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
                 valid_mask,
                 decoded.target_logits.shape[1],
             )
-            reconstruction_per_profile = self._reconstruction_nll(
+            reconstruction_token_nll = self._reconstruction_token_nll(
                 decoded.target_logits,
                 packed_labels,
             )
+            reconstruction_per_profile = reconstruction_token_nll.sum(dim=1)
             reconstruction_loss = reconstruction_per_profile.mean()
+            # Reporting splits the reconstruction term by target token, so the
+            # detached per-token view travels with the outputs.
+            reconstruction_token_nll = reconstruction_token_nll.detach()
             negative_elbo = (
                 reconstruction_per_profile + posterior.kl_per_profile
             ).mean()
@@ -236,6 +252,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
             loss=loss,
             logits=decoded.logits,
             reconstruction_loss=reconstruction_loss,
+            reconstruction_token_nll=reconstruction_token_nll,
             kl_loss=kl_loss,
             negative_elbo=negative_elbo,
             kl_beta=beta,

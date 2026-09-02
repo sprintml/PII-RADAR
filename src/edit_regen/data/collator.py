@@ -1,12 +1,19 @@
 """Text-only data collation for Edit ReGen."""
 
+import math
+import random
 from typing import Any, Dict, List, Mapping, Sequence
 
 import torch
 from transformers import DataCollatorForLanguageModeling
 
 from .pii_positions import PII_KEYS
-from .contracts import PROFILE_KEYS, PROFILE_TOKEN_ROLE_VALUE
+from .contracts import (
+    PROFILE_KEYS,
+    PROFILE_NO_FIELD_ID,
+    PROFILE_TOKEN_ROLE_OTHER,
+    PROFILE_TOKEN_ROLE_VALUE,
+)
 
 
 _PII_TO_REPLACEMENT_FIELD_ID = {
@@ -340,6 +347,133 @@ class ProfileTextDocumentDataCollator(TextDocumentDataCollator):
             # the model interface is always explicit and dual-input capable.
             batch["encoder_input_ids"] = batch["input_ids"].clone()
             batch["encoder_attention_mask"] = batch["attention_mask"].clone()
+        return batch
+
+
+class SampledCanvasProfileTextDocumentDataCollator(
+    ProfileTextDocumentDataCollator
+):
+    """Collate profile reconstruction with a sampled shared canvas width.
+
+    For a batch whose longest profile has length ``M_B``, the canvas is either
+    ``canvas_max_length`` or a randomly enlarged, hardware-friendly multiple of
+    ``M_B``. Every canvas position is supervised: each target sequence holds the
+    profile tokens, their terminal EOS, and then PAD for the remaining width.
+    """
+
+    def __init__(
+        self,
+        *args,
+        canvas_max_length: int,
+        canvas_padding_multiple: int = 8,
+        full_canvas_probability: float = 0.15,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        if (
+            isinstance(canvas_max_length, bool)
+            or not isinstance(canvas_max_length, int)
+            or canvas_max_length <= 0
+        ):
+            raise ValueError("canvas_max_length must be a positive integer")
+        if canvas_padding_multiple not in {8, 16}:
+            raise ValueError("canvas_padding_multiple must be either 8 or 16")
+        if not math.isfinite(float(full_canvas_probability)) or not (
+            0.1 <= float(full_canvas_probability) <= 0.2
+        ):
+            raise ValueError(
+                "full_canvas_probability must be between 0.1 and 0.2"
+            )
+        self.canvas_max_length = canvas_max_length
+        self.canvas_padding_multiple = canvas_padding_multiple
+        self.full_canvas_probability = float(full_canvas_probability)
+
+    @staticmethod
+    def _random() -> float:
+        return random.random()
+
+    def _sample_canvas_length(self, batch_max_length: int) -> int:
+        if batch_max_length > self.canvas_max_length:
+            raise ValueError(
+                "Batch profile length exceeds canvas_max_length: "
+                f"{batch_max_length} > {self.canvas_max_length}"
+            )
+        if self._random() < self.full_canvas_probability:
+            return self.canvas_max_length
+
+        growth = 0.2 * self._random()
+        enlarged = max(
+            batch_max_length + 1,
+            math.ceil(batch_max_length * (1.0 + growth)),
+        )
+        multiple = self.canvas_padding_multiple
+        rounded = ((enlarged + multiple - 1) // multiple) * multiple
+        return min(self.canvas_max_length, rounded)
+
+    @staticmethod
+    def _pack_to_canvas(
+        values: torch.Tensor,
+        valid_mask: torch.Tensor,
+        canvas_length: int,
+        *,
+        fill_value: int,
+    ) -> torch.Tensor:
+        canvas = values.new_full(
+            (values.shape[0], canvas_length),
+            fill_value,
+        )
+        for row in range(values.shape[0]):
+            packed = values[row, valid_mask[row]]
+            canvas[row, : packed.numel()] = packed
+        return canvas
+
+    def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        batch = super().__call__(features)
+        source_attention = batch["attention_mask"].to(dtype=torch.bool)
+        batch_max_length = int(batch["input_ids"].shape[1])
+        canvas_length = self._sample_canvas_length(batch_max_length)
+
+        pad_token_id = self.tokenizer.pad_token_id
+        if pad_token_id is None:
+            raise ValueError("Sampled canvas collation requires a PAD token")
+        batch["input_ids"] = self._pack_to_canvas(
+            batch["input_ids"],
+            source_attention,
+            canvas_length,
+            fill_value=int(pad_token_id),
+        )
+        # Targets cover the whole canvas: profile tokens, the terminal EOS, and
+        # then PAD. Closing the profile and holding PAD are both learned, so no
+        # canvas position is ignored.
+        eos_token_id = self.tokenizer.eos_token_id
+        if eos_token_id is not None:
+            terminal = batch["input_ids"][
+                torch.arange(source_attention.shape[0]),
+                source_attention.sum(dim=1) - 1,
+            ]
+            if not bool(terminal.eq(int(eos_token_id)).all()):
+                raise ValueError(
+                    "Sampled canvas collation requires every profile to end "
+                    "with its terminal EOS"
+                )
+        batch["labels"] = batch["input_ids"].clone()
+        batch["profile_token_roles"] = self._pack_to_canvas(
+            batch["profile_token_roles"],
+            source_attention,
+            canvas_length,
+            fill_value=PROFILE_TOKEN_ROLE_OTHER,
+        )
+        batch["profile_field_ids"] = self._pack_to_canvas(
+            batch["profile_field_ids"],
+            source_attention,
+            canvas_length,
+            fill_value=PROFILE_NO_FIELD_ID,
+        )
+        batch["attention_mask"] = torch.ones(
+            (source_attention.shape[0], canvas_length),
+            dtype=batch["attention_mask"].dtype,
+            device=batch["attention_mask"].device,
+        )
         return batch
 
 
