@@ -23,12 +23,9 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
             raise ValueError(
                 "VAEProfileEncodingTrainer requires a variational profile model"
             )
-        # Qwen closes a profile with EOS and then holds a distinct PAD, so the
-        # reconstruction loss is reported for both suffixes separately.
-        tokenizer = getattr(self, "processing_class", None)
         self._reporting_strategy = VAEProfileReportingStrategy(
-            eos_token_id=getattr(tokenizer, "eos_token_id", None),
-            pad_token_id=getattr(tokenizer, "pad_token_id", None),
+            eos_token_id=self._eos_token_id,
+            pad_token_id=self._pad_token_id,
         )
 
     @staticmethod

@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import torch
-import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers.utils import ModelOutput
 
@@ -25,6 +24,7 @@ from .profile_encoder_decoder import (
     ProfileEncoderDecoder,
     _pack_labels,
     _valid_attention_mask,
+    reconstruction_token_nll,
 )
 
 
@@ -129,28 +129,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         """Decode states supplied directly in the standard-normal latent space."""
         return self.decode(self.project(latent), output_lengths)
 
-    @staticmethod
-    def _reconstruction_token_nll(
-        logits: Tensor,
-        packed_labels: Tensor,
-    ) -> Tensor:
-        """Return per-token negative log likelihood, zero where ignored."""
-        if logits.ndim != 3 or packed_labels.ndim != 2:
-            raise ValueError("logits and packed_labels have invalid ranks")
-        if logits.shape[:2] != packed_labels.shape:
-            raise ValueError("logits and packed_labels must align by batch and token")
-        supervised = packed_labels.ne(-100)
-        if not supervised.any(dim=1).all():
-            raise ValueError("each profile must contain at least one supervised label")
-        safe_labels = packed_labels.masked_fill(~supervised, 0)
-        with torch.autocast(device_type=logits.device.type, enabled=False):
-            token_nll = F.cross_entropy(
-                logits.float().reshape(-1, logits.shape[-1]),
-                safe_labels.reshape(-1),
-                reduction="none",
-            ).reshape_as(safe_labels)
-            token_nll = token_nll * supervised.to(dtype=torch.float32)
-        return token_nll
+    _reconstruction_token_nll = staticmethod(reconstruction_token_nll)
 
     @classmethod
     def _reconstruction_nll(

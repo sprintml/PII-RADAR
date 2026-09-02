@@ -350,6 +350,104 @@ def _pack_left(
     return packed
 
 
+class _ReconstructionSplitReporter:
+    """Split reconstruction NLL across profile, EOS, and PAD target tokens."""
+
+    def __init__(
+        self,
+        *,
+        eos_token_id: int | None = None,
+        pad_token_id: int | None = None,
+    ) -> None:
+        self._totals = _DistributedTensorAccumulator()
+        self.buckets = _terminator_buckets(eos_token_id, pad_token_id)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.buckets)
+
+    def capture(
+        self,
+        *,
+        outputs: object,
+        labels: Tensor,
+        attention_valid: Tensor,
+    ) -> None:
+        """Accumulate one microbatch of per-bucket NLL sums and counts."""
+        if not self.enabled:
+            return
+        token_nll = _output_value(outputs, "reconstruction_token_nll")
+        if (
+            not isinstance(token_nll, Tensor)
+            or token_nll.ndim != 2
+            or token_nll.shape[0] != labels.shape[0]
+        ):
+            raise ValueError(
+                "Profile outputs must expose per-token reconstruction NLL with "
+                "shape [batch, packed_sequence]"
+            )
+        token_nll = token_nll.detach().to(dtype=torch.float64)
+        if not torch.isfinite(token_nll).all():
+            raise FloatingPointError(
+                "Profile per-token reconstruction NLL is non-finite"
+            )
+        # The decoder scores the attention-valid positions compacted to the
+        # left, so the labels are packed the same way before being split.
+        packed_labels = _pack_left(
+            labels.to(device=token_nll.device),
+            attention_valid.to(device=token_nll.device),
+            int(token_nll.shape[1]),
+            -100,
+        )
+        supervised = packed_labels.ne(-100)
+        bucket_masks = [
+            supervised & packed_labels.eq(token_id) for _, token_id in self.buckets
+        ]
+        content = supervised.clone()
+        for mask in bucket_masks:
+            content &= ~mask
+        totals = []
+        for mask in (content, *bucket_masks):
+            weights = mask.to(dtype=token_nll.dtype)
+            totals.append((token_nll * weights).sum())
+            totals.append(weights.sum())
+        self._totals.add(torch.stack(totals))
+
+    def flush(
+        self,
+        *,
+        trainer,
+        logs: dict[str, float],
+        profile_divisor: float,
+        prefix: str,
+    ) -> None:
+        """Reduce one window of per-bucket totals into log scalars."""
+        totals = self._totals.reduce_and_reset(trainer)
+        if totals is None:
+            if self.enabled:
+                raise RuntimeError("Reconstruction split accumulator is out of sync")
+            return
+        if totals.shape != (2 * (len(self.buckets) + 1),):
+            raise ValueError("Reduced reconstruction split has an invalid shape")
+        if profile_divisor <= 0.0:
+            raise ValueError("Reconstruction split requires a positive divisor")
+        values = [float(value) for value in totals.tolist()]
+        names = ("profile_tokens", *(name for name, _ in self.buckets))
+        token_total = sum(values[1::2])
+        for index, name in enumerate(names):
+            nll_sum = values[2 * index]
+            token_count = values[2 * index + 1]
+            logs[f"{prefix}reconstruction_nll/{name}"] = nll_sum / profile_divisor
+            if token_count > 0.0:
+                logs[f"{prefix}reconstruction_nll_per_token/{name}"] = (
+                    nll_sum / token_count
+                )
+            if token_total > 0.0:
+                logs[f"{prefix}target_token_fraction/{name}"] = (
+                    token_count / token_total
+                )
+
+
 def _decode(
     tokenizer,
     token_ids: Tensor,
@@ -660,9 +758,18 @@ class ReGenReportingStrategy:
 class ProfileReportingStrategy:
     """Report overall, key, value, and exact-match metrics for profiles."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        eos_token_id: int | None = None,
+        pad_token_id: int | None = None,
+    ) -> None:
         self._metric_counts = _DistributedTensorAccumulator()
         self._field_value_counts = _DistributedTensorAccumulator()
+        self._reconstruction_split = _ReconstructionSplitReporter(
+            eos_token_id=eos_token_id,
+            pad_token_id=pad_token_id,
+        )
         self._field_names = tuple(PROFILE_KEYS)
 
     def should_capture(self, *, trainer, model) -> bool:
@@ -861,6 +968,12 @@ class ProfileReportingStrategy:
             correct_mask=correct_mask,
         )
 
+        self._reconstruction_split.capture(
+            outputs=batch.outputs,
+            labels=labels,
+            attention_valid=attention_valid,
+        )
+
         valid_profiles = valid_mask.any(dim=1)
         exact_profiles = (correct_mask | ~valid_mask).all(dim=1) & valid_profiles
         self._metric_counts.add(
@@ -923,6 +1036,12 @@ class ProfileReportingStrategy:
                     )
         if profile_count > 0:
             logs["profile_exact_match"] = exact_profiles / profile_count
+            self._reconstruction_split.flush(
+                trainer=trainer,
+                logs=logs,
+                profile_divisor=float(profile_count),
+                prefix="profile_",
+            )
 
 
 class VAEProfileReportingStrategy:
@@ -938,10 +1057,12 @@ class VAEProfileReportingStrategy:
         self._scalar_totals = _DistributedTensorAccumulator()
         self._posterior_totals = _DistributedTensorAccumulator()
         self._posterior_extrema = _DistributedExtremaAccumulator()
-        self._reconstruction_split = _DistributedTensorAccumulator()
         # The canvas closes each profile with EOS and then holds PAD, so those
         # suffixes are reported apart from the profile content tokens.
-        self._terminator_buckets = _terminator_buckets(eos_token_id, pad_token_id)
+        self._reconstruction_split = _ReconstructionSplitReporter(
+            eos_token_id=eos_token_id,
+            pad_token_id=pad_token_id,
+        )
         self._latent_dim: int | None = None
         self._latent_slots: int | None = None
 
@@ -985,46 +1106,6 @@ class VAEProfileReportingStrategy:
         if token_count.item() <= 0:
             raise ValueError("VAE reporting requires supervised profile tokens")
         return token_count
-
-    def _capture_reconstruction_split(self, batch: ProfileReportBatch) -> None:
-        """Accumulate reconstruction NLL for each reported target bucket."""
-        if not self._terminator_buckets:
-            return
-        token_nll = _output_value(batch.outputs, "reconstruction_token_nll")
-        if (
-            not isinstance(token_nll, Tensor)
-            or token_nll.ndim != 2
-            or token_nll.shape[0] != batch.labels.shape[0]
-        ):
-            raise ValueError(
-                "VAE outputs must expose per-token reconstruction NLL with "
-                "shape [batch, packed_sequence]"
-            )
-        token_nll = token_nll.detach().to(dtype=torch.float64)
-        if not torch.isfinite(token_nll).all():
-            raise FloatingPointError("VAE per-token reconstruction NLL is non-finite")
-        # The decoder scores the attention-valid positions compacted to the
-        # left, so the labels are packed the same way before being split.
-        packed_labels = _pack_left(
-            batch.labels.to(device=token_nll.device),
-            self._attention_valid(batch).to(device=token_nll.device),
-            int(token_nll.shape[1]),
-            -100,
-        )
-        supervised = packed_labels.ne(-100)
-        bucket_masks = [
-            supervised & packed_labels.eq(token_id)
-            for _, token_id in self._terminator_buckets
-        ]
-        content = supervised.clone()
-        for mask in bucket_masks:
-            content &= ~mask
-        totals = []
-        for mask in (content, *bucket_masks):
-            weights = mask.to(dtype=token_nll.dtype)
-            totals.append((token_nll * weights).sum())
-            totals.append(weights.sum())
-        self._reconstruction_split.add(torch.stack(totals))
 
     def _posterior_parameters(
         self,
@@ -1163,7 +1244,11 @@ class VAEProfileReportingStrategy:
 
         self._scalar_totals.add(scalar_totals)
         self._posterior_totals.add(posterior_totals)
-        self._capture_reconstruction_split(batch)
+        self._reconstruction_split.capture(
+            outputs=batch.outputs,
+            labels=labels,
+            attention_valid=self._attention_valid(batch),
+        )
         self._posterior_extrema.add(
             minima=extrema_minima,
             maxima=extrema_maxima,
@@ -1187,17 +1272,8 @@ class VAEProfileReportingStrategy:
             return
         posterior_totals = self._posterior_totals.reduce_and_reset(trainer)
         extrema = self._posterior_extrema.reduce_and_reset(trainer)
-        reconstruction_split = self._reconstruction_split.reduce_and_reset(trainer)
         if posterior_totals is None or extrema is None:
             raise RuntimeError("VAE reporting accumulators are out of sync")
-        if self._terminator_buckets and reconstruction_split is None:
-            raise RuntimeError("VAE reporting accumulators are out of sync")
-        split_width = 2 * (len(self._terminator_buckets) + 1)
-        if (
-            reconstruction_split is not None
-            and reconstruction_split.shape != (split_width,)
-        ):
-            raise ValueError("Reduced VAE reconstruction split has an invalid shape")
         if scalar_totals.shape != (10,):
             raise ValueError("Reduced VAE scalar totals have an invalid shape")
         if posterior_totals.ndim != 2 or posterior_totals.shape[0] != 3:
@@ -1286,22 +1362,9 @@ class VAEProfileReportingStrategy:
                 "vae_latent_coordinates": float(latent_coordinates),
             }
         )
-        if reconstruction_split is not None:
-            values = [float(value) for value in reconstruction_split.tolist()]
-            bucket_names = (
-                "profile_tokens",
-                *(name for name, _ in self._terminator_buckets),
-            )
-            split_token_count = sum(values[1::2])
-            for index, name in enumerate(bucket_names):
-                nll_sum = values[2 * index]
-                token_count = values[2 * index + 1]
-                logs[f"vae_reconstruction_nll/{name}"] = nll_sum / profile_divisor
-                if token_count > 0.0:
-                    logs[f"vae_reconstruction_nll_per_token/{name}"] = (
-                        nll_sum / token_count
-                    )
-                if split_token_count > 0.0:
-                    logs[f"vae_target_token_fraction/{name}"] = (
-                        token_count / split_token_count
-                    )
+        self._reconstruction_split.flush(
+            trainer=trainer,
+            logs=logs,
+            profile_divisor=profile_divisor,
+            prefix="vae_",
+        )

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers.modeling_outputs import CausalLMOutput
+from transformers.utils import ModelOutput
 
 from src.edit_regen.config import (
     DecoderLoRAConfig,
@@ -28,6 +29,15 @@ from .profile_encoder import (
     ProfileEncoder,
 )
 from .profile_projector import ProfileProjector
+
+
+@dataclass
+class ProfileEncoderDecoderOutput(ModelOutput):
+    """Dense reconstruction logits and the per-token loss view."""
+
+    loss: Tensor | None = None
+    logits: Tensor | None = None
+    reconstruction_token_nll: Tensor | None = None
 
 
 class ProfileDecodeOutput(NamedTuple):
@@ -57,6 +67,26 @@ def _valid_attention_mask(input_ids: Tensor, attention_mask: Tensor | None) -> T
     ):
         raise ValueError("attention_mask values must be either zero or one")
     return attention_mask.to(device=input_ids.device, dtype=torch.bool)
+
+
+def reconstruction_token_nll(logits: Tensor, packed_labels: Tensor) -> Tensor:
+    """Return per-token negative log likelihood, zero where ignored."""
+    if logits.ndim != 3 or packed_labels.ndim != 2:
+        raise ValueError("logits and packed_labels have invalid ranks")
+    if logits.shape[:2] != packed_labels.shape:
+        raise ValueError("logits and packed_labels must align by batch and token")
+    supervised = packed_labels.ne(-100)
+    if not supervised.any(dim=1).all():
+        raise ValueError("each profile must contain at least one supervised label")
+    safe_labels = packed_labels.masked_fill(~supervised, 0)
+    with torch.autocast(device_type=logits.device.type, enabled=False):
+        token_nll = F.cross_entropy(
+            logits.float().reshape(-1, logits.shape[-1]),
+            safe_labels.reshape(-1),
+            reduction="none",
+        ).reshape_as(safe_labels)
+        token_nll = token_nll * supervised.to(dtype=torch.float32)
+    return token_nll
 
 
 def _pack_labels(labels: Tensor, valid_mask: Tensor, max_length: int) -> Tensor:
@@ -152,6 +182,11 @@ class ProfileEncoderDecoder(nn.Module):
 
         self.decoder = decoder
         self.config = decoder_config
+        ignored_at_inference = set(
+            getattr(self.config, "keys_to_ignore_at_inference", ()) or ()
+        )
+        ignored_at_inference.add("reconstruction_token_nll")
+        self.config.keys_to_ignore_at_inference = sorted(ignored_at_inference)
         self.base_model_name_or_path = (
             str(base_model_name_or_path)
             if base_model_name_or_path is not None
@@ -461,7 +496,7 @@ class ProfileEncoderDecoder(nn.Module):
         labels: Tensor | None = None,
         num_items_in_batch: Tensor | None = None,
         **kwargs,
-    ) -> CausalLMOutput:
+    ) -> ProfileEncoderDecoderOutput:
         """Encode profiles and return one-pass dense logits with optional CE."""
         kwargs.pop("return_dict", None)
         requested_cache = kwargs.pop("use_cache", False)
@@ -489,6 +524,7 @@ class ProfileEncoderDecoder(nn.Module):
         decoded = self.decode(projected, lengths)
 
         loss = None
+        token_nll = None
         if labels is not None:
             if labels.ndim != 2 or labels.shape != input_ids.shape:
                 raise ValueError(
@@ -499,17 +535,27 @@ class ProfileEncoderDecoder(nn.Module):
                 valid_mask,
                 decoded.target_logits.shape[1],
             )
-            ignored_prefix = packed_labels.new_full(
-                (labels.shape[0], decoded.prefix_length), -100
+            # The target logits already align one-to-one with the packed
+            # labels, so the per-token view reproduces the shifted causal-LM
+            # cross entropy while also feeding the reporting split.
+            token_nll = reconstruction_token_nll(
+                decoded.target_logits,
+                packed_labels,
             )
-            expanded_labels = torch.cat((ignored_prefix, packed_labels), dim=1)
-            loss = self.decoder.loss_function(
-                logits=decoded.logits,
-                labels=expanded_labels,
-                vocab_size=decoded.logits.shape[-1],
-                num_items_in_batch=num_items_in_batch,
+            denominator = (
+                packed_labels.ne(-100).sum()
+                if num_items_in_batch is None
+                else num_items_in_batch
             )
-        return CausalLMOutput(loss=loss, logits=decoded.logits)
+            if torch.is_tensor(denominator):
+                denominator = denominator.to(device=token_nll.device)
+            loss = token_nll.sum() / denominator
+            token_nll = token_nll.detach()
+        return ProfileEncoderDecoderOutput(
+            loss=loss,
+            logits=decoded.logits,
+            reconstruction_token_nll=token_nll,
+        )
 
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity metadata required to restore an adapter checkpoint."""

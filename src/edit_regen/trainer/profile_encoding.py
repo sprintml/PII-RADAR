@@ -26,8 +26,16 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._validate_trainable_parameter_dtypes()
+        # The reconstruction target closes with EOS and then holds PAD, so both
+        # suffixes are reported apart from the profile content tokens.
+        tokenizer = getattr(self, "processing_class", None)
+        self._eos_token_id = getattr(tokenizer, "eos_token_id", None)
+        self._pad_token_id = getattr(tokenizer, "pad_token_id", None)
         self._reporting_strategy: ReportingStrategy[ProfileReportBatch] = (
-            ProfileReportingStrategy()
+            ProfileReportingStrategy(
+                eos_token_id=self._eos_token_id,
+                pad_token_id=self._pad_token_id,
+            )
         )
 
     def _validate_trainable_parameter_dtypes(self) -> None:

@@ -326,8 +326,12 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 ```
 
 `ProfileEncodingTrainer` reports overall, key-token, value-token, and exact-match
-scalars at the normal `logging_steps` cadence. With W&B enabled, it also reports
-per-field value-token accuracy, such as
+scalars at the normal `logging_steps` cadence, plus the reconstruction NLL split
+by target token into
+`profile_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`
+with `profile_target_token_fraction/*` shares. Unlike the VAE scalars, these are
+sampled on the logging step rather than accumulated over the whole window. With
+W&B enabled, it also reports per-field value-token accuracy, such as
 `train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
 profile values to reporting integrations. Key, value, and field membership comes
 from structural annotations stored alongside the cached token IDs.
