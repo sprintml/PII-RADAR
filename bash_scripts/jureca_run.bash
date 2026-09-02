@@ -6,7 +6,7 @@
 # Usage:
 #   sbatch bash_scripts/jureca_run.bash bash_scripts/profile_ddim/train.bash [args...]
 
-#SBATCH --account=hai_1179
+#SBATCH --account=hai_1368
 #SBATCH --partition=dc-hwai
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=1
