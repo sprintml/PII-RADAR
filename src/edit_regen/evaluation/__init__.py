@@ -17,7 +17,9 @@ _EXPORTS = {
     "evaluate_configured_profile_ddim": ".ddim",
     "evaluate_profile_conditioned_regen": ".regen",
     "evaluate_regen_copy_gate": ".regen",
+    "LatentDisplacementAccumulator": ".variational",
     "PackedProfileTargets": ".variational",
+    "PosteriorDiagnosticsAccumulator": ".variational",
     "PredictionHasher": ".variational",
     "ReconstructionAccumulator": ".variational",
     "TokenCrossEntropy": ".variational",
@@ -28,6 +30,12 @@ _EXPORTS = {
     "largest_equal_length_indices": ".variational",
     "mean_token_cross_entropy": ".variational",
     "pack_profile_targets": ".variational",
+    "posterior_diagnostics": ".variational",
+    "ProfileReconstructionEvaluation": ".profile_reconstruction",
+    "evaluate_profile_reconstruction": ".profile_reconstruction",
+    "largest_equal_length_cohort": ".profile_reconstruction",
+    "decode_profile_reconstruction": ".profile_reconstruction",
+    "compute_profile_reconstruction_metrics": ".profile_reconstruction",
     "DEFAULT_NEAR_COLLISION_THRESHOLD": ".generation",
     "DEPENDENCY_PAIRS": ".generation",
     "FIELD_TYPES": ".generation",
@@ -53,16 +61,3 @@ def __getattr__(name: str) -> Any:
     value = getattr(import_module(module_name, __name__), name)
     globals()[name] = value
     return value
-
-
-from .profile_reconstruction import (
-    ProfileReconstructionEvaluation,
-    evaluate_profile_reconstruction,
-    largest_equal_length_cohort,
-)
-
-__all__ += [
-    "ProfileReconstructionEvaluation",
-    "evaluate_profile_reconstruction",
-    "largest_equal_length_cohort",
-]

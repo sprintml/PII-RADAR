@@ -291,6 +291,135 @@ class LatentDisplacementAccumulator:
         return result
 
 
+class PosteriorDiagnosticsAccumulator:
+    """Stream diagonal-Gaussian posterior statistics against ``N(0, I)``.
+
+    Every reported quantity is a sum, minimum, or maximum over profiles, so a
+    cohort of any size is summarized in memory proportional to the latent width
+    rather than to the profile count.
+    """
+
+    def __init__(self, width: int) -> None:
+        if isinstance(width, bool) or int(width) <= 0:
+            raise ValueError("width must be a positive integer")
+        self.width = int(width)
+        self.profiles = 0
+        zeros = torch.zeros(self.width, dtype=torch.float64)
+        self._mean_sum = zeros.clone()
+        self._mean_square_sum = zeros.clone()
+        self._variance_sum = zeros.clone()
+        self._coordinate_kl_sum = zeros.clone()
+        self._kl_sum = 0.0
+        self._std_sum = 0.0
+        self._mean_norm_sum = 0.0
+        self._kl_min = float("inf")
+        self._kl_max = float("-inf")
+        self._std_min = float("inf")
+        self._std_max = float("-inf")
+
+    def update(self, mean: Tensor, log_variance: Tensor) -> None:
+        """Accumulate one chunk of posterior parameters."""
+        if mean.ndim != 2 or mean.shape != log_variance.shape:
+            raise ValueError("mean and log_variance must share shape [profiles, width]")
+        if int(mean.shape[1]) != self.width:
+            raise ValueError(
+                f"expected latent width {self.width}, got {int(mean.shape[1])}"
+            )
+        if mean.shape[0] == 0:
+            return
+        mean = mean.detach().double()
+        log_variance = log_variance.detach().double()
+        variance = log_variance.exp()
+        standard_deviation = variance.sqrt()
+        coordinate_kl = 0.5 * (mean.square() + variance - 1.0 - log_variance)
+        kl = coordinate_kl.sum(dim=1)
+
+        self.profiles += int(mean.shape[0])
+        self._mean_sum += mean.sum(dim=0)
+        self._mean_square_sum += mean.square().sum(dim=0)
+        self._variance_sum += variance.sum(dim=0)
+        self._coordinate_kl_sum += coordinate_kl.sum(dim=0)
+        self._kl_sum += float(kl.sum())
+        self._std_sum += float(standard_deviation.sum())
+        # E[||mu||] is not recoverable from per-coordinate sums, so the norms
+        # are accumulated in their own right.
+        self._mean_norm_sum += float(mean.norm(dim=1).sum())
+        self._kl_min = min(self._kl_min, float(kl.min()))
+        self._kl_max = max(self._kl_max, float(kl.max()))
+        self._std_min = min(self._std_min, float(standard_deviation.min()))
+        self._std_max = max(self._std_max, float(standard_deviation.max()))
+
+    def finalize(
+        self,
+    ) -> tuple[dict[str, float | int], list[dict[str, float | int]]]:
+        """Return cohort scalars and one row per latent coordinate."""
+        if self.profiles == 0:
+            raise ValueError("posterior diagnostics require at least one profile")
+        profiles = self.profiles
+        width = self.width
+        mean_of_mu = self._mean_sum / profiles
+        # Population (biased) variance keeps the total-variance identity exact.
+        variance_of_mu = (self._mean_square_sum / profiles) - mean_of_mu.square()
+        variance_of_mu = variance_of_mu.clamp_min(0.0)
+        expected_variance = self._variance_sum / profiles
+        aggregate_variance = variance_of_mu + expected_variance
+        coordinate_kl_mean = self._coordinate_kl_sum / profiles
+        kl_per_profile = self._kl_sum / profiles
+
+        scalars: dict[str, float | int] = {
+            "profiles": profiles,
+            "latent_dim": width,
+            "kl_per_profile_mean": kl_per_profile,
+            "kl_per_profile_minimum": self._kl_min,
+            "kl_per_profile_maximum": self._kl_max,
+            "kl_per_dimension": kl_per_profile / width,
+            "posterior_std_mean": self._std_sum / (profiles * width),
+            "posterior_std_minimum": self._std_min,
+            "posterior_std_maximum": self._std_max,
+            # For a standard-normal aggregate these approach sqrt(width) and
+            # width respectively.
+            "mean_l2_norm": self._mean_norm_sum / profiles,
+            "mean_squared_norm": float(self._mean_square_sum.sum()) / profiles,
+            "rms_aggregate_coordinate_mean": float(mean_of_mu.square().mean().sqrt()),
+            "mean_variance_of_mu": float(variance_of_mu.mean()),
+            "mean_expected_sigma_squared": float(expected_variance.mean()),
+            "aggregate_variance_mean": float(aggregate_variance.mean()),
+            "aggregate_variance_minimum": float(aggregate_variance.min()),
+            "aggregate_variance_maximum": float(aggregate_variance.max()),
+            "active_dimensions_variance_of_mu": int(variance_of_mu.gt(0.01).sum()),
+            "active_dimensions_coordinate_kl": int(coordinate_kl_mean.gt(0.01).sum()),
+        }
+        coordinates = [
+            {
+                "coordinate": index,
+                "mu_mean": float(mean_of_mu[index]),
+                "mu_variance": float(variance_of_mu[index]),
+                "expected_sigma_squared": float(expected_variance[index]),
+                "aggregate_variance": float(aggregate_variance[index]),
+                "coordinate_kl": float(coordinate_kl_mean[index]),
+            }
+            for index in range(width)
+        ]
+        return scalars, coordinates
+
+
+def posterior_diagnostics(
+    mean: Tensor, log_variance: Tensor
+) -> tuple[dict[str, float | int], list[dict[str, float | int]]]:
+    """Summarize one in-memory posterior cohort against ``N(0, I)``.
+
+    The aggregate variance uses the law of total variance,
+    ``Var_x(mu) + E_x[sigma^2]``; it is a marginal diagnostic and does not
+    establish that the joint aggregate posterior is Gaussian or independent.
+    """
+
+    if mean.ndim != 2:
+        raise ValueError("mean must be shaped [profiles, width]")
+    accumulator = PosteriorDiagnosticsAccumulator(int(mean.shape[1]))
+    accumulator.update(mean, log_variance)
+    return accumulator.finalize()
+
+
 class ReconstructionAccumulator:
     """Accumulate VAE reconstruction metrics and privacy-safe hashes."""
 
@@ -327,18 +456,48 @@ class ReconstructionAccumulator:
         reference_states: Tensor | None = None,
         evaluated_states: Tensor | None = None,
     ) -> None:
+        """Accumulate one microbatch from decoder logits."""
+
+        aligned = align_profile_logits(logits, targets).float()
+        token = mean_token_cross_entropy(aligned, targets)
+        self.update_from_predictions(
+            aligned.argmax(dim=-1),
+            targets,
+            global_indices,
+            token_loss_sum=float(token.token_sum.detach().cpu()),
+            reference_states=reference_states,
+            evaluated_states=evaluated_states,
+        )
+
+    def update_from_predictions(
+        self,
+        predicted: Tensor,
+        targets: PackedProfileTargets,
+        global_indices: Sequence[int] | Tensor,
+        *,
+        token_loss_sum: float,
+        reference_states: Tensor | None = None,
+        evaluated_states: Tensor | None = None,
+    ) -> None:
+        """Accumulate one microbatch from decoded token ids and its CE total.
+
+        This is the logit-free entry point: a CPU pass that reads persisted
+        ``argmax`` predictions and per-profile cross-entropy sums reaches the
+        same counters as :meth:`update` without holding a vocabulary-wide
+        tensor or a decoder.
+        """
+
         indices = _as_index_list(global_indices)
         if len(indices) != targets.target_ids.shape[0]:
             raise ValueError("global_indices must contain one index per profile")
-        aligned = align_profile_logits(logits, targets).float()
-        token = mean_token_cross_entropy(aligned, targets)
+        if predicted.shape != targets.target_ids.shape:
+            raise ValueError("predicted token ids must match the packed target shape")
         valid = targets.valid_mask
-        predicted = aligned.argmax(dim=-1)
         matches = predicted.eq(targets.target_ids)
         key_mask = valid & targets.roles.eq(PROFILE_TOKEN_ROLE_KEY)
         value_mask = valid & targets.roles.eq(PROFILE_TOKEN_ROLE_VALUE)
 
-        self.loss_sum += float(token.token_sum.detach().cpu())
+        self.loss_sum += float(token_loss_sum)
         self.token_count += int(valid.sum())
         self.token_correct += int((matches & valid).sum())
         self.key_count += int(key_mask.sum())
@@ -513,7 +672,9 @@ def largest_equal_length_indices(
 
 
 __all__ = [
+    "LatentDisplacementAccumulator",
     "PackedProfileTargets",
+    "PosteriorDiagnosticsAccumulator",
     "PredictionHasher",
     "ReconstructionAccumulator",
     "TokenCrossEntropy",
@@ -524,4 +685,5 @@ __all__ = [
     "largest_equal_length_indices",
     "mean_token_cross_entropy",
     "pack_profile_targets",
+    "posterior_diagnostics",
 ]

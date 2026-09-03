@@ -15,6 +15,7 @@ from src.edit_regen.data.contracts import (
     PROFILE_TOKEN_ROLE_KEY,
     PROFILE_TOKEN_ROLE_VALUE,
 )
+from src.edit_regen.evaluation.variational import largest_equal_length_indices
 
 
 @dataclass(frozen=True)
@@ -28,18 +29,7 @@ def largest_equal_length_cohort(
     records: Sequence[Mapping[str, Any]], size: int = 32
 ) -> tuple[int, ...]:
     """Select the first rows of the largest equal-Qwen-length bucket."""
-    buckets: dict[int, list[int]] = {}
-    for index, record in enumerate(records):
-        buckets.setdefault(len(record["input_ids"]), []).append(index)
-    eligible = [(len(indices), length, indices) for length, indices in buckets.items()]
-    if not eligible:
-        raise ValueError("Cannot select a conditioning cohort from no records")
-    _, _, indices = max(eligible, key=lambda item: (item[0], -item[1]))
-    if len(indices) < int(size):
-        raise ValueError(
-            f"Largest equal-length bucket has {len(indices)} rows, needs {size}"
-        )
-    return tuple(indices[: int(size)])
+    return largest_equal_length_indices(records, size=size)
 
 
 def _packed(values: Tensor, valid: Tensor, maximum: int, fill: int) -> Tensor:

@@ -125,15 +125,17 @@ that inference.
 config/
 ├── run/                        # Hydra's configuration root
 │   ├── train.yaml              # training command
-│   ├── evaluate.yaml           # evaluation command and its options
+│   ├── evaluate.yaml           # ReGen/DDIM evaluation command and its options
+│   ├── evaluate_profile_reconstruction.yaml   # (V)AE reconstruction evaluation
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen.yaml  profile_encoding.yaml  vae_profile_ddim.yaml
 │   │   ├── profile_conditioned_regen.yaml
 │   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
-│   │       modernbert_sample_canvas,fixed_noise,vae,vae_warm_start,
+│   │       modernbert_sample_canvas,modernbert_qformer_sample_canvas,
+│   │       fixed_noise,vae,vae_warm_start,
 │   │       vae_qformer,vae_qformer_warm_start,
-│   │       vae_qformer_sampled_canvas}.yaml
+│   │       vae_qformer_sample_canvas}.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
 │   │   ├── backbone/           # pinned pretrained checkpoint
@@ -217,6 +219,39 @@ writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
 `evaluate.yaml` derives `evaluation.target_ckpt_path` from
 `${trainer.output_dir}`, so evaluating a run means composing it with the same
 preset (and the same `experiment_name=` if a script injected one).
+`evaluate_profile_reconstruction.yaml` derives
+`reconstruction_eval.target_ckpt_path` and `reconstruction_eval.output_dir` the
+same way.
+
+## Evaluating a profile-reconstruction run
+
+`python -m src.edit_regen.evaluate` covers ReGen, profile-conditioned ReGen, and
+the profile DDIM. The `profile_reconstruction/*` presets use a separate,
+two-phase command, because the GPU decode and the CPU analysis are worth running
+independently:
+
+```bash
+# 1. GPU decode, under Slurm. Hydra overrides pass straight through.
+RECON_EVAL_WORLD_SIZE=4 sbatch --array=0-3 \
+  slurm/profile_reconstruction_eval.sbatch \
+  preset=profile_reconstruction/vae_warm_start \
+  experiment_name=profile_reconstruction_vae_modernbert_warm_start_bidirectional_20ep
+
+# 2. CPU metrics. Reads the decode manifest, so it needs no preset.
+python -m src.edit_regen.evaluation.profile_reconstruction metrics \
+  --run-dir outputs/profile_reconstruction/<experiment_name>/reconstruction_eval
+```
+
+Phase one writes Arrow shards of decoded token ids, per-profile cross-entropy,
+and raw posterior parameters; phase two turns those into the CSV tables under
+`reconstruction_eval/metrics/` and installs a `REPORT_INSTRUCTIONS.md` next to
+them describing how to write the report. `reconstruction_eval.num_profiles`
+defaults to 10,000 of the 129,362-row validation split; set it to `null` for the
+complete split.
+
+The decode phase deliberately fails closed outside a one-GPU Slurm allocation,
+and it ignores the preset's `initialization_ckpt_path`/`pretrained_ckpt_path`
+because it restores `reconstruction_eval.target_ckpt_path` explicitly.
 
 ## Couplings the config cannot enforce
 

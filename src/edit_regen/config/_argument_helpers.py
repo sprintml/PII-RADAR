@@ -58,6 +58,7 @@ OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
 UNSCHEMED_SECTIONS = frozenset(
     {
         "evaluation",
+        "reconstruction_eval",
         "precompute",
         "precompute_profiles",
         "precompute_profile_conditioned",

@@ -6,3 +6,9 @@ tasks:
 num_samples: null
 is_test: false
 pack_conversations: false
+
+# Held-out split for reconstruction evaluation. Profile-encoding trainers
+# ignore these keys during training; only the eval entry points read them.
+eval_tasks:
+  - privasis_zero_profile_pairs_validation
+eval_num_samples: null
