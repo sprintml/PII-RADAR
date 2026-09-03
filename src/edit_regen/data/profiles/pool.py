@@ -48,6 +48,7 @@ from ..cache_utils import (
     require_manifest_values,
     source_identity,
     tokenizer_fingerprint,
+    validate_source_identity,
 )
 from ..contracts import (
     PROFILE_NO_FIELD_ID,
@@ -524,7 +525,12 @@ def _build_one_subset(
             "source": {
                 "root": str(source_root / subset),
                 "record_count": total,
-                "shards": [source_identity(path) for path in shards],
+                # include_hash so the record is verifiable later: mtime is not
+                # preserved by scp/rsync, and the whole source is only ~1.4 GB,
+                # so hashing costs seconds at build time.
+                "shards": [
+                    source_identity(path, include_hash=True) for path in shards
+                ],
             },
             "splits": split_metadata,
         }
@@ -542,6 +548,57 @@ def _build_one_subset(
         flush=True,
     )
     return manifest
+
+
+class _SourceMismatch(Exception):
+    """Internal signal from the validate_source_identity callback."""
+
+
+def verify_pool_sources(cache_path: str | Path) -> list[str]:
+    """Re-check one subset cache against the source parquet it was built from.
+
+    Deliberately not part of dataset loading: hashing every shard on every rank
+    at startup would add minutes to each run, which is why the reader validates
+    identity and row counts only. Call this from an audit, or before trusting a
+    cache that was copied between machines.
+
+    Returns a list of problems; empty means the sources still match.
+    """
+    problems: list[str] = []
+    manifest_path = Path(cache_path) / CACHE_MANIFEST_FILENAME
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return [f"cannot read {manifest_path}: {error}"]
+    shards = (manifest.get("source") or {}).get("shards") or []
+    if not shards:
+        return [f"{manifest_path} records no source shards"]
+    for stored in shards:
+        path = stored.get("path")
+        if not path:
+            problems.append("a shard entry has no recorded path")
+            continue
+        if "sha256" not in stored:
+            problems.append(f"{path} was recorded without a content hash")
+            continue
+        # validate_source_identity reports through a callback it expects to
+        # raise (it keeps checking otherwise, on values it could not read), so
+        # collect one problem per shard rather than handing it a plain append.
+        def fail(reason: str) -> None:
+            raise _SourceMismatch(reason)
+
+        try:
+            validate_source_identity(
+                source_name=str(path),
+                source_path=path,
+                stored=stored,
+                fail=fail,
+            )
+        except _SourceMismatch as mismatch:
+            problems.append(str(mismatch))
+        except OSError as error:
+            problems.append(f"{path} cannot be read ({error})")
+    return problems
 
 
 class CachedPooledProfileDataset(TorchDataset):
@@ -676,4 +733,5 @@ __all__ = [
     "POOL_CACHE_ALGORITHM",
     "CachedPooledProfileDataset",
     "build_pooled_profile_cache",
+    "verify_pool_sources",
 ]

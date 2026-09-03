@@ -77,6 +77,7 @@ _EXPORTS = {
         ".profiles.pool",
         "build_pooled_profile_cache",
     ),
+    "verify_pool_sources": (".profiles.pool", "verify_pool_sources"),
     "TEN_M_PROFILE_KEYS": (".contracts", "TEN_M_PROFILE_KEYS"),
     "TEN_M_PROFILE_SCHEMA": (".contracts", "TEN_M_PROFILE_SCHEMA"),
     "ProfileSchema": (".contracts", "ProfileSchema"),
