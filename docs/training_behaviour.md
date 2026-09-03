@@ -158,19 +158,19 @@ topology-matching bidirectional rank-8 reconstruction adapter configured by
 `model.architecture.initialization_ckpt_path`. A VAE checkpoint is restored with
 `model.architecture.pretrained_ckpt_path`; the two settings have distinct contracts.
 
-`preset=vae_profile_ddim` trains a conditional DDIM denoiser over the frozen
+`preset=ddim/vae` trains a conditional DDIM denoiser over the frozen
 posterior *mean* of a trained VAE checkpoint, set via
-`model.architecture.vae_checkpoint_path`. `preset=deterministic_profile_ddim`
+`model.architecture.vae_checkpoint_path`. `preset=ddim/deterministic`
 trains the same denoiser architecture directly over a frozen **deterministic**
 reconstruction checkpoint's raw encoder output instead (set via
 `model.architecture.deterministic_checkpoint_path`), skipping the VAE stage
 entirely — the eval-mode deterministic encoder output plays exactly the role
-the VAE posterior mean plays for `vae_profile_ddim`, since neither the
+the VAE posterior mean plays for `preset=ddim/vae`, since neither the
 diffusion training nor the eta-zero sampling ever depend on posterior
 std/log-variance. Both presets share the same `model.ddim` topology, dataset,
 and `pretrained_ckpt_path`-based resume contract for the trained denoiser
 checkpoint. The wandb text-decode monitor and `src.edit_regen.evaluate` CLI
-path are only implemented for `vae_profile_ddim` so far.
+path are only implemented for `preset=ddim/vae` so far.
 
 Each training log window reports `vae_objective`, reconstruction NLL per
 profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,

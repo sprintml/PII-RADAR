@@ -24,7 +24,7 @@ def main() -> None:
         raise RuntimeError("DDIM preflight requires exactly one visible GPU")
     config = compose_config(
         overrides=(
-            "preset=vae_profile_ddim",
+            "preset=ddim/vae",
             "data.num_samples=1",
             "data.eval_num_samples=1",
             "trainer.global_train_batch_size=1",

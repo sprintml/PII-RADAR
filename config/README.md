@@ -121,8 +121,8 @@ change the intended batch.
 and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
 that inference.
 
-`preset=deterministic_profile_ddim` trains the same posterior-space denoiser
-architecture as `preset=vae_profile_ddim`, but against a frozen **deterministic**
+`preset=ddim/deterministic` trains the same posterior-space denoiser
+architecture as `preset=ddim/vae`, but against a frozen **deterministic**
 `profile_reconstruction/modernbert*`-style checkpoint (no VAE/posterior stage
 required) via `model.architecture.deterministic_checkpoint_path`. It reuses the
 `model.ddim` topology and `data/profile_pairs/ddim` dataset unchanged. The
@@ -142,8 +142,9 @@ config/
 │   ├── evaluate_profile_reconstruction.yaml   # (V)AE reconstruction evaluation
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen.yaml  profile_encoding.yaml  vae_profile_ddim.yaml
+│   │   ├── regen.yaml  profile_encoding.yaml
 │   │   ├── profile_conditioned_regen.yaml
+│   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
 │   │       modernbert_sample_canvas,modernbert_qformer_sample_canvas,
 │   │       fixed_noise,vae,vae_warm_start,
@@ -164,7 +165,7 @@ config/
 │   │   ├── regen/{base,low_lr}.yaml
 │   │   ├── profile/{base,campaign_modernbert,overfit,vae,fixed_noise_10ep}.yaml
 │   │   ├── conditioned_regen/base.yaml
-│   │   └── ddim/base.yaml
+│   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── synthetic/{full,smoke,precompute}.yaml
 │       ├── profiles/{full,smoke,precompute}.yaml
