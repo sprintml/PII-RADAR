@@ -10,21 +10,38 @@ MIN_AGE_MINUTES=5
 # A run with no file written in this long is treated as finished/crashed: sync
 # it once more, then stop touching it so dead runs don't get replayed forever.
 STALE_MINUTES="${STALE_MINUTES:-60}"
+STATE_DIR="$WANDB_DIR/.sync_loop_state"
 DONE_DIR="$WANDB_DIR/.sync_loop_done"
-mkdir -p "$DONE_DIR"
+mkdir -p "$STATE_DIR" "$DONE_DIR"
 
-run_is_stale() {
-    local run=$1 newest now
-    newest=$(find "$run" -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
-    [[ -z $newest ]] && return 1
-    now=$(date +%s)
-    (( (now - ${newest%.*}) / 60 >= STALE_MINUTES ))
+# Newest mtime of any file in the run, ignoring the markers wandb itself drops
+# when a sync completes (otherwise every sync would look like new data).
+run_newest_mtime() {
+    find "$1" -type f ! -name '*.synced' -printf '%T@\n' 2>/dev/null \
+        | sort -n | tail -1 | cut -d. -f1
 }
 
 while true; do
     while IFS= read -r -d '' run; do
-        marker="$DONE_DIR/$(basename "$run")"
+        name=$(basename "$run")
+        marker="$DONE_DIR/$name"
+        state="$STATE_DIR/$name"
+
         if [[ -e $marker ]]; then
+            continue
+        fi
+
+        newest=$(run_newest_mtime "$run")
+        if [[ -z $newest ]]; then
+            continue
+        fi
+
+        if [[ -e $state ]] && (( newest <= $(cat "$state") )); then
+            # Nothing written since the last successful sync.
+            if (( ($(date +%s) - newest) / 60 >= STALE_MINUTES )); then
+                echo "$(date -Is) run looks finished, no further syncs: $run"
+                touch "$marker"
+            fi
             continue
         fi
 
@@ -32,10 +49,7 @@ while true; do
 
         if WANDB_MODE=online wandb sync --legacy --append --include-synced "$run"; then
             echo "$(date -Is) sync succeeded: $run"
-            if run_is_stale "$run"; then
-                echo "$(date -Is) run looks finished, no further syncs: $run"
-                touch "$marker"
-            fi
+            echo "$newest" > "$state"
         else
             echo "$(date -Is) sync failed: $run" >&2
         fi
