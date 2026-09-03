@@ -24,14 +24,14 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   preset=profile_encoding
 
 # Train the conditional DDIM over frozen VAE posterior means on CISPA Slurm.
-sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash
+sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash preset=ddim/vae
 
 # Append Hydra overrides directly after the training script.
-sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash \
+sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash preset=ddim/vae \
   +trainer.max_steps=1000 experiment_name=vae_profile_ddim_1k
 
 # Run the same entry point on JURECA (the first argument is the repo script).
-sbatch bash_scripts/jureca_run.bash bash_scripts/profile_ddim/train.bash
+sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=ddim/vae
 
 # JURECA keeps W&B files under ./wandb for login-node synchronization.
 

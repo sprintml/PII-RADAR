@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
-REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)
+REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)
 cd "$REPOSITORY_ROOT"
 
 export WANDB_PROJECT=${WANDB_PROJECT:-edit_regen}
@@ -13,8 +13,8 @@ SRUN_BIN=${SRUN_BIN:-srun}
 SCONTROL_BIN=${SCONTROL_BIN:-scontrol}
 
 gpu_count() {
-    if [[ -n ${PROFILE_ENCODER_GPUS_PER_NODE:-} ]]; then
-        printf '%s\n' "$PROFILE_ENCODER_GPUS_PER_NODE"
+    if [[ -n ${TRAIN_GPUS_PER_NODE:-} ]]; then
+        printf '%s\n' "$TRAIN_GPUS_PER_NODE"
         return
     fi
     if [[ ${SLURM_GPUS_ON_NODE:-} =~ ^[0-9]+$ ]]; then
@@ -119,7 +119,7 @@ launch_torchrun() {
         "$@"
 }
 
-if [[ -n ${SLURM_JOB_ID:-} && -z ${PROFILE_ENCODER_SLURM_WORKER:-} && -z ${SLURM_PROCID:-} ]]; then
+if [[ -n ${SLURM_JOB_ID:-} && -z ${TRAIN_SLURM_WORKER:-} && -z ${SLURM_PROCID:-} ]]; then
     # An sbatch script runs once on the batch host. Fan out exactly one launcher
     # per allocated node; each launcher then starts one worker per visible GPU.
     NNODES=${SLURM_NNODES:-1}
@@ -132,7 +132,7 @@ if [[ -n ${SLURM_JOB_ID:-} && -z ${PROFILE_ENCODER_SLURM_WORKER:-} && -z ${SLURM
         --ntasks "$NNODES" \
         --ntasks-per-node 1 \
         --kill-on-bad-exit=1 \
-        env PROFILE_ENCODER_SLURM_WORKER=1 \
+        env TRAIN_SLURM_WORKER=1 \
         bash "$SCRIPT_PATH" \
         "$@"
 fi

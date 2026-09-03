@@ -205,7 +205,7 @@ change the existing `regen_qwen3` architecture or datasets:
 
 ```bash
 bash bash_scripts/regen/precompute_profile_conditioned.bash
-bash bash_scripts/regen/train.bash preset=profile_conditioned_regen
+bash bash_scripts/train.bash preset=profile_conditioned_regen
 ```
 
 It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
@@ -222,7 +222,7 @@ imported LoRA updates into Qwen's dense projections before optimizing the whole
 LM. For example:
 
 ```bash
-bash bash_scripts/regen/train.bash \
+bash bash_scripts/train.bash \
   preset=profile_conditioned_regen \
   model/trainable=full_decoder_copy_gate
 ```

@@ -13,14 +13,14 @@ choice needs. `train.yaml` defaults to `preset: regen`; picking a different
 preset is normally the whole command:
 
 ```bash
-bash bash_scripts/regen/train.bash preset=profile_reconstruction/vae_qformer
+bash bash_scripts/train.bash preset=profile_reconstruction/vae_qformer
 ```
 
 Individual groups stay overridable on top of a preset, so a one-off variant
 never needs a new file:
 
 ```bash
-bash bash_scripts/regen/train.bash \
+bash bash_scripts/train.bash \
   preset=profile_reconstruction/vae_qformer \
   trainer/profile=overfit \
   data/profile_pairs=sampled_canvas \
