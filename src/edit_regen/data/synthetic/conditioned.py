@@ -24,6 +24,7 @@ from ..cache_utils import (
     require_manifest_values,
     source_identity,
     tokenizer_fingerprint,
+    validate_source_identity,
 )
 from ..contracts import (
     TARGET_PROFILE_FIELDS,
@@ -267,14 +268,12 @@ class CachedProfileConditionedSyntheticDataset(TorchDataset):
                 "profiles": Path(profiles_path),
             }
             for source_name, source_path in current_sources.items():
-                try:
-                    current = source_identity(source_path)
-                except OSError as error:
-                    self._cache_error(f"{source_name} cannot be read ({error})")
-                stored = self.manifest.get("sources", {}).get(source_name, {})
-                for identity_key in ("size", "mtime_ns"):
-                    if stored.get(identity_key) != current[identity_key]:
-                        self._cache_error(f"{source_name} {identity_key} changed")
+                validate_source_identity(
+                    source_name=source_name,
+                    source_path=source_path,
+                    stored=self.manifest.get("sources", {}).get(source_name, {}),
+                    fail=self._cache_error,
+                )
         self._rows = open_arrow_cache(
             self.cache_path / CONDITIONED_CACHE_DATA_FILENAME,
             schema=_arrow_schema(),

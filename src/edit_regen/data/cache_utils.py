@@ -133,6 +133,29 @@ def source_identity(path: str | Path, include_hash: bool = False) -> dict[str, A
     return identity
 
 
+def validate_source_identity(
+    *,
+    source_name: str,
+    source_path: str | Path,
+    stored: Mapping[str, Any],
+    fail,
+) -> None:
+    """Validate a source file against a stored `source_identity(..., include_hash=True)` entry.
+
+    Compares size (cheap) and sha256 (content) rather than mtime_ns, so caches
+    built on one machine and copied (scp/rsync) to another remain valid even
+    when timestamps aren't preserved.
+    """
+    try:
+        size = Path(source_path).stat().st_size
+    except OSError as error:
+        fail(f"{source_name} cannot be read ({error})")
+    if stored.get("size") != size:
+        fail(f"{source_name} size changed")
+    if stored.get("sha256") != sha256_file(source_path):
+        fail(f"{source_name} content changed")
+
+
 def read_json(path: str | Path, *, description: str = "JSON") -> dict[str, Any]:
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))

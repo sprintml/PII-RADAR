@@ -28,6 +28,7 @@ from ..cache_utils import (
     sha256_file as _sha256_file,
     source_identity,
     tokenizer_fingerprint,
+    validate_source_identity,
 )
 from ..pii_positions import normalize_pii_positions
 from .generator import (
@@ -366,16 +367,12 @@ class CachedSyntheticPIITextDataset(TorchDataset):
             ("stories", stories_path),
             ("profiles", profiles_path),
         ):
-            expected_source = manifest.get("sources", {}).get(source_name, {})
-            try:
-                current_source = source_identity(source_path)
-            except OSError as error:
-                self._cache_error(f"{source_name} source cannot be read ({error})")
-            for key in ("size", "mtime_ns"):
-                if expected_source.get(key) != current_source[key]:
-                    self._cache_error(
-                        f"{source_name} source {key} changed since preprocessing"
-                    )
+            validate_source_identity(
+                source_name=f"{source_name} source",
+                source_path=source_path,
+                stored=manifest.get("sources", {}).get(source_name, {}),
+                fail=self._cache_error,
+            )
 
         for count_name in ("story_count", "record_count"):
             count = manifest.get(count_name)
