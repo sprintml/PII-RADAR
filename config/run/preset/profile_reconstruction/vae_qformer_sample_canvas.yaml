@@ -1,11 +1,7 @@
 # @package _global_
 
 defaults:
-  - /preset/profile_reconstruction/base
-  - /model/vae: base
-  - override /trainer/profile: vae
-  - /model/qformer: base
-  - override /model/encoder: modernbert_pretrained_qformer
+  - /preset/profile_reconstruction/vae_qformer
   - override /data/profile_pairs: sampled_canvas
   - _self_
 

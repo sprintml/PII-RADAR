@@ -3,8 +3,8 @@
 defaults:
   - /preset/profile_reconstruction/base
   - /model/vae: base
-  - override /trainer/profile: vae
   - /model/qformer: base
+  - override /trainer/profile: vae
   - override /model/encoder: modernbert_pretrained_qformer
   - _self_
 
