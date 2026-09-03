@@ -150,6 +150,7 @@ def evaluate_matched_shuffled_conditioning(
     show_progress: bool = True,
     seed: int = 21_337,
     permutation: Sequence[int] | None = None,
+    record_sinks: Mapping[str, Any] | None = None,
 ) -> MatchedShuffledConditioningEvaluation:
     """Evaluate identical stories with matched and shuffled target profiles.
 
@@ -160,6 +161,9 @@ def evaluate_matched_shuffled_conditioning(
     """
     if len(dataset) < 2:
         raise ValueError("Matched/shuffled evaluation requires at least two rows")
+    from .regen.artifacts import ROUTE_MATCHED, ROUTE_SHUFFLED
+
+    sinks = dict(record_sinks or {})
     shuffled_dataset = ShuffledConditioningDataset(
         dataset,
         seed=seed,
@@ -174,6 +178,8 @@ def evaluate_matched_shuffled_conditioning(
         dataloader_num_workers=dataloader_num_workers,
         copy_threshold=copy_threshold,
         show_progress=show_progress,
+        record_sink=sinks.get(ROUTE_MATCHED),
+        route=ROUTE_MATCHED,
     )
     shuffled = evaluate_profile_conditioned_regen(
         model=model,
@@ -184,6 +190,8 @@ def evaluate_matched_shuffled_conditioning(
         dataloader_num_workers=dataloader_num_workers,
         copy_threshold=copy_threshold,
         show_progress=show_progress,
+        record_sink=sinks.get(ROUTE_SHUFFLED),
+        route=ROUTE_SHUFFLED,
     )
     if matched.gate.sample_count != shuffled.gate.sample_count:
         raise RuntimeError("Matched and shuffled evaluations covered different rows")

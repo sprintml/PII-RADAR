@@ -1,0 +1,11 @@
+# @package _global_
+
+defaults:
+  - /model/architecture: deterministic_profile_ddim
+  - /model/backbone: modernbert_base
+  - /data/profile_pairs: ddim
+  - /trainer/ddim: deterministic
+  - /model/ddim: base
+  - _self_
+
+experiment_name: deterministic_profile_ddim

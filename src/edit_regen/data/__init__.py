@@ -44,6 +44,13 @@ _EXPORTS = {
     "resolve_target": (".registry", "resolve_target"),
     "PrivasisEvalDataset": (".profiles.evaluation", "PrivasisEvalDataset"),
     "AI4PrivacyEvalDataset": (".pii_masking", "AI4PrivacyEvalDataset"),
+    "SPYEvalDataset": (".spy", "SPYEvalDataset"),
+    "ExternalPIIEvalDataset": (".external_pii", "ExternalPIIEvalDataset"),
+    "ResolvedRecord": (".external_pii", "ResolvedRecord"),
+    "token_positions_for_spans": (
+        ".pii_positions",
+        "token_positions_for_spans",
+    ),
     "PROFILE_KEYS": (".contracts", "PROFILE_KEYS"),
     "CachedPrivasisProfileDataset": (
         ".profiles.reconstruction",

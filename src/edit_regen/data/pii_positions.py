@@ -85,19 +85,37 @@ def replace_placeholders_with_spans(
     return "".join(chunks), pii_spans
 
 
+def token_positions_for_spans(
+    offset_mapping: Sequence[Offset],
+    spans_by_key: Mapping[str, Sequence[CharacterSpan]],
+) -> Dict[str, List[int]]:
+    """Map character spans to indices of every overlapping token.
+
+    Unlike :func:`token_positions_for_pii_spans` the key set comes from the
+    supplied spans, so external annotation vocabularies can be aligned without
+    being projected onto the synthetic :data:`PII_KEYS`.
+    """
+
+    return {
+        str(key): sorted(
+            {
+                token_index
+                for token_index, (token_start, token_end) in enumerate(offset_mapping)
+                for span_start, span_end in spans
+                if token_start < span_end and token_end > span_start
+            }
+        )
+        for key, spans in spans_by_key.items()
+    }
+
+
 def token_positions_for_pii_spans(
     offset_mapping: Sequence[Offset],
     pii_spans: Mapping[str, Sequence[CharacterSpan]],
 ) -> Dict[str, List[int]]:
     """Map PII character spans to indices of overlapping input tokens."""
 
-    positions: Dict[str, List[int]] = {}
-    for pii_key in PII_KEYS:
-        token_indices = {
-            token_index
-            for token_index, (token_start, token_end) in enumerate(offset_mapping)
-            for span_start, span_end in pii_spans.get(pii_key, ())
-            if token_start < span_end and token_end > span_start
-        }
-        positions[pii_key] = sorted(token_indices)
-    return positions
+    return token_positions_for_spans(
+        offset_mapping,
+        {pii_key: pii_spans.get(pii_key, ()) for pii_key in PII_KEYS},
+    )

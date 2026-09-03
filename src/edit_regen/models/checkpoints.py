@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import torch
@@ -74,6 +74,37 @@ def checkpoint_component_hashes(
     }
 
 
+def validate_component_hashes(
+    metadata: Mapping[str, object],
+    state_dict: Mapping[str, torch.Tensor],
+    components: Sequence[str],
+) -> dict[str, str]:
+    """Recompute and verify a subset of an adapter checkpoint's component hashes."""
+    stored = metadata.get("component_hashes")
+    if not isinstance(stored, Mapping):
+        raise ValueError("Source checkpoint has no component hashes")
+    actual: dict[str, str] = {}
+    for component in components:
+        prefix = f"{component}."
+        selected = {
+            name: value
+            for name, value in state_dict.items()
+            if name.startswith(prefix)
+            or (component == "canvas" and name == "canvas_embedding")
+            or (
+                component == "decoder_lora"
+                and name.startswith("decoder.")
+                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
+            )
+        }
+        if not selected:
+            raise ValueError(f"Source checkpoint component {component!r} is empty")
+        actual[component] = state_dict_sha256(selected)
+        if stored.get(component) != actual[component]:
+            raise ValueError(f"Source checkpoint {component} component hash is invalid")
+    return actual
+
+
 def resolve_model_checkpoint(checkpoint_path: str | Path) -> Path:
     """Resolve a checkpoint file or directory under the ``model.pth`` contract."""
     path = Path(checkpoint_path)
@@ -115,6 +146,8 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
         if metadata.get("checkpoint_type") == "profile_conditioned_regen":
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         if metadata.get("checkpoint_type") == "vae_profile_ddim":
+            metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
+        if metadata.get("checkpoint_type") == "deterministic_profile_ddim":
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         payload = {
             "metadata": metadata,
@@ -201,6 +234,15 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     key
                     for key in expected_metadata
                     if key not in {"state_dict_sha256", "source_vae_checkpoint"}
+                )
+            elif checkpoint_type == "deterministic_profile_ddim" and version in {1}:
+                actual_hash = state_dict_sha256(state_dict)
+                if comparison_metadata.get("state_dict_sha256") != actual_hash:
+                    raise ValueError("Deterministic profile DDIM checkpoint hash is invalid")
+                identity_keys = tuple(
+                    key
+                    for key in expected_metadata
+                    if key not in {"state_dict_sha256", "source_checkpoint"}
                 )
             elif checkpoint_type == "profile_conditioned_regen" and version in {1, 2}:
                 actual_hash = state_dict_sha256(state_dict)

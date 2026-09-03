@@ -18,3 +18,11 @@ evaluation:
   matched_shuffled_seed: 21337
   cache_path: null
   source_cache_path: null
+
+  # Per-run artifact directory: per-record Arrow counters, a provenance
+  # manifest, the report's CSV tables, and REPORT_INSTRUCTIONS.md. Reports are
+  # written from these rather than from Slurm logs. Set to null to disable; the
+  # <task>_*_metrics.json is written either way.
+  artifact_dir: ${evaluation.output_dir}/artifacts
+  # Hashing a multi-GB checkpoint costs ~10-30s per task; false for smoke runs.
+  artifact_checkpoint_sha256: true

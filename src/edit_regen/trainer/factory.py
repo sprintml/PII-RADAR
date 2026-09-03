@@ -14,6 +14,7 @@ from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_encoding import ProfileEncodingTrainer
 from .vae_profile_encoding import VAEProfileEncodingTrainer
 from .vae_profile_ddim import VAEProfileDDIMTrainer
+from .deterministic_profile_ddim import DeterministicProfileDDIMTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .regen import ReGenTrainer
 
@@ -140,6 +141,13 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
             data_args,
             training_args,
         )
+    if training_args.trainer_class == "DeterministicProfileDDIMTrainer":
+        return get_deterministic_profile_ddim_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
     if training_args.trainer_class == "FixedNoiseProfileEncodingTrainer":
         return get_fixed_noise_profile_encoding_trainer(
             model,
@@ -167,6 +175,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
         "'VAEProfileEncodingTrainer', "
         "'VAEProfileDDIMTrainer', "
+        "'DeterministicProfileDDIMTrainer', "
         "'FixedNoiseProfileEncodingTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
@@ -244,6 +253,22 @@ def get_vae_profile_ddim_trainer(
 ) -> VAEProfileDDIMTrainer:
     return _get_trainer(
         VAEProfileDDIMTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        data_mode=DataMode.VAE_PROFILE_DDIM,
+    )
+
+
+def get_deterministic_profile_ddim_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> DeterministicProfileDDIMTrainer:
+    return _get_trainer(
+        DeterministicProfileDDIMTrainer,
         model,
         tokenizer,
         data_args,

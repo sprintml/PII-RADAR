@@ -12,7 +12,7 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
 
-from .base import TaskDataset
+from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
 PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
@@ -21,26 +21,6 @@ MASK_SERIALIZATION = "ai4privacy-privacy-mask-v1"
 _DEFAULT_ENGLISH_VALIDATION_FILE = (
     "data/validation/1english_openpii_8k.jsonl"
 )
-
-
-def _token_positions(
-    offset_mapping: Sequence[tuple[int, int]],
-    spans_by_type: Mapping[str, Sequence[tuple[int, int]]],
-) -> dict[str, list[int]]:
-    """Map exact character spans to every overlapping model token."""
-    return {
-        pii_type: sorted(
-            {
-                token_index
-                for token_index, (token_start, token_end) in enumerate(
-                    offset_mapping
-                )
-                for span_start, span_end in spans
-                if token_start < span_end and token_end > span_start
-            }
-        )
-        for pii_type, spans in spans_by_type.items()
-    }
 
 
 def _format_mask_profile(
@@ -59,7 +39,7 @@ def _format_mask_profile(
     return "; ".join(parts)
 
 
-class AI4PrivacyEvalDataset(TaskDataset):
+class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
     """Create token-aligned copy/edit targets from AI4Privacy masks.
 
     The source and target PII values are intentionally identical: this external
@@ -87,20 +67,6 @@ class AI4PrivacyEvalDataset(TaskDataset):
         num_samples: int | None = None,
         **kwargs,
     ) -> None:
-        if tokenizer is None:
-            raise ValueError("tokenizer is required for AI4PrivacyEvalDataset")
-        copy_token_id = getattr(tokenizer, "copy_token_id", None)
-        if copy_token_id is None:
-            raise ValueError(
-                "AI4PrivacyEvalDataset requires a tokenizer with copy_token_id; "
-                "load the tokenizer through RegenTokenizer"
-            )
-        if not dataset_name:
-            raise ValueError("dataset_name is required for AI4PrivacyEvalDataset")
-        if dataset_name == DATASET_NAME and revision != PINNED_REVISION:
-            raise ValueError(
-                f"{DATASET_NAME} must use revision {PINNED_REVISION}"
-            )
         if not split:
             raise ValueError("split is required for AI4PrivacyEvalDataset")
         if data_file is not None and data_files is not None:
@@ -125,25 +91,25 @@ class AI4PrivacyEvalDataset(TaskDataset):
         ):
             raise ValueError("AI4Privacy data files must be non-empty strings")
 
-        self.tokenizer = tokenizer
-        self.encoder_tokenizer = encoder_tokenizer
-        self.copy_token_id = int(copy_token_id)
-        self.dataset_name = str(dataset_name)
-        self.revision = str(revision)
         self.split = str(split)
         self.data_files = selected_files
         self.language = None if language is None else str(language)
         self.languages = [] if languages is None else [str(x) for x in languages]
-        self.cache_dir = cache_dir
-        self.skipped_record_count = 0
         self.source_record_count = 0
         self._observed_languages: set[str] = set()
         self._observed_labels: set[str] = set()
         super().__init__(
             args=args,
+            tokenizer=tokenizer,
+            encoder_tokenizer=encoder_tokenizer,
+            dataset_name=dataset_name,
+            revision=revision,
+            canonical_dataset_name=DATASET_NAME,
+            pinned_revision=PINNED_REVISION,
+            cache_dir=cache_dir,
             metadata_paths=[
-                f"hf://datasets/{self.dataset_name}@{self.revision}/{path}"
-                for path in self.data_files
+                f"hf://datasets/{dataset_name}@{revision}/{path}"
+                for path in selected_files
             ],
             num_samples=num_samples,
             **kwargs,
@@ -261,104 +227,16 @@ class AI4PrivacyEvalDataset(TaskDataset):
                     ):
                         return
 
-    def _tokenize(
-        self,
-        text: str,
-        *,
-        record_id: str,
-    ) -> tuple[list[int], list[tuple[int, int]]]:
-        try:
-            tokenized = self.tokenizer(
-                text,
-                add_special_tokens=False,
-                return_offsets_mapping=True,
-            )
-        except (NotImplementedError, TypeError, ValueError) as error:
-            raise ValueError(
-                "AI4PrivacyEvalDataset requires a fast tokenizer with offsets"
-            ) from error
-        offsets = tokenized.get("offset_mapping")
-        if offsets is None:
-            raise ValueError(
-                "AI4PrivacyEvalDataset requires tokenizer offset_mapping"
-            )
-        input_ids = [int(value) for value in tokenized["input_ids"]]
-        try:
-            normalized_offsets = [
-                (int(token_start), int(token_end))
-                for token_start, token_end in offsets
-            ]
-        except (TypeError, ValueError) as error:
-            raise ValueError(
-                f"Tokenizer returned invalid offsets for record {record_id!r}"
-            ) from error
-        if len(input_ids) != len(normalized_offsets):
-            raise ValueError(
-                f"Tokenizer returned misaligned IDs for record {record_id!r}"
-            )
-        if self.tokenizer.eos_token_id is not None:
-            input_ids.append(int(self.tokenizer.eos_token_id))
-        return input_ids, normalized_offsets
-
-    def _encode_profile(
-        self,
-        entries: Sequence[tuple[int, int, str, str]],
-        *,
-        record_id: str,
-    ) -> list[int]:
-        if self.encoder_tokenizer is None:
-            raise ValueError("encoder_tokenizer is required to encode a profile")
-        profile_text = _format_mask_profile(entries)
-        if not profile_text:
-            raise ValueError(f"Record {record_id!r} has an empty mask profile")
-        tokenized = self.encoder_tokenizer(
-            profile_text,
-            add_special_tokens=True,
-            padding=False,
-            truncation=False,
-        )
-        input_ids = [int(value) for value in tokenized["input_ids"]]
-        if not input_ids:
-            raise ValueError(
-                f"Encoder tokenizer returned no tokens for record {record_id!r}"
-            )
-        return input_ids
-
-    def __getitem__(self, index: int) -> dict[str, Any]:
+    def _resolve_record(self, index: int) -> ResolvedRecord:
         record = self.samples[index]
         record_id = str(record["record_id"])
-        input_ids, offsets = self._tokenize(
-            str(record["text"]), record_id=record_id
+        return ResolvedRecord(
+            record_id=record_id,
+            text=str(record["text"]),
+            spans_by_type=record["spans_by_type"],
+            profile_text=_format_mask_profile(record["profile_entries"]),
+            extra={"language": record.get("language")},
         )
-        pii_positions = _token_positions(offsets, record["spans_by_type"])
-        pii_token_positions = {
-            position for positions in pii_positions.values() for position in positions
-        }
-        if not pii_token_positions:
-            raise ValueError(f"Record {record_id!r} has no tokenized PII positions")
-        labels = [
-            token_id if position in pii_token_positions else self.copy_token_id
-            for position, token_id in enumerate(input_ids)
-        ]
-        sample = {
-            "record_id": record_id,
-            "language": record.get("language"),
-            "text": record["text"],
-            "input_ids": input_ids,
-            "labels": labels,
-            "pii_positions": pii_positions,
-        }
-        if self.encoder_tokenizer is not None:
-            encoder_input_ids = self._encode_profile(
-                record["profile_entries"], record_id=record_id
-            )
-            sample.update(
-                {
-                    "encoder_input_ids": encoder_input_ids,
-                    "encoder_attention_mask": [1] * len(encoder_input_ids),
-                }
-            )
-        return sample
 
 
 __all__ = [

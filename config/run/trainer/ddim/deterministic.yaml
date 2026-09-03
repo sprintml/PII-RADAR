@@ -1,0 +1,8 @@
+# @package trainer
+
+defaults:
+  - base
+  - _self_
+
+name: deterministic
+trainer_class: DeterministicProfileDDIMTrainer

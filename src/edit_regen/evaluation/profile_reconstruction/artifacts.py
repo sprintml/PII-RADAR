@@ -7,16 +7,20 @@ schema, the directory layout, and the manifest keys cannot drift apart.
 
 from __future__ import annotations
 
-import csv
 import json
-import os
-import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
-import pyarrow.ipc as ipc
+
+from ..artifact_io import (
+    ShardWriter,
+    git_commit,
+    read_shard_batches,
+    write_csv,
+    write_json,
+)
 
 
 MANIFEST_FILENAME = "manifest.json"
@@ -81,49 +85,6 @@ def retrieval_schema() -> pa.Schema:
     )
 
 
-class ShardWriter:
-    """Stream record batches into one Arrow IPC file."""
-
-    def __init__(self, path: Path, schema: pa.Schema) -> None:
-        self.path = Path(path)
-        self.schema = schema
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._temporary = self.path.with_suffix(self.path.suffix + ".partial")
-        self._handle = self._temporary.open("wb")
-        self._writer = ipc.new_file(self._handle, schema)
-        self.rows = 0
-
-    def write(self, columns: Mapping[str, Sequence[Any]]) -> None:
-        missing = [name for name in self.schema.names if name not in columns]
-        if missing:
-            raise KeyError(f"decode batch is missing {missing}")
-        batch = pa.record_batch(
-            [pa.array(columns[name], type=field.type) for name, field in
-             zip(self.schema.names, self.schema, strict=True)],
-            schema=self.schema,
-        )
-        self._writer.write_batch(batch)
-        self.rows += batch.num_rows
-
-    def close(self) -> None:
-        self._writer.close()
-        self._handle.close()
-        # Promote atomically so a killed worker never leaves a half shard that
-        # the CPU phase would silently read as complete.
-        os.replace(self._temporary, self.path)
-
-    def __enter__(self) -> "ShardWriter":
-        return self
-
-    def __exit__(self, *exception: Any) -> None:
-        if exception[0] is None:
-            self.close()
-        else:
-            self._writer.close()
-            self._handle.close()
-            self._temporary.unlink(missing_ok=True)
-
-
 def shard_path(run_dir: Path, kind: str, rank: int) -> Path:
     return Path(run_dir) / DECODE_DIRNAME / f"{kind}-shard-{int(rank):03d}.arrow"
 
@@ -131,48 +92,17 @@ def shard_path(run_dir: Path, kind: str, rank: int) -> Path:
 def read_shards(run_dir: Path, kind: str) -> Iterator[pa.RecordBatch]:
     """Yield every record batch of one artifact kind in shard order."""
     directory = Path(run_dir) / DECODE_DIRNAME
-    paths = sorted(directory.glob(f"{kind}-shard-*.arrow"))
-    if not paths:
+    try:
+        yield from read_shard_batches(directory, f"{kind}-shard-*.arrow")
+    except FileNotFoundError as error:
         raise FileNotFoundError(
             f"No {kind!r} shards under {directory}. Run the decode phase first."
-        )
-    for path in paths:
-        with pa.memory_map(str(path), "r") as source:
-            reader = ipc.open_file(source)
-            for index in range(reader.num_record_batches):
-                yield reader.get_batch(index)
+        ) from error
 
 
 def has_shards(run_dir: Path, kind: str) -> bool:
     directory = Path(run_dir) / DECODE_DIRNAME
     return any(directory.glob(f"{kind}-shard-*.arrow"))
-
-
-def git_commit() -> str | None:
-    """Return the current commit, or None outside a git checkout."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=Path(__file__).resolve().parents[4],
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return result.stdout.strip() or None
-
-
-def write_json(path: Path, payload: Mapping[str, Any]) -> Path:
-    """Write one JSON document atomically."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".partial")
-    with temporary.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, sort_keys=True, allow_nan=False)
-        handle.write("\n")
-    os.replace(temporary, path)
-    return path
 
 
 def write_manifest(run_dir: Path, payload: Mapping[str, Any]) -> Path:
@@ -246,21 +176,6 @@ def merge_shard_manifests(run_dir: Path) -> dict[str, Any]:
     ]
     head["decode_seconds"] = max(float(shard["decode_seconds"]) for shard in shards)
     return head
-
-
-def write_csv(
-    path: Path, fieldnames: Sequence[str], rows: Sequence[Mapping[str, Any]]
-) -> Path:
-    """Write one CSV with a stable column order."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".csv.partial")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(temporary, path)
-    return path
 
 
 __all__ = [

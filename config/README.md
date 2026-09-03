@@ -106,6 +106,7 @@ Did you mean 'trainer.num_train_epochs'?
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
+| frozen deterministic encoder for the DDIM | `model.architecture.deterministic_checkpoint_path` |
 
 `trainer.global_train_batch_size` is the effective batch across ranks and
 accumulation; Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and
@@ -115,9 +116,21 @@ change the intended batch.
 `trainer.trainer_class` defaults to `auto`, which picks the trainer from
 `model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for
 `profile_conditioned_regen_*`, `VAEProfileDDIMTrainer` for `vae_profile_ddim`,
+`DeterministicProfileDDIMTrainer` for `deterministic_profile_ddim`,
 `ReGenTrainer` for `regen_*`, `ProfileEncodingTrainer` for `profile_encoding_*`,
 and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
 that inference.
+
+`preset=deterministic_profile_ddim` trains the same posterior-space denoiser
+architecture as `preset=vae_profile_ddim`, but against a frozen **deterministic**
+`profile_reconstruction/modernbert*`-style checkpoint (no VAE/posterior stage
+required) via `model.architecture.deterministic_checkpoint_path`. It reuses the
+`model.ddim` topology and `data/profile_pairs/ddim` dataset unchanged. The
+wandb text-decode monitor and CLI evaluation (`src.edit_regen.evaluate`) are
+not implemented for this variant yet — a rank-zero monitor step raises
+`NotImplementedError` if `trainer.report_to` includes `wandb`; run with a
+`report_to` that omits it. Representation-space validation metrics (loss,
+mean/std drift, sliced Wasserstein distance) still run normally.
 
 ## Layout
 
@@ -287,6 +300,27 @@ python -m src.edit_regen.evaluate \
 python -m src.edit_regen.evaluate \
   preset=profile_conditioned_regen \
   evaluation.dataset_task=ai4privacy_pii_masking_300k_english_validation
+
+sbatch slurm/spy_eval.sbatch \
+  preset=profile_conditioned_regen \
+  trainer.output_dir=models/profile_conditioned_regen_fixed_noise_init
+```
+
+Each ReGen evaluation writes both the machine-readable
+`<task>_*_metrics.json` under `evaluation.output_dir` and an artifact directory
+under `evaluation.artifact_dir` (default `${evaluation.output_dir}/artifacts`)
+holding per-record Arrow counters, a provenance manifest, the report's CSV
+tables and `REPORT_INSTRUCTIONS.md`. Reports are written from the artifacts.
+Set `evaluation.artifact_dir=null` to skip them, or
+`evaluation.artifact_checkpoint_sha256=false` to skip hashing a multi-gigabyte
+checkpoint on a smoke run. The CSV phase needs no GPU and can be re-run:
+
+```bash
+python -m src.edit_regen.evaluation.regen metrics \
+  --run-dir evaluation_outputs/artifacts/<run>/<task>
+
+python -m src.edit_regen.evaluation.regen report \
+  --root evaluation_outputs/artifacts
 ```
 
 For what the models, datasets, and evaluators actually do at runtime — cache

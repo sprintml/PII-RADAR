@@ -294,6 +294,7 @@ class TextModelArguments:
     pretrained_ckpt_path: str | None = None
     initialization_ckpt_path: str | None = None
     vae_checkpoint_path: str | None = None
+    deterministic_checkpoint_path: str | None = None
     trust_remote_code: bool = False
     attn_implementation: str = "sdpa"
 
@@ -476,6 +477,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
             "VAEProfileDDIMTrainer",
+            "DeterministicProfileDDIMTrainer",
         }:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()

@@ -33,6 +33,7 @@ def evaluate(config: DictConfig) -> Path:
     num_samples = (
         int(options.num_samples) if options.num_samples is not None else None
     )
+    artifact_dir = options.get("artifact_dir")
     if str(config.model.architecture.llm_name) == "vae_profile_ddim":
         if (
             dataset_task is not None
@@ -75,6 +76,10 @@ def evaluate(config: DictConfig) -> Path:
                 options.get("matched_shuffled_conditioning", False)
             ),
             matched_shuffled_seed=int(options.get("matched_shuffled_seed", 21337)),
+            artifact_dir=str(artifact_dir) if artifact_dir is not None else None,
+            artifact_checkpoint_sha256=bool(
+                options.get("artifact_checkpoint_sha256", True)
+            ),
         )
     if result["evaluator"] == "vae_profile_ddim":
         generated = result["generation"]
@@ -112,6 +117,23 @@ def evaluate(config: DictConfig) -> Path:
         json.dump(result, handle, indent=2, sort_keys=True, allow_nan=False)
         handle.write("\n")
     print(f"Saved evaluation results to {output_path}")
+    if artifact_dir is not None and result["evaluator"] != "vae_profile_ddim":
+        # After the JSON write, so a CSV bug cannot lose the GPU work. Allowed to
+        # raise: the Arrow shard is already durable, and
+        # `python -m src.edit_regen.evaluation.regen metrics` re-derives the rest.
+        from src.edit_regen.evaluation.regen import (
+            artifact_run_directory,
+            finalize_artifacts,
+        )
+
+        run_dir = artifact_run_directory(
+            str(artifact_dir),
+            experiment_name(config),
+            result["checkpoint_path"],
+            dataset_task,
+        )
+        finalize_artifacts(run_dir, metrics_json_path=output_path)
+        print(f"Wrote ReGen evaluation artifacts to {run_dir}")
     return output_path
 
 

@@ -55,13 +55,17 @@ class _DDIMMonitorCallback(TrainerCallback):
 class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
     """Optimize only the FP32 conditional denoiser over frozen VAE means."""
 
+    _ADAPTER_CLASS_NAME = "VAEProfileDDIM"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.model_accepts_loss_kwargs = False
         self._reporting_strategy = DDIMReportingStrategy()
         adapter = self._adapter_model()
-        if adapter.__class__.__name__ != "VAEProfileDDIM":
-            raise TypeError("VAEProfileDDIMTrainer requires VAEProfileDDIM")
+        if adapter.__class__.__name__ != self._ADAPTER_CLASS_NAME:
+            raise TypeError(
+                f"{type(self).__name__} requires {self._ADAPTER_CLASS_NAME}"
+            )
         adapter.assert_frozen_source()
         trainable = [
             name for name, value in adapter.named_parameters() if value.requires_grad

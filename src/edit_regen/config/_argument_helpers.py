@@ -230,6 +230,8 @@ def _validate_and_constrain(
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
         elif llm_name == "vae_profile_ddim":
             training_args.trainer_class = "VAEProfileDDIMTrainer"
+        elif llm_name == "deterministic_profile_ddim":
+            training_args.trainer_class = "DeterministicProfileDDIMTrainer"
         elif llm_name.startswith("regen_"):
             training_args.trainer_class = "ReGenTrainer"
         elif llm_name.startswith("profile_encoding_"):

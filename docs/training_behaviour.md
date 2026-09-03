@@ -37,6 +37,64 @@ is same-value reconstruction; TPR/TNR are the intended metrics.
 English records from the pinned training file. It uses the training file because
 the English validation file contains fewer than 10,000 records.
 
+The SPY evaluation tasks, `spy_legal_questions` (4,197 records) and
+`spy_medical_consultations` (4,491), read the pinned placeholder JSONL files of
+`mks-logic/SPY` and render each record's `<TYPE>` placeholders with Faker at load
+time, over seven PII types: `ADDRESS`, `EMAIL`, `ID_NUM`, `NAME`, `PHONE_NUM`,
+`URL`, `USERNAME`. Because values are inserted at annotated positions the spans
+are exact by construction, and one value per type per record means a record's
+values form a coherent profile.
+
+Three consequences worth knowing:
+
+- `faker_seed` is part of the task identity alongside `revision`, and so is the
+  installed Faker version; both are recorded in the result metadata. Upstream's
+  own `SPY.py` shuffles with the unseeded global `random` module and is therefore
+  not reproducible; this loader draws each record's values from an RNG keyed by
+  `(faker_seed, subset, source_index)`, which is invariant to read order and
+  `num_samples`.
+- Its published loading script cannot be used at all: `datasets` 5 removed
+  script-based loading. The JSONL files are read directly. Its
+  `trailing_whitespaces` column is also unusable — it disagrees with `tokens` in
+  about 98% of rows — but tokens carry their own trailing whitespace, so the text
+  is reconstructed by concatenation.
+- SPY's prose also contains PII-looking strings that upstream left un-annotated,
+  so its copy specificity (TNR) is a lower bound.
+
+Like Privasis and AI4Privacy, SPY supplies detection spans rather than
+token-aligned alternative profiles, so replacement accuracy on it is same-value
+reconstruction; TPR/TNR and per-type recall are the intended metrics.
+
+### Shared machinery and evaluation artifacts
+
+All three external corpora share
+`src/edit_regen/data/external_pii.py::ExternalPIIEvalDataset`, which owns
+decoder tokenization with offsets, character-span-to-token alignment, copy/edit
+label construction and profile encoding. A dataset supplies only `add_samples`
+and `_resolve_record`. Note that `evaluate_configured_regen` reads
+`conditioning_profile_fields` and `conditioning_profile_serialization` with a
+*defaulting* `getattr`, so hoisting either into the base class would silently
+change the Privasis metrics JSON; `tests/test_external_pii_dataset.py` pins that.
+
+Every ReGen evaluation also writes an artifact directory under
+`evaluation.artifact_dir` (default `${evaluation.output_dir}/artifacts`): one
+Arrow row of counters per evaluated record, a provenance manifest including the
+checkpoint SHA-256, the report's CSV tables, and `REPORT_INSTRUCTIONS.md`.
+Reports are written from those files rather than from Slurm logs. The artifacts
+hold no story text, profile text or token ids. The per-record totals are
+reconciled against the metric containers before any shard is promoted, so a
+drifting reduction fails loudly instead of producing a wrong artifact. Tables can
+be re-derived on CPU with
+`python -m src.edit_regen.evaluation.regen metrics --run-dir <dir>`, and rolled
+up across tasks with `... regen report --root <artifact-root>`.
+
+The artifacts add two counters the metrics JSON cannot express:
+`replacement_correct_on_predicted_edit` and, from it,
+`attempted_replacement_accuracy` — accuracy among positions where the gate
+actually chose edit — plus `copied_contribution`, the share of the reported
+replacement accuracy that comes purely from false-negative copies. On a
+same-value task those are the only defensible replacement figures.
+
 ## Attention backend
 
 The ReGen Qwen architecture selects `attn_implementation: sdpa`. PyTorch's
@@ -99,6 +157,20 @@ torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
 topology-matching bidirectional rank-8 reconstruction adapter configured by
 `model.architecture.initialization_ckpt_path`. A VAE checkpoint is restored with
 `model.architecture.pretrained_ckpt_path`; the two settings have distinct contracts.
+
+`preset=vae_profile_ddim` trains a conditional DDIM denoiser over the frozen
+posterior *mean* of a trained VAE checkpoint, set via
+`model.architecture.vae_checkpoint_path`. `preset=deterministic_profile_ddim`
+trains the same denoiser architecture directly over a frozen **deterministic**
+reconstruction checkpoint's raw encoder output instead (set via
+`model.architecture.deterministic_checkpoint_path`), skipping the VAE stage
+entirely — the eval-mode deterministic encoder output plays exactly the role
+the VAE posterior mean plays for `vae_profile_ddim`, since neither the
+diffusion training nor the eta-zero sampling ever depend on posterior
+std/log-variance. Both presets share the same `model.ddim` topology, dataset,
+and `pretrained_ckpt_path`-based resume contract for the trained denoiser
+checkpoint. The wandb text-decode monitor and `src.edit_regen.evaluate` CLI
+path are only implemented for `vae_profile_ddim` so far.
 
 Each training log window reports `vae_objective`, reconstruction NLL per
 profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,

@@ -23,10 +23,10 @@ from src.edit_regen.config import (
 )
 
 from .checkpoints import (
-    checkpoint_component_hashes,
     resolve_model_checkpoint,
     sha256_file,
     state_dict_sha256,
+    validate_component_hashes,
 )
 from .lora import inject_qwen_attention_lora
 from .profile_encoder import (
@@ -237,34 +237,158 @@ def _source_payload(checkpoint_path: str | Path) -> tuple[Path, dict, dict]:
     return path, dict(metadata), state_dict
 
 
-def _validate_component_hashes(
-    metadata: Mapping[str, object],
-    state_dict: Mapping[str, Tensor],
-    components: Sequence[str],
-) -> dict[str, str]:
-    stored = metadata.get("component_hashes")
-    if not isinstance(stored, Mapping):
-        raise ValueError("Source VAE checkpoint has no component hashes")
-    actual: dict[str, str] = {}
-    for component in components:
-        prefix = f"{component}."
-        selected = {
-            name: value
-            for name, value in state_dict.items()
-            if name.startswith(prefix)
-            or (component == "canvas" and name == "canvas_embedding")
-            or (
-                component == "decoder_lora"
-                and name.startswith("decoder.")
-                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
-            )
-        }
-        if not selected:
-            raise ValueError(f"Source VAE component {component!r} is empty")
-        actual[component] = state_dict_sha256(selected)
-        if stored.get(component) != actual[component]:
-            raise ValueError(f"Source VAE {component} component hash is invalid")
-    return actual
+def assert_frozen(named_modules: Sequence[tuple[str, nn.Module]]) -> None:
+    """Prove every listed module remains immutable and in eval mode."""
+    trainable = [
+        name
+        for module_name, module in named_modules
+        for name, parameter in module.named_parameters()
+        if parameter.requires_grad
+    ]
+    if trainable:
+        raise RuntimeError(f"Frozen source exposes trainable parameters: {trainable}")
+    if any(module.training for _, module in named_modules):
+        raise RuntimeError("Frozen source modules must remain in eval mode")
+
+
+def _schedule_values(values: Tensor, timesteps: Tensor) -> Tensor:
+    selected = values.to(device=timesteps.device)[timesteps.long()]
+    return selected.view(-1, 1, 1)
+
+
+def run_diffusion_loss(
+    denoiser: "ConditionalVelocityMLP",
+    alpha_bars: Tensor,
+    ddim_config: ProfileDDIMConfig,
+    target: Tensor,
+    layout_value_token_counts: Tensor,
+    qwen_total_lengths: Tensor,
+    *,
+    timesteps: Tensor | None = None,
+    noise: Tensor | None = None,
+) -> "VAEProfileDDIMOutput":
+    """Apply cosine forward diffusion and the v-prediction MSE objective."""
+    if target.ndim != 3 or target.shape[1:] != (
+        ddim_config.latent_slots,
+        ddim_config.latent_dim,
+    ):
+        raise ValueError("target must be shaped [batch, slots, latent_dim]")
+    batch_size = target.shape[0]
+    device = target.device
+    if timesteps is None:
+        timesteps = torch.randint(
+            ddim_config.diffusion_steps, (batch_size,), device=device
+        )
+    else:
+        timesteps = timesteps.to(device=device, dtype=torch.long)
+    if timesteps.shape != (batch_size,) or (
+        (timesteps < 0).any() or (timesteps >= ddim_config.diffusion_steps).any()
+    ):
+        raise ValueError("timesteps are outside the configured schedule")
+    noise = (
+        torch.randn_like(target, dtype=torch.float32)
+        if noise is None
+        else noise.to(device=device, dtype=torch.float32)
+    )
+    if noise.shape != target.shape or not torch.isfinite(noise).all():
+        raise ValueError("noise must be finite and match target")
+    with torch.autocast(device_type=device.type, enabled=False):
+        target = target.float()
+        alpha_bar = _schedule_values(alpha_bars, timesteps)
+        sqrt_alpha = alpha_bar.sqrt()
+        sqrt_one_minus_alpha = (1.0 - alpha_bar).sqrt()
+        noisy = sqrt_alpha * target + sqrt_one_minus_alpha * noise
+        velocity = sqrt_alpha * noise - sqrt_one_minus_alpha * target
+        predicted = denoiser(
+            noisy,
+            timesteps,
+            layout_value_token_counts,
+            qwen_total_lengths,
+        )
+        per_example = (predicted - velocity).square().mean(dim=(1, 2))
+        snr = (alpha_bar / (1.0 - alpha_bar).clamp_min(1.0e-12)).flatten()
+    return VAEProfileDDIMOutput(
+        loss=per_example.mean(),
+        per_example_loss=per_example,
+        timesteps=timesteps,
+        snr=snr,
+        target_velocity=velocity,
+        predicted_velocity=predicted,
+        noisy_latent=noisy,
+        posterior_mean=target,
+    )
+
+
+@torch.no_grad()
+def run_ddim_sample(
+    denoiser: "ConditionalVelocityMLP",
+    alpha_bars: Tensor,
+    ddim_config: ProfileDDIMConfig,
+    layout_value_token_counts: Tensor,
+    qwen_total_lengths: Tensor,
+    *,
+    initial_noise: Tensor | None = None,
+    generator: torch.Generator | None = None,
+    sampling_steps: int | None = None,
+) -> Tensor:
+    """Draw deterministic eta-zero DDIM latents for the supplied layouts."""
+    batch_size = layout_value_token_counts.shape[0]
+    device = layout_value_token_counts.device
+    steps = int(sampling_steps or ddim_config.ddim_sampling_steps)
+    if steps <= 0 or steps > ddim_config.diffusion_steps:
+        raise ValueError("sampling_steps are outside the diffusion schedule")
+    if initial_noise is None:
+        latent = torch.randn(
+            batch_size,
+            ddim_config.latent_slots,
+            ddim_config.latent_dim,
+            device=device,
+            dtype=torch.float32,
+            generator=generator,
+        )
+    else:
+        latent = initial_noise.to(device=device, dtype=torch.float32).clone()
+    if latent.shape != (
+        batch_size,
+        ddim_config.latent_slots,
+        ddim_config.latent_dim,
+    ):
+        raise ValueError("initial_noise must be shaped [batch, slots, latent_dim]")
+    schedule = torch.linspace(
+        ddim_config.diffusion_steps - 1,
+        0,
+        steps,
+        device=device,
+        dtype=torch.float64,
+    ).round().long()
+    # Rounding cannot duplicate when steps <= diffusion_steps, but keeping
+    # this assertion makes sampler identity explicit in checkpoints/tests.
+    if schedule.unique().numel() != steps:
+        raise RuntimeError("DDIM timestep selection contains duplicates")
+    for index, timestep in enumerate(schedule):
+        timesteps = timestep.expand(batch_size)
+        alpha = alpha_bars[timestep].float()
+        predicted_velocity = denoiser(
+            latent,
+            timesteps,
+            layout_value_token_counts,
+            qwen_total_lengths,
+        )
+        predicted_x0 = alpha.sqrt() * latent - (
+            1.0 - alpha
+        ).sqrt() * predicted_velocity
+        predicted_noise = (1.0 - alpha).sqrt() * latent + alpha.sqrt() * (
+            predicted_velocity
+        )
+        previous_alpha = (
+            torch.ones((), device=device, dtype=torch.float32)
+            if index + 1 == len(schedule)
+            else alpha_bars[schedule[index + 1]].float()
+        )
+        latent = previous_alpha.sqrt() * predicted_x0 + (
+            1.0 - previous_alpha
+        ).sqrt() * predicted_noise
+    return latent.float()
 
 
 class VAEProfileDDIM(nn.Module):
@@ -393,7 +517,7 @@ class VAEProfileDDIM(nn.Module):
         else:
             encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         posterior = GaussianProfileLatent(ddim_config.latent_dim, vae_config)
-        hashes = _validate_component_hashes(
+        hashes = validate_component_hashes(
             metadata, source_state, ("encoder", "posterior")
         )
         model = cls(
@@ -437,19 +561,7 @@ class VAEProfileDDIM(nn.Module):
 
     def assert_frozen_source(self) -> None:
         """Prove the source target network remains immutable and in eval mode."""
-        trainable = [
-            name
-            for module_name, module in (
-                ("encoder", self.encoder),
-                ("posterior", self.posterior),
-            )
-            for name, parameter in module.named_parameters()
-            if parameter.requires_grad
-        ]
-        if trainable:
-            raise RuntimeError(f"Frozen VAE exposes trainable parameters: {trainable}")
-        if self.encoder.training or self.posterior.training:
-            raise RuntimeError("Frozen VAE encoder/posterior must remain in eval mode")
+        assert_frozen((("encoder", self.encoder), ("posterior", self.posterior)))
 
     @torch.no_grad()
     def encode_target(
@@ -463,10 +575,6 @@ class VAEProfileDDIM(nn.Module):
             raise RuntimeError("Posterior-mean targets must be detached")
         return mean.detach()
 
-    def _schedule_values(self, values: Tensor, timesteps: Tensor) -> Tensor:
-        selected = values.to(device=timesteps.device)[timesteps.long()]
-        return selected.view(-1, 1, 1)
-
     def diffusion_loss(
         self,
         target: Tensor,
@@ -477,55 +585,15 @@ class VAEProfileDDIM(nn.Module):
         noise: Tensor | None = None,
     ) -> VAEProfileDDIMOutput:
         """Apply cosine forward diffusion and the v-prediction MSE objective."""
-        if target.ndim != 3 or target.shape[1:] != (
-            self.ddim_config.latent_slots,
-            self.ddim_config.latent_dim,
-        ):
-            raise ValueError("target must be shaped [batch, slots, latent_dim]")
-        batch_size = target.shape[0]
-        device = target.device
-        if timesteps is None:
-            timesteps = torch.randint(
-                self.ddim_config.diffusion_steps, (batch_size,), device=device
-            )
-        else:
-            timesteps = timesteps.to(device=device, dtype=torch.long)
-        if timesteps.shape != (batch_size,) or (
-            (timesteps < 0).any()
-            or (timesteps >= self.ddim_config.diffusion_steps).any()
-        ):
-            raise ValueError("timesteps are outside the configured schedule")
-        noise = (
-            torch.randn_like(target, dtype=torch.float32)
-            if noise is None
-            else noise.to(device=device, dtype=torch.float32)
-        )
-        if noise.shape != target.shape or not torch.isfinite(noise).all():
-            raise ValueError("noise must be finite and match target")
-        with torch.autocast(device_type=device.type, enabled=False):
-            target = target.float()
-            alpha_bar = self._schedule_values(self.alpha_bars, timesteps)
-            sqrt_alpha = alpha_bar.sqrt()
-            sqrt_one_minus_alpha = (1.0 - alpha_bar).sqrt()
-            noisy = sqrt_alpha * target + sqrt_one_minus_alpha * noise
-            velocity = sqrt_alpha * noise - sqrt_one_minus_alpha * target
-            predicted = self.denoiser(
-                noisy,
-                timesteps,
-                layout_value_token_counts,
-                qwen_total_lengths,
-            )
-            per_example = (predicted - velocity).square().mean(dim=(1, 2))
-            snr = (alpha_bar / (1.0 - alpha_bar).clamp_min(1.0e-12)).flatten()
-        return VAEProfileDDIMOutput(
-            loss=per_example.mean(),
-            per_example_loss=per_example,
+        return run_diffusion_loss(
+            self.denoiser,
+            self.alpha_bars,
+            self.ddim_config,
+            target,
+            layout_value_token_counts,
+            qwen_total_lengths,
             timesteps=timesteps,
-            snr=snr,
-            target_velocity=velocity,
-            predicted_velocity=predicted,
-            noisy_latent=noisy,
-            posterior_mean=target,
+            noise=noise,
         )
 
     def forward(
@@ -557,63 +625,16 @@ class VAEProfileDDIM(nn.Module):
         sampling_steps: int | None = None,
     ) -> Tensor:
         """Draw deterministic eta-zero DDIM latents for the supplied layouts."""
-        batch_size = layout_value_token_counts.shape[0]
-        device = layout_value_token_counts.device
-        steps = int(sampling_steps or self.ddim_config.ddim_sampling_steps)
-        if steps <= 0 or steps > self.ddim_config.diffusion_steps:
-            raise ValueError("sampling_steps are outside the diffusion schedule")
-        if initial_noise is None:
-            latent = torch.randn(
-                batch_size,
-                self.ddim_config.latent_slots,
-                self.ddim_config.latent_dim,
-                device=device,
-                dtype=torch.float32,
-                generator=generator,
-            )
-        else:
-            latent = initial_noise.to(device=device, dtype=torch.float32).clone()
-        if latent.shape != (
-            batch_size,
-            self.ddim_config.latent_slots,
-            self.ddim_config.latent_dim,
-        ):
-            raise ValueError("initial_noise must be shaped [batch, slots, latent_dim]")
-        schedule = torch.linspace(
-            self.ddim_config.diffusion_steps - 1,
-            0,
-            steps,
-            device=device,
-            dtype=torch.float64,
-        ).round().long()
-        # Rounding cannot duplicate when steps <= diffusion_steps, but keeping
-        # this assertion makes sampler identity explicit in checkpoints/tests.
-        if schedule.unique().numel() != steps:
-            raise RuntimeError("DDIM timestep selection contains duplicates")
-        for index, timestep in enumerate(schedule):
-            timesteps = timestep.expand(batch_size)
-            alpha = self.alpha_bars[timestep].float()
-            predicted_velocity = self.denoiser(
-                latent,
-                timesteps,
-                layout_value_token_counts,
-                qwen_total_lengths,
-            )
-            predicted_x0 = alpha.sqrt() * latent - (
-                1.0 - alpha
-            ).sqrt() * predicted_velocity
-            predicted_noise = (1.0 - alpha).sqrt() * latent + alpha.sqrt() * (
-                predicted_velocity
-            )
-            previous_alpha = (
-                torch.ones((), device=device, dtype=torch.float32)
-                if index + 1 == len(schedule)
-                else self.alpha_bars[schedule[index + 1]].float()
-            )
-            latent = previous_alpha.sqrt() * predicted_x0 + (
-                1.0 - previous_alpha
-            ).sqrt() * predicted_noise
-        return latent.float()
+        return run_ddim_sample(
+            self.denoiser,
+            self.alpha_bars,
+            self.ddim_config,
+            layout_value_token_counts,
+            qwen_total_lengths,
+            initial_noise=initial_noise,
+            generator=generator,
+            sampling_steps=sampling_steps,
+        )
 
     def checkpoint_state_dict(self) -> dict[str, Tensor]:
         return {
@@ -739,7 +760,7 @@ def load_vae_monitor_decoder(
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     path, metadata, source_state = _source_payload(checkpoint_path)
-    _validate_component_hashes(
+    validate_component_hashes(
         metadata, source_state, ("projector", "canvas", "decoder_lora")
     )
     repository = str(metadata["base_model_name_or_path"])
@@ -823,7 +844,10 @@ __all__ = [
     "VAEProfileDDIM",
     "VAEProfileDDIMOutput",
     "VAEProfileMonitorDecoder",
+    "assert_frozen",
     "cosine_beta_schedule",
     "load_vae_monitor_decoder",
+    "run_ddim_sample",
+    "run_diffusion_loss",
     "sinusoidal_timestep_embedding",
 ]
