@@ -398,6 +398,8 @@ class TextTrainingArguments(HFTrainingArguments):
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
+    qformer_learning_rate: float | None = None
+    qformer_weight_decay: float = 0.01
     projector_learning_rate: float | None = None
     decoder_lora_learning_rate: float = 3e-4
     decoder_lora_weight_decay: float = 0.01
@@ -412,6 +414,7 @@ class TextTrainingArguments(HFTrainingArguments):
     posterior_learning_rate: float = 1.0e-4
     posterior_weight_decay: float = 0.01
     vae_kl_warmup_ratio: float = 0.1
+    vae_kl_beta_max: float = 1.0
     ddim_decode_logging_steps: int = 100
     ddim_decode_samples: int = 10
     ddim_monitor_cohort_seed: int = 2137
@@ -482,6 +485,7 @@ class TextTrainingArguments(HFTrainingArguments):
         self.resolve_gradient_accumulation()
         for name in (
             "encoder_weight_decay",
+            "qformer_weight_decay",
             "decoder_lora_weight_decay",
             "copy_gate_weight_decay",
             "full_decoder_weight_decay",
@@ -497,6 +501,9 @@ class TextTrainingArguments(HFTrainingArguments):
             or not 0.0 < self.vae_kl_warmup_ratio <= 1.0
         ):
             raise ValueError("vae_kl_warmup_ratio must be finite and in (0, 1]")
+        self.vae_kl_beta_max = float(self.vae_kl_beta_max)
+        if not math.isfinite(self.vae_kl_beta_max) or self.vae_kl_beta_max < 0:
+            raise ValueError("vae_kl_beta_max must be finite and non-negative")
         for name in (
             "ddim_decode_logging_steps",
             "ddim_decode_samples",
@@ -539,6 +546,7 @@ class TextTrainingArguments(HFTrainingArguments):
                 raise ValueError("fixed_noise_checkpoint_era_lora must be boolean")
         for name in (
             "encoder_learning_rate",
+            "qformer_learning_rate",
             "projector_learning_rate",
             "decoder_lora_learning_rate",
             "copy_gate_learning_rate",

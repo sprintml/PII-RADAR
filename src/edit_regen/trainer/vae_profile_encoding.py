@@ -33,8 +33,9 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
         global_step: int,
         total_steps: int,
         warmup_ratio: float,
+        beta_max: float = 1.0,
     ) -> float:
-        """Linearly ramp beta from zero to one over the initial updates."""
+        """Linearly ramp beta from zero to beta_max over the initial updates."""
         if isinstance(global_step, bool) or int(global_step) < 0:
             raise ValueError("global_step must be a non-negative integer")
         if isinstance(total_steps, bool) or int(total_steps) <= 0:
@@ -42,10 +43,13 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
         ratio = float(warmup_ratio)
         if not math.isfinite(ratio) or not 0.0 < ratio <= 1.0:
             raise ValueError("warmup_ratio must be finite and in (0, 1]")
+        beta_max = float(beta_max)
+        if not math.isfinite(beta_max) or beta_max < 0.0:
+            raise ValueError("beta_max must be finite and non-negative")
         warmup_updates = max(1, math.ceil(int(total_steps) * ratio))
         if warmup_updates == 1:
-            return 1.0
-        return min(float(int(global_step)) / (warmup_updates - 1), 1.0)
+            return beta_max
+        return min(float(int(global_step)) / (warmup_updates - 1), 1.0) * beta_max
 
     def _total_training_steps(self) -> int:
         state_steps = int(getattr(self.state, "max_steps", 0) or 0)
@@ -60,11 +64,12 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
 
     def _active_beta(self, model) -> float:
         if not model.training:
-            return 1.0
+            return self.args.vae_kl_beta_max
         return self.beta_for_step(
             self.state.global_step,
             self._total_training_steps(),
             self.args.vae_kl_warmup_ratio,
+            self.args.vae_kl_beta_max,
         )
 
     def compute_loss(

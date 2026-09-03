@@ -89,8 +89,8 @@ Did you mean 'trainer.num_train_epochs'?
 | effective batch across ranks | `trainer.global_train_batch_size` |
 | per-device microbatch | `trainer.per_device_train_batch_size` |
 | schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
-| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
-| KL warmup fraction | `trainer.vae_kl_warmup_ratio` |
+| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.qformer_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
+| KL warmup fraction and max beta | `trainer.vae_kl_warmup_ratio`, `trainer.vae_kl_beta_max` |
 | logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |

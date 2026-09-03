@@ -33,6 +33,8 @@ sbatch bash_scripts/cispa_run.bash bash_scripts/profile_ddim/train.bash \
 # Run the same entry point on JURECA (the first argument is the repo script).
 sbatch bash_scripts/jureca_run.bash bash_scripts/profile_ddim/train.bash
 
+# JURECA keeps W&B files under ./wandb for login-node synchronization.
+
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation
