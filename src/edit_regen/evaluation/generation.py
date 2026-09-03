@@ -111,6 +111,9 @@ class ParsedProfile:
     text_round_trip: bool
     token_round_trip: bool | None
     text: str = ""
+    # The field vocabulary this profile was validated against. Defaults to the
+    # Privasis schema so every existing caller keeps its current meaning.
+    profile_keys: tuple[str, ...] = PROFILE_KEYS
 
     @property
     def schema_valid(self) -> bool:
@@ -149,7 +152,7 @@ class ParsedProfile:
     @property
     def complete_schema(self) -> bool:
         return self.schema_valid and tuple(key for key, _ in self.entries) == tuple(
-            PROFILE_KEYS
+            self.profile_keys
         )
 
     @property
@@ -158,9 +161,10 @@ class ParsedProfile:
         return self.parse_valid and self.eos_present
 
     def first_values(self) -> dict[str, str]:
+        allowed = frozenset(self.profile_keys)
         values: dict[str, str] = {}
         for key, value in self.entries:
-            if key in _KEY_TO_INDEX and key not in values and value != "":
+            if key in allowed and key not in values and value != "":
                 values[key] = value
         return values
 
@@ -226,10 +230,17 @@ def parse_profile_text(
     trailing_token_count: int = 0,
     nonpadding_trailing_token_count: int = 0,
     encode_text: Callable[[str], Sequence[int]] | None = None,
+    profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ParsedProfile:
     """Parse the exact, unescaped ``key: value; key: value`` grammar."""
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+    profile_keys = tuple(str(key) for key in profile_keys)
+    key_to_index = (
+        _KEY_TO_INDEX
+        if profile_keys == tuple(PROFILE_KEYS)
+        else {name: index for index, name in enumerate(profile_keys)}
+    )
     trailing_separator = text.endswith(";") or text.endswith("; ")
     raw_segments = text.split("; ") if text else []
     entries: list[tuple[str, str]] = []
@@ -243,10 +254,10 @@ def parse_profile_text(
             syntax_valid = False
         entries.append((key, value))
     keys = [key for key, _ in entries]
-    allowed_keys = bool(entries) and all(key in _KEY_TO_INDEX for key in keys)
+    allowed_keys = bool(entries) and all(key in key_to_index for key in keys)
     unique_keys = len(keys) == len(set(keys))
     ordered_keys = bool(entries) and allowed_keys and all(
-        _KEY_TO_INDEX[left] < _KEY_TO_INDEX[right]
+        key_to_index[left] < key_to_index[right]
         for left, right in zip(keys, keys[1:], strict=False)
     )
     nonempty_values = bool(entries) and all(value != "" for _, value in entries)
@@ -277,6 +288,7 @@ def parse_profile_text(
         text_round_trip=text_round_trip,
         token_round_trip=token_round_trip,
         text=text,
+        profile_keys=profile_keys,
     )
 
 
@@ -287,6 +299,7 @@ def parse_eos_truncated_profile(
     decode_tokens: Callable[[Sequence[int]], str],
     pad_token_id: int | None = None,
     encode_text: Callable[[str], Sequence[int]] | None = None,
+    profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ParsedProfile:
     """Truncate at the first EOS, flag post-EOS output, and parse exactly."""
     tokens = tuple(int(value) for value in token_ids)
@@ -327,6 +340,7 @@ def parse_eos_truncated_profile(
         trailing_token_count=len(trailing),
         nonpadding_trailing_token_count=nonpadding_trailing,
         encode_text=encode_text,
+        profile_keys=profile_keys,
     )
 
 

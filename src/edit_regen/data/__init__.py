@@ -69,6 +69,21 @@ _EXPORTS = {
         "build_paired_profile_cache",
     ),
     "paired_arrow_schema": (".profiles.paired", "paired_arrow_schema"),
+    "CachedPooledProfileDataset": (
+        ".profiles.pool",
+        "CachedPooledProfileDataset",
+    ),
+    "build_pooled_profile_cache": (
+        ".profiles.pool",
+        "build_pooled_profile_cache",
+    ),
+    "TEN_M_PROFILE_KEYS": (".contracts", "TEN_M_PROFILE_KEYS"),
+    "TEN_M_PROFILE_SCHEMA": (".contracts", "TEN_M_PROFILE_SCHEMA"),
+    "ProfileSchema": (".contracts", "ProfileSchema"),
+    "resolve_profile_keys": (".contracts", "resolve_profile_keys"),
+    # Note: `render_profile` below is direct_profile's dependency-ordered
+    # renderer. The schema-parameterized one lives in .profiles.serialization
+    # and is imported from there directly to keep this name unambiguous.
     "format_profile": (".profiles.reconstruction", "format_profile"),
     "SyntheticPIIGenerator": (".synthetic.generator", "SyntheticPIIGenerator"),
     "SyntheticPIIEvaluationDataset": (

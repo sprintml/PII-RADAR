@@ -367,6 +367,11 @@ class CachedPairedPrivasisProfileDataset(TorchDataset):
     def sequence_lengths(self) -> tuple[int, ...]:
         return self._sequence_lengths
 
+    @property
+    def profile_keys(self) -> tuple[str, ...]:
+        """Field vocabulary this split's field ids index into."""
+        return tuple(PROFILE_KEYS)
+
     def stable_source_indices(self) -> tuple[int, ...]:
         """Return stable source indices without materializing token-list columns."""
         values = self._dataset.column_values(

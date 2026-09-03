@@ -5,7 +5,7 @@ defaults:
   - _self_
 
 name: base
-output_dir: models/${experiment_name}
+output_dir: outputs/regen/${experiment_name}
 trainer_class: auto
 
 num_train_epochs: 1

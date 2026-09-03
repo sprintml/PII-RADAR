@@ -22,7 +22,10 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from src.edit_regen.data.contracts import PROFILE_TOKEN_ROLE_VALUE
+from src.edit_regen.data.contracts import (
+    PROFILE_TOKEN_ROLE_VALUE,
+    resolve_profile_keys,
+)
 from src.edit_regen.evaluation.variational import (
     deterministic_standard_normal,
     largest_equal_length_indices,
@@ -456,6 +459,9 @@ def decode(
         "checkpoint_path": str(checkpoint),
         "checkpoint_sha256": sha256_file(checkpoint),
         "cache_manifest_sha256": _cache_manifest_sha256(dataset),
+        # Field vocabulary the cache was built with, so the CPU metrics phase
+        # names per-field rows correctly without recomposing the Hydra config.
+        "profile_keys": list(resolve_profile_keys(dataset)),
         "routes": [route for route, _ in plan],
         "variational": variational,
         "latent_dim": latent_dim,

@@ -26,6 +26,7 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
         self._reporting_strategy = VAEProfileReportingStrategy(
             eos_token_id=self._eos_token_id,
             pad_token_id=self._pad_token_id,
+            field_names=self.profile_field_names,
         )
 
     @staticmethod

@@ -1,0 +1,19 @@
+# @package data
+
+defaults:
+  - ten_m
+  - _self_
+
+name: ten_m_profiles_sampled_canvas
+num_samples: null
+# Collate every batch onto one sampled canvas so the decoder learns to close
+# the profile with EOS and hold PAD across the remaining positions.
+#
+# The collator raises when a batch's longest profile exceeds this width, so it
+# is a hard floor, not a hint. A scan of all 10,673,829 pool profiles puts the
+# longest at 402 Qwen tokens including EOS (ModernBERT 341); 448 clears that
+# with headroom and stays a multiple of the padding multiple. The Privasis
+# `sampled_canvas` variant keeps 256, which suits its much shorter profiles.
+canvas_max_length: 448
+canvas_padding_multiple: 8
+full_canvas_probability: 0.15

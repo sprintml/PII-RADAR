@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
@@ -763,6 +763,7 @@ class ProfileReportingStrategy:
         *,
         eos_token_id: int | None = None,
         pad_token_id: int | None = None,
+        field_names: Sequence[str] = PROFILE_KEYS,
     ) -> None:
         self._metric_counts = _DistributedTensorAccumulator()
         self._field_value_counts = _DistributedTensorAccumulator()
@@ -770,7 +771,11 @@ class ProfileReportingStrategy:
             eos_token_id=eos_token_id,
             pad_token_id=pad_token_id,
         )
-        self._field_names = tuple(PROFILE_KEYS)
+        # The dataset's own field vocabulary, so per-field metrics carry the
+        # names the cache was built with rather than a hardcoded corpus's.
+        self._field_names = tuple(str(name) for name in field_names)
+        if not self._field_names:
+            raise ValueError("field_names must not be empty")
 
     def should_capture(self, *, trainer, model) -> bool:
         return (
@@ -875,7 +880,7 @@ class ProfileReportingStrategy:
             raise ValueError("profile_token_roles contains an unknown role")
         if not (
             field_ids.ge(PROFILE_NO_FIELD_ID)
-            & field_ids.lt(len(PROFILE_KEYS))
+            & field_ids.lt(len(self._field_names))
         ).all():
             raise ValueError("profile_field_ids contains an unknown field ID")
         structural = token_roles.ne(PROFILE_TOKEN_ROLE_OTHER)
@@ -1052,8 +1057,9 @@ class VAEProfileReportingStrategy:
         *,
         eos_token_id: int | None = None,
         pad_token_id: int | None = None,
+        field_names: Sequence[str] = PROFILE_KEYS,
     ) -> None:
-        self._profile_metrics = ProfileReportingStrategy()
+        self._profile_metrics = ProfileReportingStrategy(field_names=field_names)
         self._scalar_totals = _DistributedTensorAccumulator()
         self._posterior_totals = _DistributedTensorAccumulator()
         self._posterior_extrema = _DistributedExtremaAccumulator()

@@ -2,7 +2,7 @@
 
 defaults:
   - /preset/profile_reconstruction/vae_qformer
-  - override /data/profile_pairs: sampled_canvas
+  - override /data/profile_pairs: ten_m_sampled_canvas
   - _self_
 
 experiment_name: profile_reconstruction_vae_qformer_k4_sample_canvas

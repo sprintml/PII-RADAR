@@ -7,6 +7,7 @@ import torch
 from transformers import Trainer
 from transformers.trainer import TRAINING_ARGS_NAME
 
+from src.edit_regen.data.contracts import PROFILE_KEYS, resolve_profile_keys
 from src.edit_regen.models.checkpoints import (
     load_model_checkpoint,
     save_model_checkpoint,
@@ -31,12 +32,27 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         tokenizer = getattr(self, "processing_class", None)
         self._eos_token_id = getattr(tokenizer, "eos_token_id", None)
         self._pad_token_id = getattr(tokenizer, "pad_token_id", None)
+        # Per-field metrics are named by the vocabulary the configured cache was
+        # built against, so a run over a different profile corpus reports that
+        # corpus's fields instead of silently mislabelling them.
+        self._profile_field_names = resolve_profile_keys(self.train_dataset)
         self._reporting_strategy: ReportingStrategy[ProfileReportBatch] = (
             ProfileReportingStrategy(
                 eos_token_id=self._eos_token_id,
                 pad_token_id=self._pad_token_id,
+                field_names=self.profile_field_names,
             )
         )
+
+    @property
+    def profile_field_names(self) -> tuple[str, ...]:
+        """Field vocabulary that per-field metrics are named by.
+
+        Resolved from the configured dataset in ``__init__``. Adapter-contract
+        test doubles replace that constructor, so fall back to the Privasis
+        vocabulary rather than requiring the attribute to exist.
+        """
+        return getattr(self, "_profile_field_names", None) or tuple(PROFILE_KEYS)
 
     def _validate_trainable_parameter_dtypes(self) -> None:
         """Require every parameter exposed to the optimizer to remain FP32."""

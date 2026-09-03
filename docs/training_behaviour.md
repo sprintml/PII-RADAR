@@ -258,3 +258,12 @@ W&B enabled, it also reports per-field value-token accuracy, such as
 `train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
 profile values to reporting integrations. Key, value, and field membership comes
 from structural annotations stored alongside the cached token IDs.
+
+The per-field names come from the *dataset*, not from a fixed list: the trainer
+resolves the configured cache's field vocabulary at construction
+(`resolve_profile_keys` in `src/edit_regen/data/contracts.py`, which walks the
+`ConcatDataset` and requires every child to agree). A Privasis run reports its
+twenty fields; a run on the 10.67M pool (`data/profile_pairs=ten_m`) reports its
+twenty-seven, so the same key names the field the cache was actually built with
+— `train/profile_value_token_accuracy/mac_address` rather than a Privasis field
+that the pool does not contain.

@@ -73,10 +73,12 @@ def evaluate_profile_reconstruction(
     batch_size: int = 32,
     conditioning_indices: Sequence[int] | None = None,
     include_conditioning: bool = True,
+    profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ProfileReconstructionEvaluation:
     """Evaluate loss, structural accuracy, conditioning, and retrieval margins."""
     if not records:
         raise ValueError("Profile evaluation requires records")
+    profile_keys = tuple(str(name) for name in profile_keys)
     model.eval()
     device = next(model.parameters()).device
     predictions: list[tuple[int, ...]] = []
@@ -86,8 +88,8 @@ def evaluate_profile_reconstruction(
     value_total = value_correct = 0
     eos_correct = 0
     full_exact = value_exact = 0
-    field_totals = [0] * len(PROFILE_KEYS)
-    field_correct = [0] * len(PROFILE_KEYS)
+    field_totals = [0] * len(profile_keys)
+    field_correct = [0] * len(profile_keys)
 
     codes = _project_records(model, records, collator, batch_size, device)
     for start in range(0, len(records), int(batch_size)):
@@ -124,7 +126,7 @@ def evaluate_profile_reconstruction(
         eos_correct += int(
             correct.gather(1, (lengths - 1).unsqueeze(1)).sum()
         )
-        for field_id in range(len(PROFILE_KEYS)):
+        for field_id in range(len(profile_keys)):
             mask = value_mask & fields.eq(field_id)
             field_totals[field_id] += int(mask.sum())
             field_correct[field_id] += int((correct & mask).sum())
@@ -148,7 +150,7 @@ def evaluate_profile_reconstruction(
         "tokens": token_total,
     }
     for name, correct, total in zip(
-        PROFILE_KEYS, field_correct, field_totals, strict=True
+        profile_keys, field_correct, field_totals, strict=True
     ):
         if total:
             metrics[f"field_value_accuracy/{name}"] = correct / total

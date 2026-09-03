@@ -150,13 +150,34 @@ def _accuracy(correct: int, total: int) -> float:
     return correct / total if total else 0.0
 
 
+def _manifest_profile_keys(manifest: Mapping[str, Any]) -> tuple[str, ...]:
+    """Field vocabulary the decode phase recorded, defaulting to Privasis.
+
+    Decode directories written before caches carried a schema have no such key,
+    and those runs are all Privasis, so the default reads them correctly.
+    """
+    keys = manifest.get("profile_keys")
+    if not keys:
+        return tuple(PROFILE_KEYS)
+    return tuple(str(key) for key in keys)
+
+
 class _RouteState:
     """Per-route accumulators for the aggregate CSV tables."""
 
-    def __init__(self, route: str, draw_index: int) -> None:
+    def __init__(
+        self,
+        route: str,
+        draw_index: int,
+        profile_keys: Sequence[str] = PROFILE_KEYS,
+    ) -> None:
         self.route = route
         self.draw_index = draw_index
-        self.accumulator = ReconstructionAccumulator(mode=route, draw_index=max(draw_index, 0))
+        self.accumulator = ReconstructionAccumulator(
+            mode=route,
+            draw_index=max(draw_index, 0),
+            profile_keys=profile_keys,
+        )
         self.flag_counts = dict.fromkeys(VALIDITY_FLAGS, 0)
         self.flag_totals = dict.fromkeys(VALIDITY_FLAGS, 0)
 
@@ -174,6 +195,7 @@ def compute_metrics(run_dir: Path, *, example_count: int = 8) -> Path:
     """Read a decode directory and write every metric CSV beside it."""
     run_dir = Path(run_dir)
     manifest = _resolve_manifest(run_dir)
+    profile_keys = _manifest_profile_keys(manifest)
     tokenizer = _load_decoder_tokenizer(manifest)
     eos_token_id = int(tokenizer.eos_token_id)
     pad_token_id = (
@@ -195,7 +217,9 @@ def compute_metrics(run_dir: Path, *, example_count: int = 8) -> Path:
         route = str(row["route"])
         state = states.get(route)
         if state is None:
-            state = states[route] = _RouteState(route, int(row["draw_index"]))
+            state = states[route] = _RouteState(
+                route, int(row["draw_index"]), profile_keys=profile_keys
+            )
         targets = _packed_from_row(row)
         predicted = torch.tensor([row["predicted_ids"]], dtype=torch.long)
         state.accumulator.update_from_predictions(
@@ -211,6 +235,7 @@ def compute_metrics(run_dir: Path, *, example_count: int = 8) -> Path:
             decode_tokens=decode_tokens,
             pad_token_id=pad_token_id,
             encode_text=encode_text,
+            profile_keys=profile_keys,
         )
         flags = parsed.flags()
         state.record_flags(flags)
@@ -226,6 +251,7 @@ def compute_metrics(run_dir: Path, *, example_count: int = 8) -> Path:
                 eos_token_id=eos_token_id,
                 decode_tokens=decode_tokens,
                 pad_token_id=pad_token_id,
+                profile_keys=profile_keys,
             )
             examples.append(
                 {
@@ -261,7 +287,7 @@ def compute_metrics(run_dir: Path, *, example_count: int = 8) -> Path:
                 "value_accuracy": finalized[route][f"field_value_accuracy/{field}"],
             }
             for route in order
-            for field in PROFILE_KEYS
+            for field in profile_keys
         ],
     )
     artifacts.write_csv(

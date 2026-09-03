@@ -16,6 +16,19 @@ preset is normally the whole command:
 bash bash_scripts/train.bash preset=profile_reconstruction/vae_qformer
 ```
 
+Every `profile_reconstruction` preset trains on the 10.67M-profile pool
+(`data/profile_pairs=ten_m`, 27 fields, both subsets concatenated, 50k held out
+from each) for three epochs, saving once per epoch. Build that cache first with
+`bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`. To train on
+Privasis-Zero instead, override the data group:
+
+```bash
+bash bash_scripts/train.bash \
+  preset=profile_reconstruction/vae_qformer \
+  data/profile_pairs=full \
+  trainer.num_train_epochs=10
+```
+
 Individual groups stay overridable on top of a preset, so a one-off variant
 never needs a new file:
 
@@ -169,11 +182,12 @@ config/
 │   └── data/
 │       ├── synthetic/{full,smoke,precompute}.yaml
 │       ├── profiles/{full,smoke,precompute}.yaml
-│       ├── profile_pairs/{full,ddim,sampled_canvas}.yaml
+│       ├── profile_pairs/{full,ddim,sampled_canvas,ten_m,ten_m_smoke}.yaml
 │       └── conditioned/{full,precompute}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── privasis.yaml  privasis_profiles.yaml
     ├── privasis_profile_pairs.yaml  regen_eval.yaml
+    ├── ten_m_profiles.yaml
 ```
 
 The distinction between neighbours: a `model/backbone` config identifies a
@@ -293,6 +307,9 @@ bash bash_scripts/regen/precompute.bash \
 
 bash bash_scripts/regen/precompute_privasis_profiles.bash \
   precompute_profiles.workers=32
+
+# The 10.67M profile pool that profile_reconstruction trains on by default.
+bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 python -m src.edit_regen.evaluate \
   trainer/regen=low_lr \

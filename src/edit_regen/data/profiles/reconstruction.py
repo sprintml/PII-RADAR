@@ -29,9 +29,15 @@ from ..contracts import (
     PROFILE_KEYS,
     PROFILE_NO_FIELD_ID,
     PROFILE_SERIALIZATION,
+    # Re-exported: callers and tests read the role constants off this module.
     PROFILE_TOKEN_ROLE_KEY,
     PROFILE_TOKEN_ROLE_OTHER,
     PROFILE_TOKEN_ROLE_VALUE,
+)
+from .serialization import (
+    CharacterSpan,
+    annotate_offsets,
+    render_profile,
 )
 
 DATASET_NAME = "nvidia/Privasis-Zero"
@@ -55,25 +61,6 @@ DEFAULT_WRITE_BATCH_SIZE = 512
 UINT32_MAX = 2**32 - 1
 
 
-def _profile_mapping(profile: str | Mapping[str, Any]) -> Mapping[str, Any]:
-    if isinstance(profile, str):
-        try:
-            payload = json.loads(profile)
-        except json.JSONDecodeError as error:
-            raise ValueError("profile is not valid JSON") from error
-    elif isinstance(profile, Mapping):
-        payload = profile
-    else:
-        raise ValueError("profile must be a JSON string or mapping")
-
-    nested = payload.get("profile")
-    if nested is not None:
-        payload = nested
-    if not isinstance(payload, Mapping):
-        raise ValueError("profile payload must contain a profile mapping")
-    return payload
-
-
 def format_profile(profile: str | Mapping[str, Any]) -> str:
     """Render allowed profile fields in one canonical, stable order."""
     text, _ = _render_profile(profile)
@@ -82,42 +69,9 @@ def format_profile(profile: str | Mapping[str, Any]) -> str:
 
 def _render_profile(
     profile: str | Mapping[str, Any],
-) -> tuple[str, list[tuple[int, int, int, int]]]:
-    """Render a profile and return character spans for keys and values."""
-    values = _profile_mapping(profile)
-    parts: list[str] = []
-    spans: list[tuple[int, int, int, int]] = []
-    cursor = 0
-    for field_id, key in enumerate(PROFILE_KEYS):
-        value = values.get(key)
-        if value is None or value == "":
-            continue
-        if isinstance(value, (Mapping, list, tuple, set)):
-            raise ValueError(f"profile field {key!r} must be scalar")
-        if parts:
-            parts.append("; ")
-            cursor += 2
-        parts.append(key)
-        spans.append(
-            (cursor, cursor + len(key), PROFILE_TOKEN_ROLE_KEY, field_id)
-        )
-        cursor += len(key)
-        parts.append(": ")
-        cursor += 2
-        rendered_value = str(value)
-        parts.append(rendered_value)
-        spans.append(
-            (
-                cursor,
-                cursor + len(rendered_value),
-                PROFILE_TOKEN_ROLE_VALUE,
-                field_id,
-            )
-        )
-        cursor += len(rendered_value)
-    if not parts:
-        raise ValueError("profile contains no non-empty allowed fields")
-    return "".join(parts), spans
+) -> tuple[str, list[CharacterSpan]]:
+    """Render a Privasis profile and return character spans for keys and values."""
+    return render_profile(profile, PROFILE_KEYS)
 
 
 def _arrow_schema() -> pa.Schema:
@@ -172,25 +126,9 @@ def _tokenize_profile_batch(
             raise ValueError(
                 f"Profile at source row {source_index} has misaligned token offsets"
             )
-        roles = []
-        field_ids = []
-        for token_start, token_end in offsets:
-            matches = {
-                (role, field_id)
-                for span_start, span_end, role, field_id in spans
-                if max(int(token_start), span_start) < min(int(token_end), span_end)
-            }
-            if len(matches) > 1:
-                raise ValueError(
-                    f"Profile at source row {source_index} has a token spanning "
-                    "multiple profile fields"
-                )
-            if matches:
-                role, field_id = matches.pop()
-            else:
-                role, field_id = PROFILE_TOKEN_ROLE_OTHER, PROFILE_NO_FIELD_ID
-            roles.append(role)
-            field_ids.append(field_id)
+        roles, field_ids = annotate_offsets(
+            offsets, spans, source_index=source_index
+        )
         if eos_token_id is not None:
             values.append(int(eos_token_id))
             roles.append(PROFILE_TOKEN_ROLE_OTHER)
@@ -430,6 +368,11 @@ class CachedPrivasisProfileDataset(TorchDataset):
     @property
     def sequence_lengths(self) -> tuple[int, ...]:
         return self._sequence_lengths
+
+    @property
+    def profile_keys(self) -> tuple[str, ...]:
+        """Field vocabulary this split's field ids index into."""
+        return tuple(PROFILE_KEYS)
 
     def _cache_error(self, reason: str) -> None:
         raise RuntimeError(

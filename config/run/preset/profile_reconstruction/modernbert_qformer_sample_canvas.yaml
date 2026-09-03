@@ -3,7 +3,7 @@
 defaults:
   - /preset/profile_reconstruction/base
   - /model/qformer: base
-  - override /data/profile_pairs: sampled_canvas
+  - override /data/profile_pairs: ten_m_sampled_canvas
   - override /model/encoder: modernbert_pretrained_qformer
   - _self_
 
