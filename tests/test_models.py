@@ -1,0 +1,290 @@
+import inspect
+
+import pytest
+import torch
+from transformers import Qwen3Config, Qwen3ForCausalLM
+
+from src.edit_regen import models
+from src.edit_regen.config import (
+    ProfileEncoderConfig,
+    ProfileProjectorConfig,
+    ProfileVAEConfig,
+    TextModelArguments,
+    TextTrainingArguments,
+)
+from src.edit_regen.data.contracts import PROFILE_SERIALIZATION
+from src.edit_regen.models.regen import Qwen3RegenLM, RegenLM
+
+
+class FakeTokenizer:
+    pad_token_id = None
+    eos_token_id = 2
+    copy_token_id = 99
+
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        cls.source = source
+        cls.kwargs = kwargs
+        return cls()
+
+
+class FakeModel(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.ones(1))
+
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        cls.source = source
+        cls.kwargs = kwargs
+        return cls()
+
+
+class FakeProfileTokenizer:
+    pad_token_id = None
+    eos_token_id = 2
+    model_input_names = ["input_ids", "attention_mask"]
+
+    def __init__(self):
+        self.vocab = {f"base-{index}": index for index in range(10)}
+
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        del source, kwargs
+        return cls()
+
+    def get_vocab(self):
+        return dict(self.vocab)
+
+    def __len__(self):
+        return max(self.vocab.values()) + 1
+
+
+class FakeProfileModel:
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        del cls, source
+        model = Qwen3ForCausalLM(
+            Qwen3Config(
+                vocab_size=64,
+                hidden_size=12,
+                intermediate_size=24,
+                num_hidden_layers=1,
+                num_attention_heads=3,
+                num_key_value_heads=1,
+                head_dim=4,
+                max_position_embeddings=32,
+                tie_word_embeddings=True,
+                use_cache=False,
+            )
+        )
+        dtype = kwargs.get("dtype")
+        return model.to(dtype=dtype) if dtype is not None else model
+
+
+def test_regen_base_is_abstract_and_qwen3_is_registered():
+    assert inspect.isabstract(RegenLM)
+    assert not inspect.isabstract(Qwen3RegenLM)
+    assert issubclass(Qwen3RegenLM, RegenLM)
+    assert all(
+        models.model_to_llm_for_causal_cls[name] is Qwen3RegenLM
+        for name in models.REGEN_LLM_NAMES
+    )
+
+
+def test_public_auto_model_selection_and_v5_dtype(monkeypatch, tmp_path):
+    assert models.model_to_llm_for_causal_cls["regen_qwen3"] is models.Qwen3RegenLM
+    for name in (
+        "causal_lm",
+        "default_olmo2",
+        "default_llama32",
+        "default_gemma",
+        "default_falcon",
+        "smol",
+    ):
+        assert models.model_to_llm_for_causal_cls[name] is models.AutoModelForCausalLM
+    monkeypatch.setitem(models.model_to_tokenizer, "smol", FakeTokenizer)
+    monkeypatch.setitem(models.model_to_llm_for_causal_cls, "smol", FakeModel)
+    model_args = TextModelArguments(model_name_or_path="fake", llm_name="smol")
+    training_args = TextTrainingArguments(
+        output_dir=str(tmp_path), bf16=True, report_to="none"
+    )
+    model, tokenizer = models.load_model_and_tokenizer(model_args, training_args)
+    assert tokenizer.pad_token_id == tokenizer.eos_token_id
+    assert FakeModel.kwargs["dtype"] is torch.bfloat16
+    assert FakeModel.kwargs["attn_implementation"] == "sdpa"
+    assert model.copy_token_id == 99
+
+
+def test_profile_model_factory_keeps_tokenizer_unchanged_and_builds_stack(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setitem(
+        models.model_to_tokenizer,
+        "profile_encoding_qwen3",
+        FakeProfileTokenizer,
+    )
+    monkeypatch.setitem(
+        models.model_to_llm_for_causal_cls,
+        "profile_encoding_qwen3",
+        FakeProfileModel,
+    )
+    model_args = TextModelArguments(
+        model_name_or_path="fake-profile",
+        llm_name="profile_encoding_qwen3",
+    )
+    training_args = TextTrainingArguments(
+        output_dir=str(tmp_path),
+        bf16=True,
+        report_to="none",
+    )
+
+    model, tokenizer = models.load_model_and_tokenizer(
+        model_args,
+        training_args,
+        profile_encoder_config=ProfileEncoderConfig(
+            hidden_dim=8,
+            depth=1,
+            num_attention_heads=2,
+            feedforward_dim=16,
+            max_position_embeddings=16,
+        ),
+        profile_projector_config=ProfileProjectorConfig(intermediate_dim=10),
+    )
+
+    assert isinstance(model, models.ProfileEncoderDecoder)
+    assert len(tokenizer) == 10
+    assert model.profile_serialization == PROFILE_SERIALIZATION
+    assert not hasattr(model, "profile_token_mapping")
+    assert not hasattr(model, "profile_token_ids")
+    assert model.decoder.config.is_causal is False
+    assert model.decoder.training is False
+    assert {
+        parameter.dtype
+        for parameter in model.decoder.parameters()
+        if parameter.is_floating_point()
+    } == {torch.bfloat16}
+    assert all(
+        parameter.dtype is torch.float32
+        for parameter in model.parameters()
+        if parameter.requires_grad
+    )
+
+
+def test_profile_model_factory_builds_variational_stack(monkeypatch, tmp_path):
+    monkeypatch.setitem(
+        models.model_to_tokenizer,
+        "profile_encoding_qwen3",
+        FakeProfileTokenizer,
+    )
+    monkeypatch.setitem(
+        models.model_to_llm_for_causal_cls,
+        "profile_encoding_qwen3",
+        FakeProfileModel,
+    )
+    model_args = TextModelArguments(
+        model_name_or_path="fake-profile",
+        llm_name="profile_encoding_qwen3",
+    )
+    training_args = TextTrainingArguments(
+        output_dir=str(tmp_path),
+        trainer_class="VAEProfileEncodingTrainer",
+        bf16=True,
+        report_to="none",
+    )
+
+    model, _ = models.load_model_and_tokenizer(
+        model_args,
+        training_args,
+        profile_encoder_config=ProfileEncoderConfig(
+            hidden_dim=8,
+            depth=1,
+            num_attention_heads=2,
+            feedforward_dim=16,
+            max_position_embeddings=16,
+        ),
+        profile_projector_config=ProfileProjectorConfig(intermediate_dim=10),
+        profile_vae_config=ProfileVAEConfig(intermediate_dim=12),
+    )
+
+    assert isinstance(model, models.VariationalProfileEncoderDecoder)
+    assert model.posterior.input_dim == 8
+    assert all(
+        parameter.dtype is torch.float32
+        for parameter in model.parameters()
+        if parameter.requires_grad
+    )
+
+
+def test_model_checkpoint_uses_one_filename_and_requires_matching_keys(tmp_path):
+    model = FakeModel()
+    checkpoint = models.save_model_checkpoint(model, tmp_path)
+    assert checkpoint == tmp_path / "model.pth"
+    assert models.resolve_model_checkpoint(tmp_path) == checkpoint
+    assert models.load_model_checkpoint(model, tmp_path) == checkpoint
+
+    old_name = tmp_path / "regen_state.pt"
+    torch.save(model.state_dict(), old_name)
+    with pytest.raises(ValueError, match="model.pth"):
+        models.load_model_checkpoint(model, old_name)
+
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    torch.save({"unrelated": torch.ones(1)}, bad_dir / "model.pth")
+    with pytest.raises(ValueError, match="No checkpoint keys"):
+        models.load_model_checkpoint(model, bad_dir)
+
+
+def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
+    """A future token must influence an earlier state in a padded batch."""
+    torch.manual_seed(7)
+    config = Qwen3Config(
+        vocab_size=32,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=8,
+        max_position_embeddings=16,
+        use_cache=False,
+    )
+    causal_model = Qwen3ForCausalLM(config).eval()
+    causal_model.save_pretrained(tmp_path)
+    regen_model = Qwen3RegenLM.from_pretrained(
+        tmp_path,
+        attn_implementation="sdpa",
+    ).eval()
+
+    first_input = torch.tensor([[0, 1, 2, 3, 4]])
+    changed_future = torch.tensor([[0, 1, 2, 3, 5]])
+    attention_mask = torch.tensor([[0, 1, 1, 1, 1]])
+
+    with torch.no_grad():
+        causal_first = causal_model.model(
+            input_ids=first_input,
+            attention_mask=attention_mask,
+        ).last_hidden_state
+        causal_changed = causal_model.model(
+            input_ids=changed_future,
+            attention_mask=attention_mask,
+        ).last_hidden_state
+        regen_first = regen_model.forward_backbone(
+            input_ids=first_input,
+            attention_mask=attention_mask,
+        )
+        regen_changed = regen_model.forward_backbone(
+            input_ids=changed_future,
+            attention_mask=attention_mask,
+        )
+
+    # Position 1 cannot see position 4 in causal Qwen, but it must in ReGen.
+    torch.testing.assert_close(causal_first[:, 1], causal_changed[:, 1])
+    assert not torch.allclose(regen_first[:, 1], regen_changed[:, 1])
+    assert regen_model.config.is_causal is False
+    assert all(
+        module.is_causal is False
+        for module in regen_model.modules()
+        if hasattr(module, "is_causal")
+    )

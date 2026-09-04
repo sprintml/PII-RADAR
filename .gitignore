@@ -16,17 +16,9 @@ checkpoints/
 logs/
 /logs
 /slurm/
-!slurm/
-slurm/*
-!slurm/vae_profile_ddim_preflight.py
-!slurm/vae_profile_ddim_test.sbatch
 wandb/
 evaluation_outputs/
 outputs/
-tests/
-!tests/
-tests/*
-!tests/test_vae_profile_ddim.py
 notebooks/
 experiments/
 reports/
