@@ -150,7 +150,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         num_items_in_batch: Tensor | None = None,
         sample_latent: bool | None = None,
         epsilon: Tensor | None = None,
-        kl_beta: float = 1.0,
+        kl_beta: float = 0.001,
         **kwargs,
     ) -> VariationalProfileEncoderDecoderOutput:
         """Encode, select a posterior state, decode, and optionally compute ELBO."""

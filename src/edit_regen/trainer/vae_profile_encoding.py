@@ -34,7 +34,7 @@ class VAEProfileEncodingTrainer(ProfileEncodingTrainer):
         global_step: int,
         total_steps: int,
         warmup_ratio: float,
-        beta_max: float = 1.0,
+        beta_max: float = 0.001,
     ) -> float:
         """Linearly ramp beta from zero to beta_max over the initial updates."""
         if isinstance(global_step, bool) or int(global_step) < 0:

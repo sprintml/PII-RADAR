@@ -172,7 +172,12 @@ def test_profile_model_factory_keeps_tokenizer_unchanged_and_builds_stack(
     )
 
 
-def test_profile_model_factory_builds_variational_stack(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "trainer_class", ["VAEProfileEncodingTrainer", "VAEFormatVerifyTrainer"]
+)
+def test_profile_model_factory_builds_variational_stack(
+    monkeypatch, tmp_path, trainer_class
+):
     monkeypatch.setitem(
         models.model_to_tokenizer,
         "profile_encoding_qwen3",
@@ -189,7 +194,7 @@ def test_profile_model_factory_builds_variational_stack(monkeypatch, tmp_path):
     )
     training_args = TextTrainingArguments(
         output_dir=str(tmp_path),
-        trainer_class="VAEProfileEncodingTrainer",
+        trainer_class=trainer_class,
         bf16=True,
         report_to="none",
     )

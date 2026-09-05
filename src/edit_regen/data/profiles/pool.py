@@ -177,7 +177,7 @@ def _tokenize_rows(payload: tuple[int, list[dict[str, Any]]]) -> tuple[int, list
 # --------------------------------------------------------------------------
 
 
-def _subset_shards(source_root: Path, subset: str) -> list[Path]:
+def subset_shards(source_root: Path, subset: str) -> list[Path]:
     shards = sorted((source_root / subset / "parquet").glob("*.parquet"))
     if not shards:
         raise FileNotFoundError(
@@ -186,7 +186,7 @@ def _subset_shards(source_root: Path, subset: str) -> list[Path]:
     return shards
 
 
-def _shard_row_counts(shards: Sequence[Path]) -> list[int]:
+def shard_row_counts(shards: Sequence[Path]) -> list[int]:
     """Read row counts from the parquet footers without touching the data."""
     return [pq.ParquetFile(path).metadata.num_rows for path in shards]
 
@@ -229,7 +229,7 @@ def _iter_chunks(
         yield chunk_index, pending
 
 
-def _validation_flags(total: int, validation_size: int, split_seed: int) -> np.ndarray:
+def validation_flags(total: int, validation_size: int, split_seed: int) -> np.ndarray:
     """Return a boolean mask selecting the held-out rows.
 
     A seeded permutation over row ordinals keeps the split reproducible from the
@@ -403,12 +403,12 @@ def _build_one_subset(
     force: bool,
     common_manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
-    shards = _subset_shards(source_root, subset)
-    shard_rows = _shard_row_counts(shards)
+    shards = subset_shards(source_root, subset)
+    shard_rows = shard_row_counts(shards)
     total = sum(shard_rows)
     if limit is not None:
         total = min(total, limit)
-    held_out = _validation_flags(total, validation_size, split_seed)
+    held_out = validation_flags(total, validation_size, split_seed)
 
     arrow_schema = paired_arrow_schema()
     started = time.monotonic()

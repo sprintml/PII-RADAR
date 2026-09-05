@@ -104,6 +104,7 @@ Did you mean 'trainer.num_train_epochs'?
 | schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
 | adapter learning rates | `trainer.encoder_learning_rate`, `trainer.qformer_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
 | KL warmup fraction and max beta | `trainer.vae_kl_warmup_ratio`, `trainer.vae_kl_beta_max` |
+| format margin and auxiliary weight | `trainer.format_margin`, `trainer.format_loss_weight` |
 | logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |
@@ -134,6 +135,46 @@ change the intended batch.
 and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
 that inference.
 
+`preset=profile_reconstruction/vae_format_verify` adds exact best-valid versus
+best-invalid margin losses to the usual VAE reconstruction and KL objective.
+It uses target field annotations and target token-slot shapes for all fifteen
+identifier fields in the reconstruction report, with separate semantic rules
+for Luhn, IBAN mod-97, dates, expiry months, CVV digits, email structure, IP
+addresses, and hexadecimal MAC addresses.
+The shape constraint preserves the target spelling, separators, case and token
+lengths; it does not accept every format in the evaluation inventory. Invalid
+or unsupported semantic targets are skipped and counted. Per-field format
+losses and rule coverage are reported alongside the existing reconstruction
+metrics. Reconstruction CE remains active and decoding stays greedy.
+
+The auxiliary objective sums rule hinges within each profile, then averages
+over profiles (including profiles without eligible identifiers). W&B/Trainer
+logs expose `vae_format_loss`, `vae_weighted_format_loss`,
+`profile_format_loss/<field>`, and
+`profile_format_rule_loss/<field>/<rule>`. Field and rule means use their
+eligible counts; `profile_format_coverage/<field>/<rule>` and
+`profile_format_count/<field>/<rule>/<reason>` distinguish missing values,
+invalid targets, unsupported encodings/layouts, incomplete spans, and constraints
+whose candidate domain contains no invalid value. All format statistics use
+the full training logging window and global distributed sums/counts.
+
+Semantic checks have no current-date, issuer, bank-existence, deliverability,
+or address-allocation requirements. Numeric slash birth dates accept either
+day-first or month-first interpretation. Corpus email markers are preserved
+explicitly, including `[at]`, `(at)`, and `[dot]`. Raw greedy validity and
+diversity remain available through the reconstruction evaluator; its checksum
+table now includes IBAN as well as Luhn.
+
+The format margin defaults to `1.0` and its auxiliary weight to `0.1`. The
+default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
+explicit beta overrides still take precedence and `negative_elbo` remains an
+unweighted diagnostic. For example:
+
+```bash
+bash bash_scripts/train.bash preset=profile_reconstruction/vae_format_verify \
+  trainer.format_loss_weight=0.1 trainer.format_margin=1.0
+```
+
 `preset=ddim/deterministic` trains the same posterior-space denoiser
 architecture as `preset=ddim/vae`, but against a frozen **deterministic**
 `profile_reconstruction/modernbert*`-style checkpoint (no VAE/posterior stage
@@ -160,7 +201,7 @@ config/
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
 │   │       modernbert_sample_canvas,modernbert_qformer_sample_canvas,
-│   │       fixed_noise,vae,vae_warm_start,
+│   │       fixed_noise,vae,vae_format_verify,vae_warm_start,
 │   │       vae_qformer,vae_qformer_warm_start,
 │   │       vae_qformer_sample_canvas}.yaml
 │   ├── model/
@@ -176,7 +217,7 @@ config/
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   ├── regen/{base,low_lr}.yaml
-│   │   ├── profile/{base,campaign_modernbert,overfit,vae,fixed_noise_10ep}.yaml
+│   │   ├── profile/{base,campaign_modernbert,overfit,vae,vae_format_verify,fixed_noise_10ep}.yaml
 │   │   ├── conditioned_regen/base.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
@@ -288,8 +329,8 @@ worth knowing before launching a long job:
 
 - `model.encoder.kind == "modernbert_qformer"` requires `model/qformer` to be
   selected, and vice versa (`src/edit_regen/models/factory.py`).
-- `trainer.trainer_class == "VAEProfileEncodingTrainer"` requires `model/vae`
-  to be selected, and vice versa.
+- `VAEProfileEncodingTrainer` and `VAEFormatVerifyTrainer` require `model/vae`
+  to be selected, and `model/vae` requires one of those trainers.
 - `model.ddim.latent_slots` must equal the Q-Former `num_query_tokens` baked
   into the checkpoint at `model.architecture.vae_checkpoint_path`
   (`src/edit_regen/models/vae_profile_ddim.py`).

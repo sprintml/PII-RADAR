@@ -421,7 +421,7 @@ def _merge_counter(destination: dict[str, int], source: Mapping[str, Any]) -> No
         _increment(destination, str(key), int(value))
 
 
-def _entropy(counter: Mapping[str, int]) -> float:
+def counter_entropy(counter: Mapping[str, int]) -> float:
     total = sum(int(value) for value in counter.values())
     if total == 0:
         return 0.0
@@ -432,7 +432,7 @@ def _entropy(counter: Mapping[str, int]) -> float:
     )
 
 
-def _distribution_distances(
+def distribution_distances(
     generated: Mapping[str, int], reference: Mapping[str, int]
 ) -> dict[str, float]:
     generated_total = sum(generated.values())
@@ -768,8 +768,8 @@ def _dependency_statistics(state: Mapping[str, Any]) -> dict[str, Any]:
     total = int(state["count"])
     if total == 0:
         return {"count": 0, "mutual_information_nats": 0.0, "normalized_mutual_information": 0.0}
-    left_entropy = _entropy(state["left"])
-    right_entropy = _entropy(state["right"])
+    left_entropy = counter_entropy(state["left"])
+    right_entropy = counter_entropy(state["right"])
     # Joint hashes do not directly reveal marginals. Recover exact MI by
     # storing a safe composite key made from two HMACs.
     mutual_information_terms: list[float] = []
@@ -966,11 +966,11 @@ class ReferenceCalibration:
                 "format_valid_rate": state["format_valid"] / presence if presence else 0.0,
                 "range_valid_rate": state["range_valid"] / presence if presence else 0.0,
                 "unique_values": len(state["value_counts"]),
-                "entropy_nats": _entropy(state["value_counts"]),
+                "entropy_nats": counter_entropy(state["value_counts"]),
                 "length": _finalize_moments(state["length"]),
                 "numeric": _finalize_moments(state["numeric"]),
                 "shape_support": len(state["shape_counts"]),
-                "shape_entropy_nats": _entropy(state["shape_counts"]),
+                "shape_entropy_nats": counter_entropy(state["shape_counts"]),
             }
         return {
             "version": GENERATION_METRICS_VERSION,
@@ -1469,7 +1469,7 @@ class GenerationMetrics:
             "unique_values": len(counts),
             "uniqueness_rate": len(counts) / presence if presence else 0.0,
             "largest_mode_frequency": largest_mode / presence if presence else 0.0,
-            "entropy_nats": _entropy(counts),
+            "entropy_nats": counter_entropy(counts),
         }
         reference_state = (
             self.reference.field_state(field) if self.reference is not None else None
@@ -1477,13 +1477,13 @@ class GenerationMetrics:
         if FIELD_TYPES[field] == "categorical":
             distribution = {
                 "support": len(counts),
-                "effective_support": math.exp(_entropy(counts)),
+                "effective_support": math.exp(counter_entropy(counts)),
             }
             if reference_state is not None:
                 distribution.update(
                     {
                         "reference_support": len(reference_state["value_counts"]),
-                        **_distribution_distances(
+                        **distribution_distances(
                             counts, reference_state["value_counts"]
                         ),
                     }
@@ -1494,7 +1494,7 @@ class GenerationMetrics:
             if reference_state is not None:
                 reference_numeric = _finalize_moments(reference_state["numeric"])
                 numeric["reference"] = reference_numeric
-                numeric["exact_value_distance"] = _distribution_distances(
+                numeric["exact_value_distance"] = distribution_distances(
                     counts, reference_state["value_counts"]
                 )
                 if numeric["mean"] is not None and reference_numeric["mean"] is not None:
@@ -1512,16 +1512,16 @@ class GenerationMetrics:
             string_summary: dict[str, Any] = {
                 "length": _finalize_moments(state["length"]),
                 "shape_support": len(state["shape_counts"]),
-                "shape_entropy_nats": _entropy(state["shape_counts"]),
+                "shape_entropy_nats": counter_entropy(state["shape_counts"]),
             }
             if reference_state is not None:
                 string_summary["reference_length"] = _finalize_moments(
                     reference_state["length"]
                 )
-                string_summary["shape_distance"] = _distribution_distances(
+                string_summary["shape_distance"] = distribution_distances(
                     state["shape_counts"], reference_state["shape_counts"]
                 )
-                string_summary["exact_value_distance"] = _distribution_distances(
+                string_summary["exact_value_distance"] = distribution_distances(
                     counts, reference_state["value_counts"]
                 )
             result["string_distribution"] = string_summary
@@ -1545,7 +1545,7 @@ class GenerationMetrics:
             if self.reference is not None:
                 reference_state = self.reference.dependency_state(name)
                 summary["reference"] = _dependency_statistics(reference_state)
-                summary["joint_distance"] = _distribution_distances(
+                summary["joint_distance"] = distribution_distances(
                     state["joint"], reference_state["joint"]
                 )
             dependencies[name] = summary
@@ -1644,7 +1644,7 @@ class GenerationMetrics:
                         signature: reference_signature_rates[signature]
                         for signature in sorted(reference_signature_rates)
                     },
-                    "signature_distance": _distribution_distances(
+                    "signature_distance": distribution_distances(
                         schema_counts, reference_counts
                     ),
                     "signature_absolute_differences": (
@@ -1677,7 +1677,7 @@ class GenerationMetrics:
                 "uniqueness_rate": len(modes) / profiles if profiles else 0.0,
                 "largest_mode_count": largest_mode,
                 "largest_mode_frequency": largest_mode / profiles if profiles else 0.0,
-                "entropy_nats": _entropy(modes),
+                "entropy_nats": counter_entropy(modes),
             },
             "fields": {
                 field: self._finalize_field(field, profiles)

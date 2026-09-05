@@ -281,10 +281,11 @@ def load_model_and_tokenizer(
             "profile_vae settings require the profile-encoding architecture"
         )
     if (
-        training_args.trainer_class == "VAEProfileEncodingTrainer"
+        training_args.trainer_class
+        in {"VAEProfileEncodingTrainer", "VAEFormatVerifyTrainer"}
     ) != (profile_vae_config is not None):
         raise ValueError(
-            "VAEProfileEncodingTrainer and profile_vae configuration must be "
+            "A VAE profile trainer and profile_vae configuration must be "
             "selected together"
         )
     if (

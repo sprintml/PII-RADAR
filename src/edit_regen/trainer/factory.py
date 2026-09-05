@@ -13,6 +13,7 @@ from .callbacks import DatasetEpochCallback, use_compact_console_logging
 from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_encoding import ProfileEncodingTrainer
 from .vae_profile_encoding import VAEProfileEncodingTrainer
+from .vae_format_verify import VAEFormatVerifyTrainer
 from .vae_profile_ddim import VAEProfileDDIMTrainer
 from .deterministic_profile_ddim import DeterministicProfileDDIMTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
@@ -134,6 +135,13 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
             data_args,
             training_args,
         )
+    if training_args.trainer_class == "VAEFormatVerifyTrainer":
+        return get_vae_format_verify_trainer(
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
     if training_args.trainer_class == "VAEProfileDDIMTrainer":
         return get_vae_profile_ddim_trainer(
             model,
@@ -173,7 +181,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
     raise ValueError(
         f"Unknown text trainer_class={training_args.trainer_class!r}; "
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
-        "'VAEProfileEncodingTrainer', "
+        "'VAEProfileEncodingTrainer', 'VAEFormatVerifyTrainer', "
         "'VAEProfileDDIMTrainer', "
         "'DeterministicProfileDDIMTrainer', "
         "'FixedNoiseProfileEncodingTrainer', or "
@@ -237,6 +245,22 @@ def get_vae_profile_encoding_trainer(
 ) -> VAEProfileEncodingTrainer:
     return _get_trainer(
         VAEProfileEncodingTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        data_mode=DataMode.PROFILE_RECONSTRUCTION,
+    )
+
+
+def get_vae_format_verify_trainer(
+    model,
+    tokenizer,
+    data_args,
+    training_args,
+) -> VAEFormatVerifyTrainer:
+    return _get_trainer(
+        VAEFormatVerifyTrainer,
         model,
         tokenizer,
         data_args,

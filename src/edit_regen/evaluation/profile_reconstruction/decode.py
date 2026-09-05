@@ -35,6 +35,9 @@ from src.edit_regen.evaluation.variational import (
 
 from . import artifacts
 from .artifacts import (
+    KIND_POSTERIOR,
+    KIND_RETRIEVAL,
+    KIND_ROUTES,
     NO_DRAW,
     ROUTE_DETERMINISTIC,
     ROUTE_POSTERIOR_DRAW,
@@ -42,6 +45,7 @@ from .artifacts import (
     ROUTE_SHUFFLED_DETERMINISTIC,
     ROUTE_SHUFFLED_POSTERIOR_MEAN,
     ShardWriter,
+    shard_bounds,
 )
 
 
@@ -109,8 +113,10 @@ def require_slurm_gpu() -> torch.device:
     """Return the single allocated GPU, failing closed outside Slurm."""
     if not os.environ.get("SLURM_JOB_ID"):
         raise RuntimeError(
-            "The profile-reconstruction decode phase must run inside Slurm; "
-            "submit slurm/profile_reconstruction_eval.sbatch"
+            "The profile-reconstruction decode phase must run inside Slurm, one "
+            "single-GPU job per shard: python -m "
+            "src.edit_regen.evaluation.profile_reconstruction decode "
+            "--shard-rank N --shard-count M preset=..."
         )
     if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise RuntimeError(
@@ -118,13 +124,6 @@ def require_slurm_gpu() -> torch.device:
             f"{torch.cuda.device_count() if torch.cuda.is_available() else 0}"
         )
     return torch.device("cuda:0")
-
-
-def shard_bounds(total: int, rank: int, world_size: int) -> tuple[int, int]:
-    """Split ``total`` rows into contiguous, evenly sized shards."""
-    base, remainder = divmod(int(total), int(world_size))
-    start = rank * base + min(rank, remainder)
-    return start, start + base + int(rank < remainder)
 
 
 class _DatasetSlice(Sequence):
@@ -310,6 +309,138 @@ def _route_plan(variational: bool, options: DecodeOptions) -> list[tuple[str, in
     return plan
 
 
+def _latent_topology(model, variational: bool) -> tuple[int, int]:
+    """Read the latent geometry from the model, before anything is decoded.
+
+    Reading it off the first posterior instead would make the shape of an
+    artifact — and the identity derived from it — depend on which rows happened
+    to land on this rank, so an empty shard would publish a topology no other
+    shard agrees with.
+    """
+    if not variational:
+        return 0, 0
+    slots = int(getattr(model, "output_slots", 0))
+    width = int(getattr(getattr(model, "posterior", None), "output_dim", 0))
+    if slots < 1 or width < 1:
+        raise ValueError(
+            "A variational profile model must declare its latent geometry; got "
+            f"{slots} slots of width {width}"
+        )
+    return slots, width
+
+
+def _decode_spec(
+    config: Mapping[str, Any],
+    *,
+    options: DecodeOptions,
+    model,
+    model_args,
+    data_args,
+    dataset,
+    checkpoint: Path,
+    plan: Sequence[tuple[str, int]],
+    variational: bool,
+    total: int,
+    latent_slots: int,
+    latent_width: int,
+) -> dict[str, Any]:
+    """Describe what this decode is, independently of how it was sharded."""
+    from src.edit_regen.config import experiment_name
+    from src.edit_regen.models import sha256_file
+
+    return {
+        "artifact_schema_version": artifacts.ARTIFACT_SCHEMA_VERSION,
+        "experiment_name": experiment_name(config),
+        "checkpoint_sha256": sha256_file(checkpoint),
+        "cache_manifest_sha256": _cache_manifest_sha256(dataset),
+        # Field vocabulary the cache was built with, so the CPU metrics phase
+        # names per-field rows correctly without recomposing the Hydra config.
+        "profile_keys": list(resolve_profile_keys(dataset)),
+        "routes": [route for route, _ in plan],
+        "variational": variational,
+        "latent_dim": latent_slots * latent_width,
+        "latent_slots": latent_slots,
+        "latent_width": latent_width,
+        "encoder_output_slots": int(getattr(model, "output_slots", 0)),
+        "seed": options.seed,
+        "requested_profiles": options.num_profiles,
+        "heldout_split_rows": len(dataset),
+        "total_profiles": total,
+        "shard_count": options.shard_count,
+        # The shuffled control rolls within a batch, so batch size decides every
+        # donor pairing and is part of what this evaluation *is*.
+        "batch_size": options.batch_size,
+        "conditioning_cohort_size": options.conditioning_cohort_size,
+        "decoder_tokenizer": {
+            "repository": str(model_args.model_name_or_path),
+            "revision": getattr(model_args, "revision", None),
+        },
+        "eval_tasks": list(
+            data_args.eval_tasks
+            if isinstance(data_args.eval_tasks, list)
+            else [data_args.eval_tasks]
+        ),
+    }
+
+
+def _decode_retrieval(
+    bundle,
+    model,
+    records,
+    collator,
+    device,
+    options: DecodeOptions,
+    *,
+    variational: bool,
+) -> dict[str, Any]:
+    """Run the retrieval probe, recording why it produced no file when it did.
+
+    An absent retrieval shard used to be ambiguous between "disabled", "no
+    cohort could be formed", and "rank 0 never ran". The merge cannot fail
+    closed on the third unless the first two say so explicitly.
+    """
+    if not options.conditioning_cohort_size:
+        return {"expected": False, "reason": "disabled", "file": None, "cohort_size": 0}
+    if options.shard_rank != 0:
+        return {
+            "expected": False,
+            "reason": "not_rank_zero",
+            "file": None,
+            "cohort_size": 0,
+        }
+    probe = _retrieval_probe(
+        model,
+        records,
+        collator,
+        device,
+        options.conditioning_cohort_size,
+        variational=variational,
+    )
+    if probe is None:
+        return {
+            "expected": False,
+            "reason": "no_equal_length_cohort",
+            "file": None,
+            "cohort_size": 0,
+        }
+    cohort = int(probe["cohort_size"])
+    name = artifacts.shard_name(KIND_RETRIEVAL, 0)
+    with bundle.shard_writer(name, artifacts.retrieval_schema()) as writer:
+        writer.write(
+            {
+                "row": list(range(cohort)),
+                "source_index": probe["source_indices"],
+                "value_cross_entropy": probe["matrix"].tolist(),
+            }
+        )
+    return {
+        "expected": True,
+        "reason": "written",
+        "file": name,
+        "cohort_size": cohort,
+    }
+
+
 def decode(
     config: Mapping[str, Any],
     *,
@@ -318,8 +449,7 @@ def decode(
     batch_size: int | None = None,
 ) -> Path:
     """Decode one shard of the held-out cohort and persist its Arrow artifacts."""
-    from src.edit_regen.config import experiment_name
-    from src.edit_regen.models import resolve_model_checkpoint, sha256_file
+    from src.edit_regen.models import resolve_model_checkpoint
 
     started = time.perf_counter()
     options = DecodeOptions.from_config(
@@ -346,22 +476,40 @@ def decode(
     start, stop = shard_bounds(total, options.shard_rank, options.shard_count)
     records = _DatasetSlice(dataset, start, stop)
     plan = _route_plan(variational, options)
+    latent_slots, latent_width = _latent_topology(model, variational)
 
-    routes_writer = ShardWriter(
-        artifacts.shard_path(options.run_dir, "routes", options.shard_rank),
-        artifacts.routes_schema(),
+    spec = _decode_spec(
+        config,
+        options=options,
+        model=model,
+        model_args=model_args,
+        data_args=data_args,
+        dataset=dataset,
+        checkpoint=checkpoint,
+        plan=plan,
+        variational=variational,
+        total=total,
+        latent_slots=latent_slots,
+        latent_width=latent_width,
     )
-    posterior_writer = (
-        ShardWriter(
-            artifacts.shard_path(options.run_dir, "posterior", options.shard_rank),
-            artifacts.posterior_schema(),
-        )
-        if variational
-        else None
-    )
-    latent_dim = latent_slots = latent_width = 0
+    spec_id = artifacts.decode_spec_id(spec)
+    directory = artifacts.decode_dir(options.run_dir, spec_id)
+
     torch.cuda.reset_peak_memory_stats(device)
+    bundle = artifacts.decode_bundle(directory, options.shard_rank)
     try:
+        routes_writer = bundle.shard_writer(
+            artifacts.shard_name(KIND_ROUTES, options.shard_rank),
+            artifacts.routes_schema(),
+        )
+        posterior_writer = (
+            bundle.shard_writer(
+                artifacts.shard_name(KIND_POSTERIOR, options.shard_rank),
+                artifacts.posterior_schema(),
+            )
+            if variational
+            else None
+        )
         for local_start, local_stop in _batch_spans(len(records), options.batch_size):
             local = records[local_start:local_stop]
             global_rows = list(range(start + local_start, start + local_stop))
@@ -378,12 +526,18 @@ def decode(
                     batch["encoder_attention_mask"],
                     sample=False,
                 )
+                observed = (
+                    int(posterior.mean.shape[1]),
+                    int(posterior.mean.shape[2]),
+                )
+                if observed != (latent_slots, latent_width):
+                    raise ValueError(
+                        f"the posterior is {observed}, but the model declares "
+                        f"{(latent_slots, latent_width)}"
+                    )
                 # The posterior is [batch, slots, latent] and the model's KL
                 # sums over both trailing axes, so slots are flattened into one
                 # coordinate vector for the diagnostics.
-                latent_slots = int(posterior.mean.shape[1])
-                latent_width = int(posterior.mean.shape[2])
-                latent_dim = latent_slots * latent_width
                 posterior_writer.write(
                     {
                         "global_row": global_rows,
@@ -424,84 +578,51 @@ def decode(
                     local,
                     global_rows,
                 )
-    finally:
+
         routes_writer.close()
         if posterior_writer is not None:
             posterior_writer.close()
 
-    retrieval_cohort = 0
-    if options.conditioning_cohort_size and options.shard_rank == 0:
-        probe = _retrieval_probe(
+        retrieval = _decode_retrieval(
+            bundle,
             model,
             records,
             collator,
             device,
-            options.conditioning_cohort_size,
+            options,
             variational=variational,
         )
-        if probe is not None:
-            retrieval_cohort = int(probe["cohort_size"])
-            with ShardWriter(
-                artifacts.shard_path(options.run_dir, "retrieval", 0),
-                artifacts.retrieval_schema(),
-            ) as writer:
-                writer.write(
-                    {
-                        "row": list(range(retrieval_cohort)),
-                        "source_index": probe["source_indices"],
-                        "value_cross_entropy": probe["matrix"].tolist(),
-                    }
-                )
+        manifest = {
+            **spec,
+            "decode_spec_id": spec_id,
+            "checkpoint_path": str(checkpoint),
+            "git_commit": artifacts.git_commit(),
+            "shard_rank": options.shard_rank,
+            "shard_start": start,
+            "shard_stop": stop,
+            "profiles": len(records),
+            "retrieval": retrieval,
+            # 0 when the probe was disabled or no equal-length cohort existed.
+            "retrieval_cohort_size": retrieval["cohort_size"],
+            "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+            "maximum_gpu_memory_mib": (
+                torch.cuda.max_memory_allocated(device) / (1024 * 1024)
+            ),
+            "decode_seconds": time.perf_counter() - started,
+        }
+    except BaseException:
+        # Nothing this rank wrote becomes visible: a truncated shard that a
+        # later phase would read as complete is worse than no shard at all.
+        bundle.abort()
+        raise
+    else:
+        path = bundle.commit(
+            manifest, completion_name=artifacts.manifest_name(options.shard_rank)
+        )
 
-    manifest = {
-        "artifact_schema_version": artifacts.ARTIFACT_SCHEMA_VERSION,
-        "experiment_name": experiment_name(config),
-        "checkpoint_path": str(checkpoint),
-        "checkpoint_sha256": sha256_file(checkpoint),
-        "cache_manifest_sha256": _cache_manifest_sha256(dataset),
-        # Field vocabulary the cache was built with, so the CPU metrics phase
-        # names per-field rows correctly without recomposing the Hydra config.
-        "profile_keys": list(resolve_profile_keys(dataset)),
-        "routes": [route for route, _ in plan],
-        "variational": variational,
-        "latent_dim": latent_dim,
-        "latent_slots": latent_slots,
-        "latent_width": latent_width,
-        "encoder_output_slots": int(getattr(model, "output_slots", 0)),
-        "seed": options.seed,
-        "requested_profiles": options.num_profiles,
-        "heldout_split_rows": len(dataset),
-        "profiles": len(records),
-        "shard_rank": options.shard_rank,
-        "shard_count": options.shard_count,
-        "shard_start": start,
-        "shard_stop": stop,
-        "batch_size": options.batch_size,
-        "conditioning_cohort_size": options.conditioning_cohort_size,
-        # 0 when the probe was disabled or no equal-length cohort was available.
-        "retrieval_cohort_size": retrieval_cohort,
-        "decoder_tokenizer": {
-            "repository": str(model_args.model_name_or_path),
-            "revision": getattr(model_args, "revision", None),
-        },
-        "eval_tasks": list(
-            data_args.eval_tasks
-            if isinstance(data_args.eval_tasks, list)
-            else [data_args.eval_tasks]
-        ),
-        "git_commit": artifacts.git_commit(),
-        "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
-        "maximum_gpu_memory_mib": (
-            torch.cuda.max_memory_allocated(device) / (1024 * 1024)
-        ),
-        "decode_seconds": time.perf_counter() - started,
-    }
-    path = artifacts.write_json(
-        artifacts.shard_manifest_path(options.run_dir, options.shard_rank), manifest
-    )
     print(
         f"Decoded {len(records)} profiles x {len(plan)} routes "
-        f"(shard {options.shard_rank + 1}/{options.shard_count}) into {options.run_dir}"
+        f"(shard {options.shard_rank + 1}/{options.shard_count}) into {directory}"
     )
     return path
 

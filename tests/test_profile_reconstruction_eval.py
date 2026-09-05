@@ -10,13 +10,18 @@ import json
 import pyarrow as pa
 import pytest
 
-from src.edit_regen.data.contracts import PROFILE_KEYS
-from src.edit_regen.data.profiles.reconstruction import format_profile
+from src.edit_regen.data.contracts import (
+    PROFILE_KEYS,
+    PROFILE_NO_FIELD_ID,
+    PROFILE_TOKEN_ROLE_OTHER,
+)
+from src.edit_regen.data.profiles.serialization import annotate_offsets, render_profile
 from src.edit_regen.evaluation.profile_reconstruction import artifacts
 from src.edit_regen.evaluation.profile_reconstruction.decode import (
     _batch_spans,
     shard_bounds,
 )
+from src.edit_regen.evaluation.profile_reconstruction.formats import value_template
 from src.edit_regen.evaluation.profile_reconstruction.metrics import compute_metrics
 
 
@@ -47,50 +52,83 @@ def _profile(index: int) -> dict[str, str]:
 
 
 def _annotate(tokenizer, values: dict[str, str]) -> dict[str, list[int]]:
-    """Tokenize one profile and label each token's role and field."""
-    text = format_profile(values)
+    """Tokenize one profile and label each token's role and field.
+
+    Uses the production renderer and annotator so the fixture's spans are the
+    ones the cache builder would have written -- a token that merely overlaps a
+    value belongs to it, which is how a value's leading space is labelled.
+    """
+    text, spans = render_profile(values, PROFILE_KEYS)
     encoded = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
     token_ids = list(encoded["input_ids"])
-    offsets = list(encoded["offset_mapping"])
-    roles: list[int] = []
-    field_ids: list[int] = []
-    # Rebuild the character spans of each `key: value` pair to label tokens.
-    spans: list[tuple[int, int, int, int]] = []
-    cursor = 0
-    for key, value in values.items():
-        field = PROFILE_KEYS.index(key)
-        spans.append((cursor, cursor + len(key), 1, field))
-        cursor += len(key) + 2
-        spans.append((cursor, cursor + len(value), 2, field))
-        cursor += len(value) + 2
-    for start, stop in offsets:
-        role, field = 0, -1
-        for span_start, span_stop, span_role, span_field in spans:
-            if start >= span_start and stop <= span_stop and stop > start:
-                role, field = span_role, span_field
-                break
-        roles.append(role)
-        field_ids.append(field)
+    roles, field_ids = annotate_offsets(
+        list(encoded["offset_mapping"]), spans, source_index=0
+    )
     token_ids.append(int(tokenizer.eos_token_id))
-    roles.append(0)
-    field_ids.append(-1)
+    roles.append(PROFILE_TOKEN_ROLE_OTHER)
+    field_ids.append(PROFILE_NO_FIELD_ID)
     return {"input_ids": token_ids, "roles": roles, "field_ids": field_ids}
 
 
-def _write_decode_artifacts(run_dir, tokenizer, *, profiles=4, corrupt_route=True):
-    """Build a routes shard, a posterior shard, and a retrieval shard."""
-    rows = [_annotate(tokenizer, _profile(index)) for index in range(profiles)]
-    routes = ["posterior_mean", "shuffled_posterior_mean"]
-    columns: dict[str, list] = {name: [] for name in artifacts.routes_schema().names}
+def decode_spec(
+    *, profiles, routes, variational=True, cohort=3, shard_count=1
+):
+    """Build a spec the production digest accepts, so tests share its identity."""
+    return {
+        "artifact_schema_version": artifacts.ARTIFACT_SCHEMA_VERSION,
+        "experiment_name": "unit_test_run",
+        "checkpoint_sha256": "0" * 64,
+        "cache_manifest_sha256": "1" * 64,
+        "profile_keys": list(PROFILE_KEYS),
+        "routes": list(routes),
+        "variational": variational,
+        "latent_dim": LATENT_DIM if variational else 0,
+        "latent_slots": 1 if variational else 0,
+        "latent_width": LATENT_DIM if variational else 0,
+        "encoder_output_slots": 1,
+        "seed": 91731,
+        "requested_profiles": profiles,
+        "heldout_split_rows": profiles,
+        "total_profiles": profiles,
+        "shard_count": shard_count,
+        "batch_size": 2,
+        "conditioning_cohort_size": cohort,
+        "decoder_tokenizer": {"repository": TOKENIZER, "revision": REVISION},
+        "eval_tasks": ["privasis_zero_profile_pairs_validation"],
+    }
+
+
+def shard_manifest(spec, spec_id, *, rank, start, stop, retrieval):
+    """Complete one shard's manifest with the per-rank facts."""
+    return {
+        **spec,
+        "decode_spec_id": spec_id,
+        "checkpoint_path": "outputs/unit_test/model.pth",
+        "git_commit": None,
+        "shard_rank": rank,
+        "shard_start": start,
+        "shard_stop": stop,
+        "profiles": stop - start,
+        "retrieval": retrieval,
+        "retrieval_cohort_size": retrieval["cohort_size"],
+        "slurm_job_id": "1",
+        "maximum_gpu_memory_mib": 0.0,
+        "decode_seconds": 1.0,
+    }
+
+
+def route_columns(rows, routes, tokenizer, *, offset=0, corrupt_route=True):
+    """Lay out one shard's (profile, route) rows in the persisted schema."""
+    columns = {name: [] for name in artifacts.routes_schema().names}
     for route in routes:
         for index, row in enumerate(rows):
             predicted = list(row["input_ids"])
-            if route == "shuffled_posterior_mean" and corrupt_route:
+            if route.startswith("shuffled") and corrupt_route:
                 # Break the first value token so the control scores worse.
                 predicted[row["roles"].index(2)] = int(tokenizer.eos_token_id)
-            columns["global_row"].append(index)
-            columns["source_index"].append(100 + index)
-            columns["source_id"].append(f"row-{index}")
+            columns["global_row"].append(offset + index)
+            columns["source_index"].append(100 + offset + index)
+            columns["source_id"].append(f"row-{offset + index}")
             columns["route"].append(route)
             columns["draw_index"].append(-1)
             columns["length"].append(len(row["input_ids"]))
@@ -100,73 +138,199 @@ def _write_decode_artifacts(run_dir, tokenizer, *, profiles=4, corrupt_route=Tru
             columns["profile_field_ids"].append(row["field_ids"])
             columns["token_ce_sum"].append(0.5 * len(row["input_ids"]))
             columns["token_count"].append(len(row["input_ids"]))
-    with artifacts.ShardWriter(
-        artifacts.shard_path(run_dir, "routes", 0), artifacts.routes_schema()
-    ) as writer:
-        writer.write(columns)
+    return columns
 
-    with artifacts.ShardWriter(
-        artifacts.shard_path(run_dir, "posterior", 0), artifacts.posterior_schema()
-    ) as writer:
-        writer.write(
+
+def posterior_columns(count, *, offset=0):
+    return {
+        "global_row": list(range(offset, offset + count)),
+        "source_index": [100 + offset + index for index in range(count)],
+        "posterior_mean": [
+            [0.1 * (offset + index + 1)] * LATENT_DIM for index in range(count)
+        ],
+        "posterior_log_variance": [[0.0] * LATENT_DIM] * count,
+    }
+
+
+def retrieval_columns(size):
+    return {
+        "row": list(range(size)),
+        "source_index": [100 + index for index in range(size)],
+        # Diagonal is strictly lowest, so retrieval is perfect.
+        "value_cross_entropy": [
+            [0.1 if row == column else 1.0 for column in range(size)]
+            for row in range(size)
+        ],
+    }
+
+
+def publish_shard(
+    decode_dir,
+    spec,
+    spec_id,
+    *,
+    rank,
+    start,
+    stop,
+    routes,
+    posterior=None,
+    retrieval=None,
+):
+    """Publish one rank's bundle exactly the way the decode phase does."""
+    with artifacts.decode_bundle(decode_dir, rank) as bundle:
+        with bundle.shard_writer(
+            artifacts.shard_name(artifacts.KIND_ROUTES, rank),
+            artifacts.routes_schema(),
+        ) as writer:
+            writer.write(routes)
+        if posterior is not None:
+            with bundle.shard_writer(
+                artifacts.shard_name(artifacts.KIND_POSTERIOR, rank),
+                artifacts.posterior_schema(),
+            ) as writer:
+                writer.write(posterior)
+        if retrieval is not None:
+            with bundle.shard_writer(
+                artifacts.shard_name(artifacts.KIND_RETRIEVAL, rank),
+                artifacts.retrieval_schema(),
+            ) as writer:
+                writer.write(retrieval)
+        record = (
             {
-                "global_row": list(range(profiles)),
-                "source_index": [100 + index for index in range(profiles)],
-                "posterior_mean": [
-                    [0.1 * (index + 1)] * LATENT_DIM for index in range(profiles)
-                ],
-                "posterior_log_variance": [[0.0] * LATENT_DIM] * profiles,
+                "expected": True,
+                "reason": "written",
+                "file": artifacts.shard_name(artifacts.KIND_RETRIEVAL, rank),
+                "cohort_size": len(retrieval["row"]),
+            }
+            if retrieval is not None
+            else {
+                "expected": False,
+                "reason": "disabled",
+                "file": None,
+                "cohort_size": 0,
             }
         )
-
-    size = 3
-    with artifacts.ShardWriter(
-        artifacts.shard_path(run_dir, "retrieval", 0), artifacts.retrieval_schema()
-    ) as writer:
-        writer.write(
-            {
-                "row": list(range(size)),
-                "source_index": [100 + index for index in range(size)],
-                # Diagonal is strictly lowest, so retrieval is perfect.
-                "value_cross_entropy": [
-                    [0.1 if row == column else 1.0 for column in range(size)]
-                    for row in range(size)
-                ],
-            }
+        return bundle.commit(
+            shard_manifest(
+                spec, spec_id, rank=rank, start=start, stop=stop, retrieval=record
+            ),
+            completion_name=artifacts.manifest_name(rank),
         )
 
-    artifacts.write_json(
-        artifacts.shard_manifest_path(run_dir, 0),
-        {
-            "artifact_schema_version": artifacts.ARTIFACT_SCHEMA_VERSION,
-            "experiment_name": "unit_test_run",
-            "checkpoint_path": "outputs/unit_test/model.pth",
-            "checkpoint_sha256": "0" * 64,
-            "cache_manifest_sha256": "1" * 64,
-            "routes": routes,
-            "variational": True,
-            "latent_dim": LATENT_DIM,
-            "latent_slots": 1,
-            "latent_width": LATENT_DIM,
-            "seed": 91731,
-            "requested_profiles": profiles,
-            "heldout_split_rows": profiles,
-            "profiles": profiles,
-            "shard_rank": 0,
-            "shard_count": 1,
-            "shard_start": 0,
-            "shard_stop": profiles,
-            "batch_size": 2,
-            "conditioning_cohort_size": size,
-            "decoder_tokenizer": {"repository": TOKENIZER, "revision": REVISION},
-            "eval_tasks": ["privasis_zero_profile_pairs_validation"],
-            "git_commit": None,
-            "slurm_job_id": "1",
-            "maximum_gpu_memory_mib": 0.0,
-            "decode_seconds": 1.0,
-        },
+
+def _write_decode_artifacts(
+    run_dir,
+    tokenizer,
+    *,
+    profiles=4,
+    corrupt_route=True,
+    variational=True,
+    retrieval=True,
+):
+    """Publish a complete single-rank decode bundle."""
+    rows = [_annotate(tokenizer, _profile(index)) for index in range(profiles)]
+    routes = (
+        ["posterior_mean", "shuffled_posterior_mean"]
+        if variational
+        else ["deterministic", "shuffled_deterministic"]
+    )
+    cohort = 3 if retrieval else None
+    spec = decode_spec(
+        profiles=profiles, routes=routes, variational=variational, cohort=cohort
+    )
+    spec_id = artifacts.decode_spec_id(spec)
+    decode_dir = artifacts.decode_dir(run_dir, spec_id)
+    publish_shard(
+        decode_dir,
+        spec,
+        spec_id,
+        rank=0,
+        start=0,
+        stop=profiles,
+        routes=route_columns(
+            rows, routes, tokenizer, corrupt_route=corrupt_route
+        ),
+        posterior=posterior_columns(profiles) if variational else None,
+        retrieval=retrieval_columns(cohort) if retrieval else None,
     )
     return routes, rows
+
+
+def _identifier_profile(index: int) -> dict[str, str]:
+    """A profile stating scored identifier fields, in PROFILE_KEYS order.
+
+    Every value is the same length across profiles so a test can overwrite one
+    field's token span with a constant and simulate a collapsed decoder.
+    """
+    return {
+        "email": f"user{index:02d}@mail.com",
+        "first_name": f"Ada{index:02d}",
+        "phone_number": f"+1-555-01{index:02d}",
+        "date_of_birth": f"1980-01-{10 + index:02d}",
+    }
+
+
+def _collapse_predictions(rows, columns, field, routes):
+    """Make every row predict the first row's value for one field."""
+    field_id = PROFILE_KEYS.index(field)
+    span = [
+        index
+        for index, (role, identifier) in enumerate(
+            zip(rows[0]["roles"], rows[0]["field_ids"], strict=True)
+        )
+        if role == 2 and identifier == field_id
+    ]
+    frozen = [rows[0]["input_ids"][index] for index in span]
+    for position in range(len(rows) * len(routes)):
+        predicted = list(columns["predicted_ids"][position])
+        for index, token in zip(span, frozen, strict=True):
+            predicted[index] = token
+        columns["predicted_ids"][position] = predicted
+
+
+def _write_identifier_artifacts(run_dir, tokenizer, *, profiles=6, collapse=None):
+    """Publish a decode bundle whose profiles state scored identifier fields."""
+    rows = [_annotate(tokenizer, _identifier_profile(index)) for index in range(profiles)]
+    routes = ["posterior_mean", "shuffled_posterior_mean"]
+    spec = decode_spec(profiles=profiles, routes=routes, cohort=None)
+    spec_id = artifacts.decode_spec_id(spec)
+    columns = route_columns(rows, routes, tokenizer, corrupt_route=False)
+    if collapse is not None:
+        _collapse_predictions(rows, columns, collapse, routes)
+    publish_shard(
+        artifacts.decode_dir(run_dir, spec_id),
+        spec,
+        spec_id,
+        rank=0,
+        start=0,
+        stop=profiles,
+        routes=columns,
+        posterior=posterior_columns(profiles),
+    )
+    return routes, rows
+
+
+def _inventory(path, fields, templates):
+    """A hand-written stand-in for a mined inventory."""
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "10m-profiles-v1",
+                "rows_scanned": 1,
+                "source_sha256": "0" * 64,
+                "fields": {
+                    name: {
+                        "global": dict.fromkeys(templates.get(name, ()), 1),
+                        "relaxed": dict.fromkeys(templates.get(name, ()), 1),
+                        "by_region": {},
+                    }
+                    for name in fields
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _read_csv(path):
@@ -298,8 +462,7 @@ def test_retrieval_probe_skips_a_cohort_it_cannot_form():
 def test_metrics_phase_tolerates_a_missing_retrieval_probe(tmp_path):
     tokenizer = _tokenizer()
     run_dir = tmp_path / "reconstruction_eval"
-    _write_decode_artifacts(run_dir, tokenizer)
-    artifacts.shard_path(run_dir, "retrieval", 0).unlink()
+    _write_decode_artifacts(run_dir, tokenizer, retrieval=False)
 
     metrics_dir = compute_metrics(run_dir, example_count=1)
 
@@ -314,8 +477,7 @@ def test_metrics_phase_tolerates_a_missing_retrieval_probe(tmp_path):
 def test_metrics_phase_skips_posterior_tables_for_a_deterministic_run(tmp_path):
     tokenizer = _tokenizer()
     run_dir = tmp_path / "reconstruction_eval"
-    _write_decode_artifacts(run_dir, tokenizer)
-    artifacts.shard_path(run_dir, "posterior", 0).unlink()
+    _write_decode_artifacts(run_dir, tokenizer, variational=False)
 
     metrics_dir = compute_metrics(run_dir, example_count=1)
 
@@ -382,6 +544,128 @@ def test_metrics_phase_writes_every_table(tmp_path):
     assert retrieval["strict_diagonal"] == "1"
 
 
+@pytest.mark.parametrize(
+    ("value", "strict", "relaxed"),
+    [
+        ("RWA-7X9Q2L5", "A3-DADADAD", "X3-X7"),
+        ("GB29 NWBK 6016 1331 9268 19", "A2D2 A4 D4 D4 D4 D2", "X4 X4 X4 X4 X4 X2"),
+        ("4895-3700-3279-2142", "D4-D4-D4-D4", "X4-X4-X4-X4"),
+        ("07/06/1957", "D2/D2/D4", "X2/X2/X4"),
+        ("17 May 1992", "D2 Aa2 D4", "X2 X3 X4"),
+        # Hex is why the relaxed variant exists: which nibbles land on digits is
+        # a property of the draw, not of the format.
+        ("3f:2a:9c:00:1b:8e", "Da:Da:Da:D2:Da:Da", "X2:X2:X2:X2:X2:X2"),
+        ("", "", ""),
+    ],
+)
+def test_value_template_abstracts_classes_and_keeps_separators(value, strict, relaxed):
+    assert value_template(value) == strict
+    assert value_template(value, relaxed=True) == relaxed
+
+
+def test_value_template_refuses_to_describe_an_overlong_value():
+    assert value_template("x" * 129) == "LONG"
+    assert value_template("x" * 128) == "a128"
+
+
+def test_diversity_table_separates_a_collapsed_field_from_a_varied_one(tmp_path):
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    profiles = 6
+    _write_identifier_artifacts(
+        run_dir, tokenizer, profiles=profiles, collapse="phone_number"
+    )
+
+    metrics_dir = compute_metrics(run_dir)
+
+    rows = {
+        (row["route"], row["field"]): row
+        for row in _read_csv(metrics_dir / "field_diversity.csv")
+    }
+    # The ground truth varies in every scored field, which is what makes a
+    # collapsed prediction legible as a collapse rather than as a flat field.
+    assert float(rows[("target", "phone_number")]["distinct_ratio"]) == 1.0
+    assert float(rows[("target", "email")]["distinct_ratio"]) == 1.0
+
+    collapsed = rows[("posterior_mean", "phone_number")]
+    assert int(collapsed["distinct_values"]) == 1
+    assert float(collapsed["distinct_ratio"]) == pytest.approx(1 / profiles)
+    assert float(collapsed["top1_share"]) == 1.0
+    assert float(collapsed["effective_support"]) == pytest.approx(1.0)
+
+    untouched = rows[("posterior_mean", "email")]
+    assert float(untouched["distinct_ratio"]) == 1.0
+    assert float(untouched["top1_share"]) == pytest.approx(1 / profiles)
+    assert untouched["top1_matches_target_mode"] == "1"
+
+
+def test_format_tables_score_predictions_against_the_mined_inventory(tmp_path):
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    _write_identifier_artifacts(run_dir, tokenizer, profiles=6)
+    inventory = _inventory(
+        tmp_path / "inventory.json",
+        ("email", "phone_number", "date_of_birth"),
+        {
+            "email": ("a4D2@a4.a3",),
+            "phone_number": ("+D-D3-D4",),
+            "date_of_birth": ("D4-D2-D2",),
+        },
+    )
+
+    metrics_dir = compute_metrics(run_dir, format_inventory=inventory)
+
+    rows = {
+        (row["route"], row["field"]): row
+        for row in _read_csv(metrics_dir / "field_format.csv")
+    }
+    # The target rate is the inventory's coverage ceiling: a predicted rate is
+    # only readable as model error once this row shows the templates were there.
+    for field in ("email", "phone_number", "date_of_birth"):
+        assert float(rows[("target", field)]["template_match_rate"]) == 1.0
+        assert float(rows[("target", field)]["exact_value_match_rate"]) == 1.0
+        assert float(rows[("target", field)]["template_unseen_mass"]) == 0.0
+    # Predictions here are copies of the targets, so they inherit that ceiling.
+    assert float(rows[("posterior_mean", "email")]["template_match_rate"]) == 1.0
+    assert float(rows[("posterior_mean", "email")]["exact_value_match_rate"]) == 1.0
+
+    listing = _read_csv(metrics_dir / "field_format_templates.csv")
+    top = [
+        row
+        for row in listing
+        if row["route"] == "target" and row["field"] == "date_of_birth"
+    ]
+    assert [row["template"] for row in top] == ["D4-D2-D2"]
+    assert float(top[0]["share"]) == 1.0
+
+
+def test_format_tables_are_absent_without_an_inventory(tmp_path):
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    _write_identifier_artifacts(run_dir, tokenizer, profiles=4)
+
+    metrics_dir = compute_metrics(run_dir)
+
+    assert (metrics_dir / "field_diversity.csv").exists()
+    assert not (metrics_dir / "field_format.csv").exists()
+    assert not (metrics_dir / "field_format_templates.csv").exists()
+    tables = json.loads(
+        (run_dir / artifacts.MANIFEST_FILENAME).read_text(encoding="utf-8")
+    )["metrics"]["tables"]
+    assert "field_diversity" in tables
+    assert "field_format" not in tables
+
+
+def test_metrics_phase_refuses_an_inventory_missing_a_scored_field(tmp_path):
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    _write_identifier_artifacts(run_dir, tokenizer, profiles=4)
+    inventory = _inventory(tmp_path / "inventory.json", ("email",), {})
+
+    with pytest.raises(ValueError, match="phone_number"):
+        compute_metrics(run_dir, format_inventory=inventory)
+
+
 def test_metrics_phase_installs_instructions_and_merges_the_manifest(tmp_path):
     tokenizer = _tokenizer()
     run_dir = tmp_path / "reconstruction_eval"
@@ -400,6 +684,8 @@ def test_metrics_phase_installs_instructions_and_merges_the_manifest(tmp_path):
         "posterior_mean",
         "shuffled_posterior_mean",
     ]
+    assert manifest["integrity"]["verified"] is True
+    assert manifest["integrity"]["ranks"] == 1
     assert "posterior_summary" in manifest["metrics"]["tables"]
     # A merged manifest must not leak per-shard keys.
     assert "shard_rank" not in manifest
@@ -408,33 +694,6 @@ def test_metrics_phase_installs_instructions_and_merges_the_manifest(tmp_path):
 def test_metrics_phase_reports_a_missing_decode_directory(tmp_path):
     with pytest.raises(FileNotFoundError, match="shard manifests"):
         compute_metrics(tmp_path / "absent")
-
-
-def test_manifest_merge_rejects_divergent_shards(tmp_path):
-    run_dir = tmp_path / "reconstruction_eval"
-    base = {
-        "artifact_schema_version": artifacts.ARTIFACT_SCHEMA_VERSION,
-        "experiment_name": "run",
-        "checkpoint_path": "a",
-        "checkpoint_sha256": "0" * 64,
-        "cache_manifest_sha256": "1" * 64,
-        "routes": ["posterior_mean"],
-        "seed": 1,
-        "latent_dim": 4,
-        "latent_slots": 1,
-        "latent_width": 4,
-        "variational": True,
-        "shard_count": 2,
-        "profiles": 2,
-        "decode_seconds": 1.0,
-    }
-    artifacts.write_json(artifacts.shard_manifest_path(run_dir, 0), base)
-    artifacts.write_json(
-        artifacts.shard_manifest_path(run_dir, 1),
-        {**base, "checkpoint_sha256": "2" * 64},
-    )
-    with pytest.raises(ValueError, match="disagree on"):
-        artifacts.merge_shard_manifests(run_dir)
 
 
 def test_shard_writer_promotes_atomically(tmp_path):
@@ -464,3 +723,122 @@ def test_shard_writer_rejects_a_missing_column(tmp_path):
     with pytest.raises(KeyError, match="missing"):
         with artifacts.ShardWriter(tmp_path / "s.arrow", schema) as writer:
             writer.write({"global_row": [0]})
+
+
+def test_metrics_phase_rereads_the_shards_instead_of_a_stale_manifest(tmp_path):
+    """A run manifest is derived output; it must never become the authority.
+
+    The manifest used to be trusted whenever it existed, so every metrics run
+    after the first inherited whatever the first one recorded — including a
+    decode that had since been replaced under the same directory.
+    """
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    routes, _ = _write_decode_artifacts(run_dir, tokenizer)
+    compute_metrics(run_dir, example_count=1)
+
+    manifest_path = run_dir / artifacts.MANIFEST_FILENAME
+    stale = json.loads(manifest_path.read_text(encoding="utf-8"))
+    stale["routes"] = ["a_route_that_was_never_decoded"]
+    stale["experiment_name"] = "some_other_run"
+    artifacts.write_json(manifest_path, stale)
+
+    compute_metrics(run_dir, example_count=1)
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["routes"] == routes
+    assert manifest["experiment_name"] == "unit_test_run"
+
+
+def test_metrics_phase_refuses_to_bury_another_attempts_report(tmp_path):
+    tokenizer = _tokenizer()
+    run_dir = tmp_path / "reconstruction_eval"
+    _write_decode_artifacts(run_dir, tokenizer)
+    compute_metrics(run_dir, example_count=1)
+
+    manifest_path = run_dir / artifacts.MANIFEST_FILENAME
+    existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+    artifacts.write_json(manifest_path, {**existing, "decode_spec_id": "f" * 64})
+
+    with pytest.raises(ValueError, match="Pass --force"):
+        compute_metrics(run_dir, example_count=1)
+
+    metrics_dir = compute_metrics(run_dir, example_count=1, force=True)
+    assert (metrics_dir / "route_summary.csv").exists()
+
+
+def test_latent_topology_comes_from_the_model_not_the_first_batch(tmp_path):
+    """Reading it off a batch makes an empty shard publish a foreign topology."""
+    from src.edit_regen.evaluation.profile_reconstruction.decode import (
+        _latent_topology,
+    )
+
+    class _Posterior:
+        output_dim = 8
+
+    class _Model:
+        output_slots = 2
+        posterior = _Posterior()
+
+    assert _latent_topology(_Model(), True) == (2, 8)
+    assert _latent_topology(_Model(), False) == (0, 0)
+
+    class _Untyped:
+        pass
+
+    with pytest.raises(ValueError, match="latent geometry"):
+        _latent_topology(_Untyped(), True)
+
+
+@pytest.mark.parametrize(
+    "overrides, shard_rank, reason",
+    [
+        ({"conditioning_cohort_size": None}, 0, "disabled"),
+        ({}, 1, "not_rank_zero"),
+    ],
+)
+def test_retrieval_absence_records_its_reason(overrides, shard_rank, reason):
+    """The merge can only demand a retrieval shard if absence is explained."""
+    from src.edit_regen.evaluation.profile_reconstruction.decode import (
+        DecodeOptions,
+        _decode_retrieval,
+    )
+
+    options = DecodeOptions.from_config(
+        _decode_config(**overrides), shard_rank=shard_rank, shard_count=2
+    )
+
+    def fail(*args, **kwargs):  # pragma: no cover - must never be reached
+        raise AssertionError("an unrequested probe must not run")
+
+    record = _decode_retrieval(
+        None, None, [], fail, None, options, variational=True
+    )
+
+    assert record == {
+        "expected": False,
+        "reason": reason,
+        "file": None,
+        "cohort_size": 0,
+    }
+
+
+def test_an_unformable_retrieval_cohort_is_recorded_not_published():
+    """A control that cannot be formed must not discard the decoded artifacts."""
+    from src.edit_regen.evaluation.profile_reconstruction.decode import (
+        DecodeOptions,
+        _decode_retrieval,
+    )
+
+    options = DecodeOptions.from_config(_decode_config(), shard_rank=0, shard_count=1)
+    records = [{"input_ids": [1] * (10 + index)} for index in range(8)]
+
+    def fail(*args, **kwargs):  # pragma: no cover - must never be reached
+        raise AssertionError("the probe must not collate an unformable cohort")
+
+    record = _decode_retrieval(
+        None, None, records, fail, None, options, variational=True
+    )
+
+    assert record["expected"] is False
+    assert record["reason"] == "no_equal_length_cohort"

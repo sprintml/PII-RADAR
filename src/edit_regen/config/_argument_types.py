@@ -415,7 +415,9 @@ class TextTrainingArguments(HFTrainingArguments):
     posterior_learning_rate: float = 1.0e-4
     posterior_weight_decay: float = 0.01
     vae_kl_warmup_ratio: float = 0.1
-    vae_kl_beta_max: float = 1.0
+    vae_kl_beta_max: float = 0.001
+    format_margin: float = 1.0
+    format_loss_weight: float = 0.1
     ddim_decode_logging_steps: int = 100
     ddim_decode_samples: int = 10
     ddim_monitor_cohort_seed: int = 2137
@@ -474,6 +476,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "ReGenTrainer",
             "ProfileEncodingTrainer",
             "VAEProfileEncodingTrainer",
+            "VAEFormatVerifyTrainer",
             "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
             "VAEProfileDDIMTrainer",
@@ -506,6 +509,12 @@ class TextTrainingArguments(HFTrainingArguments):
         self.vae_kl_beta_max = float(self.vae_kl_beta_max)
         if not math.isfinite(self.vae_kl_beta_max) or self.vae_kl_beta_max < 0:
             raise ValueError("vae_kl_beta_max must be finite and non-negative")
+        self.format_margin = float(self.format_margin)
+        if not math.isfinite(self.format_margin) or self.format_margin <= 0:
+            raise ValueError("format_margin must be finite and positive")
+        self.format_loss_weight = float(self.format_loss_weight)
+        if not math.isfinite(self.format_loss_weight) or self.format_loss_weight < 0:
+            raise ValueError("format_loss_weight must be finite and non-negative")
         for name in (
             "ddim_decode_logging_steps",
             "ddim_decode_samples",

@@ -13,6 +13,7 @@ from src.edit_regen.trainer.reporting import (
     ProfileReportingStrategy,
     ReGenReportBatch,
     ReGenReportingStrategy,
+    VAEFormatReportingStrategy,
     VAEProfileReportingStrategy,
 )
 
@@ -1301,3 +1302,107 @@ def test_profile_trainer_flushes_metrics_only_with_training_loss(monkeypatch):
     }
     assert calls == [({"eval_loss": 2.0}, None), (train_logs, 12.0)]
     assert trainer.accelerator.reduce_calls == 1
+
+
+_FORMAT_RULE_KEYS = (
+    ("credit_card_number", "shape"),
+    ("credit_card_number", "luhn"),
+    ("email", "shape"),
+)
+
+
+def _format_result(stats, profile_count):
+    stats = torch.tensor(stats, dtype=torch.float64)
+    return SimpleNamespace(
+        stats=stats,
+        profile_count=profile_count,
+        loss=stats[:, 0].sum() / profile_count,
+        rule_keys=_FORMAT_RULE_KEYS,
+    )
+
+
+def test_format_reporting_aggregates_unequal_microbatches_and_semantic_coverage():
+    strategy = VAEFormatReportingStrategy()
+    trainer = _trainer_state(global_step=0, logging_steps=10, report_to=[])
+    model = nn.Linear(1, 1)
+    batches = (
+        _format_result(
+            [
+                [4, 2, 2, 0, 0, 0, 0, 0, 0],
+                [6, 1, 2, 0, 1, 0, 0, 0, 0],
+                [0, 0, 0, 2, 0, 0, 0, 0, 0],
+            ],
+            2,
+        ),
+        _format_result(
+            [
+                [0, 0, 0, 1, 0, 0, 0, 0, 0],
+                [0, 0, 0, 1, 0, 0, 0, 0, 0],
+                [9, 1, 1, 0, 0, 0, 0, 0, 0],
+            ],
+            1,
+        ),
+    )
+    for result in batches:
+        strategy.capture_format(model=model, result=result, weight=0.1)
+    logs = {"loss": 8.0}
+    strategy.flush(trainer=trainer, logs=logs)
+
+    assert logs["vae_format_loss"] == pytest.approx(19 / 3)
+    assert logs["vae_weighted_format_loss"] == pytest.approx(1.9 / 3)
+    assert logs["profile_format_loss/credit_card_number"] == pytest.approx(5.0)
+    assert logs["profile_format_rule_loss/credit_card_number/shape"] == pytest.approx(2.0)
+    assert logs["profile_format_rule_loss/credit_card_number/luhn"] == pytest.approx(6.0)
+    assert logs["profile_format_loss/email"] == pytest.approx(9.0)
+    assert logs["profile_format_count/credit_card_number"] == 2
+    assert logs["profile_format_count/credit_card_number/luhn/invalid_target"] == 1
+    assert logs["profile_format_coverage/credit_card_number/luhn"] == 0.5
+    assert logs["profile_format_count/email/shape/missing"] == 2
+    assert "profile_token_accuracy" not in logs
+
+    after_reset = {"loss": 0.0}
+    strategy.flush(trainer=trainer, logs=after_reset)
+    assert after_reset == {"loss": 0.0}
+
+
+def test_format_reporting_reduces_rank_with_no_eligible_fields():
+    remote_stats = torch.tensor(
+        [
+            [6, 3, 3, 0, 0, 0, 0, 0, 0],
+            [3, 1, 3, 0, 2, 0, 0, 0, 0],
+            [3, 2, 2, 1, 0, 0, 0, 0, 0],
+        ],
+        dtype=torch.float64,
+    )
+    trainer = _trainer_state(
+        accelerator=_Accelerator(remote_counts=([12, 1.2, 3], remote_stats))
+    )
+    strategy = VAEFormatReportingStrategy()
+    result = _format_result([[0, 0, 0, 2, 0, 0, 0, 0, 0]] * 3, 2)
+    strategy.capture_format(model=nn.Linear(1, 1), result=result, weight=0.1)
+    logs = {"loss": 1.0}
+    strategy.flush(trainer=trainer, logs=logs)
+
+    assert logs["vae_format_loss"] == pytest.approx(12 / 5)
+    assert logs["vae_weighted_format_loss"] == pytest.approx(1.2 / 5)
+    assert logs["profile_format_loss/credit_card_number"] == pytest.approx(3.0)
+    assert logs["profile_format_loss/email"] == pytest.approx(1.5)
+    assert logs["profile_format_count/email/shape/missing"] == 3
+    assert trainer.accelerator.reductions == ["sum", "sum"]
+
+
+def test_format_reporting_evaluation_does_not_capture_or_clear_training_window():
+    strategy = VAEFormatReportingStrategy()
+    trainer = _trainer_state()
+    model = nn.Linear(1, 1)
+    result = _format_result([[1, 1, 1, 0, 0, 0, 0, 0, 0]] * 3, 1)
+    strategy.capture_format(model=model, result=result, weight=0.1)
+    strategy.capture_format(model=model.eval(), result=result, weight=0.1)
+    eval_logs = {"eval_loss": 1.0}
+    strategy.flush(trainer=trainer, logs=eval_logs)
+    assert trainer.accelerator.reduce_calls == 0
+    assert eval_logs == {"eval_loss": 1.0}
+    logs = {"loss": 1.0}
+    strategy.flush(trainer=trainer, logs=logs)
+    assert logs["profile_format_count/email"] == 1
+    assert logs["vae_format_loss"] == 3

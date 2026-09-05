@@ -605,6 +605,23 @@ def test_vae_loss_is_token_summed_negative_elbo():
     assert all(parameter.grad is None for parameter in model.decoder.parameters())
 
 
+def test_vae_default_beta_weights_loss_and_preserves_unweighted_elbo():
+    model = _vae_model().eval()
+    input_ids, attention_mask, labels = _batch()
+
+    outputs = model(input_ids, attention_mask, labels=labels)
+
+    assert outputs.kl_beta.item() == pytest.approx(0.001)
+    torch.testing.assert_close(
+        outputs.loss,
+        outputs.reconstruction_loss + 0.001 * outputs.kl_loss,
+    )
+    torch.testing.assert_close(
+        outputs.negative_elbo,
+        outputs.reconstruction_loss + outputs.kl_loss,
+    )
+
+
 def test_vae_checkpoint_and_deterministic_warm_start(tmp_path):
     torch.manual_seed(113)
     vae = _vae_model()

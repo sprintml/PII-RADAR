@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /preset/profile_reconstruction/vae
+  - override /trainer/profile: vae_format_verify
+  - _self_
+
+experiment_name: profile_reconstruction_vae_format_verify_modernbert_pretrained_bidirectional

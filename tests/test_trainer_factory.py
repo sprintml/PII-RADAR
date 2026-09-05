@@ -17,6 +17,7 @@ from src.edit_regen.trainer.profile_conditioned_regen import (
 from src.edit_regen.trainer.profile_encoding import ProfileEncodingTrainer
 from src.edit_regen.trainer.reporting import VAEProfileReportingStrategy
 from src.edit_regen.trainer.vae_profile_encoding import VAEProfileEncodingTrainer
+from src.edit_regen.trainer.vae_format_verify import VAEFormatVerifyTrainer
 from src.edit_regen.trainer.fixed_noise_profile_encoding import (
     FixedNoiseProfileEncodingTrainer,
 )
@@ -41,6 +42,11 @@ from src.edit_regen.trainer.regen import ReGenTrainer
         (
             "VAEProfileEncodingTrainer",
             VAEProfileEncodingTrainer,
+            DataMode.PROFILE_RECONSTRUCTION,
+        ),
+        (
+            "VAEFormatVerifyTrainer",
+            VAEFormatVerifyTrainer,
             DataMode.PROFILE_RECONSTRUCTION,
         ),
     ],
@@ -100,12 +106,12 @@ def test_conditioned_trainer_receives_field_balanced_loss_setting(monkeypatch):
     ] is True
 
 
-def test_vae_beta_schedule_reaches_one_after_first_tenth():
+def test_vae_beta_schedule_reaches_default_max_after_first_tenth():
     beta = VAEProfileEncodingTrainer.beta_for_step
     assert beta(0, 500, 0.1) == pytest.approx(0.0)
-    assert beta(24, 500, 0.1) == pytest.approx(24 / 49)
-    assert beta(49, 500, 0.1) == pytest.approx(1.0)
-    assert beta(499, 500, 0.1) == pytest.approx(1.0)
+    assert beta(24, 500, 0.1) == pytest.approx((24 / 49) * 0.001)
+    assert beta(49, 500, 0.1) == pytest.approx(0.001)
+    assert beta(499, 500, 0.1) == pytest.approx(0.001)
 
 
 def test_vae_beta_schedule_respects_custom_beta_max():

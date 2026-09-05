@@ -24,6 +24,8 @@ from .sampling import PrecomputedLengthGroupedSamplerMixin
 class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     """Preserve standard Trainer loss behavior and report profile accuracy."""
 
+    _requires_loss_outputs = False
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._validate_trainable_parameter_dtypes()
@@ -289,6 +291,11 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             model=self.model_wrapped,
         )
 
+    def _augment_loss(self, model, inputs, loss, outputs):
+        """Allow auxiliary objectives to run before the reporting projection."""
+        del model, inputs
+        return loss, outputs
+
     def compute_loss(
         self,
         model,
@@ -306,17 +313,21 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             labels is not None
             and self._reporting_strategy.should_capture(trainer=self, model=model)
         )
+        needs_outputs = (
+            return_outputs or should_capture or self._requires_loss_outputs
+        )
 
         result = super().compute_loss(
             model,
             model_inputs,
-            return_outputs=return_outputs or should_capture,
+            return_outputs=needs_outputs,
             num_items_in_batch=num_items_in_batch,
         )
-        if return_outputs or should_capture:
+        if needs_outputs:
             loss, outputs = result
         else:
             return result
+        loss, outputs = self._augment_loss(model, inputs, loss, outputs)
 
         if should_capture:
             self._reporting_strategy.capture(

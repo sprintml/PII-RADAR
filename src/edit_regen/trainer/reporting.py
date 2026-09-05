@@ -1374,3 +1374,99 @@ class VAEProfileReportingStrategy:
             profile_divisor=profile_divisor,
             prefix="vae_",
         )
+
+
+class VAEFormatReportingStrategy(VAEProfileReportingStrategy):
+    """Report VAE diagnostics and globally averaged format margin losses."""
+
+    _STAT_NAMES = (
+        "loss_sum",
+        "eligible",
+        "present",
+        "missing",
+        "invalid_target",
+        "unsupported_layout",
+        "unsupported_encoding",
+        "incomplete_span",
+        "no_invalid_candidate",
+    )
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._format_rule_totals = _DistributedTensorAccumulator()
+        self._format_objective_totals = _DistributedTensorAccumulator()
+        self._format_rule_keys: tuple[tuple[str, str], ...] | None = None
+
+    def capture_format(self, *, model, result, weight: float) -> None:
+        """Capture every training microbatch, including zero-coverage batches.
+
+        Rule statistics have a fixed order on every rank. The first rule for
+        each field is its shape check and supplies the field-level denominator.
+        Semantic checks can have a narrower eligible population.
+        """
+        if not model.training:
+            return
+        keys = tuple(result.rule_keys)
+        if not keys or len(set(keys)) != len(keys):
+            raise ValueError("Format reporting requires unique, non-empty rule keys")
+        if self._format_rule_keys is None:
+            self._format_rule_keys = keys
+        elif keys != self._format_rule_keys:
+            raise ValueError("Format reporting rule order changed between batches")
+        stats = result.stats
+        if not isinstance(stats, Tensor) or stats.shape != (
+            len(keys), len(self._STAT_NAMES)
+        ):
+            raise ValueError("Format reporting statistics have an invalid shape")
+        loss = result.loss
+        if not isinstance(loss, Tensor) or loss.numel() != 1:
+            raise ValueError("Format reporting loss must be a scalar tensor")
+        if (
+            not torch.isfinite(stats).all()
+            or not torch.isfinite(loss.detach()).all()
+        ):
+            raise FloatingPointError("Format reporting received non-finite values")
+        profile_count = result.profile_count
+        if isinstance(profile_count, bool) or int(profile_count) <= 0:
+            raise ValueError("Format reporting profile count must be positive")
+        count = loss.detach().new_tensor(float(profile_count), dtype=torch.float64)
+        loss_sum = loss.detach().reshape(()).double() * count
+        self._format_objective_totals.add(
+            torch.stack((loss_sum, loss_sum * weight, count))
+        )
+        self._format_rule_totals.add(stats.detach().double())
+
+    def flush(self, *, trainer, logs: dict[str, float]) -> None:
+        super().flush(trainer=trainer, logs=logs)
+        if "loss" not in logs:
+            return
+        objective = self._format_objective_totals.reduce_and_reset(trainer)
+        if objective is None:
+            return
+        stats = self._format_rule_totals.reduce_and_reset(trainer)
+        if stats is None or self._format_rule_keys is None:
+            raise RuntimeError("Format reporting accumulators are out of sync")
+        loss_sum, weighted_sum, profile_count = objective.tolist()
+        if profile_count <= 0:
+            raise ValueError("Reduced format profile count must be positive")
+        logs["vae_format_loss"] = loss_sum / profile_count
+        logs["vae_weighted_format_loss"] = weighted_sum / profile_count
+
+        field_sums: dict[str, float] = {}
+        field_counts: dict[str, float] = {}
+        for (field, rule), values in zip(
+            self._format_rule_keys, stats.tolist(), strict=True
+        ):
+            rule_sum, eligible, present = values[:3]
+            field_sums[field] = field_sums.get(field, 0.0) + rule_sum
+            field_counts.setdefault(field, eligible)
+            if eligible > 0:
+                logs[f"profile_format_rule_loss/{field}/{rule}"] = rule_sum / eligible
+            if present > 0:
+                logs[f"profile_format_coverage/{field}/{rule}"] = eligible / present
+            for name, value in zip(self._STAT_NAMES[1:], values[1:], strict=True):
+                logs[f"profile_format_count/{field}/{rule}/{name}"] = value
+        for field, count in field_counts.items():
+            logs[f"profile_format_count/{field}"] = count
+            if count > 0:
+                logs[f"profile_format_loss/{field}"] = field_sums[field] / count

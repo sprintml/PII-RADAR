@@ -9,7 +9,7 @@ the `experiment_name` in `manifest.json`.
 
 ```
 manifest.json        provenance and protocol — cite from this, never guess
-decode/              raw Arrow shards (token ids); you do not need to read these
+decode/<spec>/       raw Arrow shards (token ids); you do not need to read these
 metrics/*.csv        every number the report should quote
 ```
 
@@ -23,10 +23,56 @@ metrics/*.csv        every number the report should quote
 | `posterior_summary.csv` | the cohort (variational runs only) | posterior-vs-`N(0,I)` diagnostics |
 | `posterior_coordinates.csv` | latent coordinate (variational runs only) | active-dimension and per-coordinate claims |
 | `retrieval.csv` | the probe | the cross-loss retrieval control |
+| `field_diversity.csv` | route × source × identifier field | whether predictions collapse onto a few values |
+| `field_format.csv` | route × source × identifier field | whether predictions still take a format the corpus uses |
+| `field_format_templates.csv` | route × source × field × rank | the top templates behind those rates |
 
 `posterior_summary.csv` and `posterior_coordinates.csv` exist only for
 variational checkpoints. `retrieval.csv` exists only when the probe was enabled.
-Say a diagnostic was not computed rather than omitting it silently.
+The three identifier tables exist only when the run's schema states identifier
+fields; the two `field_format*` tables additionally require that a mined
+template inventory was passed to the metrics phase (`manifest.json` records it
+under `metrics.format_inventory`). Say a diagnostic was not computed rather
+than omitting it silently.
+
+## The identifier tables
+
+`metrics.scored_fields` in `manifest.json` lists the fields these cover. They
+exist because per-token accuracy cannot separate two very different failures on
+a near-random identifier: a decoder that varies its guess and gets the digits
+wrong scores the same as one that emits a single memorized string every time.
+
+Every one of these tables has a **`source` column**, and it is the whole point:
+
+- `source=target` rows are the ground truth's own values, scored by the same
+  code. There is one such block, on the pseudo-route `target`.
+- `source=predicted` rows are the model's, one block per route.
+
+**Never quote a predicted number without its `target` counterpart.** A
+`distinct_ratio` of 0.13 is collapse if the target's is 1.0 and is simply the
+field's nature if the target's is 0.19. A `template_match_rate` of 0.91 is a
+near-perfect score when the target reaches 0.94 — that ceiling is the mined
+inventory's coverage, not the model's limit — and a poor one when the target
+reaches 1.0. Report both, and say which comparison you are making.
+
+Columns worth knowing:
+
+- `distinct_ratio`, `top1_share`, `effective_support` (`exp(entropy_nats)`) —
+  the collapse evidence. `effective_support` is the more readable of the three:
+  it is roughly how many distinct values the predictions behave like.
+- `template_match_rate` — the fraction of predicted values whose run-length
+  character-class template was seen in the mined training rows.
+  `relaxed_template_match_rate` merges digits and letters into one class and is
+  the meaningful variant for hex-valued fields such as `mac_address`, where the
+  strict template varies with the draw rather than the format.
+  `region_template_match_rate` requires the template to be one the field takes
+  *in that profile's own region*, so it catches a plausible identifier attached
+  to the wrong country.
+- `template_unseen_mass` — the share of predictions in a template the ground
+  truth never produced.
+
+Templates are format skeletons (`D4-D4-D4-D4`), never values, so they are safe
+to quote verbatim; the tables carry no raw field value anywhere.
 
 ## Route names
 
@@ -69,11 +115,19 @@ and do not present the control's accuracy as a model capability.
    over slots, so its length is `latent_slots * latent_width` from
    `manifest.json`; quote that geometry rather than calling it the model's
    latent width when there is more than one slot.
-7. **Latent-use controls** — the shuffled-route gap and, when present,
-   `retrieval.csv`.
-8. **Actual reconstructions** — verbatim fenced blocks from `examples.csv`.
+7. **Identifier fields** (when the tables exist) — for the fields in
+   `metrics.scored_fields`, say whether low accuracy comes with collapse
+   (`field_diversity.csv`) or with format loss (`field_format.csv`), each figure
+   beside its `source=target` counterpart. A field can fail on accuracy while
+   passing both, which means the decoder is producing well-formed, varied, wrong
+   identifiers; say so plainly rather than reporting the accuracy alone.
+8. **Latent-use controls** — the shuffled-route gap and, when present,
+   `retrieval.csv`. The identifier tables carry the shuffled route too: a field
+   whose predicted distribution barely moves between the real and shuffled
+   routes is not being reconstructed at all.
+9. **Actual reconstructions** — verbatim fenced blocks from `examples.csv`.
    State that these rows were selected by position before any output was seen.
-9. **Interpretation and limitations** — what the protocol does and does not
+10. **Interpretation and limitations** — what the protocol does and does not
    measure.
 
 ## Rules

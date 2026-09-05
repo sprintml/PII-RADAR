@@ -34,6 +34,7 @@ def test_args_from_config_and_cli_precedence(tmp_path):
     assert training.warmup_steps == pytest.approx(0.03)
     assert training.gradient_accumulation_steps == 4
     assert training.trainer_class == "ReGenTrainer"
+    assert training.vae_kl_beta_max == pytest.approx(0.001)
     assert training.train_sampling_strategy == "group_by_length"
 
     config = compose_config(
@@ -289,6 +290,7 @@ def test_bidirectional_deterministic_and_vae_reconstruction_stacks():
     assert model.initialization_ckpt_path is None
     assert training.trainer_class == "VAEProfileEncodingTrainer"
     assert training.vae_kl_warmup_ratio == pytest.approx(0.2)
+    assert training.vae_kl_beta_max == pytest.approx(0.001)
 
     warm = compose_config(
         overrides=["preset=profile_reconstruction/vae_warm_start"]
@@ -299,6 +301,57 @@ def test_bidirectional_deterministic_and_vae_reconstruction_stacks():
     )
     assert warm.model.lora.rank == 8
     assert training.posterior_learning_rate == pytest.approx(1e-4)
+
+
+def test_format_verify_preset_inherits_vae_and_accepts_explicit_weights():
+    config = compose_config(
+        overrides=["preset=profile_reconstruction/vae_format_verify"]
+    )
+    _, data, training = args_from_config(config)
+    assert training.trainer_class == "VAEFormatVerifyTrainer"
+    assert profile_vae_config_from_config(config) == ProfileVAEConfig()
+    assert profile_encoder_config_from_config(config).decoder_is_causal is False
+    assert data.tasks == ["ten_m_profiles_ours_train", "ten_m_profiles_mockaroo_train"]
+    assert training.vae_kl_warmup_ratio == pytest.approx(0.2)
+    assert training.vae_kl_beta_max == pytest.approx(0.001)
+    assert training.format_margin == pytest.approx(1.0)
+    assert training.format_loss_weight == pytest.approx(0.1)
+
+    overridden = compose_config(
+        overrides=[
+            "preset=profile_reconstruction/vae_format_verify",
+            "trainer.vae_kl_beta_max=0.5",
+            "trainer.format_margin=0.25",
+            "trainer.format_loss_weight=0.0",
+        ]
+    )
+    _, _, training = args_from_config(overridden)
+    assert training.vae_kl_beta_max == pytest.approx(0.5)
+    assert training.format_margin == pytest.approx(0.25)
+    assert training.format_loss_weight == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("format_margin", "0"),
+        ("format_margin", "-1"),
+        ("format_margin", "nan"),
+        ("format_margin", "inf"),
+        ("format_loss_weight", "-0.1"),
+        ("format_loss_weight", "nan"),
+        ("format_loss_weight", "inf"),
+    ],
+)
+def test_format_verify_weights_reject_invalid_values(setting, value):
+    config = compose_config(
+        overrides=[
+            "preset=profile_reconstruction/vae_format_verify",
+            f"trainer.{setting}={value}",
+        ]
+    )
+    with pytest.raises(ValueError, match=setting):
+        args_from_config(config)
 
 
 def test_sampled_canvas_vae_stack_trains_a_fresh_qformer_on_a_448_canvas():

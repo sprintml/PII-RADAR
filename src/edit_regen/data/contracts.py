@@ -112,6 +112,28 @@ TEN_M_PROFILE_KEYS = (
 )
 TEN_M_PROFILE_SCHEMA = ProfileSchema("10m-profiles-v1", TEN_M_PROFILE_KEYS)
 
+# Fields whose values are near-random identifier strings rather than natural
+# language or a small category set. Token accuracy alone cannot tell a decoder
+# that varies its guesses from one that emits a single memorized string, so
+# these are the fields the diversity and format-validity tables score.
+TEN_M_IDENTIFIER_FIELDS = (
+    "username",
+    "email",
+    "date_of_birth",
+    "postcode",
+    "national_id",
+    "tax_id",
+    "passport",
+    "driver_license",
+    "credit_card_number",
+    "card_expiry",
+    "cvv",
+    "iban",
+    "phone_number",
+    "ip_address",
+    "mac_address",
+)
+
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
     schema.name: schema
     for schema in (PRIVASIS_PROFILE_SCHEMA, TEN_M_PROFILE_SCHEMA)
@@ -201,6 +223,7 @@ __all__ = [
     "PROFILE_TOKEN_ROLE_VALUE",
     "TARGET_PROFILE_FIELDS",
     "TARGET_PROFILE_SERIALIZATION",
+    "TEN_M_IDENTIFIER_FIELDS",
     "TEN_M_PROFILE_KEYS",
     "TEN_M_PROFILE_SCHEMA",
     "ProfileConditionedReGenSample",
