@@ -241,6 +241,14 @@ component tables are cached, and candidate scores are gathered in bulk. CPU,
 FP64, and installations without Triton retain the portable search. The objective,
 PII coverage, reconstruction loss, and per-field reporting cadence stay the same.
 
+Semantic searches are omitted when cached token-domain checks prove that no
+invalid candidate exists, as with digit-only CVVs and many ordinary email
+layouts. Those rules still report their eligible and no-invalid-candidate counts
+with zero semantic loss; shape supervision remains active. Nonredundant
+character checks are searched together across email, MAC, and IPv6 layouts.
+IPv4 octets, expiry months, and numeric date components likewise share batched
+searches. Other layouts retain the existing exact search.
+
 For the default map-style datasets, format annotations are prepared in the
 data-loader workers before the GPU forward pass. Accelerator batch splitting or
 dispatch uses forward-time preparation to keep annotations aligned. Reporting

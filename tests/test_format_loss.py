@@ -236,3 +236,151 @@ def test_cuda_complete_loss_stats_and_gradients_match_portable_search(dtype):
     torch.testing.assert_close(actual.loss.cpu(), expected.loss)
     torch.testing.assert_close(actual.stats.cpu(), expected.stats, atol=1e-5, rtol=1e-6)
     torch.testing.assert_close(cuda_batch["logits"].grad.cpu(), batch["logits"].grad, atol=0, rtol=0)
+
+
+@pytest.fixture
+def small_integration_tensor_threads():
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(previous)
+
+
+def _reference_semantic_groups(computer):
+    def search(groups, logits, terms, count):
+        for group in groups.values():
+            computer._semantic_terms(group, logits, terms, count)
+
+    return search
+
+
+@pytest.mark.parametrize(
+    "device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        not torch.cuda.is_available(), reason="CUDA unavailable",
+    ))],
+)
+@pytest.mark.parametrize("dtype", [torch.float64, torch.bfloat16])
+def test_heterogeneous_semantic_batching_preserves_full_loss_stats_and_gradients(
+    monkeypatch, device, dtype, small_integration_tensor_threads,
+):
+    from src.edit_regen.format_verification import loss as loss_module
+    from src.edit_regen.format_verification.targets import prepare_format_targets
+
+    tokenizer = CharacterTokenizer(extra=("[at]", "[xx]", ".com;", ".net;"))
+    computer = FormatLossComputer(tokenizer, TEN_M_PROFILE_KEYS, margin=1)
+    complete = dict(zip(TEN_M_IDENTIFIER_FIELDS, (
+        "sam", "sam[at]mail.com", "29/02/2000", "AB12 3CD", "AA123456",
+        "12-3456789", "AB123456", "ABC123456", "4111-1111-1111-1111",
+        "12/29", "123", "GB82 WEST 1234 5698 7654 32", "+44 1234567890",
+        "192.168.1.1", "aa:bb:cc:dd:ee:ff",
+    ), strict=True))
+    profiles = [
+        complete,
+        {**complete, "email": "sam@mail.com", "date_of_birth": "17 May 1992",
+         "card_expiry": "01-2029", "cvv": "1234", "ip_address": "2001:db8::1",
+         "mac_address": "aabb.ccdd.eeff"},
+        {**complete, "email": "sam(at)mail[dot]com",
+         "date_of_birth": "December 31, 2000", "ip_address": "::ffff:192.168.1.255",
+         "mac_address": "aabbccddeeff"},
+        {**complete, "date_of_birth": "2004-02-29", "ip_address": "10.255.0.9",
+         "card_expiry": "09/9999", "mac_address": "AA-BB-CC-DD-EE-FF"},
+        {**complete, "email": "sam@@mail.com", "date_of_birth": "1900-02-29",
+         "card_expiry": "99/29", "cvv": "12x", "ip_address": "256.168.1.1",
+         "mac_address": "gg:bb:cc:dd:ee:ff",
+         "credit_card_number": "4111111111111112",
+         "iban": "GB83WEST12345698765432"},
+        {"date_of_birth": "not a date", "cvv": "12", "mac_address": "aa:bb",
+         "ip_address": "fe80::1%eth0", "credit_card_number": "1234"},
+        {"username": "sam"},
+    ]
+    source = profile_batch(tokenizer, profiles, prefix=4)
+    # Mark a known field incomplete without changing any other target span.
+    tax_id = TEN_M_PROFILE_KEYS.index("tax_id")
+    position = ((source["profile_field_ids"][3] == tax_id)
+                & (source["profile_token_roles"][3] == 2)).nonzero()[0, 0]
+    source["labels"][3, position] = -100
+    # Compact the same left/right padding and interior hole as the decoder.
+    for name, tensor in tuple(source.items()):
+        if name == "logits":
+            continue
+        fill = -1 if name == "profile_field_ids" else 0
+        blank = torch.full((tensor.shape[0], 1), fill, dtype=tensor.dtype)
+        source[name] = torch.cat((blank, tensor[:, :2], blank, tensor[:, 2:], blank), 1)
+    generator = torch.Generator().manual_seed(5317)
+    shape = source["logits"].shape
+    values = (torch.randint(-2, 3, shape, generator=generator).to(dtype)
+              if dtype == torch.bfloat16 else torch.randn(shape, generator=generator, dtype=dtype))
+    source["logits"] = values
+    prepared = prepare_format_targets(
+        source["labels"], source["profile_token_roles"], source["profile_field_ids"],
+        source["attention_mask"], field_names=TEN_M_PROFILE_KEYS,
+    )
+    actual_batch = {name: tensor.to(device).clone() for name, tensor in source.items()}
+    actual_batch["logits"].requires_grad_()
+    actual = computer.compute(**actual_batch, prepared_targets=prepared)
+    actual.loss.backward()
+
+    expected_batch = {name: tensor.to(device).clone() for name, tensor in source.items()}
+    expected_batch["logits"].requires_grad_()
+    with monkeypatch.context() as patch:
+        patch.setattr(computer, "_batched_semantic_terms", _reference_semantic_groups(computer))
+        patch.setattr(loss_module, "semantic_redundant", lambda *args: False)
+        expected = computer.compute(**expected_batch)
+    expected.loss.backward()
+    assert actual.rule_keys == expected.rule_keys
+    assert actual.profile_count == expected.profile_count == len(profiles)
+    torch.testing.assert_close(actual.loss, expected.loss, atol=0, rtol=0)
+    # CUDA scatter_add_ can accumulate reporting totals in a different atomic
+    # order even for identical paths. Keep the objective and gradients exact;
+    # allow only double-precision rounding in these aggregate statistics.
+    stats_atol = 1e-12 if device == "cuda" and dtype == torch.float64 else 0
+    torch.testing.assert_close(actual.stats, expected.stats, atol=stats_atol, rtol=0)
+    torch.testing.assert_close(actual_batch["logits"].grad, expected_batch["logits"].grad, atol=0, rtol=0)
+    assert actual.loss.item() > 0
+    assert actual.stats[:, STAT_COLUMNS.index("invalid_target")].sum() > 0
+    assert actual.stats[:, STAT_COLUMNS.index("unsupported_layout")].sum() > 0
+    assert actual.stats[:, STAT_COLUMNS.index("incomplete_span")].sum() > 0
+
+
+def test_redundant_product_fields_skip_semantic_search_and_preserve_shape_training(
+    monkeypatch, small_integration_tensor_threads,
+):
+    from src.edit_regen.format_verification import loss as loss_module
+
+    tokenizer = CharacterTokenizer()
+    computer = FormatLossComputer(tokenizer, TEN_M_PROFILE_KEYS, margin=1)
+    source = profile_batch(tokenizer, [
+        {"email": "a@b.com", "cvv": "123"}, {"cvv": "1234"},
+    ])
+    with torch.no_grad():
+        source["logits"].zero_()
+
+    def no_semantic_groups(groups, logits, terms, count):
+        assert not groups, "Redundant CVV/email must not enter semantic search"
+
+    def no_legacy_search(*args):
+        raise AssertionError("Redundant fields must not use legacy semantic search")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(computer, "_batched_semantic_terms", no_semantic_groups)
+        patch.setattr(computer, "_semantic_terms", no_legacy_search)
+        actual = computer.compute(**source)
+    actual.loss.backward()
+    actual_gradient = source["logits"].grad.clone()
+    source["logits"].grad = None
+    with monkeypatch.context() as patch:
+        patch.setattr(computer, "_batched_semantic_terms", _reference_semantic_groups(computer))
+        patch.setattr(loss_module, "semantic_redundant", lambda *args: False)
+        expected = computer.compute(**source)
+    expected.loss.backward()
+    torch.testing.assert_close(actual.loss, expected.loss, atol=0, rtol=0)
+    torch.testing.assert_close(actual.stats, expected.stats, atol=0, rtol=0)
+    torch.testing.assert_close(actual_gradient, source["logits"].grad, atol=0, rtol=0)
+    for field, rule, count in (("cvv", "cvv_digits", 2), ("email", "email_structure", 1)):
+        index = actual.rule_keys.index((field, rule))
+        assert actual.stats[index, STAT_COLUMNS.index("eligible")] == count
+        assert actual.stats[index, STAT_COLUMNS.index("no_invalid_candidate")] == count
+        assert actual.stats[index, STAT_COLUMNS.index("loss_sum")] == 0
+        shape_index = actual.rule_keys.index((field, "shape"))
+        assert actual.stats[shape_index, STAT_COLUMNS.index("loss_sum")] > 0
+    assert actual_gradient.count_nonzero() > 0

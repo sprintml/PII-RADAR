@@ -16,8 +16,8 @@ import triton.language as tl
 def _shape_tiles(
     logits, batches, positions, requested_groups, vocabulary_groups,
     valid_scores, valid_ids, outside_scores, outside_ids, finite,
-    stride_batch: tl.constexpr, stride_position: tl.constexpr,
-    stride_vocabulary: tl.constexpr, vocabulary_size: tl.constexpr,
+    stride_batch, stride_position,
+    stride_vocabulary, vocabulary_size: tl.constexpr,
     group_count: tl.constexpr, tiles: tl.constexpr, BLOCK: tl.constexpr,
 ):
     slot = tl.program_id(0)

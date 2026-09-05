@@ -17,6 +17,9 @@ from .catalog import TokenAlternatives, TokenShapeCatalog
 from .semantics import SEMANTIC_FIELDS, rule_name, semantic_valid
 from .search import best_luhn_paths, semantic_paths
 from .targets import PreparedFormatTargets, prepare_format_targets
+from .reachability import semantic_redundant
+from .product_search import ProductBatchSearch, ProductRequest
+from .numeric_search import NumericBatchSearch, NumericRequest
 
 
 STAT_COLUMNS = (
@@ -101,6 +104,8 @@ class FormatLossComputer:
         self._fragment_cache: OrderedDict[tuple, tuple[tuple[str, ...], ...]] = OrderedDict()
         self._trimmed_domains: dict[tuple[int, int, int], tuple[str, ...]] = {}
         self._candidate_layouts: OrderedDict[tuple, tuple] = OrderedDict()
+        self._product_search = ProductBatchSearch(self.catalog)
+        self._numeric_search = NumericBatchSearch(self.catalog)
 
     def _align(self, logits, labels, roles, fields, attention, prepared_targets=None):
         if not isinstance(logits, Tensor) or logits.ndim != 3:
@@ -270,6 +275,10 @@ class FormatLossComputer:
                 if validity is not True:
                     count([span.semantic_index], "unsupported_layout" if validity is None else "invalid_target")
                     continue
+                if semantic_redundant(span.field, span.target, span.fragments):
+                    count([span.semantic_index], "eligible")
+                    count([span.semantic_index], "no_invalid_candidate")
+                    continue
                 if span.field == "credit_card_number":
                     digit_positions = tuple(position for position, domain in zip(span.positions, span.fragments, strict=True)
                                             if len(domain[0]) == 1 and "0" <= domain[0] <= "9")
@@ -286,8 +295,7 @@ class FormatLossComputer:
                 for row, (span, _) in enumerate(group):
                     count([span.semantic_index], "eligible")
                     terms.append((span.semantic_index, span.row, card_positions[row], positive_ids[row], negative_ids[row]))
-            for group in semantic_groups.values():
-                self._semantic_terms(group, target_logits, terms, count)
+            self._batched_semantic_terms(semantic_groups, target_logits, terms, count)
         stats = torch.zeros((len(self.rule_keys), len(STAT_COLUMNS)), dtype=torch.float64, device=logits.device)
         total = zero
         if terms:
@@ -313,6 +321,72 @@ class FormatLossComputer:
         if self.rule_keys:
             stats[:, 1:] = torch.tensor(counts, dtype=torch.float64, device=logits.device)
         return FormatLossResult(total / len(rows), stats.detach(), self.rule_keys, len(rows))
+
+    def _batched_semantic_terms(self, groups, logits, terms, count):
+        """Search compatible components across different field token layouts."""
+        from .search import _ip_hex_masks, _local_masks
+        from .semantics import email_marker_spans
+
+        products, numerics = [], []
+        for group in groups.values():
+            reference = group[0]
+            if reference.field in {"email", "mac_address", "cvv"} or (
+                reference.field == "ip_address" and ":" in reference.target and "." not in reference.target
+            ):
+                products.extend(group)
+            elif group[0].field in {"ip_address", "card_expiry", "date_of_birth"}:
+                numerics.extend(group)
+        staged = []
+        processed = set()
+        if products:
+            requests = []
+            for span in products:
+                if span.field == "ip_address":
+                    masks = _ip_hex_masks(span.fragments, tuple(range(len(span.positions))))
+                else:
+                    markers = email_marker_spans(span.target) if span.field == "email" else ()
+                    masks = _local_masks(span.field, span.fragments, markers)
+                requests.append(ProductRequest(
+                    row=span.row, positions=span.positions,
+                    alternatives=span.alternatives, masks=masks.cpu,
+                ))
+            result = self._product_search.compute(logits, requests)
+            processed.update(self._collect_packed_terms(products, result, staged, count))
+        if numerics:
+            requests = [NumericRequest(
+                row=span.row, field=span.field, target=span.target,
+                positions=span.positions, alternatives=span.alternatives,
+                fragments=span.fragments,
+            ) for span in numerics]
+            result = self._numeric_search.compute(logits, requests)
+            processed.update(self._collect_packed_terms(numerics, result, staged, count))
+        # Keep the existing exact search for layouts outside the packed kernels.
+        # Reassemble terms in their original order, including mixed fast/fallback
+        # groups, to preserve the loss reduction's floating-point ordering.
+        ordering = {}
+        for group in groups.values():
+            for span in group:
+                ordering[span.row, span.semantic_index] = len(ordering)
+            pending = [span for span in group if id(span) not in processed]
+            if pending:
+                self._semantic_terms(pending, logits, staged, count)
+        staged.sort(key=lambda term: ordering[term[1], term[0]])
+        terms.extend(staged)
+
+    @staticmethod
+    def _collect_packed_terms(spans, result, terms, count):
+        processed = []
+        for row, (request_index, exists) in enumerate(zip(result.request_indices, result.exists.tolist(), strict=True)):
+            span = spans[request_index]
+            processed.append(id(span))
+            count([span.semantic_index], "eligible")
+            if not exists:
+                count([span.semantic_index], "no_invalid_candidate")
+                continue
+            start, stop = result.offsets[row:row + 2]
+            terms.append((span.semantic_index, span.row, result.positions[start:stop],
+                          result.valid_ids[start:stop], result.invalid_ids[start:stop]))
+        return processed
 
     def _semantic_terms(self, group, logits, terms, count):
         """Batch identical token-slot languages; retain explicit skip semantics."""
