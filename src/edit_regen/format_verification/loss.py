@@ -11,12 +11,12 @@ import torch
 from torch import Tensor
 
 from src.edit_regen.data.contracts import (
-    PROFILE_NO_FIELD_ID, PROFILE_TOKEN_ROLE_KEY, PROFILE_TOKEN_ROLE_OTHER,
-    PROFILE_TOKEN_ROLE_VALUE, TEN_M_IDENTIFIER_FIELDS,
+    PROFILE_TOKEN_ROLE_KEY, PROFILE_TOKEN_ROLE_VALUE, TEN_M_IDENTIFIER_FIELDS,
 )
 from .catalog import TokenAlternatives, TokenShapeCatalog
 from .semantics import SEMANTIC_FIELDS, rule_name, semantic_valid
 from .search import best_luhn_paths, semantic_paths
+from .targets import PreparedFormatTargets, prepare_format_targets
 
 
 STAT_COLUMNS = (
@@ -99,8 +99,10 @@ class FormatLossComputer:
         if not self.fields:
             raise ValueError("Format verification requires at least one report identifier field")
         self._fragment_cache: OrderedDict[tuple, tuple[tuple[str, ...], ...]] = OrderedDict()
+        self._trimmed_domains: dict[tuple[int, int, int], tuple[str, ...]] = {}
+        self._candidate_layouts: OrderedDict[tuple, tuple] = OrderedDict()
 
-    def _align(self, logits, labels, roles, fields, attention):
+    def _align(self, logits, labels, roles, fields, attention, prepared_targets=None):
         if not isinstance(logits, Tensor) or logits.ndim != 3:
             raise ValueError("Format logits must have shape [batch, prefix + sequence, vocabulary]")
         if not isinstance(labels, Tensor) or labels.ndim != 2 or labels.shape[0] == 0:
@@ -110,40 +112,23 @@ class FormatLossComputer:
         for value, name in ((roles, "profile_token_roles"), (fields, "profile_field_ids")):
             if not isinstance(value, Tensor) or value.shape != labels.shape:
                 raise ValueError(f"{name} must match format labels")
-        if attention is None:
-            attention = torch.ones_like(labels, dtype=torch.bool)
-        elif not isinstance(attention, Tensor) or attention.shape != labels.shape:
+        if attention is not None and (not isinstance(attention, Tensor) or attention.shape != labels.shape):
             raise ValueError("Format attention_mask must match labels")
-        labels, roles, fields, attention = (
-            value.detach().cpu() for value in (labels, roles, fields, attention)
-        )
-        integer_dtypes = (torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64)
-        if any(value.dtype not in integer_dtypes for value in (labels, roles, fields)):
-            raise ValueError("Format labels and annotations must contain integer IDs")
-        if not bool(((attention == 0) | (attention == 1)).all()):
-            raise ValueError("Format attention_mask must be binary")
-        attention = attention.bool()
-        if not bool(((roles == PROFILE_TOKEN_ROLE_OTHER) | (roles == PROFILE_TOKEN_ROLE_KEY) | (roles == PROFILE_TOKEN_ROLE_VALUE)).all()):
-            raise ValueError("profile_token_roles contains an unknown role")
-        if not bool(((fields >= PROFILE_NO_FIELD_ID) & (fields < len(self.field_names))).all()):
-            raise ValueError("profile_field_ids contains an unknown field ID")
-        structural = roles != PROFILE_TOKEN_ROLE_OTHER
-        if not bool((fields[structural] >= 0).all()) or not bool((fields[~structural] == PROFILE_NO_FIELD_ID).all()):
-            raise ValueError("Profile roles and field IDs are inconsistent")
-        if not bool(((labels == -100) | ((labels >= 0) & (labels < logits.shape[-1]))).all()):
+        if prepared_targets is None:
+            prepared_targets = prepare_format_targets(
+                labels, roles, fields, attention, field_names=self.field_names,
+            )
+        if not isinstance(prepared_targets, PreparedFormatTargets):
+            raise ValueError("prepared_targets must be PreparedFormatTargets")
+        if prepared_targets.batch_shape != tuple(labels.shape) or prepared_targets.field_names != self.field_names:
+            raise ValueError("Prepared format targets do not match the batch or field schema")
+        if prepared_targets.max_token_id >= logits.shape[-1]:
             raise ValueError("Format labels contain an unknown token ID")
-        width = int(attention.sum(-1).max())
+        width = prepared_targets.width
         prefix = logits.shape[1] - width
         if width <= 0 or prefix <= 0:
             raise ValueError("Format logits require a profile prefix and target canvas")
-        rows = []
-        for row in range(labels.shape[0]):
-            incomplete = set(fields[row, structural[row] & (~attention[row] | labels[row].eq(-100))].tolist())
-            rows.append((
-                labels[row, attention[row]].tolist(), roles[row, attention[row]].tolist(),
-                fields[row, attention[row]].tolist(), incomplete,
-            ))
-        return logits[:, prefix - 1:prefix - 1 + width], rows
+        return logits[:, prefix - 1:prefix - 1 + width], prepared_targets.rows
 
     def _text(self, token_id: int) -> str | None:
         return self.catalog.texts[token_id] if 0 <= token_id < self.catalog.vocab_size else None
@@ -185,10 +170,18 @@ class FormatLossComputer:
         if key in self._fragment_cache:
             self._fragment_cache.move_to_end(key)
             return self._fragment_cache[key]
-        fragments = tuple(
-            tuple(text[left if i == 0 else 0:len(text) - (right if i == len(alternatives) - 1 else 0)] for text in candidates.texts)
-            for i, candidates in enumerate(alternatives)
-        )
+        domains = []
+        for i, candidates in enumerate(alternatives):
+            lo = left if i == 0 else 0
+            hi = right if i == len(alternatives) - 1 else 0
+            if not lo and not hi:
+                domains.append(candidates.texts)
+                continue
+            trim_key = id(candidates), lo, hi
+            if trim_key not in self._trimmed_domains:
+                self._trimmed_domains[trim_key] = tuple(text[lo:len(text) - hi] for text in candidates.texts)
+            domains.append(self._trimmed_domains[trim_key])
+        fragments = tuple(domains)
         self._fragment_cache[key] = fragments
         if len(self._fragment_cache) > 1024:
             self._fragment_cache.popitem(last=False)
@@ -196,10 +189,11 @@ class FormatLossComputer:
 
     def compute(
         self, logits, labels, profile_token_roles, profile_field_ids,
-        attention_mask=None,
+        attention_mask=None, *, prepared_targets: PreparedFormatTargets | None = None,
     ) -> FormatLossResult:
         target_logits, rows = self._align(
             logits, labels, profile_token_roles, profile_field_ids, attention_mask,
+            prepared_targets,
         )
         zero = target_logits[0, 0, 0].float() * 0.0
         counts = [[0] * (len(STAT_COLUMNS) - 1) for _ in self.rule_keys]
@@ -288,19 +282,24 @@ class FormatLossComputer:
                 card_batches = torch.tensor([span.row for span, _ in group], device=logits.device)
                 digit_logits = target_logits.detach()[card_batches[:, None, None], card_positions[:, :, None], digit_ids]
                 positive, negative = best_luhn_paths(digit_logits)
+                positive_ids, negative_ids = digit_ids[positive], digit_ids[negative]
                 for row, (span, _) in enumerate(group):
                     count([span.semantic_index], "eligible")
-                    terms.append((span.semantic_index, span.row, card_positions[row], digit_ids[positive[row]], digit_ids[negative[row]]))
+                    terms.append((span.semantic_index, span.row, card_positions[row], positive_ids[row], negative_ids[row]))
             for group in semantic_groups.values():
                 self._semantic_terms(group, target_logits, terms, count)
         stats = torch.zeros((len(self.rule_keys), len(STAT_COLUMNS)), dtype=torch.float64, device=logits.device)
         total = zero
         if terms:
-            batches = torch.cat([positions.new_full(positions.shape, row) for _, row, positions, _, _ in terms])
+            slot_batches, slot_terms = [], []
+            for index, (_, row, positions, _, _) in enumerate(terms):
+                slot_batches.extend([row] * positions.numel())
+                slot_terms.extend([index] * positions.numel())
+            batches = torch.tensor(slot_batches, device=logits.device)
             positions = torch.cat([positions for _, _, positions, _, _ in terms])
             token_ids = torch.stack((torch.cat([valid for _, _, _, valid, _ in terms]),
                                      torch.cat([invalid for _, _, _, _, invalid in terms])), -1)
-            term_ids = torch.cat([positions.new_full(positions.shape, i) for i, (_, _, positions, _, _) in enumerate(terms)])
+            term_ids = torch.tensor(slot_terms, device=logits.device)
             dtype = torch.float64 if target_logits.dtype == torch.float64 else torch.float32
             selected = target_logits[batches[:, None], positions[:, None], token_ids].to(dtype)
             differences = selected[:, 1] - selected[:, 0]
@@ -322,9 +321,10 @@ class FormatLossComputer:
         reference = group[0]
         positions = torch.tensor([span.positions for span in group], device=logits.device)
         batches = torch.tensor([span.row for span in group], device=logits.device)
-        allowed = [self.catalog.ids_on(domain, logits.device) for domain in reference.alternatives]
-        scores = [logits.detach()[batches[:, None], positions[:, i, None], ids]
-                  for i, ids in enumerate(allowed)]
+        owners, token_ids, starts, lengths = self._candidate_layout(reference.alternatives, logits.device)
+        dtype = torch.float64 if logits.dtype == torch.float64 else torch.float32
+        flat_scores = logits.detach()[batches[:, None], positions[:, owners], token_ids].to(dtype)
+        scores = flat_scores.split(lengths, dim=1)
         try:
             positive, negative, has_invalid = semantic_paths_batched(
                 reference.field, reference.target, reference.fragments, scores,
@@ -332,6 +332,7 @@ class FormatLossComputer:
         except ValueError:
             # The scalar entry point classifies unsupported token/component
             # crossings and propagates unexpected failures instead of hiding them.
+            allowed = token_ids.split(lengths)
             for row, span in enumerate(group):
                 paths = semantic_paths(span.field, span.target, span.fragments, [score[row] for score in scores])
                 if paths.reason not in (None, "no_invalid_candidate"):
@@ -345,11 +346,35 @@ class FormatLossComputer:
                 invalid = torch.stack([ids[i] for ids, i in zip(allowed, paths.invalid, strict=True)])
                 terms.append((span.semantic_index, span.row, positions[row], valid, invalid))
             return
-        valid = torch.stack([ids[positive[:, i]] for i, ids in enumerate(allowed)], -1)
-        invalid = torch.stack([ids[negative[:, i]] for i, ids in enumerate(allowed)], -1)
+        valid = token_ids[positive + starts]
+        invalid = token_ids[negative + starts]
         for row, (span, exists) in enumerate(zip(group, has_invalid.tolist(), strict=True)):
             count([span.semantic_index], "eligible")
             if not exists:
                 count([span.semantic_index], "no_invalid_candidate")
             else:
                 terms.append((span.semantic_index, span.row, positions[row], valid[row], invalid[row]))
+
+    def _candidate_layout(self, alternatives, device):
+        """Pack all candidate IDs for a semantic group into one logits gather."""
+        key = tuple(id(domain) for domain in alternatives), device
+        if key in self._candidate_layouts:
+            self._candidate_layouts.move_to_end(key)
+            return self._candidate_layouts[key]
+        lengths = tuple(len(domain.ids) for domain in alternatives)
+        starts, offset = [], 0
+        for length in lengths:
+            starts.append(offset)
+            offset += length
+        # Reuse device-resident token domains even when surrounding field
+        # layouts change. Uploading flattened Python lists of every BPE
+        # alternative made cache misses expensive on varied profile batches.
+        owners = torch.repeat_interleave(
+            torch.tensor(lengths, device=device), output_size=offset,
+        )
+        ids = torch.cat([self.catalog.ids_on(domain, device) for domain in alternatives])
+        layout = (owners, ids, torch.tensor(starts, device=device), lengths)
+        self._candidate_layouts[key] = layout
+        if len(self._candidate_layouts) > 128:
+            self._candidate_layouts.popitem(last=False)
+        return layout

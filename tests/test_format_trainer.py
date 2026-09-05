@@ -3,9 +3,14 @@ from types import SimpleNamespace
 import pytest
 import torch
 from torch import nn
-from transformers import Trainer
+from torch.utils.data import IterableDataset
+from transformers import Trainer, default_data_collator
 
 from src.edit_regen.config import TextTrainingArguments
+from src.edit_regen.format_verification.targets import (
+    FormatTargetsCollator,
+    prepare_format_targets,
+)
 from src.edit_regen.models.variational_profile_encoder_decoder import (
     VariationalProfileEncoderDecoderOutput,
 )
@@ -141,6 +146,21 @@ def test_format_trainer_evaluation_uses_full_beta_without_training_capture(monke
     assert trainer._reporting_strategy._scalar_totals._total is None
 
 
+def test_format_trainer_passes_prepared_targets_without_forwarding_metadata(monkeypatch):
+    trainer, model, inputs = _trainer(monkeypatch)
+    prepared = prepare_format_targets(
+        **{name: inputs[name] for name in (
+            "labels", "profile_token_roles", "profile_field_ids", "attention_mask",
+        )},
+        field_names=("credit_card_number",),
+    )
+    inputs["other_fields"]["_format_targets"] = prepared
+    trainer.compute_loss(model, inputs, num_items_in_batch=7)
+    assert trainer._format_loss_computer.calls[0]["prepared_targets"] is prepared
+    assert inputs["other_fields"]["source_id"] == ["synthetic"]
+    assert model.calls == [0.0]
+
+
 class _CharacterTokenizer:
     all_special_ids = (10,)
     eos_token_id = None
@@ -166,6 +186,13 @@ class _CardDataset:
 
     def __len__(self):
         return 1
+
+
+class _IterableCardDataset(IterableDataset):
+    profile_keys = ("credit_card_number",)
+
+    def __iter__(self):
+        return iter(())
 
 
 class _CardModel(nn.Module):
@@ -208,13 +235,62 @@ class _CardModel(nn.Module):
         return {"checkpoint_type": "test_format_adapter", "format_version": 1}
 
 
-def test_format_trainer_real_luhn_search_integrates_forward_gradients_and_metrics(tmp_path):
+@pytest.mark.parametrize(
+    ("split_batches", "dispatch_batches", "iterable_source", "prepared"),
+    [
+        (False, None, None, True),
+        (False, False, None, True),
+        (True, False, None, False),
+        (False, True, None, False),
+        (False, None, "train", False),
+        (False, None, "eval", False),
+        (False, None, "eval_mapping", False),
+        (False, False, "train", True),
+    ],
+)
+def test_format_trainer_preserves_fallback_for_accelerator_batch_transforms(
+    tmp_path, split_batches, dispatch_batches, iterable_source, prepared,
+):
+    tokenizer = _CharacterTokenizer()
+    labels = torch.tensor([tokenizer.encode("4111111111111111")])
+    eval_dataset = None
+    if iterable_source == "eval":
+        eval_dataset = _IterableCardDataset()
+    elif iterable_source == "eval_mapping":
+        eval_dataset = {"stream": _IterableCardDataset()}
+    trainer = VAEFormatVerifyTrainer(
+        model=_CardModel(labels),
+        processing_class=tokenizer,
+        data_collator=default_data_collator,
+        train_dataset=(
+            _IterableCardDataset() if iterable_source == "train" else _CardDataset()
+        ),
+        eval_dataset=eval_dataset,
+        args=TextTrainingArguments(
+            output_dir=str(tmp_path), max_steps=10, use_cpu=True,
+            report_to="none", disable_tqdm=True,
+            accelerator_config={
+                "split_batches": split_batches,
+                "dispatch_batches": dispatch_batches,
+            },
+        ),
+    )
+    assert isinstance(trainer.data_collator, FormatTargetsCollator) is prepared
+    if not prepared:
+        assert trainer.data_collator is default_data_collator
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_format_trainer_real_luhn_search_integrates_forward_gradients_and_metrics(
+    tmp_path, prepared, monkeypatch,
+):
     tokenizer = _CharacterTokenizer()
     labels = torch.tensor([tokenizer.encode("4111111111111111")])
     model = _CardModel(labels)
     trainer = VAEFormatVerifyTrainer(
         model=model,
         processing_class=tokenizer,
+        data_collator=default_data_collator,
         train_dataset=_CardDataset(),
         args=TextTrainingArguments(
             output_dir=str(tmp_path),
@@ -237,6 +313,20 @@ def test_format_trainer_real_luhn_search_integrates_forward_gradients_and_metric
         "profile_token_roles": torch.full_like(labels, 2),
         "profile_field_ids": torch.zeros_like(labels),
     }
+    assert isinstance(trainer.data_collator, FormatTargetsCollator)
+    if prepared:
+        inputs = trainer.data_collator([
+            {name: value[0] for name, value in inputs.items()},
+        ])
+        assert inputs["other_fields"]["_format_targets"].rows[0][0] == tuple(labels[0].tolist())
+
+        def unexpected_preparation(*args, **kwargs):
+            raise AssertionError("Prepared targets must bypass forward-time packing")
+
+        monkeypatch.setattr(
+            "src.edit_regen.format_verification.loss.prepare_format_targets",
+            unexpected_preparation,
+        )
 
     loss, outputs = trainer.compute_loss(model, inputs, return_outputs=True)
     base_loss = outputs.reconstruction_loss + outputs.kl_beta * outputs.kl_loss

@@ -211,15 +211,32 @@ def _output_value(outputs: object, name: str):
         raise ValueError(f"Model outputs do not expose {name!r}") from error
 
 
-def _finite_output_scalar(outputs: object, name: str) -> Tensor:
-    """Read one finite scalar tensor from model outputs."""
+def _output_scalar(outputs: object, name: str) -> Tensor:
+    """Read one scalar tensor; callers validate values together on the device."""
     value = _output_value(outputs, name)
     if not isinstance(value, Tensor) or value.numel() != 1:
         raise ValueError(f"Model output {name!r} must be a scalar tensor")
-    value = value.reshape(())
-    if not torch.isfinite(value.detach()).all():
-        raise FloatingPointError(f"Model output {name!r} is non-finite")
-    return value
+    return value.reshape(())
+
+
+def _validate_reporting_values(
+    checks: Sequence[tuple[Tensor, type[Exception], str]],
+) -> None:
+    """Preserve immediate validation errors with a single device-to-host read.
+
+    Converting each CUDA predicate to bool separately serializes the reporting
+    kernels with the host, even when every predicate succeeds. Queue all checks
+    first and transfer their small result vector once instead.
+    """
+    if not checks:
+        return
+    device = checks[0][0].device
+    valid = torch.stack(
+        [condition.detach().to(device=device) for condition, _, _ in checks]
+    ).cpu().tolist()
+    for passed, (_, error_type, message) in zip(valid, checks, strict=True):
+        if not passed:
+            raise error_type(message)
 
 
 def _report_destinations(report_to) -> set[str]:
@@ -284,10 +301,12 @@ class _DistributedExtremaAccumulator:
         maxima = maxima.detach()
         if minima.shape != maxima.shape:
             raise ValueError("Extrema minima and maxima must have matching shapes")
-        if not torch.isfinite(minima).all() or not torch.isfinite(maxima).all():
-            raise FloatingPointError("Reporting extrema must be finite")
-        if not torch.all(minima <= maxima):
-            raise ValueError("Reporting minima cannot exceed maxima")
+        _validate_reporting_values((
+            (torch.isfinite(minima).all() & torch.isfinite(maxima).all(),
+             FloatingPointError, "Reporting extrema must be finite"),
+            ((minima <= maxima).all(), ValueError,
+             "Reporting minima cannot exceed maxima"),
+        ))
         if self._minimum is None:
             self._minimum = minima.clone()
             self._maximum = maxima.clone()
@@ -1091,27 +1110,7 @@ class VAEProfileReportingStrategy:
             raise ValueError(
                 "VAE profile attention_mask must match the labels shape"
             )
-        if not torch.all((attention_mask == 0) | (attention_mask == 1)):
-            raise ValueError(
-                "VAE profile attention_mask values must be 0/False or 1/True"
-            )
         return attention_mask.to(device=labels.device, dtype=torch.bool)
-
-    @classmethod
-    def _supervised_mask(cls, batch: ProfileReportBatch) -> Tensor:
-        labels = batch.labels
-        if not isinstance(labels, Tensor) or labels.ndim != 2:
-            raise ValueError(
-                "VAE profile labels must be a tensor with shape [batch, sequence]"
-            )
-        return labels.ne(-100) & cls._attention_valid(batch)
-
-    @classmethod
-    def _supervised_token_count(cls, batch: ProfileReportBatch) -> Tensor:
-        token_count = cls._supervised_mask(batch).sum()
-        if token_count.item() <= 0:
-            raise ValueError("VAE reporting requires supervised profile tokens")
-        return token_count
 
     def _posterior_parameters(
         self,
@@ -1136,10 +1135,6 @@ class VAEProfileReportingStrategy:
                 "VAE posterior tensors must match the profile batch and have "
                 "a positive latent width"
             )
-        if not torch.isfinite(mean.detach()).all():
-            raise FloatingPointError("VAE posterior mean is non-finite")
-        if not torch.isfinite(log_variance.detach()).all():
-            raise FloatingPointError("VAE posterior log variance is non-finite")
         latent_slots = int(mean.shape[1])
         latent_dim = int(mean.shape[2])
         if self._latent_slots is None:
@@ -1171,22 +1166,18 @@ class VAEProfileReportingStrategy:
         batch_size = int(labels.shape[0])
         if batch_size <= 0:
             raise ValueError("VAE reporting batches must be non-empty")
-        supervised_token_count = self._supervised_token_count(batch)
+        attention_valid = self._attention_valid(batch)
+        supervised_token_count = (labels.ne(-100) & attention_valid).sum()
         mean, log_variance = self._posterior_parameters(
             outputs=batch.outputs,
             batch_size=batch_size,
         )
 
-        objective = _finite_output_scalar(batch.outputs, "loss")
-        reconstruction = _finite_output_scalar(
-            batch.outputs,
-            "reconstruction_loss",
+        scalar_names = (
+            "loss", "reconstruction_loss", "kl_loss", "negative_elbo", "kl_beta",
         )
-        kl = _finite_output_scalar(batch.outputs, "kl_loss")
-        negative_elbo = _finite_output_scalar(batch.outputs, "negative_elbo")
-        beta = _finite_output_scalar(batch.outputs, "kl_beta")
-        if beta.item() < 0.0:
-            raise ValueError("VAE KL beta must be non-negative")
+        scalars = tuple(_output_scalar(batch.outputs, name) for name in scalar_names)
+        objective, reconstruction, kl, negative_elbo, beta = scalars
 
         with torch.no_grad(), torch.autocast(
             device_type=mean.device.type,
@@ -1203,12 +1194,35 @@ class VAEProfileReportingStrategy:
             )
             coordinate_kl.clamp_min_(0.0)
             sigma = torch.exp(0.5 * log_variance_fp64)
-            if not torch.isfinite(coordinate_kl).all():
-                raise FloatingPointError("VAE coordinate KL is non-finite")
-            if not torch.isfinite(sigma).all():
-                raise FloatingPointError(
-                    "VAE posterior standard deviation is non-finite"
-                )
+
+            checks = []
+            if batch.attention_mask is not None:
+                checks.append((
+                    ((batch.attention_mask == 0) | (batch.attention_mask == 1)).all(),
+                    ValueError,
+                    "VAE profile attention_mask values must be 0/False or 1/True",
+                ))
+            checks.extend((
+                (supervised_token_count > 0, ValueError,
+                 "VAE reporting requires supervised profile tokens"),
+                (torch.isfinite(mean.detach()).all(), FloatingPointError,
+                 "VAE posterior mean is non-finite"),
+                (torch.isfinite(log_variance.detach()).all(), FloatingPointError,
+                 "VAE posterior log variance is non-finite"),
+            ))
+            checks.extend(
+                (torch.isfinite(value.detach()), FloatingPointError,
+                 f"Model output {name!r} is non-finite")
+                for name, value in zip(scalar_names, scalars, strict=True)
+            )
+            checks.extend((
+                (beta.detach() >= 0.0, ValueError, "VAE KL beta must be non-negative"),
+                (torch.isfinite(coordinate_kl).all(), FloatingPointError,
+                 "VAE coordinate KL is non-finite"),
+                (torch.isfinite(sigma).all(), FloatingPointError,
+                 "VAE posterior standard deviation is non-finite"),
+            ))
+            _validate_reporting_values(checks)
 
             profile_count = mean_fp64.new_tensor(float(batch_size))
             token_count = supervised_token_count.to(
@@ -1253,7 +1267,7 @@ class VAEProfileReportingStrategy:
         self._reconstruction_split.capture(
             outputs=batch.outputs,
             labels=labels,
-            attention_valid=self._attention_valid(batch),
+            attention_valid=attention_valid,
         )
         self._posterior_extrema.add(
             minima=extrema_minima,
@@ -1421,11 +1435,12 @@ class VAEFormatReportingStrategy(VAEProfileReportingStrategy):
         loss = result.loss
         if not isinstance(loss, Tensor) or loss.numel() != 1:
             raise ValueError("Format reporting loss must be a scalar tensor")
-        if (
-            not torch.isfinite(stats).all()
-            or not torch.isfinite(loss.detach()).all()
-        ):
-            raise FloatingPointError("Format reporting received non-finite values")
+        _validate_reporting_values((
+            (torch.isfinite(stats).all(),
+             FloatingPointError, "Format reporting received non-finite values"),
+            (torch.isfinite(loss.detach()).all(),
+             FloatingPointError, "Format reporting received non-finite values"),
+        ))
         profile_count = result.profile_count
         if isinstance(profile_count, bool) or int(profile_count) <= 0:
             raise ValueError("Format reporting profile count must be positive")

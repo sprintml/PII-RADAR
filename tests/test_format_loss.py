@@ -204,3 +204,35 @@ def test_pinned_qwen_catalog_and_boundaries():
         raw = "".join(computer.catalog.texts[encoded["input_ids"][i]] for i in positions)
         assert raw[left:len(raw) - right] == profile[name]
     assert token_shape("a1") != token_shape("a١")
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_cuda_complete_loss_stats_and_gradients_match_portable_search(dtype):
+    """Exercise fused candidates, packed score gathers, and prepared annotations."""
+    from src.edit_regen.format_verification.targets import prepare_format_targets
+
+    tokenizer = CharacterTokenizer(extra=("[at]", "[xx]", ".com;", ".net;"))
+    computer = FormatLossComputer(tokenizer, TEN_M_PROFILE_KEYS, margin=1)
+    profile = dict(zip(TEN_M_IDENTIFIER_FIELDS, (
+        "sam", "sam[at]mail.com", "29/02/2000", "AB12 3CD", "AA123456",
+        "12-3456789", "AB123456", "ABC123456", "4111-1111-1111-1111",
+        "12/29", "123", "GB82 WEST 1234 5698 7654 32", "+44 1234567890",
+        "192.168.1.1", "aa:bb:cc:dd:ee:ff",
+    ), strict=True))
+    batch = profile_batch(tokenizer, [profile, {**profile, "card_expiry": "99/29"}], dtype=dtype)
+    generator = torch.Generator().manual_seed(8301)
+    batch["logits"] = torch.randn(batch["logits"].shape, generator=generator).to(dtype).requires_grad_()
+    expected = computer.compute(**batch)
+    expected.loss.backward()
+    prepared = prepare_format_targets(
+        batch["labels"], batch["profile_token_roles"], batch["profile_field_ids"],
+        batch["attention_mask"], field_names=TEN_M_PROFILE_KEYS,
+    )
+    cuda_batch = {key: value.detach().cuda() for key, value in batch.items()}
+    cuda_batch["logits"].requires_grad_()
+    actual = computer.compute(**cuda_batch, prepared_targets=prepared)
+    actual.loss.backward()
+    torch.testing.assert_close(actual.loss.cpu(), expected.loss)
+    torch.testing.assert_close(actual.stats.cpu(), expected.stats, atol=1e-5, rtol=1e-6)
+    torch.testing.assert_close(cuda_batch["logits"].grad.cpu(), batch["logits"].grad, atol=0, rtol=0)

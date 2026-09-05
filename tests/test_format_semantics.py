@@ -283,3 +283,49 @@ def test_cuda_luhn_search_matches_cpu():
     cpu = best_luhn_paths(logits)
     gpu = best_luhn_paths(logits.cuda())
     assert all(torch.equal(left, right.cpu()) for left, right in zip(cpu, gpu, strict=True))
+
+
+def test_component_tables_are_shared_across_field_layouts():
+    from src.edit_regen.format_verification.search import _component_spec
+
+    digits = tuple("0123456789")
+    iso = (digits,) * 4 + (("-",),) + (digits,) * 2 + (("-",),) + (digits,) * 2
+    named = (digits,) * 2 + ((" ",), ("Feb", "Mar", "Foo"), (" ",)) + (digits,) * 4
+    left = _component_spec(iso, (0, 4), "year")
+    right = _component_spec(named, (7, 11), "year")
+    assert left.positions == (0, 1, 2, 3)
+    assert right.positions == (5, 6, 7, 8)
+    assert left.arrays is right.arrays
+    # A new equal-by-content domain is still correct and cannot alias a stale
+    # cache entry by object-id reuse: cache keys hold the original tuples.
+    cloned = tuple(tuple(list(domain)) for domain in iso)
+    other = _component_spec(cloned, (0, 4), "year")
+    assert all(torch.equal(a, b) for a, b in zip(left.arrays.cpu, other.arrays.cpu, strict=True))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+@pytest.mark.parametrize("length", [1, 2, 3, 15, 16, 19, 32])
+@pytest.mark.parametrize("ties", [False, True])
+def test_fused_luhn_matches_reference_paths(length, ties):
+    generator = torch.Generator().manual_seed(529 + length)
+    scores = (torch.randint(-1, 2, (3, length, 10), generator=generator).float() if ties
+              else torch.randn(3, length, 10, generator=generator))
+    expected = best_luhn_paths(scores)
+    actual = best_luhn_paths(scores.cuda())
+    assert all(torch.equal(left, right.cpu()) for left, right in zip(expected, actual, strict=True))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+@pytest.mark.parametrize("ties", [False, True])
+@pytest.mark.parametrize("kind,fragments", [
+    ("iban", (("GB", "DE"), ("82", "19"), ("WEST", "ABCD"), ("12345698", "01234567"), ("765432", "222222"))),
+    ("iban", (("GB82WEST12345698765432",),)),
+    ("luhn", (("4111", "5112"), (" ",), ("1111", "2278"), (" ",), ("1111", "3928"), (" ",), ("1111", "4222", "7829"))),
+])
+def test_fused_modular_matches_reference_paths(kind, fragments, ties):
+    generator = torch.Generator().manual_seed(951)
+    scores = [torch.randint(-1, 2, (3, len(options)), generator=generator).float() if ties
+              else torch.randn(3, len(options), generator=generator) for options in fragments]
+    expected = best_modular_paths(kind, fragments, scores)
+    actual = best_modular_paths(kind, fragments, [score.cuda() for score in scores])
+    assert all(torch.equal(left, right.cpu()) for left, right in zip(expected, actual, strict=True))

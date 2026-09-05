@@ -234,6 +234,24 @@ and replacement accuracy.
 
 ## Training reporting and memory
 
+`preset=profile_reconstruction/vae_format_verify` uses the existing decoder
+forward pass for exact format margin losses. CUDA FP16/BF16/FP32 runs use fused
+Triton searches for token shapes and Luhn/IBAN checksums. Character masks and
+component tables are cached, and candidate scores are gathered in bulk. CPU,
+FP64, and installations without Triton retain the portable search. The objective,
+PII coverage, reconstruction loss, and per-field reporting cadence stay the same.
+
+For the default map-style datasets, format annotations are prepared in the
+data-loader workers before the GPU forward pass. Accelerator batch splitting or
+dispatch uses forward-time preparation to keep annotations aligned. Reporting
+validations transfer their flags together while retaining the same immediate
+error checks and FP64 accumulation.
+
+These optimizations are automatic; no preset overrides are needed. Restart or
+resume training to load updated code. First use of a CUDA kernel configuration
+incurs Triton compilation; throughput comparisons should exclude these initial
+batches.
+
 The base ReGen recipe reduces and reports scalar metrics every 25 optimizer
 steps. Decoded prediction and edit tables use the independent
 `prediction_logging_steps` cadence (500 by default), because rendering them

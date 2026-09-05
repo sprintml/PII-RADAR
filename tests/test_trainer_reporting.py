@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 from torch import nn
+from torch.utils._python_dispatch import TorchDispatchMode
 from transformers import Trainer
 
 from src.edit_regen.trainer.profile_encoding import ProfileEncodingTrainer
@@ -956,6 +957,33 @@ def test_vae_reporting_preserves_due_step_profile_accuracy():
             FloatingPointError,
             "loss.*non-finite",
         ),
+        (
+            lambda outputs: outputs["posterior_log_variance"].fill_(float("nan")),
+            FloatingPointError,
+            "log variance is non-finite",
+        ),
+        (
+            lambda outputs: outputs["posterior_log_variance"].fill_(1000.0),
+            FloatingPointError,
+            "coordinate KL is non-finite",
+        ),
+        (
+            lambda outputs: outputs.update(kl_beta=torch.tensor(-1.0)),
+            ValueError,
+            "beta must be non-negative",
+        ),
+        *(
+            (
+                lambda outputs, name=name: outputs.update(
+                    {name: torch.tensor(float("nan"))}
+                ),
+                FloatingPointError,
+                f"{name}.*non-finite",
+            )
+            for name in (
+                "reconstruction_loss", "kl_loss", "negative_elbo", "kl_beta",
+            )
+        ),
     ],
 )
 def test_vae_reporting_rejects_malformed_diagnostics(mutate, error_type, message):
@@ -974,6 +1002,61 @@ def test_vae_reporting_rejects_malformed_diagnostics(mutate, error_type, message
             model=nn.Linear(1, 1),
             batch=batch,
         )
+
+
+@pytest.mark.parametrize(
+    ("labels", "attention_mask", "message"),
+    [
+        ([[-100, -100]], [[1, 1]], "requires supervised profile tokens"),
+        ([[1, 2]], [[0, 0]], "requires supervised profile tokens"),
+        ([[1, 2]], [[1, 2]], "attention_mask values"),
+    ],
+)
+def test_vae_reporting_batched_validation_rejects_invalid_targets(
+    labels, attention_mask, message,
+):
+    strategy = VAEProfileReportingStrategy()
+    batch = _vae_batch(
+        [[0.0, 0.0]], [[0.0, 0.0]], reconstruction=2.0, beta=0.5,
+        labels=labels, attention_mask=attention_mask,
+    )
+    with pytest.raises(ValueError, match=message):
+        strategy.capture(
+            trainer=_trainer_state(global_step=0, logging_steps=3),
+            model=nn.Linear(1, 1),
+            batch=batch,
+        )
+    assert strategy._scalar_totals._total is None
+    assert strategy._posterior_totals._total is None
+
+
+def test_vae_reporting_validation_avoids_individual_scalar_host_reads():
+    class _ScalarReads(TorchDispatchMode):
+        def __init__(self):
+            self.count = 0
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func is torch.ops.aten._local_scalar_dense.default:
+                self.count += 1
+            return func(*args, **(kwargs or {}))
+
+    strategy = VAEFormatReportingStrategy()
+    batch = _vae_batch(
+        [[0.0, 0.0]], [[0.0, 0.0]], reconstruction=2.0, beta=0.5,
+        labels=[[1, 2]], attention_mask=[[1, 1]],
+    )
+    result = _format_result([[1, 1, 1, 0, 0, 0, 0, 0, 0]] * 3, 1)
+    model = nn.Linear(1, 1)
+    with _ScalarReads() as reads:
+        strategy.capture_format(model=model, result=result, weight=0.1)
+        strategy.capture(
+            trainer=_trainer_state(global_step=0, logging_steps=3),
+            model=model,
+            batch=batch,
+        )
+    # Each .item()/bool(tensor) would wait for the GPU independently. Validation
+    # now transfers vectors of flags, including the posterior extrema checks.
+    assert reads.count == 0
 
 
 def test_regen_reporting_aggregates_distributed_components_and_gate_rates():
@@ -1406,3 +1489,17 @@ def test_format_reporting_evaluation_does_not_capture_or_clear_training_window()
     strategy.flush(trainer=trainer, logs=logs)
     assert logs["profile_format_count/email"] == 1
     assert logs["vae_format_loss"] == 3
+
+
+@pytest.mark.parametrize("invalid_stat", [False, True])
+def test_format_reporting_rejects_nonfinite_values_before_accumulating(invalid_stat):
+    strategy = VAEFormatReportingStrategy()
+    result = _format_result([[1, 1, 1, 0, 0, 0, 0, 0, 0]] * 3, 1)
+    if invalid_stat:
+        result.stats[0, 0] = float("nan")
+    else:
+        result.loss.fill_(float("nan"))
+    with pytest.raises(FloatingPointError, match="non-finite"):
+        strategy.capture_format(model=nn.Linear(1, 1), result=result, weight=0.1)
+    assert strategy._format_rule_totals._total is None
+    assert strategy._format_objective_totals._total is None

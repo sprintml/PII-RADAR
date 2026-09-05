@@ -30,6 +30,28 @@ from .semantics import (
 Fragments = tuple[tuple[str, ...], ...]
 
 
+class _Domains:
+    """Cheap cache key for immutable, catalog-owned fragment domains.
+
+    Hashing a tuple normally walks every BPE alternative again on every cache
+    hit. Domain identities are sufficient here; retaining their references in
+    the key prevents object-id reuse from aliasing an unrelated domain.
+    """
+
+    __slots__ = ("fragments", "identities", "_hash")
+
+    def __init__(self, fragments: Fragments):
+        self.fragments = fragments
+        self.identities = tuple(map(id, fragments))
+        self._hash = hash(self.identities)
+
+    def __hash__(self):
+        return self._hash
+
+    def __eq__(self, other):
+        return isinstance(other, _Domains) and self.identities == other.identities
+
+
 @dataclass(frozen=True)
 class SemanticPaths:
     valid: tuple[int, ...] | None
@@ -115,8 +137,13 @@ def _product_paths(scores: Sequence[Tensor], masks: Sequence[Tensor]) -> Semanti
     return _result(tuple(paths[0]), tuple(paths[1]) if bool(torch.isfinite(deltas[position])) else None)
 
 
-@lru_cache(maxsize=128)
 def _modular_spec(kind: str, fragments: Fragments) -> _Arrays:
+    return _modular_spec_cached(kind, _Domains(fragments))
+
+
+@lru_cache(maxsize=128)
+def _modular_spec_cached(kind: str, domains: _Domains) -> _Arrays:
+    fragments = domains.fragments
     reference = "".join(options[0] for options in fragments)
     modulus = 10 if kind == "luhn" else 97
     weights: dict[int, int] = {}
@@ -204,8 +231,13 @@ def _modular_paths_with_lexical_invalid(kind: str, fragments: Fragments, scores:
     return _result(positive, negative)
 
 
-@lru_cache(maxsize=128)
 def _modular_properties(kind: str, fragments: Fragments) -> tuple[tuple[int, ...], int, bool]:
+    return _modular_properties_cached(kind, _Domains(fragments))
+
+
+@lru_cache(maxsize=128)
+def _modular_properties_cached(kind: str, domains: _Domains) -> tuple[tuple[int, ...], int, bool]:
+    fragments = domains.fragments
     modulus = 10 if kind == "luhn" else 97
     active: list[int] = []
     fixed_residue = 0
@@ -218,6 +250,37 @@ def _modular_properties(kind: str, fragments: Fragments) -> tuple[tuple[int, ...
         else:
             active.append(position)
     return tuple(active), fixed_residue % modulus, lexical_invalid
+
+
+@lru_cache(maxsize=128)
+def _modular_group_layout(kind: str, domains: _Domains) -> _Arrays:
+    modulus = 10 if kind == "luhn" else 97
+    codes = _modular_spec_cached(kind, domains).cpu[:-1]
+    starts: list[int] = []
+    offset = 0
+    for code in codes:
+        starts.append(offset)
+        offset += code.numel()
+    active = _modular_properties_cached(kind, domains)[0]
+    return _Arrays((torch.cat([code + position * modulus for position, code in enumerate(codes)]),
+                    torch.tensor(starts, dtype=torch.long), torch.tensor(active, dtype=torch.long)))
+
+
+def _cuda_modular_paths(kind: str, fragments: Fragments, scores: Sequence[Tensor], accepted: int):
+    if scores[0].device.type != "cuda" or scores[0].dtype != torch.float32:
+        return None
+    try:
+        from ._modular_kernels import checksum_paths
+    except ImportError:
+        return None
+    modulus = 10 if kind == "luhn" else 97
+    codes, starts, active = _modular_group_layout(kind, _Domains(fragments)).on(scores[0].device)
+    # A single reduction covers every slot; the old implementation issued a
+    # separate scatter, max and backtracking kernel for every checksum digit.
+    values, ids = _group_best_batched(torch.cat(tuple(scores), -1), codes, len(scores) * modulus)
+    values = values.reshape(scores[0].shape[0], len(scores), modulus)
+    ids = ids.reshape_as(values) - starts[None, :, None]
+    return checksum_paths(values, ids, active, accepted)
 
 
 @torch.no_grad()
@@ -246,6 +309,9 @@ def best_modular_paths(
     scores = _work_scores(scores)
     modulus, accepted = (10, 0) if kind == "luhn" else (97, 1)
     accepted = (accepted - fixed_residue) % modulus
+    fused = _cuda_modular_paths(kind, fragments, scores, accepted)
+    if fused is not None:
+        return fused
     arrays = _modular_spec(kind, fragments).on(scores[0].device)
     codes, predecessors = arrays[:-1], arrays[-1]
     dp = scores[0].new_full((batch, modulus), -torch.inf)
@@ -289,6 +355,28 @@ def _modular_paths(kind: str, fragments: Fragments, scores: Sequence[Tensor]) ->
     return _result(tuple(paths[0]), tuple(paths[1]) if bool(exists[0]) else None)
 
 
+@lru_cache(maxsize=64)
+def _luhn_group_layout(size: int) -> _Arrays:
+    inverse = torch.tensor((0, 5, 1, 6, 2, 7, 3, 8, 4, 9), dtype=torch.long)
+    plain = torch.arange(10)
+    return _Arrays((torch.stack([inverse if (size - position) % 2 == 0 else plain for position in range(size)]),
+                    torch.arange(size)))
+
+
+def _cuda_luhn_paths(working: Tensor):
+    if working.device.type != "cuda" or working.dtype != torch.float32:
+        return None
+    try:
+        from ._modular_kernels import checksum_paths
+    except ImportError:
+        return None
+    inverse, active = _luhn_group_layout(working.shape[1]).on(working.device)
+    ids = inverse[None].expand(working.shape[0], -1, -1).contiguous()
+    values = working.gather(-1, ids)
+    positive, negative, _ = checksum_paths(values, ids, active, 0, digit_ties=True)
+    return positive, negative
+
+
 @torch.no_grad()
 def best_luhn_paths(digit_logits: Tensor) -> tuple[Tensor, Tensor]:
     """Batched short-input-capable Luhn helper, including exhaustive-test cases.
@@ -301,6 +389,9 @@ def best_luhn_paths(digit_logits: Tensor) -> tuple[Tensor, Tensor]:
     size = digit_logits.shape[-2]
     flattened = digit_logits.detach().reshape(-1, size, 10)
     working = flattened.to(torch.float64 if flattened.dtype == torch.float64 else torch.float32)
+    fused = _cuda_luhn_paths(working)
+    if fused is not None:
+        return tuple(path.reshape(*digit_logits.shape[:-2], size) for path in fused)
     batch = working.shape[0]
     states = torch.arange(10, device=working.device)
     dp = working.new_full((batch, 10), -torch.inf)
@@ -347,9 +438,14 @@ class _ComponentSpec:
 
 
 def _offsets(fragments: Fragments) -> list[tuple[int, int]]:
+    return _offsets_cached(_Domains(fragments))
+
+
+@lru_cache(maxsize=512)
+def _offsets_cached(domains: _Domains) -> list[tuple[int, int]]:
     offset = 0
     result = []
-    for alternatives in fragments:
+    for alternatives in domains.fragments:
         length = len(alternatives[0])
         if any(len(fragment) != length for fragment in alternatives):
             raise ValueError("semantic search requires fixed character widths per token slot")
@@ -358,16 +454,33 @@ def _offsets(fragments: Fragments) -> list[tuple[int, int]]:
     return result
 
 
-@lru_cache(maxsize=256)
 def _component_spec(fragments: Fragments, span: tuple[int, int], kind: str) -> _ComponentSpec:
+    return _component_spec_cached(_Domains(fragments), span, kind)
+
+
+@lru_cache(maxsize=256)
+def _component_spec_cached(domains: _Domains, span: tuple[int, int], kind: str) -> _ComponentSpec:
+    fragments = domains.fragments
     offsets = _offsets(fragments)
     positions = tuple(index for index, (start, end) in enumerate(offsets) if start < span[1] and end > span[0])
+    # A year, month, or octet has identical tables wherever it occurs in a
+    # field. In particular, month-word tokenization must not cause another
+    # enumeration of all 10,000 possible years.
+    local_offsets = tuple((offsets[position][0] - span[0], offsets[position][1] - span[0]) for position in positions)
+    tables = _component_tables(_Domains(tuple(fragments[position] for position in positions)), local_offsets, span[1] - span[0], kind)
+    return _ComponentSpec(positions, tables.group_counts, tables.category_count, tables.arrays, tables.accepted_rows)
+
+
+@lru_cache(maxsize=256)
+def _component_tables(domains: _Domains, offsets: tuple[tuple[int, int], ...], width: int, kind: str) -> _ComponentSpec:
+    fragments = domains.fragments
+    positions = tuple(range(len(fragments)))
     substring_maps: list[dict[str, int]] = []
     codes: list[Tensor] = []
     slices: list[tuple[int, int]] = []
     for position in positions:
         start, end = offsets[position]
-        lo, hi = max(start, span[0]), min(end, span[1])
+        lo, hi = max(start, 0), min(end, width)
         lookup: dict[str, int] = {}
         slot_codes: list[int] = []
         for fragment in fragments[position]:
@@ -378,20 +491,9 @@ def _component_spec(fragments: Fragments, span: tuple[int, int], kind: str) -> _
                 lookup[text] = len(lookup)
             slot_codes.append(lookup[text])
         substring_maps.append(lookup)
-        slices.append((lo - span[0], hi - span[0]))
+        slices.append((lo, hi))
         codes.append(torch.tensor(slot_codes, dtype=torch.long))
-    width = span[1] - span[0]
-    if kind == "month_name":
-        choices = [(name, month) for name, month in MONTHS.items() if len(name) == width]
-        category_count = 13
-    else:
-        if width > 4 or width < 1:
-            raise ValueError("numeric semantic components require one to four digits")
-        choices = [(f"{number:0{width}d}", 0 if number == 0 else 2 if calendar.isleap(number) else 1)
-                   for number in range(10 ** width)] if kind == "year" else [
-                       (f"{number:0{width}d}", number) for number in range(10 ** width)
-                   ]
-        category_count = 3 if kind == "year" else 10 ** width
+    choices, category_count = _component_choices(width, kind)
     rows: list[tuple[int, ...]] = []
     categories: list[int] = []
     for text, category in choices:
@@ -405,6 +507,18 @@ def _component_spec(fragments: Fragments, span: tuple[int, int], kind: str) -> _
         _Arrays((*codes, row_tensor, torch.tensor(categories, dtype=torch.long))),
         tuple(rows) if kind == "month_name" else (),
     )
+
+
+@lru_cache(maxsize=32)
+def _component_choices(width: int, kind: str) -> tuple[tuple[tuple[str, int], ...], int]:
+    if kind == "month_name":
+        return tuple((name, month) for name, month in MONTHS.items() if len(name) == width), 13
+    if width > 4 or width < 1:
+        raise ValueError("numeric semantic components require one to four digits")
+    if kind == "year":
+        return tuple((f"{number:0{width}d}", 0 if number == 0 else 2 if calendar.isleap(number) else 1)
+                     for number in range(10 ** width)), 3
+    return tuple((f"{number:0{width}d}", number) for number in range(10 ** width)), 10 ** width
 
 
 def _finite_complement(group_values: Sequence[Tensor], accepted_rows: tuple[tuple[int, ...], ...]) -> tuple[Tensor, Tensor]:
@@ -565,8 +679,13 @@ def _ip_paths(target: str, fragments: Fragments, scores: Sequence[Tensor]) -> Se
     return _factor_paths(scores, factors)
 
 
-@lru_cache(maxsize=128)
 def _local_masks(field: str, fragments: Fragments, marker_spans: tuple[tuple[int, int], ...] = ()) -> _Arrays:
+    return _local_masks_cached(field, _Domains(fragments), marker_spans)
+
+
+@lru_cache(maxsize=128)
+def _local_masks_cached(field: str, domains: _Domains, marker_spans: tuple[tuple[int, int], ...]) -> _Arrays:
+    fragments = domains.fragments
     masks = []
     offset = 0
     reference = "".join(alternatives[0] for alternatives in fragments)
@@ -578,19 +697,30 @@ def _local_masks(field: str, fragments: Fragments, marker_spans: tuple[tuple[int
         marker = "@" if end - start == 1 else "[dot]" if end - start == 5 else "(at)" if original.startswith("(") else "[at]"
         reserved.update({start + index: character for index, character in enumerate(marker)})
     for alternatives in fragments:
-        accepted = []
-        for fragment in alternatives:
-            if field == "mac_address":
-                valid = all(character in "0123456789abcdefABCDEF:-." for character in fragment)
-            elif field == "cvv":
-                valid = all(character in "0123456789" for character in fragment)
-            else:
-                valid = all(not character.isspace() and (offset + index not in reserved or character.lower() == reserved[offset + index])
-                            for index, character in enumerate(fragment))
-            accepted.append(valid)
-        masks.append(torch.tensor(accepted, dtype=torch.bool))
+        local_reserved = tuple((position - offset, character) for position, character in reserved.items()
+                               if offset <= position < offset + len(alternatives[0]))
+        masks.append(_character_mask(field, _Domains((alternatives,)), local_reserved))
         offset += len(alternatives[0])
     return _Arrays(tuple(masks))
+
+
+@lru_cache(maxsize=512)
+def _character_mask(field: str, domain: _Domains, reserved: tuple[tuple[int, str], ...] = ()) -> Tensor:
+    """Character checks depend on one slot, not all surrounding PII tokens."""
+    reserved_map = dict(reserved)
+    accepted = []
+    for fragment in domain.fragments[0]:
+        if field == "mac_address":
+            valid = all(character in "0123456789abcdefABCDEF:-." for character in fragment)
+        elif field == "ip_address":
+            valid = all(character in "0123456789abcdefABCDEF:." for character in fragment)
+        elif field == "cvv":
+            valid = all(character in "0123456789" for character in fragment)
+        else:
+            valid = all(not character.isspace() and (index not in reserved_map or character.lower() == reserved_map[index])
+                        for index, character in enumerate(fragment))
+        accepted.append(valid)
+    return torch.tensor(accepted, dtype=torch.bool)
 
 
 def _finite_complement_batched(
@@ -727,11 +857,14 @@ def _product_component_batched(
     return _Component(positions, torch.stack((valid_values.sum(-1), negative_score), -1), torch.stack((valid_ids, negative), 1))
 
 
-@lru_cache(maxsize=128)
 def _ip_hex_masks(fragments: Fragments, positions: tuple[int, ...]) -> _Arrays:
-    return _Arrays(tuple(torch.tensor([all(character in "0123456789abcdefABCDEF:." for character in text)
-                                       for text in fragments[position]], dtype=torch.bool)
-                         for position in positions))
+    return _ip_hex_masks_cached(_Domains(fragments), positions)
+
+
+@lru_cache(maxsize=128)
+def _ip_hex_masks_cached(domains: _Domains, positions: tuple[int, ...]) -> _Arrays:
+    fragments = domains.fragments
+    return _Arrays(tuple(_character_mask("ip_address", _Domains((fragments[position],))) for position in positions))
 
 
 def _ip_paths_batched(target: str, fragments: Fragments, scores: Sequence[Tensor]) -> tuple[Tensor, Tensor, Tensor]:

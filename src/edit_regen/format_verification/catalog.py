@@ -87,7 +87,15 @@ class TokenShapeCatalog:
             shape: TokenAlternatives(tuple(ids), tuple(self.texts[i] for i in ids))
             for shape, ids in grouped.items()
         }
-        self._device_ids: dict[tuple[tuple[int, ...], torch.device], torch.Tensor] = {}
+        self._group_ids = {id(group): index for index, group in enumerate(self.groups.values())}
+        self._token_groups = torch.full((self.vocab_size,), -1, dtype=torch.int32)
+        self._alternatives_by_token: list[TokenAlternatives | None] = [None] * self.vocab_size
+        for group in self.groups.values():
+            self._token_groups[list(group.ids)] = self._group_ids[id(group)]
+            for token_id in group.ids:
+                self._alternatives_by_token[token_id] = group
+        self._device_groups: dict[torch.device, torch.Tensor] = {}
+        self._device_ids: dict[tuple[object, torch.device], torch.Tensor] = {}
         self.digit_ids = tuple(self._digit_id(str(digit)) for digit in range(10))
         encoded = tokenizer.encode("0123456789", add_special_tokens=False)
         if tuple(encoded) != self.digit_ids:
@@ -100,11 +108,23 @@ class TokenShapeCatalog:
         return int(encoded[0])
 
     def alternatives(self, token_id: int) -> TokenAlternatives | None:
-        text = self.texts[token_id] if 0 <= token_id < self.vocab_size else None
-        return self.groups[token_shape(text)] if text is not None else None
+        return self._alternatives_by_token[token_id] if 0 <= token_id < self.vocab_size else None
+
+    def shape_group_id(self, alternatives: TokenAlternatives) -> int | None:
+        """ID of one canonical disjoint shape domain, or None for custom sets."""
+        return self._group_ids.get(id(alternatives))
+
+    def shape_group_ids_on(self, device: torch.device) -> torch.Tensor:
+        """Dense vocabulary-to-shape map for fused vocabulary reductions."""
+        if device not in self._device_groups:
+            self._device_groups[device] = self._token_groups.to(device=device)
+        return self._device_groups[device]
 
     def ids_on(self, alternatives: TokenAlternatives, device: torch.device) -> torch.Tensor:
-        key = alternatives.ids, device
+        # Canonical domains live for the lifetime of the catalog. Custom sets
+        # need content keys so a collected object's reused id cannot hit a cache.
+        identity = id(alternatives) if self.shape_group_id(alternatives) is not None else alternatives.ids
+        key = identity, device
         if key not in self._device_ids:
             self._device_ids[key] = torch.tensor(alternatives.ids, device=device, dtype=torch.long)
         return self._device_ids[key]
