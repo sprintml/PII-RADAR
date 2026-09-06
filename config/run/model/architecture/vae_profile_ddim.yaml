@@ -3,7 +3,12 @@ name: vae_profile_ddim
 llm_name: vae_profile_ddim
 model_name_or_path: answerdotai/ModernBERT-base
 revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
-vae_checkpoint_path: outputs/profile_reconstruction/profile_reconstruction_vae_modernbert_warm_start_bidirectional_20ep/model.pth
+# ep16 of the `10M_vae_smaller_beta` lineage (cumulative, two epochs under the
+# format-verification loss): the best reconstruction accuracy of that lineage on
+# both the `ours` and `mockaroo` subsets. This is a 10.67M-pool VAE, so it only
+# pairs with `data/profile_pairs=ten_m*` and `model/ddim=ten_m` (27 layout
+# fields); a Privasis-trained VAE needs all three swapped back together.
+vae_checkpoint_path: outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/model.pth
 pretrained_ckpt_path: null
 initialization_ckpt_path: null
 attn_implementation: sdpa

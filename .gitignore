@@ -25,3 +25,8 @@ reports/
 *.csv
 *.json
 *.out
+
+# Reproducible paper inputs and rendered artifacts (generated, potentially large).
+/plot_data/
+/plots_out/
+/sources/

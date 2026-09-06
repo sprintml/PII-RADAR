@@ -6,7 +6,10 @@ import pytest
 import torch
 from torch import nn
 
+from hydra import compose, initialize_config_dir
+
 from src.edit_regen.config import ProfileDDIMConfig
+from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 from src.edit_regen.data.collator import VAEProfileDDIMDataCollator
 from src.edit_regen.models.checkpoints import (
     load_model_checkpoint,
@@ -227,6 +230,48 @@ def test_ddim_collator_discards_qwen_ids_and_preserves_layout_and_length():
     assert batch["layout_value_token_counts"][0, 0] == 2
     assert batch["layout_value_token_counts"][0, 3] == 1
     assert not batch["layout_value_token_counts"][1].any()
+
+
+def test_ddim_collator_layout_width_follows_the_configured_schema():
+    tokenizer = SimpleNamespace(pad_token_id=99, padding_side="right")
+    collator = VAEProfileDDIMDataCollator(
+        encoder_tokenizer=tokenizer, profile_keys=TEN_M_PROFILE_KEYS
+    )
+    feature = {
+        "source_index": 3,
+        "input_ids": [10, 11, 12],
+        "profile_token_roles": [0, 2, 2],
+        # Field 26 (`mac_address`) exists only in the 27-field pool schema.
+        "profile_field_ids": [-1, 26, 26],
+        "encoder_input_ids": [1, 2],
+        "encoder_attention_mask": [1, 1],
+    }
+    batch = collator([feature])
+    assert batch["layout_value_token_counts"].shape == (1, len(TEN_M_PROFILE_KEYS))
+    assert batch["layout_value_token_counts"][0, 26] == 2
+
+    privasis = VAEProfileDDIMDataCollator(encoder_tokenizer=tokenizer)
+    with pytest.raises(ValueError, match="invalid field ID"):
+        privasis([feature])
+
+
+def test_ddim_layout_fields_must_match_a_registered_schema():
+    ProfileDDIMConfig(layout_fields=27).validate()
+    with pytest.raises(ValueError, match="registered profile schema"):
+        ProfileDDIMConfig(layout_fields=21).validate()
+
+
+def test_ddim_preset_trains_on_the_ten_m_pool():
+    config_dir = Path(__file__).resolve().parents[1] / "config" / "run"
+    with initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
+        config = compose(config_name="train", overrides=["preset=ddim/vae"])
+    assert list(config.data.tasks) == [
+        "ten_m_profiles_ours_train",
+        "ten_m_profiles_mockaroo_train",
+    ]
+    # The layout width, the corpus, and the frozen source VAE must agree.
+    assert config.model.ddim.layout_fields == len(TEN_M_PROFILE_KEYS)
+    assert "10M" in config.model.architecture.vae_checkpoint_path
 
 
 def test_validation_subset_is_stable_hash_selected():

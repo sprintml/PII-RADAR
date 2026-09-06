@@ -13,6 +13,7 @@ from .contracts import (
     PROFILE_NO_FIELD_ID,
     PROFILE_TOKEN_ROLE_OTHER,
     PROFILE_TOKEN_ROLE_VALUE,
+    validate_profile_keys,
 )
 
 
@@ -480,12 +481,15 @@ class SampledCanvasProfileTextDocumentDataCollator(
 class VAEProfileDDIMDataCollator:
     """Pad only ModernBERT inputs and derive layout conditioning in-cache."""
 
-    def __init__(self, *, encoder_tokenizer, **kwargs):
+    def __init__(self, *, encoder_tokenizer, profile_keys=PROFILE_KEYS, **kwargs):
         del kwargs
         if encoder_tokenizer is None or encoder_tokenizer.pad_token_id is None:
             raise ValueError("Profile DDIM requires a ModernBERT tokenizer with PAD")
         if encoder_tokenizer.padding_side != "right":
             raise ValueError("Profile DDIM requires right-padded ModernBERT inputs")
+        # The layout vector is one count per field of the *configured* corpus,
+        # so a 10M-pool run conditions on 27 fields where Privasis has 20.
+        self.profile_keys = validate_profile_keys(profile_keys)
         self.encoder_tokenizer = encoder_tokenizer
         # Trainer uses the processing class for serialization; this collator
         # intentionally has no Qwen tokenizer and never pads Qwen IDs.
@@ -521,12 +525,12 @@ class VAEProfileDDIMDataCollator:
                 len(qwen_ids) == len(roles) == len(field_ids)
             ):
                 raise ValueError("Qwen IDs and cached annotations must be aligned")
-            counts = [0] * len(PROFILE_KEYS)
+            counts = [0] * len(self.profile_keys)
             for role, field_id in zip(roles, field_ids, strict=True):
                 if int(role) != PROFILE_TOKEN_ROLE_VALUE:
                     continue
                 field_id = int(field_id)
-                if not 0 <= field_id < len(PROFILE_KEYS):
+                if not 0 <= field_id < len(self.profile_keys):
                     raise ValueError(
                         f"Value token in row {row} has invalid field ID {field_id}"
                     )

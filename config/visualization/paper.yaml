@@ -1,0 +1,34 @@
+# Paths are relative to the repository, never the invoking shell's directory.
+# Rendering reads ONLY data_root. Original evaluation paths are used by collect.
+version: 1
+data_root: plot_data
+output_root: plots_out
+formats: [pdf, svg, png]
+dpi: 300
+subsets: [ours, mockaroo]
+vae:
+  stages:
+    - {label: 3ep, epoch: 3, format_loss: false, directory: 3ep, checkpoint_prefix: 8c21e054565502b2, source: "outputs/profile_reconstruction/10M_vae_smaller_beta/reconstruction_eval_{subset}"}
+    # The directory label 5ep actually represents six cumulative epochs.
+    - {label: 5ep, epoch: 6, format_loss: false, directory: 5ep, checkpoint_prefix: bd47c73e62695529, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_5ep/reconstruction_eval_{subset}"}
+    - {label: ep8, epoch: 8, format_loss: false, directory: ep8, checkpoint_prefix: 41a4cd28eccf67df, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_10ep/reconstruction_eval_ep8_{subset}"}
+    - {label: ep11, epoch: 11, format_loss: false, directory: ep11, checkpoint_prefix: c2a70a64a96b70a0, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_13ep/reconstruction_eval_ep11_{subset}"}
+    - {label: ep14, epoch: 14, format_loss: false, directory: ep14, checkpoint_prefix: c1335ccd8bc5543d, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_20ep/reconstruction_eval_ep14_{subset}"}
+    - {label: ep15, epoch: 15, format_loss: true, directory: ep15, checkpoint_prefix: 2fe841136a809067, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/reconstruction_eval_ep15_{subset}"}
+    - {label: ep16, epoch: 16, format_loss: true, directory: ep16, checkpoint_prefix: 982014f92af2ed17, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/reconstruction_eval_ep16_{subset}"}
+dm:
+  status: historical_poc_mockup
+  file: dm/heldout_profile_ddim_metrics.json
+  source: evaluation_outputs/vae_profile_ddim_10ep/heldout_profile_ddim_metrics.json
+regen:
+  status: historical_poc_mockup
+  file: regen/conditioning_controls.json
+  source: reports/profile_conditioned_regen_qwen3_privasis_conditioning_controls.json
+context_sources:
+  - sources/10M_vae_smaller_beta_lineage.md
+  - sources/vae_profile_ddim_10ep_heldout_eval.md
+  - sources/profile_conditioned_regen_qwen3_privasis.md
+  - sources/profile_conditioned_regen_qwen3_privasis_conditioning_controls.md
+  - sources/format_verification_performance.md
+  - sources/format_verification_performance_round2.md
+  - sources/plot_utils.py

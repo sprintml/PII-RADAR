@@ -56,3 +56,26 @@ behaviour.
 
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 `runtime`, and `trainer`; the root command modules only orchestrate those APIs.
+
+## Paper figures and tables
+
+```bash
+uv sync --frozen --extra plots
+python -m src.edit_regen.visualization collect
+python -m src.edit_regen.visualization report --audit-report
+
+# Fast, single-visual paper loop (edit the recipe while this runs).
+python -m src.edit_regen.visualization paper --visual global_format --watch
+```
+
+The catalog in [`config/visualization/paper.yaml`](config/visualization/paper.yaml)
+collects completed evaluation CSVs/JSONs into the separate `plot_data/` directory.
+Rendering reads only that snapshot and writes report figures, LaTeX tables,
+captions, and review books under `plots_out/{vae,dm,regen}`. Start with
+`plots_out/README.md`; see the [visualization guide](src/edit_regen/visualization/README.md)
+for refreshing data, optional LaTeX compilation and interpretation boundaries.
+The independent paper mode writes compact, tunable visuals to `plots_out/paper/vae`;
+its shared knobs and per-visual overrides live in
+[`config/visualization/vae_paper.yaml`](config/visualization/vae_paper.yaml).
+Use `--kind table` for TeX and an immediate PNG table preview, or `--formats pdf svg png`
+for final exports. The legacy `render` command still runs the full report.

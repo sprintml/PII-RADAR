@@ -9,6 +9,7 @@ from typing import Any
 from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
+from .contracts import resolve_profile_keys
 from .collator import (
     ProfileConditionedRegenDataCollator,
     ProfileTextDocumentDataCollator,
@@ -150,7 +151,8 @@ def build_data_bundle(
         return DataBundle(
             dataset=dataset,
             collator=VAEProfileDDIMDataCollator(
-                encoder_tokenizer=encoder_tokenizer
+                encoder_tokenizer=encoder_tokenizer,
+                profile_keys=resolve_profile_keys(dataset),
             ),
         )
     kwargs = {"tokenizer": tokenizer, "mlm": False}

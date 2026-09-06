@@ -12,6 +12,13 @@ from ._argument_constants import (
     MODERNBERT_REPOSITORY,
     MODERNBERT_REVISION,
 )
+from src.edit_regen.data.contracts import PROFILE_SCHEMAS
+
+# Layout conditioning is one count per field of the corpus being trained on, so
+# the only valid widths are the registered schemas' (Privasis 20, 10M pool 27).
+KNOWN_PROFILE_SCHEMA_SIZES = frozenset(
+    len(schema.keys) for schema in PROFILE_SCHEMAS.values()
+)
 
 
 @dataclass
@@ -271,8 +278,12 @@ class ProfileDDIMConfig:
                 raise ValueError(f"{name} must be a positive integer")
         if self.timestep_embedding_dim % 2:
             raise ValueError("timestep_embedding_dim must be even")
-        if self.layout_fields != 20:
-            raise ValueError("profile DDIM layout_fields must match the 20-field schema")
+        if self.layout_fields not in KNOWN_PROFILE_SCHEMA_SIZES:
+            known = ", ".join(str(size) for size in sorted(KNOWN_PROFILE_SCHEMA_SIZES))
+            raise ValueError(
+                "profile DDIM layout_fields must match a registered profile "
+                f"schema ({known} fields); got {self.layout_fields}"
+            )
         if self.ddim_sampling_steps > self.diffusion_steps:
             raise ValueError("ddim_sampling_steps cannot exceed diffusion_steps")
         if self.schedule != "cosine":

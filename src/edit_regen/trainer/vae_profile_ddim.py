@@ -13,7 +13,6 @@ import torch
 from torch import Tensor
 from transformers import Trainer, TrainerCallback
 
-from src.edit_regen.data.contracts import PROFILE_KEYS
 from src.edit_regen.evaluation.generation import parse_eos_truncated_profile
 from src.edit_regen.models.checkpoints import sha256_file
 from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
@@ -67,6 +66,16 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                 f"{type(self).__name__} requires {self._ADAPTER_CLASS_NAME}"
             )
         adapter.assert_frozen_source()
+        # Layout conditioning indexes the configured corpus's field vocabulary,
+        # so a 20-field denoiser over the 27-field pool would silently drop the
+        # trailing fields instead of failing.
+        layout_fields = int(adapter.ddim_config.layout_fields)
+        if layout_fields != len(self.profile_field_names):
+            raise ValueError(
+                f"model.ddim.layout_fields={layout_fields} does not match the "
+                f"{len(self.profile_field_names)}-field vocabulary of the "
+                "configured dataset"
+            )
         trainable = [
             name for name, value in adapter.named_parameters() if value.requires_grad
         ]
@@ -425,15 +434,17 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                 encode_text=lambda text: self._monitor_tokenizer.encode(
                     text, add_special_tokens=False
                 ),
+                profile_keys=self.profile_field_names,
             )
             layout_counts = layouts[monitor_index].tolist()
+            field_names = self.profile_field_names
             requested = tuple(
-                PROFILE_KEYS[field_id]
+                field_names[field_id]
                 for field_id, count in enumerate(layout_counts)
                 if count > 0
             )
             requested_layout = [
-                {"field": PROFILE_KEYS[field_id], "value_tokens": int(count)}
+                {"field": field_names[field_id], "value_tokens": int(count)}
                 for field_id, count in enumerate(layout_counts)
                 if count > 0
             ]

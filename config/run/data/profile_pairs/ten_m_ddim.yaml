@@ -1,0 +1,12 @@
+# @package data
+
+defaults:
+  - ten_m
+  - _self_
+
+# The 10.67M pool under the DDIM validation contract: the trainer draws its
+# representation-space metrics and its rank-zero decode cohort from a bounded
+# hash-stable slice, so the held-out split is capped the same way the Privasis
+# `ddim` variant caps it rather than evaluating all 100k held-out profiles.
+name: ten_m_profiles_ddim
+eval_num_samples: 512
