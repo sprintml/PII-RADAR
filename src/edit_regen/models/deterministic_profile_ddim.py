@@ -138,7 +138,14 @@ class DeterministicProfileDDIM(nn.Module):
                 encoder_model, source_encoder_config, qformer_config
             )
         else:
-            encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
+            source_encoder_config = ProfileEncoderConfig(
+                **{
+                    **encoder_config.__dict__,
+                    "kind": "modernbert",
+                    "pooling": metadata.get("encoder_pooling", "mean"),
+                }
+            )
+            encoder = ModernBertProfileEncoder(encoder_model, source_encoder_config)
         hashes = validate_component_hashes(metadata, source_state, ("encoder",))
         model = cls(
             encoder,

@@ -373,7 +373,7 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
             )
             ax.set(
                 title=title,
-                xlabel="Scrubber PII detection FNR (%)",
+                xlabel="PII Removal FNR (%)",
                 ylabel=(
                     f"RMIA {table.parameters['metric']} (%)"
                     if not style.sharey or ax is axes.flat[0]

@@ -314,7 +314,7 @@ class ProfileEncoder(nn.Module):
 
 
 class ModernBertProfileEncoder(nn.Module):
-    """Official Transformers ModernBERT with released masked-mean pooling."""
+    """Official Transformers ModernBERT with global or four-window mean pooling."""
 
     is_causal = False
     kind = "modernbert"
@@ -354,7 +354,7 @@ class ModernBertProfileEncoder(nn.Module):
         self.model.requires_grad_(True)
         self.config = config
         self.output_dim = int(model_config.hidden_size)
-        self.output_slots = 1
+        self.output_slots = 4 if config.pooling == "windowed_mean" else 1
 
     def forward(
         self,
@@ -384,6 +384,25 @@ class ModernBertProfileEncoder(nn.Module):
                 attention_mask=valid_mask,
                 return_dict=True,
             ).last_hidden_state.float()
+            if self.config.pooling == "windowed_mean":
+                lengths = valid_mask.sum(dim=1, keepdim=True)
+                widths = (lengths + 1) // 2
+                # Rank valid tokens so left/right padding and masked gaps do
+                # not change the windows. Ties center toward the earlier token.
+                ranks = valid_mask.long().cumsum(dim=1) - 1
+                middle_starts = (lengths - widths) // 2
+                windows = torch.stack(
+                    (
+                        valid_mask,
+                        valid_mask & (ranks < widths),
+                        valid_mask & (ranks >= lengths - widths),
+                        valid_mask
+                        & (ranks >= middle_starts)
+                        & (ranks < middle_starts + widths),
+                    ),
+                    dim=1,
+                ).to(dtype=hidden.dtype)
+                return torch.bmm(windows, hidden) / windows.sum(dim=2, keepdim=True)
             pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden.dtype)
             # This is the released Transformers classifier_pooling="mean"
             # operation, used directly without its task-specific head.

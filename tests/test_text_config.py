@@ -186,6 +186,40 @@ def test_qformer_profile_stacks_compose_with_k4(stack):
     assert training.trainer_class == "VAEProfileEncodingTrainer"
 
 
+@pytest.mark.parametrize(
+    "preset", ["profile_reconstruction/modernbert", "profile_reconstruction/vae"]
+)
+def test_windowed_mean_profile_config_composes_without_qformer(preset):
+    config = compose_config(
+        overrides=[
+            f"preset={preset}",
+            "model.encoder.pooling=windowed_mean",
+            "+trainer.use_cpu=true",
+        ]
+    )
+    encoder = profile_encoder_config_from_config(config)
+    assert encoder.kind == "modernbert"
+    assert encoder.pooling == "windowed_mean"
+    assert profile_qformer_config_from_config(config) is None
+    args_from_config(config)
+
+
+@pytest.mark.parametrize(
+    "preset, pooling",
+    [
+        ("profile_reconstruction/modernbert", "unknown"),
+        ("profile_reconstruction/modernbert", "qformer"),
+        ("profile_reconstruction/modernbert_qformer", "windowed_mean"),
+    ],
+)
+def test_incompatible_modernbert_pooling_config_is_rejected(preset, pooling):
+    config = compose_config(
+        overrides=[f"preset={preset}", f"model.encoder.pooling={pooling}"]
+    )
+    with pytest.raises(ValueError, match="pooling must be"):
+        profile_encoder_config_from_config(config)
+
+
 def test_profile_stacks_select_profile_specific_recipes():
     full = compose_config(overrides=["preset=profile_encoding"])
     model, data, training = args_from_config(full)

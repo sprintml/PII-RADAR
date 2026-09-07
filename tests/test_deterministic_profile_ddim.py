@@ -73,7 +73,7 @@ def _conditions(batch=2):
     return counts, torch.full((batch,), 17, dtype=torch.long)
 
 
-def _modern_deterministic_model():
+def _modern_deterministic_model(pooling="mean"):
     decoder = Qwen3ForCausalLM(
         Qwen3Config(
             vocab_size=32,
@@ -115,7 +115,7 @@ def _modern_deterministic_model():
             dropout=0.0,
             max_position_embeddings=8192,
             pretrained=False,
-            pooling="mean",
+            pooling=pooling,
         ),
         projector_config=ProfileProjectorConfig(intermediate_dim=10),
         encoder_model=encoder_model,

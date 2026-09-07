@@ -113,6 +113,7 @@ Did you mean 'trainer.num_train_epochs'?
 | sampled canvas width | `data.canvas_max_length`, `data.full_canvas_probability` |
 | encoder size | `model.encoder.hidden_dim`, `model.encoder.depth` |
 | encoder attention direction | `model.encoder.decoder_is_causal` |
+| ModernBERT mean pooling | `model.encoder.pooling` (`mean` or `windowed_mean`) |
 | Q-Former query count (k) | `model.qformer.num_query_tokens` |
 | decoder LoRA rank | `model.lora.rank` |
 | posterior width | `model.vae.intermediate_dim` |
@@ -334,6 +335,40 @@ The decode phase deliberately fails closed outside a one-GPU Slurm allocation,
 and it ignores the preset's `initialization_ckpt_path`/`pretrained_ckpt_path`
 because it restores `reconstruction_eval.target_ckpt_path` explicitly.
 
+## Four-window ModernBERT pooling
+
+Select `model.encoder.pooling=windowed_mean` with a ModernBERT mean-pooling
+preset to produce four embeddings per profile:
+
+```bash
+sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash \
+  preset=profile_reconstruction/modernbert \
+  model.encoder.pooling=windowed_mean \
+  experiment_name=modernbert_windowed_mean
+```
+
+The same override works with `preset=profile_reconstruction/vae`. The encoder
+kind stays `modernbert`, and no `model/qformer` component is needed. The default
+`mean` mode still produces one embedding.
+
+For `L` valid tokens, let `W = ceil(L/2)`. The four slots contain the means of
+the whole sequence, the first `W` tokens, the last `W` tokens, and `W` tokens
+starting at zero-based index `floor((L-W)/2)`, in that order. For `ABCDEFGH`,
+these are all tokens, `ABCD`, `EFGH`, and `CDEF`; for `ABCDE`, they are all
+tokens, `ABC`, `CDE`, and `BCD`. If exact centering is impossible, the middle
+window starts at the earlier position.
+
+Window positions count only tokens with a valid attention mask, including
+special tokens. Padding and masked gaps do not count. Short profiles still
+produce four slots, with duplicate windows when needed; profiles with no valid
+tokens are rejected. Pooling adds no learned parameters and preserves encoder
+gradients. Reconstruction and conditioning use the existing multi-slot paths.
+
+Reconstruction checkpoints record the pooling mode and slot count. DDIM source
+loading restores the checkpoint's pooling mode; use `model.ddim.latent_slots=4`
+for a `windowed_mean` source checkpoint. Older ModernBERT checkpoints without
+pooling metadata use `mean`.
+
 ## Couplings the config cannot enforce
 
 These are checked in Python, after the model starts loading, and are the ones
@@ -343,9 +378,9 @@ worth knowing before launching a long job:
   selected, and vice versa (`src/edit_regen/models/factory.py`).
 - `VAEProfileEncodingTrainer` and `VAEFormatVerifyTrainer` require `model/vae`
   to be selected, and `model/vae` requires one of those trainers.
-- `model.ddim.latent_slots` must equal the Q-Former `num_query_tokens` baked
-  into the checkpoint at `model.architecture.vae_checkpoint_path`
-  (`src/edit_regen/models/vae_profile_ddim.py`).
+- `model.ddim.latent_slots` must equal the source checkpoint's encoder slot
+  count: one for `mean`, four for `windowed_mean`, or the Q-Former
+  `num_query_tokens`. This applies to both VAE and deterministic DDIM sources.
 - `model.ddim.layout_fields` must equal the field count of the corpus selected
   by `data/profile_pairs` (Privasis 20, 10M pool 27); the DDIM trainer rejects
   a mismatch at construction (`src/edit_regen/trainer/vae_profile_ddim.py`).

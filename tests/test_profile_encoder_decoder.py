@@ -106,7 +106,7 @@ def _vae_model(*, decoder_is_causal=False):
     )
 
 
-def _modern_vae_model(*, qformer=False):
+def _modern_vae_model(*, qformer=False, pooling="mean"):
     decoder = Qwen3ForCausalLM(
         Qwen3Config(
             vocab_size=32,
@@ -149,7 +149,7 @@ def _modern_vae_model(*, qformer=False):
             dropout=0.0,
             max_position_embeddings=8192,
             pretrained=False,
-            pooling="qformer" if qformer else "mean",
+            pooling="qformer" if qformer else pooling,
         ),
         projector_config=ProfileProjectorConfig(intermediate_dim=10),
         vae_config=ProfileVAEConfig(intermediate_dim=12),

@@ -96,9 +96,13 @@ class ProfileEncoderConfig:
                 raise ValueError(
                     "ModernBERT revision must match the pinned immutable snapshot"
                 )
-            expected = "qformer" if self.kind == "modernbert_qformer" else "mean"
-            if self.pooling != expected:
-                raise ValueError(f"{self.kind} pooling must be {expected!r}")
+            if self.kind == "modernbert_qformer":
+                if self.pooling != "qformer":
+                    raise ValueError("modernbert_qformer pooling must be 'qformer'")
+            elif self.pooling not in {"mean", "windowed_mean"}:
+                raise ValueError(
+                    "modernbert pooling must be 'mean' or 'windowed_mean'"
+                )
 
 
 @dataclass
