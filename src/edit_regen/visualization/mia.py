@@ -565,28 +565,106 @@ def plot_mia_loss_attack(data=None, *, style=None, **options):
     )
 
 
+def _aggregate_reference_summaries(frame):
+    """Pool per-reference draw summaries without discarding between-ref variance."""
+    keys = ["model", "dataset", "strategy", "pii_type", "metric", "detection_pct"]
+
+    def pool(group):
+        counts = group.valid_draws.to_numpy(float)
+        means = group.mean_pct.to_numpy(float)
+        stds = group.std_pct.fillna(0).to_numpy(float)
+        total = counts.sum()
+        mean = np.average(means, weights=counts) if total else np.nan
+        variance = (
+            np.sum((counts - 1) * stds**2 + counts * (means - mean) ** 2)
+            / (total - 1)
+            if total > 1
+            else np.nan
+        )
+        return pd.Series(
+            {
+                "ref_idx": "all",
+                "mean_pct": mean,
+                "std_pct": np.sqrt(variance),
+                "valid_draws": int(total),
+                "total_draws": int(group.total_draws.sum()),
+                "pearson_r": np.nan,
+                "correlation_points": 0,
+            }
+        )
+
+    return frame.groupby(keys, dropna=False, sort=False).apply(pool).reset_index()
+
+
 def plot_mia_detection_relation(data=None, *, style=None, **options):
     metrics = options.pop("metrics", None)
     selected_metric = options.pop("metric", "AUC")
     metrics = metrics or [selected_metric]
-    tables = [table_mia_detection_relation(data, metric=m, **options) for m in metrics]
+    members_globs = options.pop("members_globs", None)
+    if members_globs is not None:
+        if not isinstance(members_globs, dict) or not members_globs:
+            raise ValueError("members_globs must be a nonempty cohort-to-glob mapping")
+        tables, frames = [], []
+        for metric in metrics:
+            parts, current_tables = [], []
+            for cohort, members_glob in members_globs.items():
+                current = table_mia_detection_relation(
+                    data,
+                    metric=metric,
+                    members_glob=members_glob,
+                    panels="reference",
+                    **options,
+                )
+                current_tables.append(current)
+                parts.append(
+                    _aggregate_reference_summaries(current.data).assign(cohort=cohort)
+                )
+            tables.append(current_tables[0])
+            frames.append(pd.concat(parts, ignore_index=True))
+    else:
+        tables = [
+            table_mia_detection_relation(data, metric=m, **options) for m in metrics
+        ]
     table = tables[0]
     style = style or PaperStyle(width_pt=480)
     frame = table.data
-    panel_key, curve_key = (
-        ("pii_type", "ref_idx")
-        if table.parameters["panels"] == "pii_type"
-        else ("ref_idx", "pii_type")
-    )
-    panels = list(frame[panel_key].unique())
+    if members_globs is not None:
+        panel_key, curve_key = "cohort", "pii_type"
+    else:
+        panel_key, curve_key = (
+            ("pii_type", "ref_idx")
+            if table.parameters["panels"] == "pii_type"
+            else ("ref_idx", "pii_type")
+        )
+        frames = []
+        for current_table in tables:
+            current_frame = current_table.data
+            if panel_key == "ref_idx":
+                current_frame = pd.concat(
+                    [current_frame, _aggregate_reference_summaries(current_frame)],
+                    ignore_index=True,
+                )
+            frames.append(current_frame)
+    panels = list(frames[0][panel_key].unique())
     with paper_style(style.dpi), _rc(style):
-        columns = len(panels) if panel_key == "ref_idx" else table.parameters["columns"]
+        transposed = panel_key == "cohort" and len(tables) > 1
+        columns = len(tables) if transposed else (
+            len(panels)
+            if panel_key in {"ref_idx", "cohort"}
+            else table.parameters["columns"]
+        )
         fig, axes = _figure(style, len(panels) * len(tables), columns, 2.1 * len(tables))
         legend_entries = {}
         for row_idx, current_table in enumerate(tables):
-          current_frame = current_table.data
+          current_frame = frames[row_idx]
           for col_idx, panel in enumerate(panels):
-            ax = axes[row_idx, col_idx] if len(tables) > 1 else axes.flat[col_idx]
+            ax = (
+                axes[col_idx, row_idx]
+                if transposed
+                else axes[row_idx, col_idx]
+                if len(tables) > 1
+                else axes.flat[col_idx]
+            )
             for i, (curve, rows) in enumerate(
                 current_frame[current_frame[panel_key] == panel].groupby(curve_key)
             ):
@@ -620,18 +698,30 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
                         )
             ax.set(
                 title=(
-                    _label(panel, style)
-                    if panel_key == "pii_type"
-                    else f"Target Model Index {panel}"
+                    current_table.parameters["metric"]
+                    if transposed
+                    else _label(panel, style)
+                    if panel_key in {"pii_type", "cohort"}
+                    else (
+                        "All Models"
+                        if panel == "all"
+                        else f"Target Model Index {panel}"
+                    )
                 )
-                if row_idx == 0
+                if (col_idx == 0 if transposed else row_idx == 0)
                 else "",
-                xlabel="PII Removal FNR (%)" if row_idx == len(tables) - 1 else "",
-                ylabel=f"{current_table.parameters['metric']} (%)",
+                xlabel="PII Removal FNR (%)"
+                if (col_idx == len(panels) - 1 if transposed else row_idx == len(tables) - 1)
+                else "",
+                ylabel=(f"{_label(panel, style)} (%)" if row_idx == 0 else "")
+                if transposed
+                else f"{current_table.parameters['metric']} (%)",
                 xlim=style.xlim or (-3, 103),
             )
             ax.grid(alpha=0.15)
-          row_axes = axes[row_idx, : len(panels)] if len(tables) > 1 else axes.flat
+          row_axes = axes[: len(panels), row_idx] if transposed else (
+              axes[row_idx, : len(panels)] if len(tables) > 1 else axes.flat
+          )
           if style.ylim:
             row_ylim = style.ylim
           else:

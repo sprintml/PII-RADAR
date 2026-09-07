@@ -371,14 +371,14 @@ def plot_mia_rmia_detection_relation_by_metric(data=None, *, style=None, **optio
         fig, axes = _figure(
             replace(style, sharey=False),
             len(metrics) * len(cohorts),
-            len(cohorts),
-            2.4 * len(metrics),
+            len(metrics),
+            2.4 * len(cohorts),
         )
-        for row_idx, metric in enumerate(metrics):
-          row_axes = []
-          for col_idx, cohort in enumerate(cohorts):
-            ax = axes[row_idx, col_idx] if len(metrics) > 1 else axes.flat[col_idx]
-            row_axes.append(ax)
+        metric_axes = {metric: [] for metric in metrics}
+        for row_idx, cohort in enumerate(cohorts):
+          for col_idx, metric in enumerate(metrics):
+            ax = axes[row_idx, col_idx]
+            metric_axes[metric].append(ax)
             group = frame[(frame.metric == metric) & (frame.cohort == cohort)]
             for i, pii in enumerate(frame.pii_type.unique()):
                 rows = group[group.pii_type == pii].dropna(
@@ -407,13 +407,9 @@ def plot_mia_rmia_detection_relation_by_metric(data=None, *, style=None, **optio
                 else f"{cohort_label} (r=N/A, n={n})"
             )
             ax.set(
-                title=title if row_idx == 0 else "",
-                xlabel="PII Removal FNR (%)" if row_idx == len(metrics) - 1 else "",
-                ylabel=(
-                    f"{metric} (%)"
-                    if not style.sharey or col_idx == 0
-                    else ""
-                ),
+                title=metric if row_idx == 0 else "",
+                xlabel="PII Removal FNR (%)" if row_idx == len(cohorts) - 1 else "",
+                ylabel=f"{cohort_label} (%)" if col_idx == 0 else "",
                 xlim=style.xlim or (-3, 103),
                 ylim=style.ylim,
             )
@@ -422,13 +418,14 @@ def plot_mia_rmia_detection_relation_by_metric(data=None, *, style=None, **optio
             ax.xaxis.set_major_formatter(
                 FuncFormatter(lambda value, _position: f"{100 - value:g}")
             )
-          if style.ylim is None:
+        if style.ylim is None:
+          for metric in metrics:
             metric_rows = frame[frame.metric == metric]
             error = metric_rows.std_pct.fillna(0) * table.parameters["error_scale"]
             low = float((metric_rows.mean_pct - error).min())
             high = float((metric_rows.mean_pct + error).max())
             margin = max((high - low) * 0.08, 1.0)
-            for ax in row_axes:
+            for ax in metric_axes[metric]:
                 ax.set_ylim(low - margin, high + margin)
         _legend(fig, axes, style)
     return PaperPlot(fig, axes, table, style)

@@ -64,7 +64,9 @@ visuals:
     style: {height_in: 4.3}
 
   mia_detection_by_reference:
-    members_glob: privasis/reference_pii_losses/*/*_members.pkl
+    members_globs:
+      Scrubbers: privasis/reference_pii_losses/*/*_members.pkl
+      Random: privasis_random/reference_pii_losses/*/*_members.pkl
     signal_column: pii_losses
     metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
     pii_types: [credit_card|number, email, phone_number, public_ipv4]
@@ -74,11 +76,10 @@ visuals:
     sample_fraction: 0.95
     seed: 42
     exclude: {presidio: [public_ipv4]}
-    panels: reference
     error_scale: 1.0
-    columns: 4
+    columns: 2
     style:
-      height_in: 6.3
+      height_in: 4.3
       width_pt: 640
       sharey: false
 
@@ -109,7 +110,7 @@ visuals:
     strategies: all
     pair_pooling: true
     error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
-    style: {height_in: 6.2, sharey: true}
+    style: {height_in: 4.3, width_pt: 640, sharey: true}
 
   # Cell 28: one full-cohort loss attack per reference, no resampling.
   mia_loss_comparison:

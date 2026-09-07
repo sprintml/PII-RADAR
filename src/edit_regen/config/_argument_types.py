@@ -153,10 +153,6 @@ class DecoderLoRAConfig:
         self.targets = tuple(self.targets)
         if self.targets != ("q_proj", "k_proj", "v_proj", "o_proj"):
             raise ValueError("decoder LoRA targets must be q/k/v/o projections")
-        if self.rank not in {0, 8}:
-            raise ValueError("campaign decoder LoRA rank must be zero or eight")
-        if self.rank == 8 and self.alpha != 8.0:
-            raise ValueError("rank-8 decoder LoRA must use alpha=8")
 
 
 @dataclass
