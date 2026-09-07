@@ -7,7 +7,7 @@ name: one_m_profiles
 tasks:
   - ten_m_profiles_ours_train
   - ten_m_profiles_mockaroo_train
-num_samples: 1000000
+num_samples: 500000
 is_test: false
 pack_conversations: false
 
