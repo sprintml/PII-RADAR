@@ -94,7 +94,7 @@ def _tensor_sequence_sha256(tensors: list[Tensor]) -> str:
 def inject_qwen_attention_lora(
     model: nn.Module,
     *,
-    rank: int = 8,
+    rank: int,
     alpha: float = 8.0,
     dropout: float = 0.0,
     targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),

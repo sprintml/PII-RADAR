@@ -23,7 +23,6 @@ from src.edit_regen.models.lora import (
 )
 
 CHECKPOINT_FORMAT = "direct-profile-qwen-lora-v1"
-LORA_RANK = 8
 LORA_ALPHA = 8.0
 LORA_TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj")
 QWEN_TOKENIZER_FINGERPRINT = (
@@ -83,8 +82,8 @@ class DirectProfileGenerator(nn.Module):
         base: nn.Module,
         *,
         tokenizer_fingerprint_value: str,
+        rank: int,
         expected_layers: int | None = 28,
-        rank: int = LORA_RANK,
         alpha: float = LORA_ALPHA,
     ) -> None:
         super().__init__()
@@ -290,7 +289,6 @@ __all__ = [
     "CHECKPOINT_FORMAT",
     "DirectProfileGenerator",
     "LORA_ALPHA",
-    "LORA_RANK",
     "LORA_TARGETS",
     "load_adapter_checkpoint",
     "load_tokenizer",

@@ -59,8 +59,6 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             raise ValueError("Conditioned ReGen currently requires ModernBERT")
         decoder_lora_config.validate()
         trainable_config.validate()
-        if decoder_lora_config.rank != 8:
-            raise ValueError("Conditioned ReGen initialization requires rank-8 LoRA")
 
         if encoder_config.kind == "modernbert_qformer":
             if qformer_config is None:
