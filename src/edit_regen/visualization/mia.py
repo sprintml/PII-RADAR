@@ -9,6 +9,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.lines import Line2D
 
 from .data import DataError, sha256, write_json
 from .mia_data import METRICS, MIAData, pool_pairs
@@ -391,6 +392,7 @@ def table_mia_detection_relation(
         how="left",
         validate="many_to_one",
     )
+    # Detection input is TPR; expose and plot its complementary FNR.
     result["pearson_r"] = np.nan
     result["correlation_points"] = 0
     for _, group in result.groupby(["pii_type", "ref_idx"]):
@@ -404,7 +406,7 @@ def table_mia_detection_relation(
         "mia_detection_relation",
         data,
         result,
-        f"PII detection TPR (%) versus loss-attack {metric} (%), joined by scrubber and PII type. "
+        f"PII detection FNR (100 − TPR) (%) versus loss-attack {metric} (%), joined by scrubber and PII type. "
         f"Bars are {error_scale:g}×resampling SD, not confidence intervals. "
         "Pearson r is descriptive across the displayed scrubbers within each reference/PII group; "
         "missing detection or attack measurements are omitted from the scatter and retained as N/A in the CSV. "
@@ -471,7 +473,10 @@ def plot_mia_redaction(data=None, *, style=None, **options):
                     rows.protection_pct,
                     rows.mean_pct,
                     yerr=rows.std_pct,
-                    fmt=MARKERS[i % len(MARKERS)],
+                    fmt=MARKERS[
+                        (list(frame.pii_type.unique()).index(curve) if curve_key == "pii_type" else i)
+                        % len(MARKERS)
+                    ],
                     linestyle="none",
                     capsize=2,
                     markersize=style.marker_size,
@@ -561,7 +566,11 @@ def plot_mia_loss_attack(data=None, *, style=None, **options):
 
 
 def plot_mia_detection_relation(data=None, *, style=None, **options):
-    table = table_mia_detection_relation(data, **options)
+    metrics = options.pop("metrics", None)
+    selected_metric = options.pop("metric", "AUC")
+    metrics = metrics or [selected_metric]
+    tables = [table_mia_detection_relation(data, metric=m, **options) for m in metrics]
+    table = tables[0]
     style = style or PaperStyle(width_pt=480)
     frame = table.data
     panel_key, curve_key = (
@@ -571,10 +580,15 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
     )
     panels = list(frame[panel_key].unique())
     with paper_style(style.dpi), _rc(style):
-        fig, axes = _figure(style, len(panels), table.parameters["columns"], 2.1)
-        for ax, panel in zip(axes.flat, panels):
+        columns = len(panels) if panel_key == "ref_idx" else table.parameters["columns"]
+        fig, axes = _figure(style, len(panels) * len(tables), columns, 2.1 * len(tables))
+        legend_entries = {}
+        for row_idx, current_table in enumerate(tables):
+          current_frame = current_table.data
+          for col_idx, panel in enumerate(panels):
+            ax = axes[row_idx, col_idx] if len(tables) > 1 else axes.flat[col_idx]
             for i, (curve, rows) in enumerate(
-                frame[frame[panel_key] == panel].groupby(curve_key)
+                current_frame[current_frame[panel_key] == panel].groupby(curve_key)
             ):
                 rows = rows.dropna(subset=["mean_pct", "detection_pct"])
                 if rows.empty:
@@ -583,11 +597,12 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
                     f"Ref {curve}" if curve_key == "ref_idx" else _label(curve, style)
                 )
                 r = rows.pearson_r.iloc[0]
-                label += f" (r={r:.2f})" if np.isfinite(r) else " (r=N/A)"
-                ax.errorbar(
-                    rows.detection_pct,
+                if curve_key == "ref_idx":
+                    label += f" (r={r:.2f})" if np.isfinite(r) else " (r=N/A)"
+                artist = ax.errorbar(
+                    100 - rows.detection_pct,
                     rows.mean_pct,
-                    yerr=table.parameters["error_scale"] * rows.std_pct,
+                    yerr=current_table.parameters["error_scale"] * rows.std_pct,
                     fmt=MARKERS[i % len(MARKERS)],
                     linestyle="none",
                     capsize=2,
@@ -595,25 +610,63 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
                     color=style.colors.get(str(curve), COLORS[(i + 1) % len(COLORS)]),
                     label=label,
                 )
+                legend_entries.setdefault(label, artist)
                 if style.annotate:
                     for row in rows.itertuples():
                         ax.annotate(
                             _label(row.strategy, style),
-                            (row.detection_pct, row.mean_pct),
+                            (100 - row.detection_pct, row.mean_pct),
                             fontsize=style.font_size - 2,
                         )
             ax.set(
-                title=_label(panel, style)
-                if panel_key == "pii_type"
-                else f"Reference {panel}",
-                xlabel="PII detection TPR (%)",
-                ylabel=f"Loss-attack {table.parameters['metric']} (%)",
+                title=(
+                    _label(panel, style)
+                    if panel_key == "pii_type"
+                    else f"Target Model Index {panel}"
+                )
+                if row_idx == 0
+                else "",
+                xlabel="PII Removal FNR (%)" if row_idx == len(tables) - 1 else "",
+                ylabel=f"{current_table.parameters['metric']} (%)",
                 xlim=style.xlim or (-3, 103),
-                ylim=(-3, 103),
             )
             ax.grid(alpha=0.15)
-            if style.legend:
-                ax.legend(fontsize=style.font_size - 2, frameon=False, loc="best")
+          row_axes = axes[row_idx, : len(panels)] if len(tables) > 1 else axes.flat
+          if style.ylim:
+            row_ylim = style.ylim
+          else:
+            error = (
+                current_table.parameters["error_scale"]
+                * current_frame.std_pct.fillna(0)
+            )
+            lower = current_frame.mean_pct - error
+            upper = current_frame.mean_pct + error
+            finite = np.isfinite(lower) & np.isfinite(upper)
+            y_min, y_max = lower[finite].min(), upper[finite].max()
+            padding = max(0.5, 0.08 * (y_max - y_min))
+            row_ylim = (max(0, y_min - padding), min(100, y_max + padding))
+          for row_ax in row_axes:
+            row_ax.set_ylim(row_ylim)
+        if style.legend and legend_entries:
+            if curve_key == "pii_type":
+                handles = [
+                    Line2D([], [], linestyle="none", marker="", label="PII Type:")
+                ]
+                labels = ["PII Type:"]
+                handles.extend(legend_entries.values())
+                labels.extend(legend_entries.keys())
+            else:
+                handles = list(legend_entries.values())
+                labels = list(legend_entries.keys())
+            fig.legend(
+                handles,
+                labels,
+                loc="outside upper center",
+                ncol=len(labels),
+                frameon=False,
+                columnspacing=1.2,
+                handletextpad=0.4,
+            )
     return PaperPlot(fig, axes, table, style)
 
 
@@ -622,12 +675,14 @@ PLOTS = {
     "mia_scrubbers": plot_mia_scrubbers,
     "mia_loss_attack": plot_mia_loss_attack,
     "mia_detection_relation": plot_mia_detection_relation,
+    "mia_detection_by_reference": plot_mia_detection_relation,
 }
 TABLES = {
     "mia_redaction": table_mia_redaction,
     "mia_scrubbers": table_mia_scrubbers,
     "mia_loss_attack": table_mia_loss_attack,
     "mia_detection_relation": table_mia_detection_relation,
+    "mia_detection_by_reference": table_mia_detection_relation,
 }
 
 
@@ -642,6 +697,7 @@ def _new_mias(name, kind, *args, **kwargs):
 for _name in (
     "mia_rmia_comparison",
     "mia_rmia_detection_relation",
+    "mia_rmia_detection_relation_by_metric",
     "mia_loss_comparison",
     "mia_language_losses",
     "mia_scrubber_losses",

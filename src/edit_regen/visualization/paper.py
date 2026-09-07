@@ -46,6 +46,7 @@ class PaperStyle:
     legend: bool = True
     annotate: bool = False
     xlim: tuple[float, float] | None = None
+    ylim: tuple[float, float] | None = None
     colors: dict = field(default_factory=lambda: {"ours": BLUE, "mockaroo": INK})
     labels: dict = field(default_factory=dict)
     sharex: bool = False
@@ -70,6 +71,10 @@ class PaperStyle:
             len(self.xlim) != 2 or self.xlim[0] >= self.xlim[1]
         ):
             raise ValueError("xlim must be an increasing pair")
+        if self.ylim is not None and (
+            len(self.ylim) != 2 or self.ylim[0] >= self.ylim[1]
+        ):
+            raise ValueError("ylim must be an increasing pair")
 
 
 @dataclass

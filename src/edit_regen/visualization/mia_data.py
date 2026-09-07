@@ -58,15 +58,24 @@ def scenario(model, *, family):
 def normalize_results(frame, *, metric, family):
     if metric not in METRICS:
         raise ValueError(f"metric must be one of {METRICS}")
+    if metric in frame.columns:
+        frame = frame.copy()
+        frame["score"] = frame[metric]
     required = {*IDENTITY, "ref_idx", "score"}
     if missing := required - set(frame):
         raise DataError(f"RMIA CSV is missing columns: {sorted(missing)}")
     frame = frame.copy()
     if frame.empty or frame[list(required)].isna().any().any():
         raise DataError("RMIA CSV must have nonempty, complete score rows")
-    if "metric" in frame and set(frame.metric) != {metric}:
-        raise DataError("CSV metric disagrees with the selected recipe metric")
-    frame["metric"] = metric
+    if "metric" in frame:
+        available = set(frame.metric.dropna())
+        if metric not in available:
+            raise DataError(
+                f"CSV does not contain metric {metric!r}; available: {sorted(available)}"
+            )
+        frame = frame[frame.metric == metric].copy()
+    else:
+        frame["metric"] = metric
     for name in ("ref_idx", "score"):
         frame[name] = pd.to_numeric(frame[name], errors="raise")
     if not np.isfinite(frame[["ref_idx", "score"]]).all().all():

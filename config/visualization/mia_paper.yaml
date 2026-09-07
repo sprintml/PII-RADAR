@@ -58,10 +58,29 @@ visuals:
     sample_fraction: 0.95
     seed: 42
     exclude: {presidio: [public_ipv4]}
-    panels: pii_type  # reference = the notebook's alternate per-reference view
+    panels: reference  # one panel per target model index
     error_scale: 1.0  # SD multiplier; these are not confidence intervals.
-    columns: 2
+    columns: 4
     style: {height_in: 4.3}
+
+  mia_detection_by_reference:
+    members_glob: privasis/reference_pii_losses/*/*_members.pkl
+    signal_column: pii_losses
+    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
+    pii_types: [credit_card|number, email, phone_number, public_ipv4]
+    strategies: all
+    num_refs: 4
+    resamples: 100
+    sample_fraction: 0.95
+    seed: 42
+    exclude: {presidio: [public_ipv4]}
+    panels: reference
+    error_scale: 1.0
+    columns: 4
+    style:
+      height_in: 6.3
+      width_pt: 640
+      sharey: false
 
   # new_mias.ipynb cells 16 and 19. Add more named CSVs for new treatments.
   mia_rmia_comparison:
@@ -80,8 +99,17 @@ visuals:
     pii_types: all
     strategies: all
     pair_pooling: true
-    error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
+    error_scale: 1.96
     style: {height_in: 2.4, sharey: true}
+
+  mia_rmia_detection_relation_by_metric:
+    csvs: *rmia_comparisons
+    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
+    pii_types: all
+    strategies: all
+    pair_pooling: true
+    error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
+    style: {height_in: 6.2, sharey: true}
 
   # Cell 28: one full-cohort loss attack per reference, no resampling.
   mia_loss_comparison:

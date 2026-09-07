@@ -6,12 +6,14 @@ are independent of these reference-loss and RMIA views.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import io
+from dataclasses import dataclass, replace
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
+from matplotlib.ticker import FuncFormatter
 
 from .data import DataError
 from .mia import (
@@ -302,57 +304,90 @@ def plot_mia_loss_comparison(data=None, *, style=None, **options):
     return _comparison_plot(table_mia_loss_comparison(data, **options), style)
 
 
-def table_mia_rmia_detection_relation(data=None, *, error_scale=1.96, **options):
+def table_mia_rmia_detection_relation_by_metric(
+    data=None, *, error_scale=1.96, metrics=None, **options
+):
     if not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("error_scale must be finite and nonnegative")
     data = _start(data)
-    table = table_mia_rmia_comparison(data, **options)
-    frame = table.data.merge(
+    selected_metrics = list(metrics or [options.pop("metric", "TPR@5%FPR")])
+    if not selected_metrics or len(set(selected_metrics)) != len(selected_metrics):
+        raise ValueError("metrics must be a nonempty list without duplicates")
+    if len(selected_metrics) > 1:
+        csvs = _mapping(options.get("csvs"), "csvs")
+        for csv in csvs.values():
+            raw = data._read(
+                csv, lambda payload: pd.read_csv(io.BytesIO(payload)), kind="csv"
+            )
+            has_long_metrics = "metric" in raw and set(selected_metrics) <= set(
+                raw.metric.dropna()
+            )
+            has_wide_metrics = set(selected_metrics) <= set(raw.columns)
+            if not has_long_metrics and not has_wide_metrics:
+                raise DataError(
+                    f"Multi-metric relation requires either a metric column or "
+                    f"columns {selected_metrics} in {csv}; found {list(raw.columns)}"
+                )
+    tables, sources = [], {}
+    for metric in selected_metrics:
+        current = table_mia_rmia_comparison(data, metric=metric, **options)
+        tables.append(current)
+        sources.update(current.sources)
+    table = tables[0]
+    frame = pd.concat([item.data for item in tables], ignore_index=True).merge(
         data.detection(),
         on=["strategy", "pii_type"],
         how="left",
         validate="many_to_one",
     )
-    # The source notebook reports detection as 1-FNR (TPR).  This relation is
-    # intentionally plotted against the complementary false-negative rate.
-    frame["detection_fnr_pct"] = 100 - frame["detection_pct"]
     frame["pearson_r"], frame["correlation_points"] = np.nan, 0
-    for _, group in frame.groupby("cohort", sort=False):
-        valid = group[["mean_pct", "detection_fnr_pct"]].dropna()
+    for _, group in frame.groupby(["metric", "cohort"], sort=False):
+        valid = group[["mean_pct", "detection_pct"]].dropna()
         if len(valid) >= 2 and (valid.std() > 0).all():
             frame.loc[group.index, "pearson_r"] = np.corrcoef(
-                valid.mean_pct, valid.detection_fnr_pct
+                valid.mean_pct, valid.detection_pct
             )[0, 1]
         frame.loc[group.index, "correlation_points"] = len(valid)
     return _table(
-        "mia_rmia_detection_relation",
+        "mia_rmia_detection_relation_by_metric",
         data,
         frame,
-        table.caption
-        + f" PII detection FNR (100 − the notebook's TPR) versus RMIA, joined by strategy and PII type. Bars are {error_scale:g}×SD, "
+        f"PII Removal FNR versus RMIA for {', '.join(selected_metrics)}, joined by strategy and PII type. Bars are {error_scale:g}×SD, "
         "not confidence intervals. Pearson r pools available strategy/PII points within each treatment. "
-        "Both treatments use the scrubber's measured detection TPR from scrub.ipynb cell 5, complemented here to FNR; "
+        "Both treatments use the scrubber's measured detection TPR from scrub.ipynb cell 5; "
         "this is not a measured removal rate for random replacement.",
-        {**table.parameters, "error_scale": error_scale},
-        COMPARISON_COLUMNS + [("detection_fnr_pct", "Detection FNR %")],
+        {**table.parameters, "metrics": selected_metrics, "error_scale": error_scale},
+        COMPARISON_COLUMNS + [("detection_pct", "Detection TPR %")],
     )
 
 
-def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
-    table = table_mia_rmia_detection_relation(data, **options)
+def plot_mia_rmia_detection_relation_by_metric(data=None, *, style=None, **options):
+    table = table_mia_rmia_detection_relation_by_metric(data, **options)
     style = style or PaperStyle(width_pt=480)
     frame = table.data
     with paper_style(style.dpi), _rc(style):
-        fig, axes = _figure(style, frame.cohort.nunique(), 2, 2.8)
-        for ax, (cohort, group) in zip(axes.flat, frame.groupby("cohort", sort=False)):
+        metrics = table.parameters["metrics"]
+        cohorts = list(frame.cohort.unique())
+        fig, axes = _figure(
+            replace(style, sharey=False),
+            len(metrics) * len(cohorts),
+            len(cohorts),
+            2.4 * len(metrics),
+        )
+        for row_idx, metric in enumerate(metrics):
+          row_axes = []
+          for col_idx, cohort in enumerate(cohorts):
+            ax = axes[row_idx, col_idx] if len(metrics) > 1 else axes.flat[col_idx]
+            row_axes.append(ax)
+            group = frame[(frame.metric == metric) & (frame.cohort == cohort)]
             for i, pii in enumerate(frame.pii_type.unique()):
                 rows = group[group.pii_type == pii].dropna(
-                    subset=["mean_pct", "detection_fnr_pct"]
+                    subset=["mean_pct", "detection_pct"]
                 )
                 if rows.empty:
                     continue
                 ax.errorbar(
-                    rows.detection_fnr_pct,
+                    rows.detection_pct,
                     rows.mean_pct,
                     yerr=rows.std_pct * table.parameters["error_scale"],
                     fmt=MARKERS[i % len(MARKERS)],
@@ -372,17 +407,101 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
                 else f"{cohort_label} (r=N/A, n={n})"
             )
             ax.set(
-                title=title,
-                xlabel="PII Removal FNR (%)",
+                title=title if row_idx == 0 else "",
+                xlabel="PII Removal FNR (%)" if row_idx == len(metrics) - 1 else "",
                 ylabel=(
-                    f"RMIA {table.parameters['metric']} (%)"
-                    if not style.sharey or ax is axes.flat[0]
+                    f"{metric} (%)"
+                    if not style.sharey or col_idx == 0
                     else ""
                 ),
                 xlim=style.xlim or (-3, 103),
-                ylim=(-3, 103),
+                ylim=style.ylim,
             )
             ax.grid(alpha=0.15)
+            ax.invert_xaxis()
+            ax.xaxis.set_major_formatter(
+                FuncFormatter(lambda value, _position: f"{100 - value:g}")
+            )
+          if style.ylim is None:
+            metric_rows = frame[frame.metric == metric]
+            error = metric_rows.std_pct.fillna(0) * table.parameters["error_scale"]
+            low = float((metric_rows.mean_pct - error).min())
+            high = float((metric_rows.mean_pct + error).max())
+            margin = max((high - low) * 0.08, 1.0)
+            for ax in row_axes:
+                ax.set_ylim(low - margin, high + margin)
+        _legend(fig, axes, style)
+    return PaperPlot(fig, axes, table, style)
+
+
+def table_mia_rmia_detection_relation(data=None, *, error_scale=1.96, **options):
+    if not np.isfinite(error_scale) or error_scale < 0:
+        raise ValueError("error_scale must be finite and nonnegative")
+    data = _start(data)
+    table = table_mia_rmia_comparison(data, **options)
+    frame = table.data.merge(
+        data.detection(),
+        on=["strategy", "pii_type"],
+        how="left",
+        validate="many_to_one",
+    )
+    frame["pearson_r"], frame["correlation_points"] = np.nan, 0
+    for _, group in frame.groupby("cohort", sort=False):
+        valid = group[["mean_pct", "detection_pct"]].dropna()
+        if len(valid) >= 2 and (valid.std() > 0).all():
+            frame.loc[group.index, "pearson_r"] = np.corrcoef(
+                valid.mean_pct, valid.detection_pct
+            )[0, 1]
+        frame.loc[group.index, "correlation_points"] = len(valid)
+    return _table(
+        "mia_rmia_detection_relation",
+        data,
+        frame,
+        table.caption
+        + f" PII Removal FNR versus RMIA. Bars are {error_scale:g}×SD, not confidence intervals.",
+        {**table.parameters, "error_scale": error_scale},
+        COMPARISON_COLUMNS + [("detection_pct", "Detection TPR %")],
+    )
+
+
+def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
+    table = table_mia_rmia_detection_relation(data, **options)
+    style = style or PaperStyle(width_pt=480)
+    frame = table.data
+    with paper_style(style.dpi), _rc(style):
+        cohorts = list(frame.cohort.unique())
+        fig, axes = _figure(style, len(cohorts), len(cohorts), 2.8)
+        for col_idx, cohort in enumerate(cohorts):
+            ax = axes.flat[col_idx]
+            group = frame[frame.cohort == cohort]
+            for i, pii in enumerate(frame.pii_type.unique()):
+                rows = group[group.pii_type == pii].dropna(subset=["mean_pct", "detection_pct"])
+                if rows.empty:
+                    continue
+                ax.errorbar(
+                    rows.detection_pct,
+                    rows.mean_pct,
+                    yerr=rows.std_pct * table.parameters["error_scale"],
+                    fmt=MARKERS[i % len(MARKERS)],
+                    linestyle="none",
+                    capsize=2,
+                    color=style.colors.get(pii, COLORS[(i + 1) % len(COLORS)]),
+                    markersize=style.marker_size,
+                    label=_label(pii, style),
+                )
+            cohort_label = "Random" if cohort == "Random replacement" else _label(cohort, style)
+            ax.set(
+                title=cohort_label,
+                xlabel="PII Removal FNR (%)",
+                ylabel=f"RMIA {table.parameters['metric']} (%)" if not style.sharey or col_idx == 0 else "",
+                xlim=style.xlim or (-3, 103),
+                ylim=style.ylim or (-3, 103),
+            )
+            ax.grid(alpha=0.15)
+            ax.invert_xaxis()
+            ax.xaxis.set_major_formatter(
+                FuncFormatter(lambda value, _position: f"{100 - value:g}")
+            )
         _legend(fig, axes, style)
     return PaperPlot(fig, axes, table, style)
 
@@ -603,8 +722,8 @@ def _legend(fig, axes, style):
             # Keep the PII key in one explanatory row above the panels.  The
             # relation plot has four series; splitting them below the axes makes
             # the x/y relationship harder to scan and wastes the lower margin.
-            handles = [Line2D([], [], linestyle="none", marker="", label="PII type:")]
-            labels = ["PII type:"]
+            handles = [Line2D([], [], linestyle="none", marker="", label="PII Type:")]
+            labels = ["PII Type:"]
             handles.extend(entries.values())
             labels.extend(entries.keys())
             fig.legend(
@@ -859,6 +978,7 @@ def plot_mia_loss_differences(data=None, *, style=None, **options):
 NAMES = (
     "mia_rmia_comparison",
     "mia_rmia_detection_relation",
+    "mia_rmia_detection_relation_by_metric",
     "mia_loss_comparison",
     "mia_language_losses",
     "mia_scrubber_losses",
