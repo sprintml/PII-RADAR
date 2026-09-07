@@ -9,9 +9,11 @@ output_dir: outputs/profile_ddim/${experiment_name}
 trainer_class: VAEProfileDDIMTrainer
 
 num_train_epochs: 10
+save_strategy: epoch
 weight_decay: 0.01
-warmup_steps: 0.3
+warmup_steps: 0.01
 max_grad_norm: 1.0
+learning_rate: 0.0003
 
 global_train_batch_size: 4096
 per_device_train_batch_size: 256

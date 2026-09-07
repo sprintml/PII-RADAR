@@ -8,7 +8,7 @@ revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
 # both the `ours` and `mockaroo` subsets. This is a 10.67M-pool VAE, so it only
 # pairs with `data/profile_pairs=ten_m*` and `model/ddim=ten_m` (27 layout
 # fields); a Privasis-trained VAE needs all three swapped back together.
-vae_checkpoint_path: outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/model.pth
+vae_checkpoint_path: outputs/profile_reconstruction/10M_vae_increase_beta_17ep/model.pth
 pretrained_ckpt_path: null
 initialization_ckpt_path: null
 attn_implementation: sdpa

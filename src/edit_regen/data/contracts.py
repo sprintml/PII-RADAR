@@ -154,8 +154,8 @@ def profile_schema(name: str) -> ProfileSchema:
 def resolve_profile_keys(dataset: object) -> tuple[str, ...]:
     """Return the profile field names a dataset was built against.
 
-    Walks ``ConcatDataset`` children so a run that trains on several profile
-    caches at once is checked for agreement rather than silently reporting one
+    Walks ``ConcatDataset`` children and ``Subset`` wrappers so a run over several
+    profile caches is checked for agreement rather than silently reporting one
     child's field names for all of them. Datasets that predate the schema
     attribute fall back to the Privasis vocabulary, which is what they encode.
     """
@@ -166,6 +166,10 @@ def resolve_profile_keys(dataset: object) -> tuple[str, ...]:
         children = getattr(current, "datasets", None)
         if children is not None:
             pending.extend(children)
+            continue
+        wrapped = getattr(current, "dataset", None)
+        if wrapped is not None:
+            pending.append(wrapped)
             continue
         keys = getattr(current, "profile_keys", None)
         if keys is not None:

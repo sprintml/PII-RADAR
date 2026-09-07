@@ -1,0 +1,38 @@
+# Transcribed from notebooks/scrub.ipynb, cell 5, in multimodal_memorization.
+# These are the notebook's fixed detection TPRs, not inferred removal fractions.
+# Update this file when new measured detection rates are available.
+version: 1
+source: /storage1/antoni/multimodal_memorization/notebooks/scrub.ipynb (cell 5)
+rates:
+  credit_card|number:
+    scenario0: 0.0
+    openpipe: 0.33
+    piiranha: 0.88
+    presidio: 0.87
+    privacy_filter: 0.66
+    privasis: 0.95
+    scrubadub: 0.05
+  email:
+    scenario0: 0.0
+    openpipe: 0.96
+    piiranha: 0.99
+    presidio: 1.0
+    privacy_filter: 0.99
+    privasis: 0.98
+    scrubadub: 1.0
+  public_ipv4:
+    scenario0: 0.0
+    openpipe: 0.86
+    piiranha: 0.91
+    presidio: 1.0
+    privacy_filter: 0.49
+    privasis: 0.49
+    scrubadub: 0.17
+  phone_number:
+    scenario0: 0.0
+    openpipe: 0.69
+    piiranha: 0.90
+    presidio: 0.71
+    privacy_filter: 0.70
+    privasis: 0.86
+    scrubadub: 0.28

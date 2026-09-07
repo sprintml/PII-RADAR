@@ -32,7 +32,7 @@ def main(argv=None):
             "check-output",
         ],
     )
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--config", type=Path, help="Input catalog; defaults to paper.yaml or mia.yaml for MIA visuals")
     parser.add_argument(
         "--data-root", type=Path, help="Override the isolated data bundle directory"
     )
@@ -57,8 +57,19 @@ def main(argv=None):
             "relaxed_format",
             "mode_concentration",
             "templates_mac_address",
+            "mia_redaction",
+            "mia_scrubbers",
+            "mia_loss_attack",
+            "mia_detection_relation",
+            "mia_rmia_comparison",
+            "mia_rmia_detection_relation",
+            "mia_loss_comparison",
+            "mia_language_losses",
+            "mia_scrubber_losses",
+            "mia_membership_losses",
+            "mia_loss_differences",
         ],
-        help="One independently rendered VAE paper visual",
+        help="One independently rendered VAE or MIA paper visual",
     )
     parser.add_argument("--recipe", type=Path, help="Paper-mode YAML tuning recipe")
     parser.add_argument(
@@ -94,7 +105,12 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        config = load_config(args.config)
+        if args.command == "paper" and (args.visual or "").startswith("mia_"):
+            from .mia_data import DEFAULT_CONFIG as MIA_CONFIG, load_config as load_mia_config
+
+            config = load_mia_config(args.config or MIA_CONFIG)
+        else:
+            config = load_config(args.config or DEFAULT_CONFIG)
         if args.data_root:
             config["data_root"] = args.data_root.resolve()
         if args.output:

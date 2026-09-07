@@ -48,6 +48,8 @@ class PaperStyle:
     xlim: tuple[float, float] | None = None
     colors: dict = field(default_factory=lambda: {"ours": BLUE, "mockaroo": INK})
     labels: dict = field(default_factory=dict)
+    sharex: bool = False
+    sharey: bool = False
 
     def __post_init__(self):
         object.__setattr__(
@@ -405,6 +407,8 @@ def _figure(style, height, *, cols=1):
         squeeze=False,
         figsize=(style.width_pt / 72.27, style.height_in or height),
         dpi=style.dpi,
+        sharex=style.sharex,
+        sharey=style.sharey,
         layout="constrained",
     )
 

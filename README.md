@@ -79,3 +79,22 @@ its shared knobs and per-visual overrides live in
 [`config/visualization/vae_paper.yaml`](config/visualization/vae_paper.yaml).
 Use `--kind table` for TeX and an immediate PNG table preview, or `--formats pdf svg png`
 for final exports. The legacy `render` command still runs the full report.
+
+The MIA plots ported from `multimodal_memorization/notebooks/scrub.ipynb` and
+`new_mias.ipynb` use
+live data symlinks under [`plot_data/mia`](plot_data/README.md):
+
+```bash
+python -m src.edit_regen.visualization paper --visual mia_redaction --watch
+python -m src.edit_regen.visualization paper --visual mia_scrubbers
+python -m src.edit_regen.visualization paper --visual mia_loss_attack
+python -m src.edit_regen.visualization paper --visual mia_detection_relation
+python -m src.edit_regen.visualization paper --visual mia_rmia_comparison
+python -m src.edit_regen.visualization paper --visual mia_membership_losses
+python -m src.edit_regen.visualization paper --visual mia_loss_differences
+```
+
+Select prepared RMIA CSVs or reference-loss pickles and tune these plots in
+[`config/visualization/mia_paper.yaml`](config/visualization/mia_paper.yaml).
+Exports go to `plots_out/paper/mia`; new files in the linked source directories
+are available immediately, without a collection step.

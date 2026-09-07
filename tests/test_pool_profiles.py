@@ -251,7 +251,7 @@ def test_a_validation_split_larger_than_the_subset_is_refused(pool_cache, tmp_pa
 
 
 def test_resolve_profile_keys_reads_the_schema_off_a_concat_dataset(pool_cache):
-    from torch.utils.data import ConcatDataset
+    from torch.utils.data import ConcatDataset, Subset
 
     both = ConcatDataset(
         [
@@ -260,6 +260,7 @@ def test_resolve_profile_keys_reads_the_schema_off_a_concat_dataset(pool_cache):
         ]
     )
     assert resolve_profile_keys(both) == TEN_M_PROFILE_KEYS
+    assert resolve_profile_keys(Subset(Subset(both, [0, 1]), [1])) == TEN_M_PROFILE_KEYS
     # Nothing schema-aware in the tree means the Privasis vocabulary.
     assert resolve_profile_keys(SimpleNamespace()) == tuple(PROFILE_KEYS)
 
@@ -276,6 +277,8 @@ def test_resolve_profile_keys_rejects_disagreeing_datasets(pool_cache):
     )
     with pytest.raises(ValueError, match="disagree"):
         resolve_profile_keys(mixed)
+    with pytest.raises(ValueError, match="disagree"):
+        resolve_profile_keys(torch.utils.data.Subset(mixed, [0]))
 
 
 # --------------------------------------------------------------------------

@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
 from src.edit_regen.data import DataMode, build_data_bundle
-from src.edit_regen.data.contracts import PROFILE_KEYS
+from src.edit_regen.data.contracts import PROFILE_KEYS, resolve_profile_keys
 from src.edit_regen.evaluation.generation import (
     GenerationMetrics,
     ReferenceCalibration,
@@ -35,7 +35,9 @@ def _to_device(batch: Mapping[str, Any], device: torch.device) -> dict[str, Any]
     }
 
 
-def _parse_tokens(tokenizer, token_ids: Sequence[int]):
+def _parse_tokens(
+    tokenizer, token_ids: Sequence[int], *, profile_keys: Sequence[str] = PROFILE_KEYS
+):
     return parse_eos_truncated_profile(
         token_ids,
         eos_token_id=int(tokenizer.eos_token_id),
@@ -46,6 +48,7 @@ def _parse_tokens(tokenizer, token_ids: Sequence[int]):
             clean_up_tokenization_spaces=False,
         ),
         encode_text=lambda text: tokenizer.encode(text, add_special_tokens=False),
+        profile_keys=profile_keys,
     )
 
 
@@ -173,6 +176,12 @@ def evaluate_configured_profile_ddim(
     records = bundle.dataset
     if not len(records):
         raise ValueError("Profile-DDIM evaluation dataset is empty")
+    profile_keys = resolve_profile_keys(records)
+    if int(model.ddim_config.layout_fields) != len(profile_keys):
+        raise ValueError(
+            f"model.ddim.layout_fields={model.ddim_config.layout_fields} does not "
+            f"match the {len(profile_keys)}-field vocabulary of the evaluation dataset"
+        )
     loader = DataLoader(
         records,
         batch_size=int(batch_size),
@@ -188,18 +197,22 @@ def evaluate_configured_profile_ddim(
     )
     load_seconds = time.perf_counter() - started
 
-    reference_calibration = ReferenceCalibration(hash_key=_HASH_KEY)
+    reference_calibration = ReferenceCalibration(
+        hash_key=_HASH_KEY, profile_keys=profile_keys
+    )
     # Calibrate against the exact target cohort before evaluating generations.
     calibration_started = time.perf_counter()
     for index in range(len(records)):
         record = records[index]
-        parsed = _parse_tokens(qwen_tokenizer, record["input_ids"])
+        parsed = _parse_tokens(
+            qwen_tokenizer, record["input_ids"], profile_keys=profile_keys
+        )
         if not parsed.parse_valid:
             raise RuntimeError(f"Held-out reference row {index} is not canonical")
         reference_calibration.update(parsed)
     calibration_seconds = time.perf_counter() - calibration_started
     generation = GenerationMetrics(
-        hash_key=_HASH_KEY, reference=reference_calibration
+        hash_key=_HASH_KEY, reference=reference_calibration, profile_keys=profile_keys
     )
 
     reference_latents: list[Tensor] = []
@@ -251,10 +264,14 @@ def evaluate_configured_profile_ddim(
         lengths = batch["qwen_total_lengths"].cpu()
         for row in range(batch_count):
             length = int(lengths[row])
-            parsed = _parse_tokens(qwen_tokenizer, predicted[row, :length].tolist())
+            parsed = _parse_tokens(
+                qwen_tokenizer,
+                predicted[row, :length].tolist(),
+                profile_keys=profile_keys,
+            )
             generation.update(parsed)
             requested = tuple(
-                PROFILE_KEYS[field_id]
+                profile_keys[field_id]
                 for field_id, count in enumerate(layouts[row].tolist())
                 if int(count) > 0
             )
@@ -289,6 +306,7 @@ def evaluate_configured_profile_ddim(
         "source_vae_sha256": model.source_vae_sha256,
         "source_component_hashes": dict(model.source_component_hashes),
         "protocol": {
+            "profile_keys": list(profile_keys),
             "seed": int(seed),
             "samples": count,
             "batch_size": int(batch_size),

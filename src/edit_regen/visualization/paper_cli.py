@@ -13,6 +13,7 @@ from .paper import PLOTS, TABLES, PaperStyle
 from .paper_data import PaperData
 
 DEFAULT_RECIPE = REPO / "config/visualization/vae_paper.yaml"
+MIA_RECIPE = REPO / "config/visualization/mia_paper.yaml"
 
 
 def read_recipe(path, name, *, kind=None, formats=None, dpi=None):
@@ -41,19 +42,28 @@ def read_recipe(path, name, *, kind=None, formats=None, dpi=None):
 
 
 def render_one(
-    name, data, recipe=DEFAULT_RECIPE, *, output=None, kind=None, formats=None, dpi=None
+    name, data, recipe=None, *, output=None, kind=None, formats=None, dpi=None
 ):
     """Return actual elapsed time and cache reads; no report writer or audit."""
     started, reads_before = time.perf_counter(), data.csv_reads
+    if name.startswith("mia_"):
+        from .mia import PLOTS as plots, TABLES as tables
+
+        recipe = recipe or MIA_RECIPE
+        component = "mia"
+    else:
+        plots, tables = PLOTS, TABLES
+        recipe = recipe or DEFAULT_RECIPE
+        component = "vae"
     options, style, kind, formats, digits = read_recipe(
         recipe, name, kind=kind, formats=formats, dpi=dpi
     )
-    output = Path(output or Path(data.config["output_root"]) / "paper/vae")
+    output = Path(output or Path(data.config["output_root"]) / "paper" / component)
     stem = output / name
     plot = None
     try:
         if kind in {"plot", "both"}:
-            plot = PLOTS[name](data, style=style, **options)
+            plot = plots[name](data, style=style, **options)
             paths = plot.save(stem, formats=formats)
             table = plot.table
         else:
@@ -63,7 +73,7 @@ def render_one(
                 for k, v in options.items()
                 if k not in {"show_target", "mode_xlim", "distinct_xlim"}
             }
-            table = TABLES[name](data, **options)
+            table = tables[name](data, **options)
             paths = []
         if kind in {"table", "both"}:
             paths.append(table.save(stem, digits=digits, preview=True, style=style))
@@ -82,16 +92,24 @@ def render_one(
 
 def run(args, config):
     if args.list_visuals:
-        print("\n".join(PLOTS))
+        from .mia import PLOTS as mia_plots
+
+        print("\n".join([*PLOTS, *mia_plots]))
         return
     if not args.visual:
         raise ValueError("paper mode requires --visual NAME (or --list-visuals)")
-    data = PaperData(config)
-    recipe = args.recipe or DEFAULT_RECIPE
+    is_mia = args.visual.startswith("mia_")
+    if is_mia:
+        from .mia_data import MIAData
+
+        data = MIAData(config)
+    else:
+        data = PaperData(config)
+    recipe = args.recipe or (MIA_RECIPE if is_mia else DEFAULT_RECIPE)
     output = (
         config["output_root"]
         if args.output
-        else Path(config["output_root"]) / "paper/vae"
+        else Path(config["output_root"]) / "paper" / ("mia" if is_mia else "vae")
     )
 
     def render():

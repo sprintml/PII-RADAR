@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 from transformers import Trainer, TrainerCallback
 
+from src.edit_regen.data.contracts import resolve_profile_keys
 from src.edit_regen.evaluation.generation import parse_eos_truncated_profile
 from src.edit_regen.models.checkpoints import sha256_file
 from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
@@ -75,6 +76,14 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                 f"model.ddim.layout_fields={layout_fields} does not match the "
                 f"{len(self.profile_field_names)}-field vocabulary of the "
                 "configured dataset"
+            )
+        if (
+            self.eval_dataset is not None
+            and resolve_profile_keys(self.eval_dataset) != self.profile_field_names
+        ):
+            raise ValueError(
+                "DDIM training and evaluation datasets disagree on their "
+                "field vocabulary"
             )
         trainable = [
             name for name, value in adapter.named_parameters() if value.requires_grad

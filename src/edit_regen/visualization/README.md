@@ -3,12 +3,159 @@
 This CPU-only module renders the complete `10M_vae_smaller_beta` reconstruction
 lineage, plus explicitly labeled historical DM and ReGen PoC mockups. It does
 not load a checkpoint, tokenizer, training cache, GPU, or W&B session to render.
-There are now two independent workflows:
+There are three independent workflows:
 
 - `report` retains the comprehensive suite under `plots_out/{vae,dm,regen}`.
   The existing `render` command is an unchanged alias for this mode.
 - `paper` renders **one** tunable plot/table under `plots_out/paper/vae`, without
   touching the report gallery, manifests, review books, or other visuals.
+- `paper --visual mia_NAME` renders one MIA visual under `plots_out/paper/mia`
+  from live symlinks to processed reference-loss pickles or RMIA CSVs.
+
+## MIA plots from prepared reference outputs
+
+The MIA figures port the analysis in
+`multimodal_memorization/notebooks/scrub.ipynb` and the prepared-data comparisons
+in `new_mias.ipynb` (cells 2–41) into the same editable Matplotlib
+and recipe/watch loop. They read the outputs of `prepare_reference_losses.py`,
+`eval_reference_pii_rmia.py` and `eval_reference_pii_rmia_privasis.py` directly.
+No upstream Python imports, raw inference CSVs, training or W&B access are needed.
+
+```bash
+python -m src.edit_regen.visualization paper --visual mia_redaction --watch
+python -m src.edit_regen.visualization paper --visual mia_scrubbers
+python -m src.edit_regen.visualization paper --visual mia_loss_attack
+python -m src.edit_regen.visualization paper --visual mia_detection_relation
+python -m src.edit_regen.visualization paper --visual mia_rmia_comparison
+python -m src.edit_regen.visualization paper --visual mia_language_losses
+python -m src.edit_regen.visualization paper --visual mia_membership_losses
+python -m src.edit_regen.visualization paper --visual mia_loss_differences
+python -m src.edit_regen.visualization paper --visual mia_scrubbers --kind both --formats png pdf svg
+```
+
+`config/visualization/mia_paper.yaml` selects the input, PII types, strategies,
+metric, reference count, subsampling protocol and appearance for each visual.
+`mia.yaml` selects the data/output roots and the detection-rate file. These
+defaults are selected automatically for names beginning with `mia_`.
+`--config`, `--recipe`, `--data-root` and `--output` override them as in VAE mode.
+Every plot writes its exact aggregate CSV, caption, input hashes and settings.
+Distribution plots also write `.density.csv` with the actual KDE coordinates.
+`--kind table` produces the matching LaTeX snippet and a table preview.
+
+| Visual | Input and view |
+| --- | --- |
+| `mia_redaction` | RMIA CSV: mean ± SD against protection percentage, per PII type; optional adjacent-reference pair pooling. |
+| `mia_scrubbers` | RMIA CSV: scrubber heatmap, optionally beside the notebook's measured detection TPRs. |
+| `mia_loss_attack` | Prepared pickles: negative summed-loss attack, summarized over reference/resampling draws. |
+| `mia_detection_relation` | Prepared pickles: detection TPR versus loss-attack AUC (or selected TPR), per PII type or reference, with descriptive Pearson correlations. |
+| `mia_rmia_comparison` | CSVs: scrubbers and random replacement side by side, with a shared percentage scale. |
+| `mia_rmia_detection_relation` | CSVs: detection TPR versus RMIA, one panel per treatment, joined by strategy and PII type. |
+| `mia_loss_comparison` | Pickles: full-cohort loss attacks for scrubbers versus random replacement, averaged across references without subsampling. |
+| `mia_language_losses` | Pickles: P4Ms/DE/JA loss distributions, averaging tokens and out references as in notebook cell 3. |
+| `mia_scrubber_losses` | Pickles: scrubbed versus random loss distributions; defaults to OpenPipe and mean in-reference summed loss. |
+| `mia_membership_losses` | Pickles: member/non-member loss distributions for a selected reference, with full-cohort attack scores. |
+| `mia_loss_differences` | Pickles: L_in/L_out/signed-reference-loss changes; defaults to matched samples at 0%, 50%, and 95% redaction. |
+
+For notebook use, reuse a `MIAData` instance; numeric pickle projections and
+resampled attack results stay cached across figures and recipe edits:
+
+```python
+from src.edit_regen.visualization.mia import plot_mia_redaction, plot_mia_scrubbers
+from src.edit_regen.visualization.mia_data import MIAData
+
+data = MIAData()
+plot = plot_mia_redaction(
+    data,
+    csv="onion_w_benign/reference_pii_losses/olmo_rmia_4refs_raw.csv",
+    pii_types=["email", "phone_number"],
+    strategies=["redacted", "shuffle"],  # also retain the 0% baseline
+)
+plot.save("plots_out/paper/mia/olmo_comparison", formats=["png", "pdf"])
+plot.close()
+
+plot = plot_mia_scrubbers(
+    data,
+    csv="privasis_random/reference_pii_losses/privasis_rmia_4refs_raw.csv",
+    show_detection=False,
+)
+plot.save("plots_out/paper/mia/random_comparison")
+plot.close()
+```
+
+The live directories are `plot_data/mia/{onion_w_benign,onion_pretrain,privasis,
+privasis_random,scrub_txt}`. Each is a relative symlink to the same method under
+`../multimodal_memorization/out/`, exposing both `reference_pii_losses` and
+`reference_losses`. New CSVs, models and pickles in those method directories
+appear immediately. Change a recipe's `csv`, `csvs`, `members_glob`,
+`members_globs`, or `cohorts` to select them;
+there is no collection or snapshot-refresh step. Another method can be added
+with another directory symlink. MIA shares the `plot_data` root with the existing
+VAE snapshot, but uses its own live `mia/` subtree; the VAE snapshot remains unchanged.
+
+The CSV reader accepts the scripts' five-column layout and newer CSVs with
+`bootstrap_idx`. It retains producer score units (percent). Set `metric` to the
+metric passed to the producing script: older CSVs do not identify it. Pair
+pooling matches adjacent references by model/dataset/PII/resample identity;
+without explicit resample IDs it uses the writer's sequential order within each
+reference group. Preserve that order when editing old CSVs. SD summarizes the
+observed reference/resampling draws; it is not a confidence interval or a count
+of independent model runs. Different CSVs/reference counts are selected
+explicitly, never silently concatenated.
+
+The pickle reader supports a `pii_type` column or index level, both `user_id`
+and `original_idx` identities, and a selectable signal column. Use
+`signal_column: all_token_losses` and `pii_types: all` for prepared whole-text
+losses; data without a PII type is labeled `all_tokens`. Loss attacks sum token
+losses and use `in_out == -1` for membership. `mia_loss_attack` and
+`mia_detection_relation` reproduce the notebook's seeded 95% subsampling
+without replacement. These are the notebook's **loss attack**; the
+RMIA CSVs already contain the separate reference-ratio attack. No RMIA inference
+is rerun. One-class loss draws are N/A; successful and total draw counts are
+retained. `num_refs`, `resamples`, `sample_fraction`, `seed`, and `exclude` are
+configurable. The default resampled loss recipes retain the notebook's explicit
+`presidio/public_ipv4` exclusion; set `exclude: {}` to include those measurements.
+
+The `new_mias.ipynb` distribution and difference recipes use a `cohorts` mapping
+from display labels to explicit file paths. Each value can be a member/non-member
+pair, a single split, or one combined pickle from `prepare_reference_losses.py`.
+Files are used exactly once, with no implicit counterpart added. The language
+recipe intentionally uses only the member files. KDEs use Scott bandwidth;
+`bandwidth_adjust`, `grid_size`, `cut`, and the usual style options are editable.
+Missing groups remain N/A, and constant/singleton groups have a vertical marker.
+
+`mia_loss_differences` matches `(user_id, pii_type)` or `(original_idx, pii_type)`
+on the intersection of each configured pair. It rejects duplicate IDs and
+different reference membership masks. Its CSV reports matched and original
+cohort counts. Tokens are summed before averaging in/out references. The signed
+reference statistic uses `lr_reduction: sum` for the redaction comparison
+(cell 41), and `mean` for scrubber comparisons (cells 21/36). L_in/L_out changes
+are before minus after; `lr_direction` explicitly controls the signed statistic.
+Use `matched: false`, `lr_reduction: mean`, and
+`lr_direction: before_minus_after` for the notebook's differences between whole
+scrubber and random cohort means. Unmatched comparisons have no per-sample SD.
+For example, select the desired baseline/scrubbed files in `cohorts` and set
+`comparisons: {OpenPipe: [Baseline, Scrubbed]}` to reproduce cell 36. Sample IDs
+are used internally; exports contain aggregate statistics and curve coordinates.
+
+The detection rates are transcribed, with provenance, into `mia_detection.yaml`
+from notebook cell 5. Update that file when new rates are measured. Joins use
+scrubber and PII names, not array positions. A known detection rate remains
+visible when the corresponding MIA measurement is absent. Unknown detection
+rates stay N/A. The correlation figures correctly label AUC when AUC is selected
+and label the horizontal axis as detection TPR, rather than an assumed fraction
+of training data removed. No causal interpretation follows from these plots.
+The random comparison retains `privasis_cleaner` as its own producer identity;
+it is not silently merged with `privasis`. The two-treatment RMIA scatter uses
+the scrubber's detection measurement for each named strategy, not an inferred
+measurement of how much data random replacement removed.
+
+The watcher notices recipe edits, changes to selected live inputs, detection-rate
+updates and new matching pickle pairs. Invalid or partially written inputs keep
+the last successful preview. Restart after changing Python code or the catalog.
+
+```bash
+python -m pytest -q tests/test_mia_visualization.py tests/test_paper_visualization.py
+```
 
 ## Fast paper loop
 

@@ -9,7 +9,7 @@ from torch import nn
 from hydra import compose, initialize_config_dir
 
 from src.edit_regen.config import ProfileDDIMConfig
-from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
+from src.edit_regen.data.contracts import PROFILE_KEYS, TEN_M_PROFILE_KEYS
 from src.edit_regen.data.collator import VAEProfileDDIMDataCollator
 from src.edit_regen.models.checkpoints import (
     load_model_checkpoint,
@@ -66,8 +66,9 @@ def _config():
     )
 
 
-def _model():
+def _model(*, layout_fields=20):
     config = _config()
+    config.layout_fields = layout_fields
     return VAEProfileDDIM(
         _Encoder(config.latent_dim),
         _Posterior(config.latent_dim),
@@ -272,6 +273,44 @@ def test_ddim_preset_trains_on_the_ten_m_pool():
     # The layout width, the corpus, and the frozen source VAE must agree.
     assert config.model.ddim.layout_fields == len(TEN_M_PROFILE_KEYS)
     assert "10M" in config.model.architecture.vae_checkpoint_path
+
+
+@pytest.mark.parametrize(
+    ("layout_fields", "eval_keys", "error"),
+    [
+        (27, TEN_M_PROFILE_KEYS, None),
+        (20, TEN_M_PROFILE_KEYS, "27-field vocabulary"),
+        (27, PROFILE_KEYS, "training and evaluation datasets disagree"),
+        (27, tuple(reversed(TEN_M_PROFILE_KEYS)), "training and evaluation datasets disagree"),
+    ],
+)
+def test_trainer_validates_model_and_heldout_subset_schema(
+    tmp_path, layout_fields, eval_keys, error
+):
+    class Rows(list):
+        def __init__(self, keys):
+            super().__init__([{"source_index": 1}])
+            self.profile_keys = keys
+
+    train = torch.utils.data.ConcatDataset([Rows(TEN_M_PROFILE_KEYS)])
+    heldout = torch.utils.data.Subset(
+        torch.utils.data.ConcatDataset([Rows(eval_keys)]), [0]
+    )
+    kwargs = dict(
+        model=_model(layout_fields=layout_fields),
+        args=TextTrainingArguments(
+            output_dir=str(tmp_path), use_cpu=True, report_to="none"
+        ),
+        train_dataset=train,
+        eval_dataset=heldout,
+    )
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            VAEProfileDDIMTrainer(**kwargs)
+    else:
+        trainer = VAEProfileDDIMTrainer(**kwargs)
+        assert trainer.profile_field_names == TEN_M_PROFILE_KEYS
+        trainer.accelerator.end_training()
 
 
 def test_validation_subset_is_stable_hash_selected():
