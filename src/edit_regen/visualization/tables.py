@@ -112,9 +112,7 @@ def render(b: Bundle, w: Writer):
                 [
                     pretty(field),
                     int(p["values"]),
-                    number(
-                        p.template_match_rate if t.template_match_rate > 0 else np.nan
-                    ),
+                    number(p.template_match_rate if t.template_match_rate > 0 else np.nan),
                     number(t.template_match_rate),
                     number(d.effective_support, 1),
                     number(td.effective_support, 1),
@@ -133,9 +131,7 @@ def render(b: Bundle, w: Writer):
         rows = []
         for stage in b.stages:
             for route in b.manifests[(stage["label"], subset)]["routes"]:
-                r = b.row(
-                    "route_summary", stage=stage["label"], subset=subset, route=route
-                )
+                r = b.row("route_summary", stage=stage["label"], subset=subset, route=route)
                 rows.append(
                     [
                         stage["epoch"],
@@ -171,9 +167,7 @@ def render(b: Bundle, w: Writer):
             table, metric, name, title = (spec[key] for key in ("table", "metric", "name", "title"))
             target, control, coverage = (spec.get(key, False) for key in ("target", "control", "coverage"))
             fields = b.fields if spec.get("all_fields") else b.identifiers
-            matrix = b.field_matrix(
-                table, metric, subset, fields=fields, coverage=coverage
-            )
+            matrix = b.field_matrix(table, metric, subset, fields=fields, coverage=coverage)
             extra = None
             if target or control:
                 extra = (
@@ -186,13 +180,7 @@ def render(b: Bundle, w: Writer):
                     .set_index("field")
                     .reindex(fields)[metric]
                 )
-            digits = (
-                1
-                if metric == "effective_support"
-                else 0
-                if metric == "distinct_values"
-                else 4
-            )
+            digits = 1 if metric == "effective_support" else 0 if metric == "distinct_values" else 4
             rows = [
                 [
                     pretty(field),
@@ -249,11 +237,7 @@ def render(b: Bundle, w: Writer):
             f"{SUBSET_LABELS[subset]} serialization rates over 10,000 profiles. Canonical parsing includes exact text/token round trips; it does not require matching the source values. Mockaroo's complete-schema rate is limited by sparse reference profiles. Shuffle is the final-stage control.",
         )
 
-        summary = (
-            b.select("posterior_summary", subset=subset)
-            .set_index("epoch")
-            .reindex(b.epochs)
-        )
+        summary = b.select("posterior_summary", subset=subset).set_index("epoch").reindex(b.epochs)
         metrics = [
             ("kl_per_profile_mean", "KL / profile (nats)", 3),
             ("kl_per_dimension", "KL / dimension", 4),
@@ -374,13 +358,9 @@ def render(b: Bundle, w: Writer):
                 ("field_format", "template_match_rate"),
                 ("field_format", "exact_value_match_rate"),
             ]:
-                a = b.row(table, subset=subset, epoch=14, field=field, route=MEAN)[
-                    metric
-                ]
+                a = b.row(table, subset=subset, epoch=14, field=field, route=MEAN)[metric]
                 for epoch in (15, 16):
-                    z = b.row(
-                        table, subset=subset, epoch=epoch, field=field, route=MEAN
-                    )[metric]
+                    z = b.row(table, subset=subset, epoch=epoch, field=field, route=MEAN)[metric]
                     if (
                         metric == "template_match_rate"
                         and b.row(
@@ -414,9 +394,7 @@ def render(b: Bundle, w: Writer):
 
     # Preserve every precommitted example verbatim in a portable text supplement.
     examples = b.select("examples", epoch=b.final)
-    text = [
-        "Final-stage precommitted examples; selected by global row before outputs were inspected.\n"
-    ]
+    text = ["Final-stage precommitted examples; selected by global row before outputs were inspected.\n"]
     for row in examples.sort_values(["subset", "global_row", "route"]).itertuples():
         text += [
             f"\n{subset_label(row.subset)} | global_row={row.global_row} | source_index={row.source_index} | {row.route}\n",
@@ -437,9 +415,7 @@ def render(b: Bundle, w: Writer):
             "passport",
             "phone_number",
         ):
-            source = b.row(
-                "examples", subset=subset, epoch=b.final, global_row=0, route=MEAN
-            )
+            source = b.row("examples", subset=subset, epoch=b.final, global_row=0, route=MEAN)
             target = extract_field(source.target_text, field)
             decoded = extract_field(source.decoded_text, field)
             rows.append([pretty(field), target, decoded])

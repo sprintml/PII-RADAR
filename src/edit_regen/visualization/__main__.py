@@ -34,8 +34,12 @@ INDEX_NOTES = (
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["collect", "validate", "report", "render", "paper", "compile", "check-output"])
-    p.add_argument("--config", type=Path, help="Input catalog; defaults to paper.yaml, or mia.yaml for MIA visuals")
+    p.add_argument(
+        "command", choices=["collect", "validate", "report", "render", "paper", "compile", "check-output"]
+    )
+    p.add_argument(
+        "--config", type=Path, help="Input catalog; defaults to paper.yaml, or mia.yaml for MIA visuals"
+    )
     p.add_argument("--data-root", type=Path, help="Override the isolated data bundle directory")
     p.add_argument("--output", type=Path, help="Report root, or exact paper-mode destination directory")
     p.add_argument("--components", nargs="+", choices=COMPONENTS, default=list(COMPONENTS))
@@ -43,7 +47,9 @@ def parser():
     p.add_argument("--dpi", type=int)
     p.add_argument("--refresh", action="store_true", help="Explicitly replace changed collected inputs")
     p.add_argument("--tex-engine", default="tectonic", help="Tectonic executable for compile")
-    p.add_argument("--audit-report", action="store_true", help="Compare the lineage report's rounded tables to the CSVs")
+    p.add_argument(
+        "--audit-report", action="store_true", help="Compare the lineage report's rounded tables to the CSVs"
+    )
     p.add_argument("--contact-sheets", action="store_true", help="Write contact sheets during check-output")
     paper = p.add_argument_group("paper mode")
     paper.add_argument("--visual", help="One paper visual; see --list-visuals")

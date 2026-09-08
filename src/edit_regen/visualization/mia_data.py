@@ -109,7 +109,9 @@ def pool_pairs(frame):
     paired = frame.pivot(index=keys, columns="pair_side", values="score")
     if set(paired.columns) != {0, 1} or paired.isna().any().any():
         raise DataError("Pair pooling requires both adjacent references for every draw")
-    metadata = frame.drop_duplicates(IDENTITY)[[*IDENTITY, "strategy", "protection_pct", "bootstrap_alignment"]]
+    metadata = frame.drop_duplicates(IDENTITY)[
+        [*IDENTITY, "strategy", "protection_pct", "bootstrap_alignment"]
+    ]
     paired["score"] = (paired[0] + paired[1]) / 2
     return paired[["score"]].reset_index().merge(metadata, on=IDENTITY, validate="many_to_one")
 
@@ -293,7 +295,13 @@ class MIAData(LiveFiles):
         # Hash/read selected inputs before consulting the derived cache so live
         # replacements invalidate it and every plot retains input provenance.
         frames = [
-            (m, strategy, pd.concat([self._losses(m, signal_column), self._losses(n, signal_column)], ignore_index=True))
+            (
+                m,
+                strategy,
+                pd.concat(
+                    [self._losses(m, signal_column), self._losses(n, signal_column)], ignore_index=True
+                ),
+            )
             for m, n, strategy in selections
         ]
         types = {pii for _, _, frame in frames for pii in frame.pii_type}

@@ -55,9 +55,7 @@ def render_dm(b: Bundle, w: Writer):
         actual = r["normalized_mutual_information"]
         target = r["reference"]["normalized_mutual_information"]
         ax.plot([actual, target], [i, i], color=GRAY, linewidth=1)
-        ax.scatter(
-            actual, i, color=BLUE, s=24, marker="o", label="DDIM" if i == 0 else None
-        )
+        ax.scatter(actual, i, color=BLUE, s=24, marker="o", label="DDIM" if i == 0 else None)
         ax.scatter(
             target,
             i,
@@ -98,10 +96,7 @@ def render_dm(b: Bundle, w: Writer):
     )
     values = np.array(
         [
-            [
-                g["fields"][f][key] * 100
-                for key in ["presence_rate", "format_valid_rate", "range_valid_rate"]
-            ]
+            [g["fields"][f][key] * 100 for key in ["presence_rate", "format_valid_rate", "range_valid_rate"]]
             for f in fields
         ]
     )
@@ -140,9 +135,7 @@ def render_dm(b: Bundle, w: Writer):
         r = g["fields"][f]
         distribution = r.get(
             "categorical_distribution",
-            r.get("numeric_distribution", r.get("string_distribution", {})).get(
-                "exact_value_distance", {}
-            ),
+            r.get("numeric_distribution", r.get("string_distribution", {})).get("exact_value_distance", {}),
         )
         rows.append(
             {
@@ -195,8 +188,7 @@ def render_dm(b: Bundle, w: Writer):
         align="lrrl",
     )
     rows_validity = [
-        [pretty(key), value["count"], number(value["rate"], 6)]
-        for key, value in g["validity"].items()
+        [pretty(key), value["count"], number(value["rate"], 6)] for key, value in g["validity"].items()
     ]
     rows_validity.append(
         [
@@ -367,9 +359,7 @@ def render_regen(b: Bundle, w: Writer):
     )
     ax = axes[0, 0]
     point = d["sensitivity"]["correct_minus_shuffled_percentage_points"]
-    low, high = (
-        np.asarray(d["paired_comparison"]["replacement_accuracy_margin_95ci"]) * 100
-    )
+    low, high = np.asarray(d["paired_comparison"]["replacement_accuracy_margin_95ci"]) * 100
     ax.errorbar(
         point,
         0,
@@ -513,11 +503,7 @@ def render_regen(b: Bundle, w: Writer):
                 [
                     CONTROL_LABELS[key],
                     number(
-                        100
-                        * (
-                            correct["replacement_accuracy"]
-                            - metrics[key]["replacement_accuracy"]
-                        ),
+                        100 * (correct["replacement_accuracy"] - metrics[key]["replacement_accuracy"]),
                         6,
                     ),
                     "Not computed",

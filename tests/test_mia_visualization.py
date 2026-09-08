@@ -20,7 +20,6 @@ from src.edit_regen.visualization.mia import (
     gaussian_density,
     table_mia_detection_relation,
     table_mia_language_losses,
-    table_mia_loss_attack,
     table_mia_loss_comparison,
     table_mia_loss_differences,
     table_mia_membership_losses,
@@ -36,7 +35,7 @@ from src.edit_regen.visualization.mia_data import (
     pool_pairs,
     scenario,
 )
-from src.edit_regen.visualization.paper import read_recipe, render_one
+from src.edit_regen.visualization.paper import render_one
 
 
 def _csv_rows(models, *, explicit=True):

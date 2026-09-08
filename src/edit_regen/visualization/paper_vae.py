@@ -81,7 +81,9 @@ class PaperData(LiveFiles):
         relative = Path(relative).as_posix()
         if relative not in self._hashes:
             raise DataError(f"Unindexed paper input: {relative}")
-        parse = (lambda raw: pd.read_csv(io.BytesIO(raw), float_precision="round_trip")) if csv else json.loads
+        parse = (
+            (lambda raw: pd.read_csv(io.BytesIO(raw), float_precision="round_trip")) if csv else json.loads
+        )
         return self.read(relative, parse, kind="csv" if csv else "json", expected=self._hashes[relative])
 
     def table(self, name, epoch, subset):
@@ -232,7 +234,12 @@ def _paired_dots(
             raise DataError("A log concentration axis requires positive mode shares")
         if show_target:
             ax.hlines(
-                y[good], x[good], reference[good], color=style.colors[subset], linewidth=style.linewidth, alpha=0.3
+                y[good],
+                x[good],
+                reference[good],
+                color=style.colors[subset],
+                linewidth=style.linewidth,
+                alpha=0.3,
             )
             # Zero format coverage is unavailable and has no target tick; for
             # truncated template listings one side can be known independently.
@@ -384,7 +391,15 @@ def plot_mode_concentration(
             (axes[0, 1], "distinct_pct", "target_distinct_pct", False, "Distinct / observed values (%)"),
         ]:
             _paired_dots(
-                ax, table.data, predicted, target, style, rows=fields, subsets=subsets, log=log, show_target=show_target
+                ax,
+                table.data,
+                predicted,
+                target,
+                style,
+                rows=fields,
+                subsets=subsets,
+                log=log,
+                show_target=show_target,
             )
             ax.set_xlabel(label)
         axes[0, 1].set_yticklabels([])
@@ -455,7 +470,9 @@ def table_field_templates(
                 frame = targets[subset] if at_route == "target" else rows(subset, at_epoch, at_route)
                 selected = frame.head(top_k)
                 if list(selected["rank"]) != list(range(1, top_k + 1)):
-                    raise DataError(f"Top {top_k} templates are not fully listed: {subset}, {at_epoch}, {at_route}")
+                    raise DataError(
+                        f"Top {top_k} templates are not fully listed: {subset}, {at_epoch}, {at_route}"
+                    )
                 records.append(
                     {
                         "subset": subset,
@@ -467,7 +484,11 @@ def table_field_templates(
                     }
                 )
         caption = f"{pretty(field)}: mass in each distribution's own {top_k} most frequent character-class templates. The top {top_k} are selected independently, not a shared inventory; this measures template concentration, not template identity agreement or semantic validity of the field. Percentages use observed values, with no renormalization or gray remainder. Reconstructed routes: {route}; cumulative epochs {epochs}."
-        columns = [("subset", "Subset"), ("distribution", "Distribution"), ("top_k_mass_pct", f"Top {top_k} %")]
+        columns = [
+            ("subset", "Subset"),
+            ("distribution", "Distribution"),
+            ("top_k_mass_pct", f"Top {top_k} %"),
+        ]
     else:
         if templates is None:
             pooled = pd.concat(targets.values()).groupby("template").share.sum().sort_values(ascending=False)
@@ -490,7 +511,12 @@ def table_field_templates(
                     }
                 )
         caption = f"{pretty(field)}: selected character-class template shares at cumulative epoch {epoch}, {route}. Templates are explicit or selected by pooled listed target share. Only the top 20 per distribution were recorded: an unlisted template is unknown, never zero. D/a/A denote digit/lowercase/uppercase runs. Shares are percentages of observed values, not renormalized to the displayed templates. Shape is not semantic validity."
-        columns = [("subset", "Subset"), ("template", "Template"), ("reconstruction_pct", "Recon. %"), ("target_pct", "Target %")]
+        columns = [
+            ("subset", "Subset"),
+            ("template", "Template"),
+            ("reconstruction_pct", "Recon. %"),
+            ("target_pct", "Target %"),
+        ]
     return _table(
         data,
         "field_templates",
@@ -538,7 +564,9 @@ def plot_field_templates(data=None, *, style=None, **options):
             for index, distribution in enumerate(distributions):
                 # Target is a gray tick, the requested epoch is blue, earlier epochs are muted.
                 is_target, is_final = index == 0, index == len(distributions) - 1
-                values = table.data.loc[table.data.distribution.eq(distribution)].set_index("subset").loc[subsets]
+                values = (
+                    table.data.loc[table.data.distribution.eq(distribution)].set_index("subset").loc[subsets]
+                )
                 y = np.arange(len(subsets)) + (index - (len(distributions) - 1) / 2) * min(
                     0.19, 0.7 / len(distributions)
                 )
@@ -546,7 +574,9 @@ def plot_field_templates(data=None, *, style=None, **options):
                     values.top_k_mass_pct,
                     y,
                     linestyle="none",
-                    color=style.colors.get(distribution, GRAY if is_target else BLUE if is_final else "#B0C4DE"),
+                    color=style.colors.get(
+                        distribution, GRAY if is_target else BLUE if is_final else "#B0C4DE"
+                    ),
                     marker="|" if is_target else "o" if is_final else "s",
                     markersize=style.marker_size + (2 if is_target else 0),
                     label=distribution,
@@ -554,7 +584,10 @@ def plot_field_templates(data=None, *, style=None, **options):
                 if style.annotate:
                     for value, y_value in zip(values.top_k_mass_pct, y):
                         ax.annotate(
-                            f"{value:.2f}", (value, y_value), xytext=(3, 0), textcoords="offset points",
+                            f"{value:.2f}",
+                            (value, y_value),
+                            xytext=(3, 0),
+                            textcoords="offset points",
                             fontsize=style.font_size - 2,
                         )
             ax.set_yticks(range(len(subsets)), [SUBSET_LABELS[s] for s in subsets])

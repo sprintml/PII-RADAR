@@ -110,9 +110,7 @@ def audit_lineage_report(b: Bundle) -> dict:
                 if metric is None:
                     continue
             else:
-                table, metric = matrix_metrics.get(
-                    subsection, matrix_metrics.get(section, (None, None))
-                )
+                table, metric = matrix_metrics.get(subsection, matrix_metrics.get(section, (None, None)))
             if table is None:
                 continue
             for header, value in zip(headers[1:], cells[1:]):
@@ -130,12 +128,8 @@ def audit_lineage_report(b: Bundle) -> dict:
                 if table != "posterior_summary":
                     filters.update(route=route)
                     filters["flag" if table == "validity" else "field"] = cells[0]
-                actual = b.row(table, **filters)[
-                    "value_tokens" if header == "value_tokens" else metric
-                ]
-                compare(
-                    value, actual, line_number, f"{subset}/{cells[0]}/{header}/{metric}"
-                )
+                actual = b.row(table, **filters)["value_tokens" if header == "value_tokens" else metric]
+                compare(value, actual, line_number, f"{subset}/{cells[0]}/{header}/{metric}")
         elif section == "3" and cells[0] in stage_epochs:
             row = b.row(
                 "route_summary",
@@ -207,13 +201,9 @@ def audit_lineage_report(b: Bundle) -> dict:
                     "strict_diagonal",
                 ],
             ):
-                compare(
-                    value, row[metric], line_number, f"{subset}/{cells[0]}/{metric}"
-                )
+                compare(value, row[metric], line_number, f"{subset}/{cells[0]}/{metric}")
     if checked < 2000:
-        raise DataError(
-            f"Lineage report audit unexpectedly covered only {checked} cells"
-        )
+        raise DataError(f"Lineage report audit unexpectedly covered only {checked} cells")
     return {
         "source": str(path),
         "checked_numeric_cells": checked,

@@ -32,7 +32,10 @@ COMPARISON_MEMBERS = {"Scrubbers": MEMBERS, "Random replacement": RANDOM_MEMBERS
 
 
 def _pair(root, model, dataset):
-    return [f"{root}/reference_pii_losses/{model}/{dataset.format(part=part)}.pkl" for part in ("members", "non_members")]
+    return [
+        f"{root}/reference_pii_losses/{model}/{dataset.format(part=part)}.pkl"
+        for part in ("members", "non_members")
+    ]
 
 
 SCRUBBER_COHORTS = {
@@ -195,7 +198,13 @@ def _series_legend(fig, entries, style, *, heading=None):
         handles = [Line2D([], [], linestyle="none", marker="", label=heading), *handles]
         labels = [heading, *labels]
     fig.legend(
-        handles, labels, loc="outside upper center", ncol=len(labels), frameon=False, columnspacing=1.2, handletextpad=0.4
+        handles,
+        labels,
+        loc="outside upper center",
+        ncol=len(labels),
+        frameon=False,
+        columnspacing=1.2,
+        handletextpad=0.4,
     )
 
 
@@ -206,8 +215,12 @@ def _heatmap(ax, fig, matrix, style, title, *, signed=False, cmap="YlOrRd"):
         vmin, vmax, cmap, digits = -limit, limit, "RdBu_r", 2
     else:
         vmin, vmax, limit, digits = 0, 100, 100, 1
-    artist = ax.imshow(values, aspect="auto", cmap=plt.get_cmap(cmap).with_extremes(bad="#E7E8E9"), vmin=vmin, vmax=vmax)
-    ax.set_xticks(range(len(matrix.columns)), [_label(v, style) for v in matrix.columns], rotation=40, ha="right")
+    artist = ax.imshow(
+        values, aspect="auto", cmap=plt.get_cmap(cmap).with_extremes(bad="#E7E8E9"), vmin=vmin, vmax=vmax
+    )
+    ax.set_xticks(
+        range(len(matrix.columns)), [_label(v, style) for v in matrix.columns], rotation=40, ha="right"
+    )
     ax.set_yticks(range(len(matrix.index)), [_label(v, style) for v in matrix.index])
     ax.set_title(title)
     for (row, col), value in np.ndenumerate(values):
@@ -228,7 +241,14 @@ def _heatmap(ax, fig, matrix, style, title, *, signed=False, cmap="YlOrRd"):
 
 
 def table_mia_redaction(
-    data=None, *, csv=ONION_CSV, metric="TPR@5%FPR", pii_types="all", strategies="all", pair_pooling=True, columns=3
+    data=None,
+    *,
+    csv=ONION_CSV,
+    metric="TPR@5%FPR",
+    pii_types="all",
+    strategies="all",
+    pair_pooling=True,
+    columns=3,
 ):
     data = _start(data)
     frame = data.results(csv, metric=metric, family="redaction")
@@ -246,7 +266,14 @@ def table_mia_redaction(
         "SD describes these draws, not a confidence interval or independent training runs. "
         f"Resamples aligned by {alignment}. Baseline is shown separately at 0%. "
         "The CSV's metric is declared by the recipe because older producers omit it.",
-        dict(csv=str(csv), metric=metric, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling, columns=columns),
+        dict(
+            csv=str(csv),
+            metric=metric,
+            pii_types=pii_types,
+            strategies=strategies,
+            pair_pooling=pair_pooling,
+            columns=columns,
+        ),
     )
 
 
@@ -261,7 +288,9 @@ def _scrubber_grid(data, *, csv, metric, pair_pooling):
     if identities.strategy.duplicated().any():
         raise DataError("Several model/dataset identities share a strategy; select one comparison CSV")
     full = identities.merge(pd.DataFrame({"pii_type": frame.pii_type.unique()}), how="cross")
-    result = full.merge(result, on=["strategy", "model", "dataset", "pii_type"], how="left", validate="one_to_one")
+    result = full.merge(
+        result, on=["strategy", "model", "dataset", "pii_type"], how="left", validate="one_to_one"
+    )
     result["metric"] = metric
     result[["valid_draws", "total_draws"]] = result[["valid_draws", "total_draws"]].fillna(0).astype(int)
     return result
@@ -279,7 +308,9 @@ def table_mia_scrubbers(
 ):
     data = _start(data)
     result = _select(
-        _scrubber_grid(data, csv=csv, metric=metric, pair_pooling=pair_pooling), pii_types=pii_types, strategies=strategies
+        _scrubber_grid(data, csv=csv, metric=metric, pair_pooling=pair_pooling),
+        pii_types=pii_types,
+        strategies=strategies,
     )
     if show_detection:
         result = _merge_detection(data, result)
@@ -306,7 +337,8 @@ def table_mia_scrubbers(
     )
 
 
-def _comparison_grid(frame, *, pii_types, strategies):
+def _comparison_grid(frame, *, metric, pii_types, strategies):
+    """Complete the treatment × strategy × PII grid so absent measurements are explicit N/A rows."""
     identities = frame[["cohort", "strategy", "model", "dataset"]].drop_duplicates()
     if identities.duplicated(["cohort", "strategy"]).any():
         raise DataError("Several model/dataset identities share a comparison strategy")
@@ -316,6 +348,7 @@ def _comparison_grid(frame, *, pii_types, strategies):
     ).to_frame(index=False)
     result = full.merge(frame, how="left", on=["cohort", "strategy", "pii_type"], validate="one_to_one")
     result = _select(result, pii_types=pii_types, strategies=strategies)
+    result["metric"] = metric
     result[["valid_draws", "total_draws"]] = result[["valid_draws", "total_draws"]].fillna(0).astype(int)
     return result
 
@@ -325,7 +358,9 @@ def _rmia_comparison(data, *, csvs, metric, pii_types, strategies, pair_pooling)
         _scrubber_grid(data, csv=csv, metric=metric, pair_pooling=pair_pooling).assign(cohort=label)
         for label, csv in csvs.items()
     ]
-    return _comparison_grid(pd.concat(frames, ignore_index=True), pii_types=pii_types, strategies=strategies)
+    return _comparison_grid(
+        pd.concat(frames, ignore_index=True), metric=metric, pii_types=pii_types, strategies=strategies
+    )
 
 
 def _comparison_caption(metric, pair_pooling):
@@ -342,7 +377,9 @@ def table_mia_rmia_comparison(
 ):
     data = _start(data)
     csvs = _mapping(csvs if csvs is not None else COMPARISON_CSVS, "csvs")
-    frame = _rmia_comparison(data, csvs=csvs, metric=metric, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling)
+    frame = _rmia_comparison(
+        data, csvs=csvs, metric=metric, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling
+    )
     return _table(
         data,
         "mia_rmia_comparison",
@@ -384,7 +421,9 @@ def table_mia_rmia_detection_relation(
     if len(metrics) > 1:
         _require_metrics(data, csvs, metrics)
     frames = [
-        _rmia_comparison(data, csvs=csvs, metric=m, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling)
+        _rmia_comparison(
+            data, csvs=csvs, metric=m, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling
+        )
         for m in metrics
     ]
     frame = _correlations(_merge_detection(data, pd.concat(frames, ignore_index=True)), ["metric", "cohort"])
@@ -480,7 +519,9 @@ def table_mia_loss_comparison(
     if metric not in METRICS:
         raise ValueError(f"metric must be one of {METRICS}")
     data = _start(data)
-    members_globs = _mapping(members_globs if members_globs is not None else COMPARISON_MEMBERS, "members_globs")
+    members_globs = _mapping(
+        members_globs if members_globs is not None else COMPARISON_MEMBERS, "members_globs"
+    )
     frames = []
     for label, pattern in members_globs.items():
         trials = data.loss_trials(
@@ -492,9 +533,13 @@ def table_mia_loss_comparison(
             pii_types=pii_types,
             strategies=strategies,
         )
-        summary = _summary(trials.assign(score=trials[metric]), ["model", "dataset", "strategy", "pii_type"], metric=metric)
+        summary = _summary(
+            trials.assign(score=trials[metric]), ["model", "dataset", "strategy", "pii_type"], metric=metric
+        )
         frames.append(summary.assign(cohort=label))
-    frame = _comparison_grid(pd.concat(frames, ignore_index=True), pii_types=pii_types, strategies=strategies)
+    frame = _comparison_grid(
+        pd.concat(frames, ignore_index=True), metric=metric, pii_types=pii_types, strategies=strategies
+    )
     return _table(
         data,
         "mia_loss_comparison",
@@ -516,7 +561,11 @@ def table_mia_loss_comparison(
 
 def _pool_references(frame):
     """Pool per-reference draw summaries into one ``all`` row without discarding between-reference variance."""
-    keys = [c for c in ("cohort", "model", "dataset", "strategy", "pii_type", "metric", "detection_pct") if c in frame]
+    keys = [
+        c
+        for c in ("cohort", "model", "dataset", "strategy", "pii_type", "metric", "detection_pct")
+        if c in frame
+    ]
     rows = []
     for values, group in frame.groupby(keys, dropna=False, sort=False):
         valid = group.valid_draws.to_numpy(float) > 0
@@ -524,7 +573,11 @@ def _pool_references(frame):
         stds = group.std_pct.fillna(0).to_numpy(float)[valid]
         total = counts.sum()
         mean = np.average(means, weights=counts) if total else np.nan
-        variance = np.sum((counts - 1) * stds**2 + counts * (means - mean) ** 2) / (total - 1) if total > 1 else np.nan
+        variance = (
+            np.sum((counts - 1) * stds**2 + counts * (means - mean) ** 2) / (total - 1)
+            if total > 1
+            else np.nan
+        )
         rows.append(
             {
                 **dict(zip(keys, values)),
@@ -564,7 +617,9 @@ def table_mia_detection_relation(
     frames = []
     for m in metrics:
         for cohort, pattern in cohorts.items():
-            summary = _merge_detection(data, _loss_summary(data, metric=m, by_ref=True, members_glob=pattern, **options))
+            summary = _merge_detection(
+                data, _loss_summary(data, metric=m, by_ref=True, members_glob=pattern, **options)
+            )
             if cohort is not None:
                 summary.insert(0, "cohort", cohort)
             frames.append(pd.concat([summary, _pool_references(summary)], ignore_index=True))
@@ -605,7 +660,9 @@ def plot_mia_redaction(data=None, *, style=None, **options):
         fig, axes = grid(style, len(piis), columns=table.parameters["columns"], height=2.15)
         for ax, pii in zip(axes.flat, piis):
             for i, strategy in enumerate(strategies):
-                rows = frame[(frame.pii_type == pii) & (frame.strategy == strategy)].sort_values("protection_pct")
+                rows = frame[(frame.pii_type == pii) & (frame.strategy == strategy)].sort_values(
+                    "protection_pct"
+                )
                 if rows.empty:
                     continue
                 ax.errorbar(
@@ -643,7 +700,9 @@ def _heatmap_plot(table, style, views):
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, len(views), columns=len(views), height=2.8)
         for ax, (value, title, palette) in zip(axes.flat, views):
-            matrix = frame.pivot(index="pii_type", columns="strategy", values=value).reindex(index=piis, columns=strategies)
+            matrix = frame.pivot(index="pii_type", columns="strategy", values=value).reindex(
+                index=piis, columns=strategies
+            )
             _heatmap(ax, fig, matrix, style, title, cmap=palette)
     return PaperPlot(fig, axes, table, style)
 
@@ -708,9 +767,9 @@ def _relation_plot(
     share y-limits, which are set explicitly, so grids never share axes.
     """
     error_scale = table.parameters["error_scale"]
-    row_values = list(frame[rows].unique()) if rows else [None]
-    col_values = list(frame[cols].unique())
-    series_values = list(frame[series].unique())
+    row_values = list(frame[rows].dropna().unique()) if rows else [None]
+    col_values = list(frame[cols].dropna().unique())
+    series_values = sorted(frame[series].dropna().unique(), key=lambda v: (isinstance(v, str), str(v)))
     ncols = len(col_values) if len(row_values) > 1 else min(int(columns or len(col_values)), len(col_values))
     count = len(row_values) * len(col_values)
     if rows:
@@ -722,7 +781,11 @@ def _relation_plot(
             for c, col in enumerate(col_values):
                 index = r * len(col_values) + c
                 ax = axes.flat[index]
-                panel = frame[frame[cols] == col] if row is None else frame[(frame[rows] == row) & (frame[cols] == col)]
+                panel = (
+                    frame[frame[cols] == col]
+                    if row is None
+                    else frame[(frame[rows] == row) & (frame[cols] == col)]
+                )
                 panels.append((ax, panel))
                 for i, key in enumerate(series_values):
                     points = panel[panel[series] == key].dropna(subset=["mean_pct", "detection_pct"])
@@ -759,7 +822,9 @@ def _relation_plot(
             selected = [(ax, panel) for ax, panel in panels if (panel.metric == metric).all()]
             limits = style.ylim or ylim
             if limits is None:
-                shown = pd.concat([panel for _, panel in selected]).dropna(subset=["mean_pct", "detection_pct"])
+                shown = pd.concat([panel for _, panel in selected]).dropna(
+                    subset=["mean_pct", "detection_pct"]
+                )
                 error = error_scale * shown.std_pct.fillna(0)
                 low, high = float((shown.mean_pct - error).min()), float((shown.mean_pct + error).max())
                 padding = max(0.5, 0.08 * (high - low))
@@ -775,6 +840,7 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
     style = style or PaperStyle(width_pt=480)
     frame, parameters = table.data, table.parameters
     multi = len(parameters["metrics"]) > 1
+
     def metric_label(value):
         # Single-metric layouts have no metric row; label them with the one metric.
         return f"{parameters['metrics'][0] if value is None else value} (%)"
@@ -792,15 +858,35 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
         # Treatments are compared on their reference-pooled rows only.
         shown, series = frame[frame.ref_idx.eq("all")], "pii_type"
         if multi:
-            layout = dict(rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str)
+            layout = dict(
+                rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str
+            )
         else:
-            layout = dict(rows=None, cols="cohort", row_label=metric_label, col_label=lambda c: _label(c, style), ylabel_all=True)
+            layout = dict(
+                rows=None,
+                cols="cohort",
+                row_label=metric_label,
+                col_label=lambda c: _label(c, style),
+                ylabel_all=True,
+            )
     elif parameters["panels"] == "reference":
         shown, series = frame, "pii_type"
-        layout = dict(rows="metric" if multi else None, cols="ref_idx", row_label=metric_label, col_label=reference_label, ylabel_all=True)
+        layout = dict(
+            rows="metric" if multi else None,
+            cols="ref_idx",
+            row_label=metric_label,
+            col_label=reference_label,
+            ylabel_all=True,
+        )
     else:
         shown, series = frame[frame.ref_idx.ne("all")], "ref_idx"
-        layout = dict(rows="metric" if multi else None, cols="pii_type", row_label=metric_label, col_label=lambda p: _label(p, style), ylabel_all=True)
+        layout = dict(
+            rows="metric" if multi else None,
+            cols="pii_type",
+            row_label=metric_label,
+            col_label=lambda p: _label(p, style),
+            ylabel_all=True,
+        )
     return _relation_plot(
         table,
         style,
@@ -818,7 +904,9 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
     style = style or PaperStyle(width_pt=480)
     metrics = table.parameters["metrics"]
     if len(metrics) > 1:
-        layout = dict(rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str)
+        layout = dict(
+            rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str
+        )
     else:
         layout = dict(
             rows=None,
@@ -965,7 +1053,11 @@ def _distribution_table(
             columns=columns,
         ),
         columns_display,
-        extra={".density.csv": pd.DataFrame(curves, columns=["cohort", "pii_type", "membership", "loss", "density"])},
+        extra={
+            ".density.csv": pd.DataFrame(
+                curves, columns=["cohort", "pii_type", "membership", "loss", "density"]
+            )
+        },
     )
 
 
@@ -982,13 +1074,21 @@ def table_mia_language_losses(data=None, *, cohorts=None, value="out_token_mean"
 
 def table_mia_scrubber_losses(data=None, *, cohorts=None, value="L_in", **options):
     return _distribution_table(
-        "mia_scrubber_losses", data, cohorts=cohorts if cohorts is not None else SCRUBBER_COHORTS, value=value, **options
+        "mia_scrubber_losses",
+        data,
+        cohorts=cohorts if cohorts is not None else SCRUBBER_COHORTS,
+        value=value,
+        **options,
     )
 
 
 def table_mia_membership_losses(data=None, *, cohorts=None, **options):
     return _distribution_table(
-        "mia_membership_losses", data, cohorts=cohorts if cohorts is not None else SCRUBBER_COHORTS, value="reference", **options
+        "mia_membership_losses",
+        data,
+        cohorts=cohorts if cohorts is not None else SCRUBBER_COHORTS,
+        value="reference",
+        **options,
     )
 
 
@@ -1001,22 +1101,34 @@ def _distribution_plot(table, style):
         legend = {}
         for ax, (pii, group) in zip(axes.flat, frame.groupby("pii_type", sort=False)):
             for i, (cohort, membership) in enumerate(series):
-                selected = curves[(curves.pii_type == pii) & (curves.cohort == cohort) & (curves.membership == membership)]
+                selected = curves[
+                    (curves.pii_type == pii) & (curves.cohort == cohort) & (curves.membership == membership)
+                ]
                 stats = group[(group.cohort == cohort) & (group.membership == membership)].iloc[0]
                 label = _label(cohort, style) + (f" · {membership}" if membership != "All" else "")
                 color = style.colors.get(label, style.colors.get(cohort, COLORS[(i + 1) % len(COLORS)]))
                 if not selected.empty:
-                    (artist,) = ax.plot(selected.loss, selected.density, label=label, color=color, linewidth=style.linewidth)
+                    (artist,) = ax.plot(
+                        selected.loss, selected.density, label=label, color=color, linewidth=style.linewidth
+                    )
                     legend.setdefault(label, artist)
                 elif stats.samples:
-                    artist = ax.axvline(stats["mean"], label=label + " (constant)", color=color, linestyle=":", linewidth=style.linewidth)
+                    artist = ax.axvline(
+                        stats["mean"],
+                        label=label + " (constant)",
+                        color=color,
+                        linestyle=":",
+                        linewidth=style.linewidth,
+                    )
                     legend.setdefault(label + " (constant)", artist)
             title = _label(pii, style)
             xlabel = LOSS_LABELS[parameters["value"]]
             if parameters["value"] == "reference":
                 attacks = group.drop_duplicates("cohort")
                 title += f"\n{parameters['metric']}: " + "; ".join(
-                    f"{_label(r.cohort, style)} {r.attack_pct:.1f}%" if np.isfinite(r.attack_pct) else f"{_label(r.cohort, style)}: N/A"
+                    f"{_label(r.cohort, style)} {r.attack_pct:.1f}%"
+                    if np.isfinite(r.attack_pct)
+                    else f"{_label(r.cohort, style)}: N/A"
                     for r in attacks.itertuples()
                 )
                 xlabel += f" (reference {parameters['ref_idx']})"
@@ -1053,8 +1165,13 @@ def table_mia_loss_differences(
     lr_reduction="sum",
     lr_direction="after_minus_before",
 ):
-    if lr_reduction not in {"mean", "sum"} or lr_direction not in {"after_minus_before", "before_minus_after"}:
-        raise ValueError("lr_reduction must be mean/sum and lr_direction after_minus_before/before_minus_after")
+    if lr_reduction not in {"mean", "sum"} or lr_direction not in {
+        "after_minus_before",
+        "before_minus_after",
+    }:
+        raise ValueError(
+            "lr_reduction must be mean/sum and lr_direction after_minus_before/before_minus_after"
+        )
     data = _start(data)
     cohorts = cohorts if cohorts is not None else REDACTION_COHORTS
     comparisons = _mapping(
@@ -1088,7 +1205,10 @@ def table_mia_loss_differences(
                     group = joined[joined.pii_type == pii]
                     delta = sign * (group[f"{column}_before"] - group[f"{column}_after"])
                     mean, std, samples = delta.mean(), delta.std(), int(delta.count())
-                    before_mean, after_mean = group[f"{column}_before"].mean(), group[f"{column}_after"].mean()
+                    before_mean, after_mean = (
+                        group[f"{column}_before"].mean(),
+                        group[f"{column}_after"].mean(),
+                    )
                 else:
                     before_mean, after_mean = left[column].mean(), right[column].mean()
                     mean, std, samples = sign * (before_mean - after_mean), np.nan, np.nan
@@ -1149,7 +1269,11 @@ def plot_mia_loss_differences(data=None, *, style=None, **options):
             matrix = group.pivot(index="pii_type", columns="comparison", values="mean").reindex(
                 index=frame.pii_type.unique(), columns=frame.comparison.unique()
             )
-            direction = table.parameters["lr_direction"].replace("_", " ") if statistic == "LR" else "before minus after"
+            direction = (
+                table.parameters["lr_direction"].replace("_", " ")
+                if statistic == "LR"
+                else "before minus after"
+            )
             _heatmap(ax, fig, matrix, style, f"{statistic}\n{direction}", signed=True)
     return PaperPlot(fig, axes, table, style)
 

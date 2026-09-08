@@ -50,9 +50,7 @@ def read_json(path: Path) -> dict:
 def write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
-    )
+    temporary.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n")
     temporary.replace(path)
 
 
@@ -69,12 +67,8 @@ def load_config(path: Path = DEFAULT_CONFIG) -> dict:
     config["repository_root"] = root
     stages = config["vae"]["stages"]
     epochs = [s["epoch"] for s in stages]
-    if epochs != sorted(set(epochs)) or len({s["label"] for s in stages}) != len(
-        stages
-    ):
-        raise DataError(
-            "Stage labels must be unique; cumulative epochs strictly increasing"
-        )
+    if epochs != sorted(set(epochs)) or len({s["label"] for s in stages}) != len(stages):
+        raise DataError("Stage labels must be unique; cumulative epochs strictly increasing")
     for s in stages:
         if Path(s["directory"]).name != s["directory"]:
             raise DataError("Stage directory must be one path component")
@@ -99,26 +93,18 @@ def collect(config: dict, *, refresh: bool = False) -> dict:
             if not manifest["checkpoint_sha256"].startswith(stage["checkpoint_prefix"]):
                 raise DataError(f"Checkpoint binding mismatch: {source}")
             files.append((source / "manifest.json", target / "manifest.json"))
-            files.extend(
-                (source / "metrics" / f"{t}.csv", target / "metrics" / f"{t}.csv")
-                for t in TABLES
-            )
+            files.extend((source / "metrics" / f"{t}.csv", target / "metrics" / f"{t}.csv") for t in TABLES)
             if stage == config["vae"]["stages"][-1]:
                 candidates = list((source / "decode").glob("*/retrieval-shard-*.arrow"))
                 spec = manifest["decode_spec_id"]
                 candidates = [p for p in candidates if spec.startswith(p.parent.name)]
                 if len(candidates) != 1:
-                    raise DataError(
-                        f"Expected one bound retrieval probe in {source}, got {candidates}"
-                    )
+                    raise DataError(f"Expected one bound retrieval probe in {source}, got {candidates}")
                 probes.append((candidates[0], target / "metrics/retrieval_matrix.csv"))
     for component in ("dm", "regen"):
-        files.append(
-            (root / config[component]["source"], Path(config[component]["file"]))
-        )
+        files.append((root / config[component]["source"], Path(config[component]["file"])))
     files.extend(
-        (root / name, Path("context") / Path(name).name)
-        for name in config.get("context_sources", [])
+        (root / name, Path("context") / Path(name).name) for name in config.get("context_sources", [])
     )
     index = {"version": 1, "files": [], "derived_files": []}
     for source, relative in files:
@@ -127,9 +113,7 @@ def collect(config: dict, *, refresh: bool = False) -> dict:
         digest = sha256(source)
         target = dest / relative
         if target.exists() and sha256(target) != digest and not refresh:
-            raise DataError(
-                f"Snapshot changed: {target}. Use collect --refresh to update it explicitly."
-            )
+            raise DataError(f"Snapshot changed: {target}. Use collect --refresh to update it explicitly.")
         index["files"].append(
             {
                 "path": relative.as_posix(),
@@ -144,18 +128,14 @@ def collect(config: dict, *, refresh: bool = False) -> dict:
 
         table = pa.ipc.open_file(source).read_all().to_pandas().sort_values("row")
         matrix = np.stack(table.value_cross_entropy)
-        frame = pd.DataFrame(
-            matrix, columns=[f"target_{i}" for i in range(len(matrix))]
-        )
+        frame = pd.DataFrame(matrix, columns=[f"target_{i}" for i in range(len(matrix))])
         frame.insert(0, "source_index", table.source_index.to_numpy())
         frame.insert(0, "row", table.row.to_numpy())
         payload = frame.to_csv(index=False, float_format="%.17g").encode("utf-8")
         digest = hashlib.sha256(payload).hexdigest()
         target = dest / relative
         if target.exists() and sha256(target) != digest and not refresh:
-            raise DataError(
-                f"Snapshot changed: {target}. Use collect --refresh to update it explicitly."
-            )
+            raise DataError(f"Snapshot changed: {target}. Use collect --refresh to update it explicitly.")
         derived.append((relative, payload, digest))
         index["derived_files"].append(
             {
@@ -213,15 +193,11 @@ class Bundle:
 
     @property
     def fields(self) -> list[str]:
-        return self.manifests[(self.stages[0]["label"], self.subsets[0])][
-            "profile_keys"
-        ]
+        return self.manifests[(self.stages[0]["label"], self.subsets[0])]["profile_keys"]
 
     @property
     def identifiers(self) -> list[str]:
-        return self.manifests[(self.stages[0]["label"], self.subsets[0])]["metrics"][
-            "scored_fields"
-        ]
+        return self.manifests[(self.stages[0]["label"], self.subsets[0])]["metrics"]["scored_fields"]
 
     def select(self, table: str, **filters) -> pd.DataFrame:
         frame = self.tables[table]
@@ -261,9 +237,7 @@ class Bundle:
                 .to_numpy(float)
             )
             values = (
-                np.divide(
-                    values, target, out=np.full_like(values, np.nan), where=target > 0
-                )
+                np.divide(values, target, out=np.full_like(values, np.nan), where=target > 0)
                 if relative
                 else np.where(target > 0, values, np.nan)
             )
@@ -278,9 +252,7 @@ def load_bundle(config: dict, *, verify_hashes: bool = True) -> Bundle:
         for item in index["files"] + index["derived_files"]:
             path = root / item["path"]
             if not path.is_file() or sha256(path) != item["sha256"]:
-                raise DataError(
-                    f"Snapshot integrity check failed: {path}; re-collect explicitly"
-                )
+                raise DataError(f"Snapshot integrity check failed: {path}; re-collect explicitly")
     tables = {name: [] for name in TABLES}
     manifests = {}
     for stage in config["vae"]["stages"]:
@@ -294,9 +266,7 @@ def load_bundle(config: dict, *, verify_hashes: bool = True) -> Bundle:
                 path = directory / "metrics" / f"{name}.csv"
                 if path.relative_to(root).as_posix() not in indexed:
                     raise DataError(f"Unindexed table: {path}")
-                frame = pd.read_csv(
-                    path, float_precision="round_trip", keep_default_na=True
-                )
+                frame = pd.read_csv(path, float_precision="round_trip", keep_default_na=True)
                 if frame.empty:
                     raise DataError(f"Empty table: {path}")
                 for key, value in (
@@ -335,11 +305,7 @@ def validate_bundle(bundle: Bundle) -> dict:
         if bundle.tables[name].duplicated(["stage", "subset", *columns]).any():
             raise DataError(f"Duplicate identities in {name}")
     profile_groups = dict(
-        tuple(
-            bundle.tables["per_profile"].groupby(
-                ["stage", "subset", "route"], sort=False
-            )
-        )
+        tuple(bundle.tables["per_profile"].groupby(["stage", "subset", "route"], sort=False))
     )
     for subset in bundle.subsets:
         first = bundle.manifests[(bundle.stages[0]["label"], subset)]
@@ -376,9 +342,7 @@ def validate_bundle(bundle: Bundle) -> dict:
                 if rows is None:
                     raise DataError(f"Missing per-profile route: {args}, {route}")
                 rows = rows.sort_values("source_index")
-                ids = rows[["source_index", "source_id", "length"]].reset_index(
-                    drop=True
-                )
+                ids = rows[["source_index", "source_id", "length"]].reset_index(drop=True)
                 if len(rows) != manifest["profiles"] or (
                     previous_ids is not None and not ids.equals(previous_ids)
                 ):
@@ -394,15 +358,11 @@ def validate_bundle(bundle: Bundle) -> dict:
                         atol=1e-8,
                         rtol=1e-7,
                     ):
-                        raise DataError(
-                            f"Per-profile aggregate disagrees: {metric}, {args}, {route}"
-                        )
+                        raise DataError(f"Per-profile aggregate disagrees: {metric}, {args}, {route}")
                 for table in ("field_format", "field_diversity"):
                     data = bundle.select(table, **args, route=route)
                     if set(data.field) != set(bundle.identifiers):
-                        raise DataError(
-                            f"Missing identifier diagnostics: {table}, {args}, {route}"
-                        )
+                        raise DataError(f"Missing identifier diagnostics: {table}, {args}, {route}")
                 fields = bundle.select("field_accuracy", **args, route=route)
                 if set(fields.field) != set(bundle.fields):
                     raise DataError(f"Missing field accuracy: {args}, {route}")
@@ -411,19 +371,13 @@ def validate_bundle(bundle: Bundle) -> dict:
                     summary.value_accuracy,
                     atol=1e-10,
                 ):
-                    raise DataError(
-                        f"Field-weighted value accuracy disagrees: {args}, {route}"
-                    )
+                    raise DataError(f"Field-weighted value accuracy disagrees: {args}, {route}")
             for flag in ("parse_valid", "schema_valid", "complete_schema"):
                 for route in manifest["routes"]:
                     record = bundle.row("validity", **args, route=route, flag=flag)
                     count = profile_groups[(stage["label"], subset, route)][flag].sum()
-                    if count != record["count"] or not np.isclose(
-                        count / manifest["profiles"], record.rate
-                    ):
-                        raise DataError(
-                            f"Validity denominator mismatch: {args}, {route}, {flag}"
-                        )
+                    if count != record["count"] or not np.isclose(count / manifest["profiles"], record.rate):
+                        raise DataError(f"Validity denominator mismatch: {args}, {route}, {flag}")
             coordinate = bundle.select("posterior_coordinates", **args)
             if len(coordinate) != manifest["latent_dim"] or not np.allclose(
                 coordinate.aggregate_variance,
@@ -433,10 +387,7 @@ def validate_bundle(bundle: Bundle) -> dict:
     for stage in bundle.stages:
         if (
             len(
-                {
-                    bundle.manifests[(stage["label"], subset)]["checkpoint_sha256"]
-                    for subset in bundle.subsets
-                }
+                {bundle.manifests[(stage["label"], subset)]["checkpoint_sha256"] for subset in bundle.subsets}
             )
             != 1
         ):

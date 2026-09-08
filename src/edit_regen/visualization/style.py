@@ -37,9 +37,7 @@ ONECOL = 230 / 72.27
 TWOCOL = 480 / 72.27
 SEQUENTIAL = LinearSegmentedColormap.from_list("paper_blue", ["#FFFFFF", BLUE, INK])
 DIVERGING = LinearSegmentedColormap.from_list("paper_delta", [RED, "#FFFFFF", BLUE])
-SUPPORT_CMAP = LinearSegmentedColormap.from_list(
-    "paper_support", ["#FFFFFF", BLUE, INK, GOLD]
-)
+SUPPORT_CMAP = LinearSegmentedColormap.from_list("paper_support", ["#FFFFFF", BLUE, INK, GOLD])
 
 PRETTY = {
     "credit_card_number": "Card number",
@@ -119,9 +117,7 @@ def paper_style(dpi=300):
 
 
 def figure(rows=1, cols=1, *, height=2.6, title=None, **kwargs):
-    fig, axes = plt.subplots(
-        rows, cols, figsize=(TWOCOL, height), squeeze=False, **kwargs
-    )
+    fig, axes = plt.subplots(rows, cols, figsize=(TWOCOL, height), squeeze=False, **kwargs)
     if title:
         fig.suptitle(title, fontsize=10, fontweight="bold")
     return fig, axes
@@ -195,9 +191,7 @@ def heatmap(
     color_map = (cmap or (DIVERGING if center is not None else SEQUENTIAL)).copy()
     color_map.set_bad("#EEEEEE")
     normalization = (
-        TwoSlopeNorm(center, vmin, vmax)
-        if center is not None
-        else matplotlib.colors.Normalize(vmin, vmax)
+        TwoSlopeNorm(center, vmin, vmax) if center is not None else matplotlib.colors.Normalize(vmin, vmax)
     )
     mesh = ax.imshow(
         np.ma.masked_invalid(values),
@@ -220,8 +214,6 @@ def heatmap(
                 else:
                     text = format(value, fmt)
                     r, g, b, _ = color_map(normalization(value))
-                    color = (
-                        "white" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.52 else INK
-                    )
+                    color = "white" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.52 else INK
                 ax.text(j, i, text, ha="center", va="center", fontsize=6.3, color=color)
     return mesh

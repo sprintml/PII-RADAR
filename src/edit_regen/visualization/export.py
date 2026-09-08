@@ -42,7 +42,8 @@ TEX_REPLACEMENTS = {
     "×": r"$\times$",
     "‖": r"$\Vert$",
 }
-BOOK_PREAMBLE = textwrap.dedent(r"""\documentclass[9pt]{extarticle}
+BOOK_PREAMBLE = textwrap.dedent(r"""
+    \documentclass[9pt]{extarticle}
     \usepackage[paperwidth=8.5in,paperheight=11in,textwidth=6.642in,top=.65in,bottom=.65in]{geometry}
     \usepackage{fontspec}
     \setmainfont{DejaVu Sans}
@@ -52,7 +53,7 @@ BOOK_PREAMBLE = textwrap.dedent(r"""\documentclass[9pt]{extarticle}
     \setlength{\parindent}{0pt}
     \renewcommand{\arraystretch}{1.13}
     \begin{document}
-    """)
+    """).lstrip()
 
 
 def tex_escape(value) -> str:
@@ -141,9 +142,16 @@ class Writer:
         fig.canvas.draw()
         title = name.replace("_", " ")
         for extension in self.formats:
-            options = {"facecolor": "white", "transparent": False} if extension == "png" else {"transparent": True}
+            options = (
+                {"facecolor": "white", "transparent": False} if extension == "png" else {"transparent": True}
+            )
             if extension == "pdf":
-                options["metadata"] = {"Title": title, "Subject": caption, "CreationDate": None, "ModDate": None}
+                options["metadata"] = {
+                    "Title": title,
+                    "Subject": caption,
+                    "CreationDate": None,
+                    "ModDate": None,
+                }
             if extension == "svg":
                 options["metadata"] = {"Title": title, "Description": caption, "Date": None}
             # Preserve exact TeX widths. Cropping would silently change scaling.
@@ -167,7 +175,9 @@ class Writer:
         plt.close(fig)
         print(f"Rendered {self.component}/{section}/{name}", flush=True)
 
-    def table(self, section: str, name: str, headers: list[str], rows: list[list], caption: str, *, align=None):
+    def table(
+        self, section: str, name: str, headers: list[str], rows: list[list], caption: str, *, align=None
+    ):
         directory = self.root / "tables" / section
         directory.mkdir(parents=True, exist_ok=True)
         label = f"tab:{self.component}-{name.replace('_', '-')}"
@@ -261,7 +271,10 @@ class Writer:
             "Use `\\input{...}` in a document with `booktabs` and `longtable`. Rates and units are in each caption; full precision inputs remain in `plot_data`.",
             "",
         ]
-        lines += [f"- [{item['name']}](tables/{item['section']}/{item['name']}.tex): {item['caption']}" for item in tables]
+        lines += [
+            f"- [{item['name']}](tables/{item['section']}/{item['name']}.tex): {item['caption']}"
+            for item in tables
+        ]
         (self.root / "README.md").write_text("\n".join(lines) + "\n")
 
     def _paths(self, artifact):

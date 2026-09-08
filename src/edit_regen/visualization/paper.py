@@ -124,9 +124,7 @@ class LiveFiles:
             raw = path.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
             if expected is not None and digest != expected:
-                raise DataError(
-                    f"Snapshot integrity check failed: {path}; collect --refresh explicitly"
-                )
+                raise DataError(f"Snapshot integrity check failed: {path}; collect --refresh explicitly")
             if self.stamp(path) != stamp:
                 raise DataError(f"Input changed while reading: {path}; retry")
             cached = self._cache[key] = (stamp, digest, parse(raw))
@@ -342,7 +340,9 @@ class PaperTable:
             visual = self.preview(digits=digits, style=style)
             preview_path = stem.with_suffix(".table.png")
             try:
-                visual.figure.savefig(preview_path, dpi=visual.style.dpi, facecolor="white", transparent=False)
+                visual.figure.savefig(
+                    preview_path, dpi=visual.style.dpi, facecolor="white", transparent=False
+                )
             finally:
                 visual.close()
             paths.append(preview_path)
@@ -409,7 +409,9 @@ class PaperPlot:
                     facecolor="white" if extension == "png" else "none",
                 )
                 paths.append(path)
-        self.table._sidecars(stem, "plot", paths, {**asdict(self.style), "formats": list(formats), "dpi": dpi})
+        self.table._sidecars(
+            stem, "plot", paths, {**asdict(self.style), "formats": list(formats), "dpi": dpi}
+        )
         return paths
 
     def close(self):

@@ -84,9 +84,7 @@ def check_outputs(config: dict, components: list[str], *, contact_sheets=False) 
                                     or x1 > page.rect.width + 0.5
                                     or y1 > page.rect.height + 0.5
                                 ):
-                                    fail(
-                                        f"Text extends outside PDF: {stem}: {span['text']!r}"
-                                    )
+                                    fail(f"Text extends outside PDF: {stem}: {span['text']!r}")
                     if not page.get_text().strip():
                         fail(f"Figure lacks extractable text: {stem}")
         with pymupdf.open(root / "figures.pdf") as document:
@@ -103,9 +101,7 @@ def check_outputs(config: dict, components: list[str], *, contact_sheets=False) 
                 text = "\n".join(page.get_text() for page in document)
                 numbers = set(map(int, re.findall(r"Table\s+(\d+)\s*:", text)))
                 if numbers != set(range(1, len(tables) + 1)):
-                    fail(
-                        f"Compiled table book lacks captions/tables: {root}, found {numbers}"
-                    )
+                    fail(f"Compiled table book lacks captions/tables: {root}, found {numbers}")
                 for page in document:
                     for word in page.get_text("words"):
                         if (
@@ -114,13 +110,9 @@ def check_outputs(config: dict, components: list[str], *, contact_sheets=False) 
                             or word[2] > page.rect.width + 0.5
                             or word[3] > page.rect.height + 0.5
                         ):
-                            fail(
-                                f"Table text extends outside page {page.number + 1}: {root}"
-                            )
+                            fail(f"Table text extends outside page {page.number + 1}: {root}")
             log = table_log.read_text()
-            for match in re.finditer(
-                r"(?:Overfull|Missing character|^!).*", log, re.MULTILINE
-            ):
+            for match in re.finditer(r"(?:Overfull|Missing character|^!).*", log, re.MULTILINE):
                 fail(f"LaTeX layout/error diagnostic in {root}: {match[0]}")
             if table_pdf.stat().st_mtime < (root / "tables.tex").stat().st_mtime:
                 fail(f"Compiled table PDF is older than its source: {root}")

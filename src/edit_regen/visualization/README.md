@@ -68,12 +68,18 @@ from src.edit_regen.visualization.paper import PaperStyle
 from src.edit_regen.visualization.paper_vae import PaperData, plot_global_format, table_global_format
 
 data = PaperData()  # only the requested slices are read and hashed
-plot = plot_global_format(data, fields=["passport", "national_id", "tax_id"], epoch=16,
-                          style=PaperStyle(width_pt=230, height_in=2.0))
+plot = plot_global_format(
+    data,
+    fields=["passport", "national_id", "tax_id"],
+    epoch=16,
+    style=PaperStyle(width_pt=230, height_in=2.0),
+)
 plot.axes[0, 0].set_xlabel("Template match (%)")
 plot.save("plots_out/paper/vae/my_format", formats=["png"])
 plot.close()
-table_global_format(data, fields=["passport", "national_id"]).save("plots_out/paper/vae/my_table", digits=2, preview=True)
+table_global_format(data, fields=["passport", "national_id"]).save(
+    "plots_out/paper/vae/my_table", digits=2, preview=True
+)
 ```
 
 ### VAE visuals

@@ -37,10 +37,7 @@ POSTERIOR_NOTE = "Small conditional variance is posterior concentration, not cla
 
 def series(b: Bundle, table: str, metric: str, subset: str, **filters):
     return (
-        b.select(table, subset=subset, **filters)
-        .set_index("epoch")
-        .reindex(b.epochs)[metric]
-        .to_numpy(float)
+        b.select(table, subset=subset, **filters).set_index("epoch").reindex(b.epochs)[metric].to_numpy(float)
     )
 
 
@@ -50,14 +47,8 @@ def wilson(rate, count, z=1.959963984540054):
         return np.nan, np.nan
     denominator = 1 + z * z / count
     center = (rate + z * z / (2 * count)) / denominator
-    half = (
-        z
-        * np.sqrt(rate * (1 - rate) / count + z * z / (4 * count * count))
-        / denominator
-    )
-    return (0 if rate == 0 else max(0, center - half)), (
-        1 if rate == 1 else min(1, center + half)
-    )
+    half = z * np.sqrt(rate * (1 - rate) / count + z * z / (4 * count * count)) / denominator
+    return (0 if rate == 0 else max(0, center - half)), (1 if rate == 1 else min(1, center + half))
 
 
 def main_reconstruction(b: Bundle, w: Writer):
@@ -96,13 +87,7 @@ def main_reconstruction(b: Bundle, w: Writer):
                     linewidth=1,
                 )
         epoch_axis(ax, b, percent=i < 2)
-        ax.set_ylabel(
-            "Accuracy (%)"
-            if i == 0
-            else "Profiles (%)"
-            if i == 1
-            else "Mean margin (nats/token)"
-        )
+        ax.set_ylabel("Accuracy (%)" if i == 0 else "Profiles (%)" if i == 1 else "Mean margin (nats/token)")
         if i == 0:
             ax.legend(loc="upper left")
             ax.text(
@@ -220,11 +205,7 @@ def main_identifiers(b: Bundle, w: Writer):
         ax.grid(axis="both", linewidth=0.25)
         ax.set_ylim(len(fields) - 0.5, -0.8)
         ax.set_xlim((-0.04, 1.10) if i == 1 else (-3, 104))
-        ax.set_xlabel(
-            ["Template match (%)", "Support / target support", "Whole-value match (%)"][
-                i
-            ]
-        )
+        ax.set_xlabel(["Template match (%)", "Support / target support", "Whole-value match (%)"][i])
         if i == 1:
             ax.axvline(1, color=GRAY, linestyle="--", linewidth=0.8)
             ax.set_xticks([0, 0.5, 1])
@@ -249,9 +230,7 @@ def main_identifiers(b: Bundle, w: Writer):
 
 def main_format_stage(b: Bundle, w: Writer):
     epochs = [e for e in b.epochs if e >= 14]
-    fig, axes = figure(
-        cols=3, height=2.8, title="The format-loss stage brings mixed changes"
-    )
+    fig, axes = figure(cols=3, height=2.8, title="The format-loss stage brings mixed changes")
     for i, (field, metric, title) in enumerate(
         [
             ("card_expiry", "exact_value_match_rate", "Expiry recovery"),
@@ -262,9 +241,7 @@ def main_format_stage(b: Bundle, w: Writer):
         ax = axes[0, i]
         panel(ax, "abc"[i], title)
         for subset in b.subsets:
-            rows = b.select(
-                "field_format", subset=subset, field=field, route=MEAN
-            ).set_index("epoch")
+            rows = b.select("field_format", subset=subset, field=field, route=MEAN).set_index("epoch")
             subset_line(ax, epochs, rows.loc[epochs, metric] * 100, subset)
             target = b.row(
                 "field_format",
@@ -284,9 +261,7 @@ def main_format_stage(b: Bundle, w: Writer):
         ax.set_xlim(13.85, 16.15)
         ax.set_xlabel("Cumulative training epoch")
         ax.set_ylabel("Whole-value match (%)" if i == 0 else "Template match (%)")
-        ax.set_ylim(0, 30) if i == 0 else ax.set_ylim(
-            40, 103
-        ) if i == 1 else ax.set_ylim(85, 101)
+        ax.set_ylim(0, 30) if i == 0 else ax.set_ylim(40, 103) if i == 1 else ax.set_ylim(85, 101)
         ax.axvspan(14, 16.15, color=GOLD, alpha=0.20, zorder=0)
         ax.grid(axis="y")
         if i == 0:
@@ -303,9 +278,7 @@ def main_format_stage(b: Bundle, w: Writer):
 
 
 def main_posterior(b: Bundle, w: Writer):
-    fig, axes = figure(
-        cols=3, height=2.8, title="Informative codes retain very little posterior noise"
-    )
+    fig, axes = figure(cols=3, height=2.8, title="Informative codes retain very little posterior noise")
     for i, (metric, title, ylabel) in enumerate(
         [
             ("kl_per_profile_mean", "High information rate", "KL per profile (nats)"),
@@ -320,9 +293,7 @@ def main_posterior(b: Bundle, w: Writer):
         ax = axes[0, i]
         panel(ax, "abc"[i], title)
         for subset in b.subsets:
-            subset_line(
-                ax, b.epochs, series(b, "posterior_summary", metric, subset), subset
-            )
+            subset_line(ax, b.epochs, series(b, "posterior_summary", metric, subset), subset)
         epoch_axis(ax, b)
         ax.set_ylabel(ylabel)
         if i:
@@ -438,9 +409,7 @@ def field_heatmaps(b: Bundle, w: Writer):
                 "region_template_match_rate",
                 "relaxed_template_match_rate",
             )
-            values = b.field_matrix(
-                table, metric, subset, fields=fields, relative=ratio, coverage=coverage
-            )
+            values = b.field_matrix(table, metric, subset, fields=fields, relative=ratio, coverage=coverage)
             column_labels = [str(e) for e in b.epochs]
             if target_column:
                 targets = (
@@ -456,9 +425,7 @@ def field_heatmaps(b: Bundle, w: Writer):
                 values = np.column_stack(
                     [
                         values,
-                        b.field_matrix(
-                            table, metric, subset, fields=fields, route=SHUFFLED
-                        )[:, -1],
+                        b.field_matrix(table, metric, subset, fields=fields, route=SHUFFLED)[:, -1],
                     ]
                 )
                 column_labels.append("Shuffle")
@@ -472,9 +439,7 @@ def field_heatmaps(b: Bundle, w: Writer):
                 fmt=fmt,
                 cmap=SUPPORT_CMAP if ratio else None,
             )
-            ax.set_xlabel(
-                "Cumulative epoch" + ("; final-stage control" if control else "")
-            )
+            ax.set_xlabel("Cumulative epoch" + ("; final-stage control" if control else ""))
             panel(ax, "ab"[i], SUBSET_LABELS[subset])
         fig.colorbar(
             last,
@@ -487,13 +452,13 @@ def field_heatmaps(b: Bundle, w: Writer):
         )
         caption = f"{title} for all {'27 schema' if len(fields) == 27 else '15 identifier'} fields and all seven posterior-mean checkpoints, with identical row order across subsets. "
         if target_column:
-            caption += (
-                "Target is the cohort's own reference scored with the same metric. "
-            )
+            caption += "Target is the cohort's own reference scored with the same metric. "
         if coverage:
             caption += "Gray dashes mean the inventory has zero target coverage, not model failure. "
         if ratio:
-            caption += "One is matched effective support; values above one are over-dispersed by this metric. "
+            caption += (
+                "One is matched effective support; values above one are over-dispersed by this metric. "
+            )
         if "template" in metric:
             caption += "Templates measure character-class shape; TV/unseen mass compare against the cohort's target template distribution, not the training inventory. "
         if ratio:
@@ -504,9 +469,7 @@ def field_heatmaps(b: Bundle, w: Writer):
 
 
 def serialization(b: Bundle, w: Writer):
-    flags = b.select(
-        "validity", epoch=b.final, subset=b.subsets[0], route=MEAN
-    ).flag.tolist()
+    flags = b.select("validity", epoch=b.final, subset=b.subsets[0], route=MEAN).flag.tolist()
     fig, axes = figure(
         cols=2,
         height=4.75,
@@ -557,9 +520,7 @@ def serialization(b: Bundle, w: Writer):
 def checksums(b: Bundle, w: Writer):
     # Luhn is the only arithmetic checksum the schema still carries: IBAN
     # mod-97 went with the iban field, so this is one row of panels, not two.
-    fig, axes = figure(
-        1, 2, height=2.6, title="Arithmetic checksum validity stays close to chance"
-    )
+    fig, axes = figure(1, 2, height=2.6, title="Arithmetic checksum validity stays close to chance")
     records = []
     for i, (field, chance, rule) in enumerate([("credit_card_number", 0.1, "Luhn")]):
         for j, subset in enumerate(b.subsets):
@@ -568,15 +529,10 @@ def checksums(b: Bundle, w: Writer):
                 (MEAN, "-", SUBSET_MARKERS[subset]),
                 (SHUFFLED, "--", "x"),
             ]:
-                rows = b.select(
-                    "field_format", field=field, subset=subset, route=route
-                ).sort_values("epoch")
+                rows = b.select("field_format", field=field, subset=subset, route=route).sort_values("epoch")
                 y = rows.checksum_valid_rate.to_numpy(float)
                 intervals = np.array(
-                    [
-                        wilson(row.checksum_valid_rate, row.checksum_checked)
-                        for row in rows.itertuples()
-                    ]
+                    [wilson(row.checksum_valid_rate, row.checksum_checked) for row in rows.itertuples()]
                 )
                 if route == MEAN:
                     ax.errorbar(
@@ -673,9 +629,7 @@ def diversity_detail(b: Bundle, w: Writer):
                 (MEAN, 0.18, SUBSET_COLORS[subset], SUBSET_MARKERS[subset], "Epoch 16"),
             ]:
                 rows = (
-                    b.select(
-                        "field_diversity", subset=subset, epoch=b.final, route=route
-                    )
+                    b.select("field_diversity", subset=subset, epoch=b.final, route=route)
                     .set_index("field")
                     .reindex(fields)
                 )
@@ -729,9 +683,7 @@ def posterior_detail(b: Bundle, w: Writer):
     ):
         ax = axes.flat[i]
         for subset in b.subsets:
-            rows = b.select(
-                "posterior_coordinates", subset=subset, epoch=b.final
-            ).sort_values("coordinate")
+            rows = b.select("posterior_coordinates", subset=subset, epoch=b.final).sort_values("coordinate")
             ax.scatter(
                 rows.coordinate,
                 rows[metric],
@@ -856,9 +808,7 @@ def profiles_and_draws(b: Bundle, w: Writer):
             (b.epochs[0], GRAY, "d"),
             (b.final, SUBSET_COLORS[subset], SUBSET_MARKERS[subset]),
         ]:
-            rows = b.select(
-                "per_profile", subset=subset, epoch=epoch, route=MEAN
-            ).copy()
+            rows = b.select("per_profile", subset=subset, epoch=epoch, route=MEAN).copy()
             rows["bin"] = pd.cut(rows.length, edges, include_lowest=True)
             grouped = rows.groupby("bin", observed=True).agg(
                 length=("length", "mean"),
@@ -913,9 +863,7 @@ def retrieval(b: Bundle, w: Writer):
     vmax = max(np.max(a) for a in matrices)
     for i, (subset, values) in enumerate(zip(b.subsets, matrices)):
         ax = axes[0, i]
-        mesh = ax.imshow(
-            values, cmap=SEQUENTIAL, vmin=0, vmax=vmax, interpolation="nearest"
-        )
+        mesh = ax.imshow(values, cmap=SEQUENTIAL, vmin=0, vmax=vmax, interpolation="nearest")
         panel(
             ax,
             "ab"[i],
@@ -966,13 +914,9 @@ def stage_deltas(b: Bundle, w: Writer):
             ("field_format", "template_match_rate"),
             ("field_format", "exact_value_match_rate"),
         ]:
-            matrix = b.field_matrix(
-                table, metric, subset, coverage=metric == "template_match_rate"
-            )
+            matrix = b.field_matrix(table, metric, subset, coverage=metric == "template_match_rate")
             for final in (15, 16):
-                delta = 100 * (
-                    matrix[:, b.epochs.index(final)] - matrix[:, b.epochs.index(14)]
-                )
+                delta = 100 * (matrix[:, b.epochs.index(final)] - matrix[:, b.epochs.index(14)])
                 columns.append(delta)
                 records.extend(
                     {
@@ -1031,15 +975,9 @@ def templates(b: Bundle, w: Writer):
         records = []
         for i, subset in enumerate(b.subsets):
             data = b.select("field_format_templates", subset=subset, field=field)
-            target = data.loc[
-                data.route.eq("target") & data.epoch.eq(b.final)
-            ].sort_values("rank")
-            final = data.loc[data.route.eq(MEAN) & data.epoch.eq(b.final)].sort_values(
-                "rank"
-            )
-            selected = list(
-                dict.fromkeys([*target.template.head(3), *final.template.head(3)])
-            )
+            target = data.loc[data.route.eq("target") & data.epoch.eq(b.final)].sort_values("rank")
+            final = data.loc[data.route.eq(MEAN) & data.epoch.eq(b.final)].sort_values("rank")
+            selected = list(dict.fromkeys([*target.template.head(3), *final.template.head(3)]))
             columns = [
                 ("target", b.final, "Target"),
                 (MEAN, b.epochs[0], f"Ep {b.epochs[0]}"),
@@ -1053,11 +991,7 @@ def templates(b: Bundle, w: Writer):
             for k, template in enumerate(selected):
                 shares = []
                 for route, epoch, label in columns:
-                    match = data.loc[
-                        data.route.eq(route)
-                        & data.epoch.eq(epoch)
-                        & data.template.eq(template)
-                    ]
+                    match = data.loc[data.route.eq(route) & data.epoch.eq(epoch) & data.template.eq(template)]
                     share = float(match.share.iloc[0]) if len(match) else 0
                     shares.append(share * 100)
                     records.append(
@@ -1068,9 +1002,7 @@ def templates(b: Bundle, w: Writer):
                             "epoch": epoch,
                             "template": template,
                             "listed": bool(len(match)),
-                            "listed_share": float(match.share.iloc[0])
-                            if len(match)
-                            else np.nan,
+                            "listed_share": float(match.share.iloc[0]) if len(match) else np.nan,
                         }
                     )
                 ax.barh(
@@ -1097,9 +1029,7 @@ def templates(b: Bundle, w: Writer):
             ax.set_xlim(0, 100)
             ax.set_xlabel("Listed template mass (%)")
             panel(ax, "ab"[i], SUBSET_LABELS[subset])
-            ax.legend(
-                loc="upper center", bbox_to_anchor=(0.5, -0.27), fontsize=5.5, ncol=2
-            )
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.27), fontsize=5.5, ncol=2)
         w.figure(
             "appendix",
             f"templates_{field}",
