@@ -13,25 +13,50 @@ from matplotlib.backends.backend_pdf import PdfPages
 
 from .data import Bundle, sha256, write_json
 
+# Code whose change stales a rendered report. Tuning the independent paper
+# workflow (paper*.py, mia*.py) must not.
+REPORT_MODULES = (
+    "__main__.py",
+    "audit.py",
+    "data.py",
+    "downstream.py",
+    "export.py",
+    "quality.py",
+    "style.py",
+    "tables.py",
+    "vae.py",
+)
+TEX_REPLACEMENTS = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+    "−": "-",
+    "→": r"$\rightarrow$",
+    "×": r"$\times$",
+    "‖": r"$\Vert$",
+}
+BOOK_PREAMBLE = textwrap.dedent(r"""\documentclass[9pt]{extarticle}
+    \usepackage[paperwidth=8.5in,paperheight=11in,textwidth=6.642in,top=.65in,bottom=.65in]{geometry}
+    \usepackage{fontspec}
+    \setmainfont{DejaVu Sans}
+    \setmonofont{DejaVu Sans Mono}
+    \usepackage{booktabs,longtable,array,graphicx,caption,hyperref}
+    \hypersetup{hidelinks}
+    \setlength{\parindent}{0pt}
+    \renewcommand{\arraystretch}{1.13}
+    \begin{document}
+    """)
+
 
 def tex_escape(value) -> str:
-    replacements = {
-        "\\": r"\textbackslash{}",
-        "&": r"\&",
-        "%": r"\%",
-        "$": r"\$",
-        "#": r"\#",
-        "_": r"\_",
-        "{": r"\{",
-        "}": r"\}",
-        "~": r"\textasciitilde{}",
-        "^": r"\textasciicircum{}",
-        "−": "-",
-        "→": r"$\rightarrow$",
-        "×": r"$\times$",
-        "‖": r"$\Vert$",
-    }
-    return "".join(replacements.get(char, char) for char in str(value))
+    return "".join(TEX_REPLACEMENTS.get(char, char) for char in str(value))
 
 
 def number(value, digits=4) -> str:
@@ -40,7 +65,64 @@ def number(value, digits=4) -> str:
     return f"{float(value):.{digits}f}"
 
 
+def _tex_table(section, label, caption, align, headers, rows) -> str:
+    head = " & ".join(tex_escape(x) for x in headers) + r" \\"
+    body = [" & ".join(tex_escape(x) for x in row) + r" \\" for row in rows]
+    if section == "main":
+        lines = [
+            r"\begin{table*}[t]",
+            r"\centering\small\setlength{\tabcolsep}{4pt}",
+            r"\caption{" + tex_escape(caption) + "}",
+            r"\label{" + label + "}",
+            r"\begin{tabular}{" + align + "}",
+            r"\toprule",
+            head,
+            r"\midrule",
+            *body,
+            r"\bottomrule",
+            r"\end{tabular}",
+            r"\end{table*}",
+        ]
+    else:
+        lines = [
+            r"\begingroup\small\setlength{\tabcolsep}{4pt}",
+            r"\begin{longtable}{" + align + "}",
+            r"\caption{" + tex_escape(caption) + r"}\label{" + label + r"} \\",
+            r"\toprule",
+            head,
+            r"\midrule",
+            r"\endfirsthead",
+            r"\toprule",
+            head,
+            r"\midrule",
+            r"\endhead",
+            r"\midrule\multicolumn{" + str(len(headers)) + r"}{r}{\footnotesize Continued on next page} \\",
+            r"\endfoot",
+            r"\bottomrule",
+            r"\endlastfoot",
+            *body,
+            r"\end{longtable}",
+            r"\endgroup",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _tex_figure(component, item) -> str:
+    environment = "figure" if item["width_inches"] < 4 else "figure*"
+    width = r"\columnwidth" if environment == "figure" else r"\textwidth"
+    lines = [
+        r"\begin{" + environment + r"}[t]\centering",
+        r"\includegraphics[width=" + width + "]{" + f"{component}/{item['section']}/{item['name']}.pdf" + "}",
+        r"\caption{" + tex_escape(item["caption"]) + "}",
+        r"\label{fig:" + component + "-" + item["name"].replace("_", "-") + "}",
+        r"\end{" + environment + "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 class Writer:
+    """Writes one component's figures, tables, captions, review book, README and manifest."""
+
     def __init__(self, bundle: Bundle, component: str, formats=None):
         self.bundle = bundle
         self.component = component
@@ -50,44 +132,20 @@ class Writer:
         self.artifacts = []
         self.book = PdfPages(
             self.root / "figures.pdf",
-            metadata={
-                "Title": f"ReGen paper: {component.upper()}",
-                "CreationDate": None,
-                "ModDate": None,
-            },
+            metadata={"Title": f"ReGen paper: {component.upper()}", "CreationDate": None, "ModDate": None},
         )
 
-    def figure(
-        self,
-        section: str,
-        name: str,
-        fig,
-        caption: str,
-        *,
-        data: pd.DataFrame | None = None,
-    ):
+    def figure(self, section: str, name: str, fig, caption: str, *, data: pd.DataFrame | None = None):
         stem = self.root / section / name
         stem.parent.mkdir(parents=True, exist_ok=True)
         fig.canvas.draw()
+        title = name.replace("_", " ")
         for extension in self.formats:
-            options = (
-                {"facecolor": "white", "transparent": False}
-                if extension == "png"
-                else {"transparent": True}
-            )
+            options = {"facecolor": "white", "transparent": False} if extension == "png" else {"transparent": True}
             if extension == "pdf":
-                options["metadata"] = {
-                    "Title": name.replace("_", " "),
-                    "Subject": caption,
-                    "CreationDate": None,
-                    "ModDate": None,
-                }
+                options["metadata"] = {"Title": title, "Subject": caption, "CreationDate": None, "ModDate": None}
             if extension == "svg":
-                options["metadata"] = {
-                    "Title": name.replace("_", " "),
-                    "Description": caption,
-                    "Date": None,
-                }
+                options["metadata"] = {"Title": title, "Description": caption, "Date": None}
             # Preserve exact TeX widths. Cropping would silently change scaling.
             fig.savefig(stem.with_suffix("." + extension), **options)
         self.book.savefig(fig, transparent=True)
@@ -109,72 +167,13 @@ class Writer:
         plt.close(fig)
         print(f"Rendered {self.component}/{section}/{name}", flush=True)
 
-    def table(
-        self,
-        section: str,
-        name: str,
-        headers: list[str],
-        rows: list[list],
-        caption: str,
-        *,
-        align=None,
-    ):
+    def table(self, section: str, name: str, headers: list[str], rows: list[list], caption: str, *, align=None):
         directory = self.root / "tables" / section
         directory.mkdir(parents=True, exist_ok=True)
-        align = align or ("l" + "r" * (len(headers) - 1))
-        head = " & ".join(tex_escape(x) for x in headers) + r" \\"
-        body = "\n".join(
-            " & ".join(tex_escape(x) for x in row) + r" \\" for row in rows
-        )
         label = f"tab:{self.component}-{name.replace('_', '-')}"
-        if section == "main":
-            tex = (
-                r"\begin{table*}[t]"
-                + "\n"
-                + r"\centering\small\setlength{\tabcolsep}{4pt}"
-                + "\n"
-                + r"\caption{"
-                + tex_escape(caption)
-                + "}\n"
-                + r"\label{"
-                + label
-                + "}\n"
-                + r"\begin{tabular}{"
-                + align
-                + "}\n\\toprule\n"
-                + head
-                + "\n\\midrule\n"
-                + body
-                + "\n\\bottomrule\n\\end{tabular}\n\\end{table*}\n"
-            )
-        else:
-            tex = (
-                r"\begingroup\small\setlength{\tabcolsep}{4pt}"
-                + "\n"
-                + r"\begin{longtable}{"
-                + align
-                + "}\n"
-                + r"\caption{"
-                + tex_escape(caption)
-                + r"}\label{"
-                + label
-                + r"} \\"
-                + "\n\\toprule\n"
-                + head
-                + "\n\\midrule\n\\endfirsthead\n\\toprule\n"
-                + head
-                + "\n\\midrule\n\\endhead\n"
-                + r"\midrule\multicolumn{"
-                + str(len(headers))
-                + r"}{r}{\footnotesize Continued on next page} \\"
-                + "\n\\endfoot\n\\bottomrule\n\\endlastfoot\n"
-                + body
-                + "\n\\end{longtable}\n\\endgroup\n"
-            )
-        (directory / f"{name}.tex").write_text(tex)
-        pd.DataFrame(rows, columns=headers).to_csv(
-            directory / f"{name}.csv", index=False
-        )
+        align = align or ("l" + "r" * (len(headers) - 1))
+        (directory / f"{name}.tex").write_text(_tex_table(section, label, caption, align, headers, rows))
+        pd.DataFrame(rows, columns=headers).to_csv(directory / f"{name}.csv", index=False)
         self.artifacts.append(
             {
                 "kind": "table",
@@ -192,33 +191,40 @@ class Writer:
         tables = [a for a in self.artifacts if a["kind"] == "table"]
         manifest = {
             "component": self.component,
-            "status": "measured_lineage"
-            if self.component == "vae"
-            else "historical_poc_mockup",
+            "status": "measured_lineage" if self.component == "vae" else "historical_poc_mockup",
             "config_sha256": sha256(self.bundle.config["config_path"]),
             "bundle_sha256": sha256(self.bundle.config["data_root"] / "bundle.json"),
             "matplotlib_version": matplotlib.__version__,
             "numpy_version": np.__version__,
-            "render_settings": {
-                "dpi": self.bundle.config["dpi"],
-                "formats": self.formats,
-            },
-            "code_sha256": {
-                p.name: sha256(p)
-                for p in Path(__file__).parent.glob("*.py")
-                # Tuning the independent paper workflow must not stale a report.
-                if not p.name.startswith("paper")
-            },
+            "render_settings": {"dpi": self.bundle.config["dpi"], "formats": self.formats},
+            "code_sha256": {name: sha256(Path(__file__).parent / name) for name in REPORT_MODULES},
             "artifacts": self.artifacts,
             "validation": checks,
+            "output_hashes": {
+                p.relative_to(self.root).as_posix(): sha256(p)
+                for a in self.artifacts
+                for p in self._paths(a)
+                if p.exists()
+            },
         }
-        manifest["output_hashes"] = {
-            p.relative_to(self.root).as_posix(): sha256(p)
-            for a in self.artifacts
-            for p in self._paths(a)
-            if p.exists()
+        self._readme(introduction, figures, tables)
+        (self.root / "tables.tex").write_text(
+            BOOK_PREAMBLE
+            + "\n\\clearpage\n".join(r"\input{tables/" + a["section"] + "/" + a["name"] + "}" for a in tables)
+            + "\n\\end{document}\n"
+        )
+        (self.root / "figures.tex").write_text(
+            "% Paths relative to plots_out; select the desired figures.\n"
+            + "\n".join(_tex_figure(self.component, item) for item in figures if "pdf" in item["formats"])
+        )
+        extra = ("figures.pdf", "tables.tex", "figures.tex", "README.md", "appendix/examples_verbatim.txt")
+        manifest["supplementary_hashes"] = {
+            name: sha256(self.root / name) for name in extra if (self.root / name).exists()
         }
         write_json(self.root / "manifest.json", manifest)
+        return manifest
+
+    def _readme(self, introduction, figures, tables):
         lines = [
             f"# {self.component.upper()} paper artifacts",
             "",
@@ -255,86 +261,14 @@ class Writer:
             "Use `\\input{...}` in a document with `booktabs` and `longtable`. Rates and units are in each caption; full precision inputs remain in `plot_data`.",
             "",
         ]
-        for item in tables:
-            lines += [
-                f"- [{item['name']}](tables/{item['section']}/{item['name']}.tex): {item['caption']}"
-            ]
+        lines += [f"- [{item['name']}](tables/{item['section']}/{item['name']}.tex): {item['caption']}" for item in tables]
         (self.root / "README.md").write_text("\n".join(lines) + "\n")
-        preamble = textwrap.dedent(r"""\documentclass[9pt]{extarticle}
-            \usepackage[paperwidth=8.5in,paperheight=11in,textwidth=6.642in,top=.65in,bottom=.65in]{geometry}
-            \usepackage{fontspec}
-            \setmainfont{DejaVu Sans}
-            \setmonofont{DejaVu Sans Mono}
-            \usepackage{booktabs,longtable,array,graphicx,caption,hyperref}
-            \hypersetup{hidelinks}
-            \setlength{\parindent}{0pt}
-            \renewcommand{\arraystretch}{1.13}
-            \begin{document}
-            """)
-        inputs = "\n\\clearpage\n".join(
-            r"\input{tables/" + a["section"] + "/" + a["name"] + "}" for a in tables
-        )
-        (self.root / "tables.tex").write_text(preamble + inputs + "\n\\end{document}\n")
-        include_lines = []
-        for item in figures:
-            if "pdf" in item["formats"]:
-                environment = "figure" if item["width_inches"] < 4 else "figure*"
-                width = r"\columnwidth" if environment == "figure" else r"\textwidth"
-                include_lines.append(
-                    r"\begin{"
-                    + environment
-                    + r"}[t]\centering"
-                    + "\n"
-                    + r"\includegraphics[width="
-                    + width
-                    + "]{"
-                    + self.component
-                    + "/"
-                    + item["section"]
-                    + "/"
-                    + item["name"]
-                    + ".pdf}\n"
-                    + r"\caption{"
-                    + tex_escape(item["caption"])
-                    + "}\n"
-                    + r"\label{fig:"
-                    + self.component
-                    + "-"
-                    + item["name"].replace("_", "-")
-                    + "}\n\\end{"
-                    + environment
-                    + "}\n"
-                )
-        (self.root / "figures.tex").write_text(
-            "% Paths relative to plots_out; select the desired figures.\n"
-            + "\n".join(include_lines)
-        )
-        extra = [
-            self.root / name
-            for name in (
-                "figures.pdf",
-                "tables.tex",
-                "figures.tex",
-                "README.md",
-                "appendix/examples_verbatim.txt",
-            )
-        ]
-        manifest["supplementary_hashes"] = {
-            p.relative_to(self.root).as_posix(): sha256(p) for p in extra if p.exists()
-        }
-        write_json(self.root / "manifest.json", manifest)
-        return manifest
 
     def _paths(self, artifact):
         if artifact["kind"] == "figure":
             stem = self.root / artifact["section"] / artifact["name"]
-            return [
-                stem.with_suffix("." + extension)
-                for extension in [
-                    *artifact["formats"],
-                    "caption.txt",
-                    *(["csv"] if artifact["data"] else []),
-                ]
-            ]
-        stem = self.root / "tables" / artifact["section"] / artifact["name"]
-        return [stem.with_suffix("." + extension) for extension in ("tex", "csv")]
+            extensions = [*artifact["formats"], "caption.txt", *(["csv"] if artifact["data"] else [])]
+        else:
+            stem = self.root / "tables" / artifact["section"] / artifact["name"]
+            extensions = ["tex", "csv"]
+        return [stem.with_suffix("." + extension) for extension in extensions]

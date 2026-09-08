@@ -14,20 +14,20 @@ pd = pytest.importorskip("pandas")
 pytest.importorskip("matplotlib")
 
 from src.edit_regen.visualization.data import MEAN, DataError, sha256, write_json
-from src.edit_regen.visualization.paper import (
+from src.edit_regen.visualization.paper import PaperStyle, read_recipe, render_one
+from src.edit_regen.visualization.paper_vae import (
     FORMAT_FIELDS,
     MODE_FIELDS,
+    TEMPLATE_FIELD,
     PLOTS,
     TABLES,
-    PaperStyle,
+    PaperData,
     plot_global_format,
     plot_mode_concentration,
-    plot_templates_mac_address,
+    plot_field_templates,
     table_global_format,
-    table_templates_mac_address,
+    table_field_templates,
 )
-from src.edit_regen.visualization.paper_cli import read_recipe, render_one
-from src.edit_regen.visualization.paper_data import PaperData
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ def paper_inputs(tmp_path):
                             "distinct_ratio": 0.8 if route == "target" else 0.4,
                         }
                     )
-                    if field == "mac_address":
+                    if field == TEMPLATE_FIELD:
                         templates = [
                             "D2:D2",
                             "D4.D4",
@@ -155,9 +155,9 @@ def test_selected_reads_are_cached_and_no_full_bundle_exists(paper_inputs):
     # Mutable result frames cannot change cached inputs.
     first.data.loc[0, "reconstruction_pct"] = -1
     assert table_global_format(data).data.reconstruction_pct.eq(90).all()
-    table_templates_mac_address(data)
+    table_field_templates(data)
     reads = data.csv_reads
-    table_templates_mac_address(data)
+    table_field_templates(data)
     assert data.csv_reads == reads
 
 
@@ -201,12 +201,12 @@ def test_zero_inventory_coverage_is_not_a_model_failure(paper_inputs):
 
 def test_template_mass_is_exact_unrenormalized_and_missing_stays_unknown(paper_inputs):
     data, _, _ = paper_inputs
-    result = table_templates_mac_address(data)
+    result = table_field_templates(data)
     assert len(result.data) == 6
     np.testing.assert_allclose(result.data.top_k_mass_pct, 2.4)
     assert "independently" in result.caption
     assert set(result.data.epoch) == {3, 16}
-    detail = plot_templates_mac_address(
+    detail = plot_field_templates(
         data, view="templates", templates=["AD:AD"], subsets=["ours"]
     )
     try:
@@ -221,9 +221,9 @@ def test_template_mass_is_exact_unrenormalized_and_missing_stays_unknown(paper_i
     finally:
         detail.close()
     with pytest.raises(ValueError, match="top_k"):
-        table_templates_mac_address(data, top_k=21)
+        table_field_templates(data, top_k=21)
     with pytest.raises(DataError, match="fully listed"):
-        table_templates_mac_address(data, top_k=4)
+        table_field_templates(data, top_k=4)
 
 
 @pytest.mark.parametrize("name", list(PLOTS))

@@ -254,9 +254,9 @@ def main_format_stage(b: Bundle, w: Writer):
     )
     for i, (field, metric, title) in enumerate(
         [
-            ("card_expiry", "exact_value_match_rate", "Expiry recovery rises"),
-            ("iban", "template_match_rate", "IBAN shape gain recedes"),
-            ("mac_address", "template_match_rate", "MAC shape deteriorates"),
+            ("card_expiry", "exact_value_match_rate", "Expiry recovery"),
+            ("national_id", "template_match_rate", "National ID shape"),
+            ("tax_id", "template_match_rate", "Tax ID shape"),
         ]
     ):
         ax = axes[0, i]
@@ -295,7 +295,7 @@ def main_format_stage(b: Bundle, w: Writer):
         "main",
         "format_stage_tradeoffs",
         fig,
-        "Epochs 14, 15 and 16: exact card-expiry recovery, global IBAN template match, and global MAC template match. Dotted lines are target format coverage; panels (b,c) use restricted vertical ranges. "
+        "Epochs 14, 15 and 16: exact card-expiry recovery, global national-ID template match, and global tax-ID template match. Dotted lines are target format coverage; panels (b,c) use restricted vertical ranges. "
         + STAGE_NOTE
         + " These changes cannot be attributed to the auxiliary loss alone; expiry accuracy is a proxy, not a direct measurement of the expiry-month rule.",
         data=b.select("field_format", route=MEAN).loc[lambda d: d.epoch.ge(14)],
@@ -409,98 +409,26 @@ def main_diversity_compact(b: Bundle, w: Writer):
     )
 
 
+HEATMAPS = [
+    # Appendix heatmaps: one figure per metric, both subsets, all checkpoints.
+    # `target` appends the final-stage target column, `control` the shuffled-code
+    # column, `ratio` divides by the target, `all_fields` uses the whole schema.
+    dict(table="field_accuracy", metric="value_accuracy", name="field_token_accuracy", title="Value-token accuracy (%)", all_fields=True, control=True, fmt=".0f"),
+    dict(table="field_format", metric="template_match_rate", name="global_format", title="Global template match (%)", target=True, fmt=".0f"),
+    dict(table="field_format", metric="region_template_match_rate", name="regional_format", title="Region-conditional template match (%)", target=True, fmt=".0f"),
+    dict(table="field_format", metric="relaxed_template_match_rate", name="relaxed_format", title="Relaxed template match (%)", target=True, fmt=".0f"),
+    dict(table="field_format", metric="exact_value_match_rate", name="exact_value_recovery", title="Exact whole-value recovery (%)", target=True, fmt=".1f"),
+    dict(table="field_diversity", metric="effective_support", name="effective_support", title="Effective support / target", ratio=True, fmt=".2f"),
+    dict(table="field_format", metric="template_total_variation", name="template_distribution_tv", title="Template distribution TV", fmt=".2f"),
+    dict(table="field_format", metric="template_unseen_mass", name="unseen_template_mass", title="Unseen template mass (%)", fmt=".0f"),
+]  # fmt: skip
+
+
 def field_heatmaps(b: Bundle, w: Writer):
-    specs = [
-        (
-            "field_accuracy",
-            "value_accuracy",
-            "field_token_accuracy",
-            "Value-token accuracy (%)",
-            b.fields,
-            False,
-            False,
-            True,
-            ".0f",
-        ),
-        (
-            "field_format",
-            "template_match_rate",
-            "global_format",
-            "Global template match (%)",
-            b.identifiers,
-            True,
-            False,
-            False,
-            ".0f",
-        ),
-        (
-            "field_format",
-            "region_template_match_rate",
-            "regional_format",
-            "Region-conditional template match (%)",
-            b.identifiers,
-            True,
-            False,
-            False,
-            ".0f",
-        ),
-        (
-            "field_format",
-            "relaxed_template_match_rate",
-            "relaxed_format",
-            "Relaxed template match (%)",
-            b.identifiers,
-            True,
-            False,
-            False,
-            ".0f",
-        ),
-        (
-            "field_format",
-            "exact_value_match_rate",
-            "exact_value_recovery",
-            "Exact whole-value recovery (%)",
-            b.identifiers,
-            True,
-            False,
-            False,
-            ".1f",
-        ),
-        (
-            "field_diversity",
-            "effective_support",
-            "effective_support",
-            "Effective support / target",
-            b.identifiers,
-            False,
-            True,
-            False,
-            ".2f",
-        ),
-        (
-            "field_format",
-            "template_total_variation",
-            "template_distribution_tv",
-            "Template distribution TV",
-            b.identifiers,
-            False,
-            False,
-            False,
-            ".2f",
-        ),
-        (
-            "field_format",
-            "template_unseen_mass",
-            "unseen_template_mass",
-            "Unseen template mass (%)",
-            b.identifiers,
-            False,
-            False,
-            False,
-            ".0f",
-        ),
-    ]
-    for table, metric, name, title, fields, target_column, ratio, control, fmt in specs:
+    for spec in HEATMAPS:
+        table, metric, name, title, fmt = (spec[key] for key in ("table", "metric", "name", "title", "fmt"))
+        target_column, ratio, control = (spec.get(key, False) for key in ("target", "ratio", "control"))
+        fields = b.fields if spec.get("all_fields") else b.identifiers
         fig, axes = figure(cols=2, height=max(4.5, len(fields) * 0.20 + 1), title=title)
         last = None
         for i, subset in enumerate(b.subsets):
@@ -627,13 +555,13 @@ def serialization(b: Bundle, w: Writer):
 
 
 def checksums(b: Bundle, w: Writer):
+    # Luhn is the only arithmetic checksum the schema still carries: IBAN
+    # mod-97 went with the iban field, so this is one row of panels, not two.
     fig, axes = figure(
-        2, 2, height=4.9, title="Arithmetic checksum validity stays close to chance"
+        1, 2, height=2.6, title="Arithmetic checksum validity stays close to chance"
     )
     records = []
-    for i, (field, chance, rule) in enumerate(
-        [("credit_card_number", 0.1, "Luhn"), ("iban", 1 / 97, "IBAN mod-97")]
-    ):
+    for i, (field, chance, rule) in enumerate([("credit_card_number", 0.1, "Luhn")]):
         for j, subset in enumerate(b.subsets):
             ax = axes[i, j]
             for route, linestyle, marker in [
@@ -718,7 +646,7 @@ def checksums(b: Bundle, w: Writer):
         "appendix",
         "checksum_controls",
         fig,
-        "Checksum rates use each route's actual checkable-value denominator, not 10,000. Bars are descriptive 95% binomial Wilson intervals for the mean route; they are not across-run uncertainty or a paired significance test. Chance is 1/10 for Luhn and 1/97 for IBAN; all checkable target values pass. Similar rates do not by themselves prove statistical independence of check digits and codes. "
+        "Checksum rates use each route's actual checkable-value denominator, not 10,000. Bars are descriptive 95% binomial Wilson intervals for the mean route; they are not across-run uncertainty or a paired significance test. Chance is 1/10 for Luhn; all checkable target values pass. Similar rates do not by themselves prove statistical independence of check digits and codes. "
         + STAGE_NOTE,
         data=pd.DataFrame(records),
     )
@@ -1088,13 +1016,13 @@ def stage_deltas(b: Bundle, w: Writer):
         "appendix",
         "format_stage_all_fields",
         fig,
-        "All 15 identifier fields, changes from epoch 14 to epochs 15 and 16 in value-token accuracy, global template match, and exact whole-value recovery. Blue/red indicate increases/decreases; gray denotes unavailable target format coverage. Additional training is confounded with enabling the format loss; this is a stage comparison, not a causal ablation.",
+        f"All {len(b.identifiers)} identifier fields, changes from epoch 14 to epochs 15 and 16 in value-token accuracy, global template match, and exact whole-value recovery. Blue/red indicate increases/decreases; gray denotes unavailable target format coverage. Additional training is confounded with enabling the format loss; this is a stage comparison, not a causal ablation.",
         data=pd.DataFrame(records),
     )
 
 
 def templates(b: Bundle, w: Writer):
-    for field in ("cvv", "card_expiry", "iban", "mac_address"):
+    for field in ("cvv", "card_expiry", "national_id", "tax_id"):
         fig, axes = figure(
             cols=2,
             height=2.85,

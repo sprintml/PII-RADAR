@@ -279,7 +279,7 @@ def render_dm(b: Bundle, w: Writer):
             ],
             [
                 "Identifier semantics",
-                "Luhn, IBAN and grammar validity with checkable N",
+                "Luhn and grammar validity with checkable N",
                 "Not evaluated",
             ],
             [

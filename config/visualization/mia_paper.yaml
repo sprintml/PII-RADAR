@@ -58,9 +58,9 @@ visuals:
     sample_fraction: 0.95
     seed: 42
     exclude: {presidio: [public_ipv4]}
-    panels: reference  # one panel per target model index
+    panels: reference  # one panel per target model index, plus the pooled 'all'
     error_scale: 1.0  # SD multiplier; these are not confidence intervals.
-    columns: 4
+    columns: 5
     style: {height_in: 4.3}
 
   mia_detection_by_reference:

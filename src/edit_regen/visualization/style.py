@@ -16,6 +16,8 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.lines import Line2D
 
+from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
+
 COLORS = (
     "#139FCD",
     "#FFD166",
@@ -45,26 +47,22 @@ PRETTY = {
     "national_id": "National ID",
     "tax_id": "Tax ID",
     "cvv": "CVV",
-    "iban": "IBAN",
     "ip_address": "IP address",
-    "mac_address": "MAC address",
     "date_of_birth": "Birth date",
     "card_expiry": "Card expiry",
     "phone_number": "Phone",
     "given_name": "Given name",
     "last_name": "Last name",
-    "username": "Username",
     "postcode": "Postcode",
     "parse_valid": "Canonical parse",
     "schema_valid": "Schema valid",
-    "complete_schema": "All 27 fields",
+    "complete_schema": f"All {len(TEN_M_PROFILE_KEYS)} fields",
     "strict_generation_valid": "Canonical + EOS",
     "text_round_trip": "Text round trip",
     "token_round_trip": "Token round trip",
     "eos_present": "EOS present",
     "eos_terminal": "EOS terminal",
     "eos_valid": "EOS valid",
-    "url": "URL",
     "allowed_keys": "Allowed keys",
     "ordered_keys": "Ordered keys",
 }

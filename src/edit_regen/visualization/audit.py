@@ -82,7 +82,10 @@ def audit_lineage_report(b: Bundle) -> dict:
                 if re.search(r"\b" + re.escape(name) + r"\b", line):
                     subset = name
         if section == "7" and line.startswith("###"):
-            field = "credit_card_number" if "credit_card_number" in line else "iban"
+            # The heading names the checksum field. Match the run's own scored
+            # fields instead of falling back to one the schema may have
+            # dropped, which would file the rows under the wrong field.
+            field = next((name for name in b.identifiers if name in line), None)
         if section == "8" and line.startswith("Distinct-value counts"):
             diversity_metric = "distinct_values"
         if section == "8" and line.startswith("###"):
@@ -156,7 +159,10 @@ def audit_lineage_report(b: Bundle) -> dict:
                     line_number,
                     f"{subset}/{cells[0]}/{cells[1]}/{metric}",
                 )
-        elif section == "7" and cells[0] in stage_epochs:
+        elif section == "7" and cells[0] in stage_epochs and field is not None:
+            # `field is None` means the heading named a field this schema no
+            # longer scores (an older report's IBAN section, say); skip its
+            # rows rather than compare them against another field's numbers.
             for position, route in [
                 (1, "target"),
                 (2, MEAN),

@@ -22,17 +22,19 @@ shared:
 
 visuals:
   # Same five fields permit a direct comparison of the three format metrics.
-  # These are a focused selection, not an average over the whole schema.
+  # These are a focused selection, not an average over the whole schema, and
+  # every name must be a field the schema still scores (see FORMAT_FIELDS in
+  # visualization/paper_vae.py, which refuses a stale one at import).
   global_format:
-    fields: [email, passport, driver_license, iban, mac_address]
+    fields: [email, passport, driver_license, national_id, tax_id]
     show_target: true
     style: {height_in: 2.35, xlim: [0, 103]}
   regional_format:
-    fields: [email, passport, driver_license, iban, mac_address]
+    fields: [email, passport, driver_license, national_id, tax_id]
     show_target: true
     style: {height_in: 2.35, xlim: [0, 103]}
   relaxed_format:
-    fields: [email, passport, driver_license, iban, mac_address]
+    fields: [email, passport, driver_license, national_id, tax_id]
     show_target: true
     style: {height_in: 2.35, xlim: [0, 103]}
 
@@ -44,7 +46,8 @@ visuals:
     distinct_xlim: [0, 103]
     style: {width_pt: 480, height_in: 2.0}
 
-  templates_mac_address:
+  field_templates:
+    field: national_id     # any scored identifier; templates = its shapes
     digits: 2
     view: concentration    # templates = individual shapes, with unknowns kept N/A
     top_k: 3               # source lists top 20; no renormalization

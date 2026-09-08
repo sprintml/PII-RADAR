@@ -17,9 +17,15 @@ pytest.importorskip("matplotlib")
 from src.edit_regen.visualization.data import DataError, load_config as load_vae_config
 from src.edit_regen.visualization.mia import (
     PLOTS,
+    gaussian_density,
     table_mia_detection_relation,
+    table_mia_language_losses,
     table_mia_loss_attack,
+    table_mia_loss_comparison,
+    table_mia_loss_differences,
+    table_mia_membership_losses,
     table_mia_redaction,
+    table_mia_rmia_detection_relation,
     table_mia_scrubbers,
 )
 from src.edit_regen.visualization.mia_data import (
@@ -30,15 +36,7 @@ from src.edit_regen.visualization.mia_data import (
     pool_pairs,
     scenario,
 )
-from src.edit_regen.visualization.mia_comparisons import (
-    gaussian_density,
-    table_mia_language_losses,
-    table_mia_loss_comparison,
-    table_mia_loss_differences,
-    table_mia_membership_losses,
-    table_mia_rmia_detection_relation,
-)
-from src.edit_regen.visualization.paper_cli import read_recipe, render_one
+from src.edit_regen.visualization.paper import read_recipe, render_one
 
 
 def _csv_rows(models, *, explicit=True):
@@ -64,6 +62,10 @@ def mia_inputs(tmp_path):
     scrub = _csv_rows(["privasis_scenario0", "privasis_openpipe"])
     scrub = scrub[~((scrub.model == "privasis_openpipe") & (scrub.pii_type == "email"))]
     scrub.to_csv(source / "scrub.csv", index=False)
+    # One score column per metric: the layout multi-metric relations require.
+    scrub.assign(**{"AUC": scrub.score + 1, "TPR@5%FPR": scrub.score}).drop(columns="score").to_csv(
+        source / "scrub_wide.csv", index=False
+    )
     for strategy in ("scenario0", "openpipe"):
         directory = source / f"olmo_privasis_{strategy}"
         directory.mkdir()
@@ -104,8 +106,12 @@ def mia_inputs(tmp_path):
             "mia_scrubbers": {"csv": "live/scrub.csv"},
             "mia_loss_attack": loss,
             "mia_detection_relation": {**loss, "metric": "AUC"},
+            "mia_detection_by_reference": {**loss, "metrics": ["AUC", "TPR@5%FPR"],
+                                           "members_globs": {"Scrubbers": loss["members_glob"], "Random": loss["members_glob"]}},
             "mia_rmia_comparison": {"csvs": csvs},
             "mia_rmia_detection_relation": {"csvs": csvs},
+            "mia_rmia_detection_relation_by_metric": {"csvs": {"Scrubbers": "live/scrub_wide.csv", "Random": "live/scrub_wide.csv"},
+                                                      "metrics": ["AUC", "TPR@5%FPR"]},
             "mia_loss_comparison": {"members_globs": {"Scrubbers": loss["members_glob"], "Random": loss["members_glob"]},
                                     "pii_types": "all", "strategies": "all"},
             "mia_language_losses": {"cohorts": cohorts, "pii_types": "all", "grid_size": 32},
@@ -161,7 +167,7 @@ def test_random_scrubber_names_are_not_conflated_with_other_methods():
 
 def test_score_units_and_declared_metric_are_validated():
     raw = _csv_rows(["_half"])
-    with pytest.raises(DataError, match="metric disagrees"):
+    with pytest.raises(DataError, match="does not contain metric"):
         normalize_results(raw.assign(metric="AUC"), metric="TPR@5%FPR", family="redaction")
     with pytest.raises(DataError, match="percent"):
         normalize_results(raw.assign(score=101), metric="AUC", family="redaction")
@@ -299,11 +305,31 @@ def test_mia_figures_and_tables_export_without_vae_snapshot(mia_inputs, name):
 
 def test_detection_relation_can_facet_by_reference(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    plot = PLOTS["mia_detection_relation"](data, **mia_inputs["loss"], panels="reference")
+    plot = PLOTS["mia_detection_relation"](data, **mia_inputs["loss"], panels="reference", columns=3)
     try:
-        assert plot.axes.shape == (2, 2)
-        assert [ax.get_title() for ax in plot.axes.flat] == [f"Reference {i}" for i in range(4)]
-        assert all("AUC" in ax.get_ylabel() for ax in plot.axes.flat)
+        # Four references plus the pooled row, wrapped into the requested columns.
+        assert plot.axes.shape == (2, 3)
+        visible = [ax for ax in plot.axes.flat if ax.get_visible()]
+        assert [ax.get_title() for ax in visible] == [*(f"Target Model Index {i}" for i in range(4)), "All Models"]
+        assert all("AUC" in ax.get_ylabel() for ax in visible)
+        pooled = plot.data[plot.data.ref_idx.eq("all")]
+        assert set(pooled.strategy) == {"scenario0", "openpipe"}
+        assert pooled.valid_draws.eq(4 * mia_inputs["loss"]["resamples"]).all()
+    finally:
+        plot.close()
+
+
+def test_detection_relation_compares_treatments_per_metric(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    plot = PLOTS["mia_detection_by_reference"](
+        data, **mia_inputs["loss"], metrics=["AUC", "TPR@5%FPR"],
+        members_globs={"Scrubbers": mia_inputs["loss"]["members_glob"], "Random": mia_inputs["loss"]["members_glob"]},
+    )
+    try:
+        assert plot.axes.shape == (2, 2)  # treatments × metrics
+        assert [ax.get_title() for ax in plot.axes[0]] == ["AUC", "TPR@5%FPR"]
+        assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == ["Scrubbers (%)", "Random (%)"]
+        assert set(plot.data.metric) == {"AUC", "TPR@5%FPR"} and set(plot.data.cohort) == {"Scrubbers", "Random"}
     finally:
         plot.close()
 
@@ -404,7 +430,7 @@ def test_full_cohort_loss_attack_and_reference_membership_distributions(mia_inpu
     assert rows.loc["Members", "samples"] == int((labels[:, 2] == -1).sum())
     assert rows.loc["Members", "mean"] == pytest.approx(losses[labels[:, 2] == -1, 2].mean())
     assert rows.attack_pct.eq(scores[2]).all()
-    assert set(table.density_data) == {"cohort", "pii_type", "membership", "loss", "density"}
+    assert set(table.extra[".density.csv"]) == {"cohort", "pii_type", "membership", "loss", "density"}
     with pytest.raises(DataError, match="Reference 4"):
         table_mia_membership_losses(data, cohorts=mia_inputs["cohorts"], ref_idx=4)
 

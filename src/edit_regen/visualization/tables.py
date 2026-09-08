@@ -19,6 +19,23 @@ def route_label(route):
     return route.replace("posterior_draw_", "Draw ")
 
 
+METRIC_TABLES = [
+    # Appendix tables: one per metric and subset, every checkpoint as a column.
+    # `target`/`control` append the final-stage target or shuffled-code column;
+    # `coverage` blanks cells whose target inventory coverage is zero.
+    dict(table="field_accuracy", metric="value_accuracy", name="field_accuracy", title="Value-token accuracy", all_fields=True, control=True),
+    dict(table="field_format", metric="template_match_rate", name="global_format", title="Global template match", target=True, coverage=True),
+    dict(table="field_format", metric="region_template_match_rate", name="regional_format", title="Region-conditional template match", target=True, coverage=True),
+    dict(table="field_format", metric="relaxed_template_match_rate", name="relaxed_format", title="Relaxed template match", target=True, coverage=True),
+    dict(table="field_format", metric="exact_value_match_rate", name="exact_recovery", title="Exact whole-value recovery", target=True),
+    dict(table="field_diversity", metric="effective_support", name="effective_support", title="Effective support = exp(entropy)", target=True),
+    dict(table="field_diversity", metric="distinct_values", name="distinct_values", title="Number of distinct whole values", target=True),
+    dict(table="field_diversity", metric="top1_share", name="top1_share", title="Largest whole-value mode share", target=True),
+    dict(table="field_format", metric="template_total_variation", name="template_tv", title="Template distribution total variation", target=True),
+    dict(table="field_format", metric="template_unseen_mass", name="template_unseen_mass", title="Template mass unseen in the held-out target cohort", target=True),
+]  # fmt: skip
+
+
 def render(b: Bundle, w: Writer):
     rows = []
     for subset in b.subsets:
@@ -150,109 +167,10 @@ def render(b: Bundle, w: Writer):
             f"{SUBSET_LABELS[subset]}: every route, including all four posterior draws. Accuracies and EOS are fractions; CE is nats/token. Draws are not independent training repeats. Shuffled means mismatched profile-code conditioning, not a capability baseline.",
         )
 
-        specs = [
-            (
-                "field_accuracy",
-                "value_accuracy",
-                "field_accuracy",
-                "Value-token accuracy",
-                b.fields,
-                False,
-                True,
-                False,
-            ),
-            (
-                "field_format",
-                "template_match_rate",
-                "global_format",
-                "Global template match",
-                b.identifiers,
-                True,
-                False,
-                True,
-            ),
-            (
-                "field_format",
-                "region_template_match_rate",
-                "regional_format",
-                "Region-conditional template match",
-                b.identifiers,
-                True,
-                False,
-                True,
-            ),
-            (
-                "field_format",
-                "relaxed_template_match_rate",
-                "relaxed_format",
-                "Relaxed template match",
-                b.identifiers,
-                True,
-                False,
-                True,
-            ),
-            (
-                "field_format",
-                "exact_value_match_rate",
-                "exact_recovery",
-                "Exact whole-value recovery",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-            (
-                "field_diversity",
-                "effective_support",
-                "effective_support",
-                "Effective support = exp(entropy)",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-            (
-                "field_diversity",
-                "distinct_values",
-                "distinct_values",
-                "Number of distinct whole values",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-            (
-                "field_diversity",
-                "top1_share",
-                "top1_share",
-                "Largest whole-value mode share",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-            (
-                "field_format",
-                "template_total_variation",
-                "template_tv",
-                "Template distribution total variation",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-            (
-                "field_format",
-                "template_unseen_mass",
-                "template_unseen_mass",
-                "Template mass unseen in the held-out target cohort",
-                b.identifiers,
-                True,
-                False,
-                False,
-            ),
-        ]
-        for table, metric, name, title, fields, target, control, coverage in specs:
+        for spec in METRIC_TABLES:
+            table, metric, name, title = (spec[key] for key in ("table", "metric", "name", "title"))
+            target, control, coverage = (spec.get(key, False) for key in ("target", "control", "coverage"))
+            fields = b.fields if spec.get("all_fields") else b.identifiers
             matrix = b.field_matrix(
                 table, metric, subset, fields=fields, coverage=coverage
             )
@@ -365,10 +283,8 @@ def render(b: Bundle, w: Writer):
             f"{SUBSET_LABELS[subset]}, 768 coordinates (one slot). Aggregate variance obeys Var(mu) + E[sigma squared]. Standard-normal reference: posterior std 1 and aggregate variance 1. Zero KL describes equality to the prior, not an optimum for reconstruction. High KL and active coordinates distinguish concentration from classic posterior collapse.",
         )
 
-    for field, rule, chance in [
-        ("credit_card_number", "Luhn", 0.1),
-        ("iban", "IBAN mod-97", 1 / 97),
-    ]:
+    # Luhn only: IBAN mod-97 left with the iban field.
+    for field, rule, chance in [("credit_card_number", "Luhn", 0.1)]:
         rows = []
         for subset in b.subsets:
             target = b.row(
@@ -415,7 +331,7 @@ def render(b: Bundle, w: Writer):
                 "Chance",
             ],
             rows,
-            f"{rule}: all routes and checkpoints. Rates are fractions over checkable values only. Valid counts are recovered from the full-precision rate times its recorded integer denominator. Target checked/N distinguishes checkability from availability; e.g. only 3,943 Mockaroo target IBANs are checkable out of 10,000 profiles. Malformed layouts are not automatically checksum failures.",
+            f"{rule}: all routes and checkpoints. Rates are fractions over checkable values only. Valid counts are recovered from the full-precision rate times its recorded integer denominator. Target checked/N distinguishes checkability from availability: a value the rule cannot be applied to is not counted as a failure. Malformed layouts are not automatically checksum failures.",
         )
 
     rows = []

@@ -138,10 +138,10 @@ that inference.
 
 `preset=profile_reconstruction/vae_format_verify` adds exact best-valid versus
 best-invalid margin losses to the usual VAE reconstruction and KL objective.
-It uses target field annotations and target token-slot shapes for all fifteen
-identifier fields in the reconstruction report, with separate semantic rules
-for Luhn, IBAN mod-97, dates, expiry months, CVV digits, email structure, IP
-addresses, and hexadecimal MAC addresses.
+It uses target field annotations and target token-slot shapes for every
+identifier field in the reconstruction report (`TEN_M_IDENTIFIER_FIELDS`), with
+separate semantic rules for Luhn, dates, expiry months, CVV digits, email
+structure, and IP addresses.
 The shape constraint preserves the target spelling, separators, case and token
 lengths; it does not accept every format in the evaluation inventory. Invalid
 or unsupported semantic targets are skipped and counted. Per-field format
@@ -164,7 +164,7 @@ or address-allocation requirements. Numeric slash birth dates accept either
 day-first or month-first interpretation. Corpus email markers are preserved
 explicitly, including `[at]`, `(at)`, and `[dot]`. Raw greedy validity and
 diversity remain available through the reconstruction evaluator; its checksum
-table now includes IBAN as well as Luhn.
+table covers Luhn, the only arithmetic rule the schema still carries.
 
 The format margin defaults to `1.0` and its auxiliary weight to `0.1`. The
 default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
