@@ -68,7 +68,7 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             )
         adapter.assert_frozen_source()
         # Layout conditioning indexes the configured corpus's field vocabulary,
-        # so a 20-field denoiser over the 27-field pool would silently drop the
+        # so a 20-field denoiser over the 21-field pool would silently drop the
         # trailing fields instead of failing.
         layout_fields = int(adapter.ddim_config.layout_fields)
         if layout_fields != len(self.profile_field_names):

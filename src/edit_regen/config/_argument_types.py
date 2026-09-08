@@ -15,7 +15,7 @@ from ._argument_constants import (
 from src.edit_regen.data.contracts import PROFILE_SCHEMAS
 
 # Layout conditioning is one count per field of the corpus being trained on, so
-# the only valid widths are the registered schemas' (Privasis 20, 10M pool 27).
+# the only valid widths are the registered schemas' (Privasis 20, 10M pool 21).
 KNOWN_PROFILE_SCHEMA_SIZES = frozenset(
     len(schema.keys) for schema in PROFILE_SCHEMAS.values()
 )

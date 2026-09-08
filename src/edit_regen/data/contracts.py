@@ -30,6 +30,19 @@ PROFILE_KEYS = (
     "date_of_birth",
 )
 PROFILE_SERIALIZATION = "plain-key-value-v1"
+# The same grammar without the space after the colon. Qwen3 has no `" <digit>"`
+# token, so in `cvv: 123` that space cannot merge into the value and costs a
+# token of its own -- 11.6 tokens/profile over the 10M pool, 12.6 with the
+# knock-on merges, ~4% of a ~300-token profile, for no loss of information.
+#
+# The space after the semicolon is deliberately kept. It saves only 1.0 more
+# token, and `"; "` occurs in no value of the 10M pool (0 of 368,000 rows
+# scanned) while a bare `";"` does (the corrupt Mockaroo name `L;urette`), so
+# `"; "` is what keeps the rendered text unambiguously splittable back into
+# fields. `":"` stays safe because a segment is split at its first colon and
+# keys hold none, so values that contain one (URLs, MACs, some phone numbers)
+# still round trip.
+PROFILE_SERIALIZATION_COMPACT = "plain-key-value-v2"
 PROFILE_TOKEN_ROLE_OTHER = 0
 PROFILE_TOKEN_ROLE_KEY = 1
 PROFILE_TOKEN_ROLE_VALUE = 2
@@ -44,6 +57,43 @@ TARGET_PROFILE_FIELDS = (
     "sex",
 )
 TARGET_PROFILE_SERIALIZATION = "regen-target-profile-v1"
+
+
+@dataclass(frozen=True)
+class ProfileGrammar:
+    """The two delimiters one named serialization renders and parses with.
+
+    Every producer and consumer of the rendered text -- the renderer, the
+    generated-text parser, the format-loss framing, the report tables -- reads
+    its delimiters from here, so a grammar cannot be changed in one place and
+    missed in another.
+    """
+
+    name: str
+    pair: str
+    field: str
+
+    def render(self, entries: Sequence[tuple[str, str]]) -> str:
+        return self.field.join(f"{key}{self.pair}{value}" for key, value in entries)
+
+
+PROFILE_GRAMMARS: dict[str, ProfileGrammar] = {
+    PROFILE_SERIALIZATION: ProfileGrammar(PROFILE_SERIALIZATION, ": ", "; "),
+    PROFILE_SERIALIZATION_COMPACT: ProfileGrammar(
+        PROFILE_SERIALIZATION_COMPACT, ":", "; "
+    ),
+}
+
+
+def profile_grammar(name: str) -> ProfileGrammar:
+    """Look up a registered serialization's delimiters by name."""
+    try:
+        return PROFILE_GRAMMARS[name]
+    except KeyError:
+        known = ", ".join(sorted(PROFILE_GRAMMARS))
+        raise KeyError(
+            f"Unknown profile serialization {name!r}; known: {known}"
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -73,6 +123,13 @@ class ProfileSchema:
                 f"profile schema {self.name!r} has {len(self.keys)} fields; "
                 "profile_field_ids is int8 and holds at most 127"
             )
+        # Raises for an unregistered name, so a schema cannot name a grammar
+        # that no renderer or parser knows how to produce.
+        profile_grammar(self.serialization)
+
+    @property
+    def grammar(self) -> ProfileGrammar:
+        return profile_grammar(self.serialization)
 
 
 PRIVASIS_PROFILE_SCHEMA = ProfileSchema("privasis-v1", PROFILE_KEYS)
@@ -81,16 +138,16 @@ PRIVASIS_PROFILE_SCHEMA = ProfileSchema("privasis-v1", PROFILE_KEYS)
 # parquet carries two further columns that are deliberately not serialized:
 # `profile_id` (kept as the cache's source_id) and `source`, which is constant
 # within a subset and would hand the model its provenance for free.
+#
+# v2 (2026-09) dropped username, url, employer, occupation, iban and
+# mac_address: the training view stopped exporting url, iban and mac_address,
+# and the rest are deliberately out of scope. 21 fields remain.
 TEN_M_PROFILE_KEYS = (
     "region",
     "sex",
     "given_name",
     "last_name",
-    "username",
     "email",
-    "url",
-    "employer",
-    "occupation",
     "date_of_birth",
     "age",
     "city",
@@ -105,19 +162,18 @@ TEN_M_PROFILE_KEYS = (
     "credit_card_number",
     "card_expiry",
     "cvv",
-    "iban",
     "phone_number",
     "ip_address",
-    "mac_address",
 )
-TEN_M_PROFILE_SCHEMA = ProfileSchema("10m-profiles-v1", TEN_M_PROFILE_KEYS)
+TEN_M_PROFILE_SCHEMA = ProfileSchema(
+    "10m-profiles-v2", TEN_M_PROFILE_KEYS, PROFILE_SERIALIZATION_COMPACT
+)
 
 # Fields whose values are near-random identifier strings rather than natural
 # language or a small category set. Token accuracy alone cannot tell a decoder
 # that varies its guesses from one that emits a single memorized string, so
 # these are the fields the diversity and format-validity tables score.
 TEN_M_IDENTIFIER_FIELDS = (
-    "username",
     "email",
     "date_of_birth",
     "postcode",
@@ -128,10 +184,8 @@ TEN_M_IDENTIFIER_FIELDS = (
     "credit_card_number",
     "card_expiry",
     "cvv",
-    "iban",
     "phone_number",
     "ip_address",
-    "mac_address",
 )
 
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
@@ -185,6 +239,22 @@ def resolve_profile_keys(dataset: object) -> tuple[str, ...]:
     return found[0]
 
 
+def grammar_for_keys(keys: Sequence[str]) -> ProfileGrammar:
+    """Return the grammar the schema owning ``keys`` renders under.
+
+    A field vocabulary determines its grammar, so every producer and consumer
+    of rendered text can recover the delimiters from the field names it already
+    carries instead of threading a serialization name through every call. An
+    unregistered vocabulary (ad-hoc test tuples, subsets of a schema) falls
+    back to the original spaced grammar, which is what those callers encode.
+    """
+    normalized = tuple(str(key) for key in keys)
+    for schema in PROFILE_SCHEMAS.values():
+        if schema.keys == normalized:
+            return schema.grammar
+    return profile_grammar(PROFILE_SERIALIZATION)
+
+
 def validate_profile_keys(keys: Sequence[str]) -> tuple[str, ...]:
     """Normalize and check a caller-supplied field vocabulary."""
     normalized = tuple(str(key) for key in keys)
@@ -221,7 +291,9 @@ __all__ = [
     "PROFILE_KEYS",
     "PROFILE_NO_FIELD_ID",
     "PROFILE_SCHEMAS",
+    "PROFILE_GRAMMARS",
     "PROFILE_SERIALIZATION",
+    "PROFILE_SERIALIZATION_COMPACT",
     "PROFILE_TOKEN_ROLE_KEY",
     "PROFILE_TOKEN_ROLE_OTHER",
     "PROFILE_TOKEN_ROLE_VALUE",
@@ -231,10 +303,13 @@ __all__ = [
     "TEN_M_PROFILE_KEYS",
     "TEN_M_PROFILE_SCHEMA",
     "ProfileConditionedReGenSample",
+    "ProfileGrammar",
     "ProfileSample",
     "ProfileSchema",
     "ReGenSample",
     "TextSample",
+    "grammar_for_keys",
+    "profile_grammar",
     "profile_schema",
     "resolve_profile_keys",
     "validate_profile_keys",

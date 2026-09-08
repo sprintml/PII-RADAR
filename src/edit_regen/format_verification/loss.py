@@ -12,6 +12,7 @@ from torch import Tensor
 
 from src.edit_regen.data.contracts import (
     PROFILE_TOKEN_ROLE_KEY, PROFILE_TOKEN_ROLE_VALUE, TEN_M_IDENTIFIER_FIELDS,
+    grammar_for_keys,
 )
 from .catalog import TokenAlternatives, TokenShapeCatalog
 from .semantics import SEMANTIC_FIELDS, rule_name, semantic_valid
@@ -91,6 +92,9 @@ class FormatLossComputer:
         self.field_names = tuple(field_names)
         if len(set(self.field_names)) != len(self.field_names):
             raise ValueError("Format field names must be unique")
+        # The framing below strips serialization bytes off value tokens, so it
+        # has to know the grammar these field names render under.
+        self.grammar = grammar_for_keys(self.field_names)
         self.catalog = TokenShapeCatalog(tokenizer)
         self.fields = tuple(field for field in TEN_M_IDENTIFIER_FIELDS if field in self.field_names)
         self.rule_keys = tuple(
@@ -148,7 +152,7 @@ class FormatLossComputer:
             if any(piece is None for piece in pieces):
                 return None
             context = "".join(pieces)
-            marker = self.field_names[field_id] + ": "
+            marker = self.field_names[field_id] + self.grammar.pair
             marker_start = context.rfind(marker)
             if marker_start < 0:
                 return None
@@ -162,7 +166,9 @@ class FormatLossComputer:
             pieces = [self._text(i) for i in labels[last:next_keys[-1] + 1]]
             if any(piece is None for piece in pieces):
                 return None
-            marker_start = "".join(pieces).rfind("; " + self.field_names[next_id])
+            marker_start = "".join(pieces).rfind(
+                self.grammar.field + self.field_names[next_id]
+            )
             if marker_start < 0:
                 return None
             right = max(0, len(pieces[0]) - marker_start)

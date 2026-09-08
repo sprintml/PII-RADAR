@@ -1,10 +1,14 @@
 # Paired ModernBERT/Qwen cache over the 10.67M scronion profile pool.
 #
-# Two independently built subsets share one 27-field schema, so they are cached
+# Two independently built subsets share one 21-field schema, so they are cached
 # side by side and selected separately: `profiles` is ours (7.16M rows, nine
 # countries, every field stated), `mockaroo_profiles` is the re-enriched
 # Mockaroo download (3.51M rows, 242 regions, structurally sparse on state,
-# postcode, iban and national_id).
+# postcode, iban and national_id). The build prunes every `profiles` address
+# from `street, number, postcode, city, country` to `street, number`
+# (`ROW_NORMALIZERS` in src/edit_regen/data/profiles/pool.py); the dropped
+# parts are the row's own postcode/city/country fields, which are serialized
+# anyway. Mockaroo addresses are already `number street`.
 #
 # Build the cache with:
 #   bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64

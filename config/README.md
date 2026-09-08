@@ -17,7 +17,7 @@ bash bash_scripts/train.bash preset=profile_reconstruction/vae_qformer
 ```
 
 Every `profile_reconstruction` preset trains on the 10.67M-profile pool
-(`data/profile_pairs=ten_m`, 27 fields, both subsets concatenated, 50k held out
+(`data/profile_pairs=ten_m`, 21 fields, both subsets concatenated, 50k held out
 from each) for three epochs, saving once per epoch. Build that cache first with
 `bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`. To train on
 Privasis-Zero instead, override the data group:
@@ -181,7 +181,7 @@ bash bash_scripts/train.bash preset=profile_reconstruction/vae_format_verify \
 `ten_m` with the held-out split capped at 512 profiles for the trainer's
 representation-space validation and rank-zero decode cohort). Its frozen source
 VAE is `10M_vae_smaller_beta_16ep_verified/model.pth`, and `model/ddim=ten_m`
-widens the layout-conditioning vector to that corpus's 27 fields. Those three
+widens the layout-conditioning vector to that corpus's 21 fields. Those three
 choices name one schema and only move together: training on Privasis-Zero means
 overriding all of `data/profile_pairs=ddim`, `model/ddim=base` and
 `model.architecture.vae_checkpoint_path` at once. A mismatch is rejected at
@@ -382,7 +382,7 @@ worth knowing before launching a long job:
   count: one for `mean`, four for `windowed_mean`, or the Q-Former
   `num_query_tokens`. This applies to both VAE and deterministic DDIM sources.
 - `model.ddim.layout_fields` must equal the field count of the corpus selected
-  by `data/profile_pairs` (Privasis 20, 10M pool 27); the DDIM trainer rejects
+  by `data/profile_pairs` (Privasis 20, 10M pool 21); the DDIM trainer rejects
   a mismatch at construction (`src/edit_regen/trainer/vae_profile_ddim.py`).
 - `model.encoder.freeze_embedding=false` is rejected outright, so no Qwen
   parameter can enter the optimizer.

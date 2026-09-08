@@ -242,14 +242,14 @@ def test_ddim_collator_layout_width_follows_the_configured_schema():
         "source_index": 3,
         "input_ids": [10, 11, 12],
         "profile_token_roles": [0, 2, 2],
-        # Field 26 (`mac_address`) exists only in the 27-field pool schema.
-        "profile_field_ids": [-1, 26, 26],
+        # Field 20 (`ip_address`) exists only in the 21-field pool schema.
+        "profile_field_ids": [-1, 20, 20],
         "encoder_input_ids": [1, 2],
         "encoder_attention_mask": [1, 1],
     }
     batch = collator([feature])
     assert batch["layout_value_token_counts"].shape == (1, len(TEN_M_PROFILE_KEYS))
-    assert batch["layout_value_token_counts"][0, 26] == 2
+    assert batch["layout_value_token_counts"][0, 20] == 2
 
     privasis = VAEProfileDDIMDataCollator(encoder_tokenizer=tokenizer)
     with pytest.raises(ValueError, match="invalid field ID"):
@@ -257,9 +257,9 @@ def test_ddim_collator_layout_width_follows_the_configured_schema():
 
 
 def test_ddim_layout_fields_must_match_a_registered_schema():
-    ProfileDDIMConfig(layout_fields=27).validate()
+    ProfileDDIMConfig(layout_fields=21).validate()
     with pytest.raises(ValueError, match="registered profile schema"):
-        ProfileDDIMConfig(layout_fields=21).validate()
+        ProfileDDIMConfig(layout_fields=27).validate()
 
 
 def test_ddim_preset_trains_on_the_ten_m_pool():
@@ -278,10 +278,10 @@ def test_ddim_preset_trains_on_the_ten_m_pool():
 @pytest.mark.parametrize(
     ("layout_fields", "eval_keys", "error"),
     [
-        (27, TEN_M_PROFILE_KEYS, None),
-        (20, TEN_M_PROFILE_KEYS, "27-field vocabulary"),
-        (27, PROFILE_KEYS, "training and evaluation datasets disagree"),
-        (27, tuple(reversed(TEN_M_PROFILE_KEYS)), "training and evaluation datasets disagree"),
+        (21, TEN_M_PROFILE_KEYS, None),
+        (20, TEN_M_PROFILE_KEYS, "21-field vocabulary"),
+        (21, PROFILE_KEYS, "training and evaluation datasets disagree"),
+        (21, tuple(reversed(TEN_M_PROFILE_KEYS)), "training and evaluation datasets disagree"),
     ],
 )
 def test_trainer_validates_model_and_heldout_subset_schema(

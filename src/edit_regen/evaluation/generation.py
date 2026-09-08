@@ -19,6 +19,8 @@ from src.edit_regen.data.contracts import (
     PROFILE_KEYS,
     PROFILE_SERIALIZATION,
     PROFILE_TOKEN_ROLE_VALUE,
+    ProfileGrammar,
+    grammar_for_keys,
     validate_profile_keys,
 )
 
@@ -216,8 +218,10 @@ class CollisionResult:
         }
 
 
-def _canonical_text(entries: Sequence[tuple[str, str]]) -> str:
-    return "; ".join(f"{key}: {value}" for key, value in entries)
+def _canonical_text(
+    entries: Sequence[tuple[str, str]], grammar: ProfileGrammar
+) -> str:
+    return grammar.render(entries)
 
 
 def parse_profile_text(
@@ -233,24 +237,32 @@ def parse_profile_text(
     encode_text: Callable[[str], Sequence[int]] | None = None,
     profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ParsedProfile:
-    """Parse the exact, unescaped ``key: value; key: value`` grammar."""
+    """Parse the exact, unescaped ``key<pair>value<field>...`` grammar.
+
+    The delimiters come from the grammar of the schema that owns
+    ``profile_keys``, so a caller that states its vocabulary parses generations
+    with the same grammar the cache was rendered under.
+    """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     profile_keys = tuple(str(key) for key in profile_keys)
+    grammar = grammar_for_keys(profile_keys)
     key_to_index = (
         _KEY_TO_INDEX
         if profile_keys == tuple(PROFILE_KEYS)
         else {name: index for index, name in enumerate(profile_keys)}
     )
-    trailing_separator = text.endswith(";") or text.endswith("; ")
-    raw_segments = text.split("; ") if text else []
+    trailing_separator = text.endswith(grammar.field) or text.endswith(
+        grammar.field.rstrip()
+    )
+    raw_segments = text.split(grammar.field) if text else []
     entries: list[tuple[str, str]] = []
     syntax_valid = bool(raw_segments)
     for segment in raw_segments:
-        if ": " not in segment:
+        if grammar.pair not in segment:
             syntax_valid = False
             continue
-        key, value = segment.split(": ", 1)
+        key, value = segment.split(grammar.pair, 1)
         if key == "":
             syntax_valid = False
         entries.append((key, value))
@@ -262,7 +274,7 @@ def parse_profile_text(
         for left, right in zip(keys, keys[1:], strict=False)
     )
     nonempty_values = bool(entries) and all(value != "" for _, value in entries)
-    canonical = _canonical_text(entries)
+    canonical = _canonical_text(entries, grammar)
     text_round_trip = canonical == text
     token_round_trip: bool | None = None
     if encode_text is not None:

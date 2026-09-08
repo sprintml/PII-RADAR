@@ -5,7 +5,11 @@ import json
 
 import pytest
 
-from src.edit_regen.data.contracts import PROFILE_KEYS, TEN_M_PROFILE_KEYS
+from src.edit_regen.data.contracts import (
+    PROFILE_KEYS,
+    TEN_M_PROFILE_KEYS,
+    grammar_for_keys,
+)
 from src.edit_regen.evaluation.generation import (
     DEPENDENCY_PAIRS,
     GenerationMetrics,
@@ -15,9 +19,20 @@ from src.edit_regen.evaluation.generation import (
 
 
 HASH_KEY = b"generation-schema-test-key"
-TEN_M_TEXT = (
-    "region: DE; sex: female; age: 32; national_id: ABC123; "
-    "mac_address: aa:bb:cc:dd:ee:ff"
+# Rendered through the schema's own grammar rather than written out, so these
+# fixtures state the field vocabulary they exercise and not the delimiters.
+# Privasis texts below stay literal: that schema still renders `key: value`.
+TEN_M_GRAMMAR = grammar_for_keys(TEN_M_PROFILE_KEYS)
+# A phone number holding colons: the parser splits a segment at its first one,
+# so a value may contain more.
+TEN_M_TEXT = TEN_M_GRAMMAR.render(
+    (
+        ("region", "DE"),
+        ("sex", "female"),
+        ("age", "32"),
+        ("national_id", "ABC123"),
+        ("phone_number", "+49:30:1234567"),
+    )
 )
 
 
@@ -32,7 +47,17 @@ def test_calibration_and_generation_shards_round_trip_and_merge(keys):
     texts = (
         ["age: 32; sex: female", "age: 41; sex: male"]
         if keys == PROFILE_KEYS
-        else [TEN_M_TEXT, "region: BR; sex: male; age: 41; mac_address: 11:22:33:44:55:66"]
+        else [
+            TEN_M_TEXT,
+            TEN_M_GRAMMAR.render(
+                (
+                    ("region", "BR"),
+                    ("sex", "male"),
+                    ("age", "41"),
+                    ("phone_number", "+55:11:987654"),
+                )
+            ),
+        ]
     )
     profiles = [_parsed(text, keys) for text in texts]
     reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=keys)
@@ -77,12 +102,12 @@ def test_calibration_and_generation_shards_round_trip_and_merge(keys):
     if keys == TEN_M_PROFILE_KEYS:
         assert result["profile_keys"] == list(keys)
         assert result["fields"]["national_id"]["presence"] == 1
-        assert result["fields"]["mac_address"]["presence"] == 2
-        assert result["fields"]["mac_address"]["type"] == "string"
-        assert result["fields"]["mac_address"]["range_valid_rate"] == 1.0
+        assert result["fields"]["phone_number"]["presence"] == 2
+        assert result["fields"]["phone_number"]["type"] == "string"
+        assert result["fields"]["phone_number"]["range_valid_rate"] == 1.0
         assert result["schema"]["signature_counts"] == {
-            "region|sex|age|national_id|mac_address": 1,
-            "region|sex|age|mac_address": 1,
+            "region|sex|age|national_id|phone_number": 1,
+            "region|sex|age|phone_number": 1,
         }
         assert result["dependencies"] == {}
     else:
@@ -155,7 +180,9 @@ def test_invalid_generations_are_counted_without_accepting_unknown_fields():
     generation = GenerationMetrics(
         hash_key=HASH_KEY, reference=reference, profile_keys=TEN_M_PROFILE_KEYS
     )
-    for text in (TEN_M_TEXT, "region: DE; first_name: Ada", "national_id: X; region: DE"):
+    unknown_key = TEN_M_GRAMMAR.render((("region", "DE"), ("first_name", "Ada")))
+    misordered = TEN_M_GRAMMAR.render((("national_id", "X"), ("region", "DE")))
+    for text in (TEN_M_TEXT, unknown_key, misordered):
         generation.update(_parsed(text))
     result = generation.finalize()
     assert result["profiles"] == 3

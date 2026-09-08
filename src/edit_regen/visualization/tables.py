@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS, grammar_for_keys
+
 from .data import MEAN, SHUFFLED, Bundle
 from .export import Writer, number
 from .style import SUBSET_LABELS, pretty
@@ -541,8 +543,9 @@ def subset_label(value):
 
 def extract_field(text: str, field: str) -> str:
     # Do not repair malformed keys, punctuation, or values in examples.
-    prefix = field + ": "
-    for entry in text.split("; "):
+    grammar = grammar_for_keys(TEN_M_PROFILE_KEYS)
+    prefix = field + grammar.pair
+    for entry in text.split(grammar.field):
         if entry.startswith(prefix):
             return entry[len(prefix) :]
     return "[absent]"

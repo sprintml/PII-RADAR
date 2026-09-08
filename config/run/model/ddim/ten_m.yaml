@@ -4,7 +4,8 @@ defaults:
   - base
   - _self_
 
-# The 10.67M pool serializes 27 fields (`TEN_M_PROFILE_KEYS`), so the layout
-# conditioning vector is 27 counts wide, not the Privasis 20.
+# The 10.67M pool serializes 21 fields (`TEN_M_PROFILE_KEYS`, schema
+# 10m-profiles-v2), so the layout conditioning vector is 21 counts wide, not
+# the Privasis 20.
 name: ten_m
-layout_fields: 27
+layout_fields: 21

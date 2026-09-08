@@ -82,7 +82,7 @@ class _DDIM(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.ddim_config = SimpleNamespace(
-            layout_fields=27, latent_slots=1, latent_dim=4,
+            layout_fields=21, latent_slots=1, latent_dim=4,
             ddim_sampling_steps=5, diffusion_steps=20, ddim_eta=0.0,
         )
         self.source_vae_path = "unused-source-vae"
@@ -107,7 +107,7 @@ def ddim_evaluation(monkeypatch, tmp_path):
     full = {field: "example" for field in TEN_M_PROFILE_KEYS}
     full.update({"region": "DE", "sex": "female", "age": "32"})
     sparse = {
-        "region": "DE", "national_id": "ABC123", "mac_address": "aa:bb:cc:dd:ee:ff"
+        "region": "DE", "national_id": "ABC123", "ip_address": "2001:db8::1"
     }
     dataset = torch.utils.data.ConcatDataset([_Profiles([full]), _Profiles([sparse])])
     dataset.datasets[1].records[0]["source_index"] = 101
@@ -164,7 +164,7 @@ def test_standalone_ddim_evaluates_full_and_sparse_ten_m_profiles(ddim_evaluatio
     assert generation["profiles"] == 2
     assert generation["fields"]["region"]["presence"] == 2
     assert generation["fields"]["national_id"]["presence"] == 2
-    assert generation["fields"]["mac_address"]["presence"] == 2
+    assert generation["fields"]["ip_address"]["presence"] == 2
     assert generation["validity"]["parse_valid"]["rate"] == 1.0
     assert generation["validity"]["eos_valid"]["rate"] == 1.0
     assert generation["validity"]["complete_schema"]["count"] == 1
@@ -172,13 +172,13 @@ def test_standalone_ddim_evaluates_full_and_sparse_ten_m_profiles(ddim_evaluatio
     assert result["conditioning_adherence"]["exact_ordered_layout_match_rate"] == 1.0
     assert result["examples"][0]["requested_fields"] == list(TEN_M_PROFILE_KEYS)
     assert result["examples"][1]["requested_fields"] == list(ddim_evaluation.sparse)
-    assert all(layout.shape[1] == 27 for layout in ddim_evaluation.model.sample_calls)
+    assert all(layout.shape[1] == 21 for layout in ddim_evaluation.model.sample_calls)
     json.dumps(result, allow_nan=False)
 
 
 def test_standalone_rejects_layout_mismatch_before_loading_decoder(ddim_evaluation):
     ddim_evaluation.model.ddim_config.layout_fields = 20
-    with pytest.raises(ValueError, match="27-field vocabulary"):
+    with pytest.raises(ValueError, match="21-field vocabulary"):
         evaluate_configured_profile_ddim(
             config={}, dataloader_num_workers=0, show_progress=False
         )
@@ -195,8 +195,9 @@ def test_wandb_monitor_logs_ten_m_layouts_and_invalid_generations(
     canonical, _ = render_profile(fixture.sparse, TEN_M_PROFILE_KEYS)
     texts = [
         canonical,
-        "region: DE; national_id: ABC123",  # Missing requested mac_address.
-        "national_id: ABC123; region: DE; mac_address: aa:bb:cc:dd:ee:ff",
+        "region:DE; national_id:ABC123",  # Missing requested ip_address.
+        # A value holding colons: the parser splits a segment at its first one.
+        "national_id:ABC123; region:DE; ip_address:2001:db8::1",
         canonical.replace("national_id", "national_ii"),  # Unknown key.
         canonical + "0",  # Canonical text filling the canvas without EOS.
     ]

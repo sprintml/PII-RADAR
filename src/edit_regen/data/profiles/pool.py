@@ -21,7 +21,7 @@ import os
 import sys
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -52,8 +52,8 @@ from ..cache_utils import (
 )
 from ..contracts import (
     PROFILE_NO_FIELD_ID,
-    PROFILE_SERIALIZATION,
     PROFILE_TOKEN_ROLE_OTHER,
+    PROFILE_TOKEN_ROLE_VALUE,
     TEN_M_PROFILE_SCHEMA,
 )
 from .paired import QWEN_REPOSITORY, QWEN_REVISION, paired_arrow_schema
@@ -78,14 +78,75 @@ IDENTITY_COLUMN = "profile_id"
 
 
 # --------------------------------------------------------------------------
+# Per-subset row normalization
+# --------------------------------------------------------------------------
+
+ADDRESS_SUFFIX_FIELDS = ("postcode", "city", "country")
+ADDRESS_STREET_NUMBER_NORMALIZER = "address-street-number-v1"
+
+
+def prune_profile_address(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Cut an ``ours`` address down to ``street, number``.
+
+    The ``profiles`` subset renders every address as ``street, number,
+    postcode, city, country``, where the last three parts are the row's own
+    ``postcode``, ``city`` and ``country`` columns verbatim (checked over all
+    7,161,502 rows: no exception). Serializing them again inside the address
+    only repeats three fields the profile already states; what remains is
+    byte-identical to the upstream ``street`` and ``building_number`` columns
+    the training view dropped. Mockaroo addresses are already ``number street``
+    and are left alone.
+
+    The suffix is matched against the row's fields rather than split on
+    commas: one country name ("Netherlands, Kingdom Of The") contains a comma
+    itself. A row whose address does not carry the expected suffix is refused
+    rather than passed through, so a re-exported source cannot silently mix
+    pruned and unpruned addresses in one cache.
+    """
+    address = row.get("address")
+    if address is None or address == "":
+        return dict(row)
+    address = str(address)
+    suffix = ", " + ", ".join(
+        "" if row.get(field) is None else str(row[field])
+        for field in ADDRESS_SUFFIX_FIELDS
+    )
+    if not address.endswith(suffix) or len(address) <= len(suffix):
+        raise ValueError(
+            f"address {address!r} does not end with the row's "
+            f"{', '.join(ADDRESS_SUFFIX_FIELDS)} ({suffix[2:]!r}); "
+            f"expected the `street, number, postcode, city, country` template"
+        )
+    pruned = dict(row)
+    pruned["address"] = address[: -len(suffix)]
+    return pruned
+
+
+# Which subsets are rewritten before rendering, by the name the cache manifest
+# records under ``row_normalizer``. The reader checks that name, so a cache
+# built before a normalizer existed (or with a different one) is refused as
+# stale for that subset only; the other subset's cache stays loadable.
+ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
+    "profiles": (ADDRESS_STREET_NUMBER_NORMALIZER, prune_profile_address),
+}
+
+
+def row_normalizer_name(subset: str) -> str | None:
+    entry = ROW_NORMALIZERS.get(subset)
+    return None if entry is None else entry[0]
+
+
+# --------------------------------------------------------------------------
 # Worker side
 # --------------------------------------------------------------------------
 
 _WORKER: dict[str, Any] = {}
 
 
-def _init_worker(keys: tuple[str, ...]) -> None:
+def _init_worker(keys: tuple[str, ...], subset: str | None = None) -> None:
     """Load one tokenizer pair per worker process."""
+    entry = ROW_NORMALIZERS.get(subset) if subset is not None else None
+    _WORKER["normalize"] = None if entry is None else entry[1]
     # Each worker tokenizes single-threaded; the parallelism is the pool.
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     qwen = AutoTokenizer.from_pretrained(
@@ -102,21 +163,29 @@ def _init_worker(keys: tuple[str, ...]) -> None:
     _WORKER.update(qwen=qwen, encoder=encoder, keys=keys)
 
 
-def _tokenize_rows(payload: tuple[int, list[dict[str, Any]]]) -> tuple[int, list[dict]]:
+def _tokenize_rows(
+    payload: tuple[int, list[dict[str, Any]]],
+) -> tuple[int, list[dict], list[int]]:
     """Render and tokenize one chunk of parquet rows.
 
     Returns the chunk's ordinal alongside its records so the parent can assert
-    that results arrive in source order.
+    that results arrive in source order, plus one per-field count of the rows
+    that actually rendered a value for that field. The counts are accumulated
+    here rather than in the parent because the parent would have to walk every
+    token of every row to recover them.
     """
     chunk_index, rows = payload
     qwen: PreTrainedTokenizerBase = _WORKER["qwen"]
     encoder: PreTrainedTokenizerBase = _WORKER["encoder"]
     keys: tuple[str, ...] = _WORKER["keys"]
+    normalize = _WORKER.get("normalize")
 
     texts: list[str] = []
     spans_per_row = []
     for row in rows:
         try:
+            if normalize is not None:
+                row = normalize(row)
             text, spans = render_profile(row, keys)
         except ValueError as error:
             raise ValueError(
@@ -124,6 +193,15 @@ def _tokenize_rows(payload: tuple[int, list[dict[str, Any]]]) -> tuple[int, list
             ) from error
         texts.append(text)
         spans_per_row.append(spans)
+
+    # One value span per rendered field, so counting them counts the rows that
+    # carried that field. A field absent from the parquet, or null in every
+    # row, lands here as a zero and is reported by the build.
+    field_fill = [0] * len(keys)
+    for spans in spans_per_row:
+        for _, _, role, field_id in spans:
+            if role == PROFILE_TOKEN_ROLE_VALUE:
+                field_fill[field_id] += 1
 
     tokenized = qwen(texts, add_special_tokens=False, return_offsets_mapping=True)
     encoded = encoder(
@@ -169,7 +247,7 @@ def _tokenize_rows(payload: tuple[int, list[dict[str, Any]]]) -> tuple[int, list
                 "encoder_input_ids": encoder_ids,
             }
         )
-    return chunk_index, records
+    return chunk_index, records, field_fill
 
 
 # --------------------------------------------------------------------------
@@ -189,6 +267,53 @@ def subset_shards(source_root: Path, subset: str) -> list[Path]:
 def shard_row_counts(shards: Sequence[Path]) -> list[int]:
     """Read row counts from the parquet footers without touching the data."""
     return [pq.ParquetFile(path).metadata.num_rows for path in shards]
+
+
+def shard_missing_columns(
+    shards: Sequence[Path], columns: Sequence[str]
+) -> dict[str, list[str]]:
+    """Map each shard that lacks requested columns to the ones it is missing.
+
+    Read from the parquet footers, so this costs one metadata read per shard.
+    """
+    missing: dict[str, list[str]] = {}
+    for path in shards:
+        available = set(pq.ParquetFile(path).schema_arrow.names)
+        absent = [name for name in columns if name not in available]
+        if absent:
+            missing[str(path)] = absent
+    return missing
+
+
+def require_source_columns(shards: Sequence[Path], columns: Sequence[str]) -> None:
+    """Refuse to build unless every shard carries every serialized column.
+
+    ``ParquetFile.iter_batches(columns=...)`` drops names that the file does
+    not have instead of raising, and :func:`render_profile` then skips the
+    field as if it were null. Together they turn a column that disappeared
+    upstream into a cache whose layout counts are silently zero for that field
+    -- so check the footers before spending hours tokenizing.
+    """
+    missing = shard_missing_columns(shards, columns)
+    if not missing:
+        return
+    # A view that stopped exporting a column drops it from every shard, so
+    # group by the set of absent names instead of naming all sixteen.
+    grouped: dict[tuple[str, ...], list[str]] = {}
+    for path, absent in sorted(missing.items()):
+        grouped.setdefault(tuple(absent), []).append(Path(path).name)
+    detail = "; ".join(
+        f"{', '.join(absent)} absent from {len(names)} of {len(shards)} shards "
+        f"(e.g. {names[0]})"
+        for absent, names in grouped.items()
+    )
+    raise ValueError(
+        f"Source parquet is missing serialized profile fields: {detail}. "
+        "Check the source manifest's `dropped_columns` -- the pool view may "
+        "have stopped exporting these fields. Restore them upstream, or drop "
+        "them from the profile schema and lower model.ddim.layout_fields to "
+        "match; building anyway would cache them as permanently empty."
+    )
 
 
 def _iter_chunks(
@@ -319,7 +444,10 @@ def build_pooled_profile_cache(
         "build_command": build_command,
         "profile_schema": schema.name,
         "profile_keys": list(schema.keys),
-        "profile_serialization": PROFILE_SERIALIZATION,
+        # The schema's own grammar, not the module default: the 10M pool
+        # renders the compact `plain-key-value-v2`, and a cache built under one
+        # grammar must never load as the other.
+        "profile_serialization": schema.serialization,
         "qwen_repository": QWEN_REPOSITORY,
         "qwen_revision": QWEN_REVISION,
         "qwen_tokenizer_fingerprint": tokenizer_fingerprint(qwen),
@@ -374,8 +502,10 @@ def build_pooled_profile_cache(
             **{
                 subset: {
                     "directory": subset,
+                    "row_normalizer": manifest["row_normalizer"],
                     "splits": manifest["splits"],
                     "source_record_count": manifest["source"]["record_count"],
+                    "field_fill": manifest["field_fill"],
                 }
                 for subset, manifest in subset_manifests.items()
             },
@@ -404,6 +534,7 @@ def _build_one_subset(
     common_manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
     shards = subset_shards(source_root, subset)
+    require_source_columns(shards, columns)
     shard_rows = shard_row_counts(shards)
     total = sum(shard_rows)
     if limit is not None:
@@ -413,6 +544,7 @@ def _build_one_subset(
     arrow_schema = paired_arrow_schema()
     started = time.monotonic()
     token_total = 0
+    field_fill = [0] * len(keys)
     counts = {"train": 0, "validation": 0}
     context = get_context("spawn")
 
@@ -443,7 +575,9 @@ def _build_one_subset(
             def consume(results) -> None:
                 nonlocal token_total
                 expected_chunk = 0
-                for chunk_index, records in results:
+                for chunk_index, records, chunk_fill in results:
+                    for field_id, filled in enumerate(chunk_fill):
+                        field_fill[field_id] += filled
                     if chunk_index != expected_chunk:
                         raise RuntimeError(
                             "Pool results arrived out of order: expected chunk "
@@ -473,13 +607,13 @@ def _build_one_subset(
 
             with bar:
                 if workers == 1:
-                    _init_worker(keys)
+                    _init_worker(keys, subset)
                     consume(map(_tokenize_rows, chunks))
                 else:
                     pool = context.Pool(
                         processes=workers,
                         initializer=_init_worker,
-                        initargs=(keys,),
+                        initargs=(keys, subset),
                     )
                     try:
                         consume(
@@ -522,6 +656,13 @@ def _build_one_subset(
         manifest = {
             **common_manifest,
             "subset": subset,
+            "row_normalizer": row_normalizer_name(subset),
+            # Rows that rendered each field, so a reader can tell a genuinely
+            # sparse field from one the source stopped exporting without
+            # walking the tokens of ten million rows.
+            "field_fill": {
+                key: int(filled) for key, filled in zip(keys, field_fill, strict=True)
+            },
             "source": {
                 "root": str(source_root / subset),
                 "record_count": total,
@@ -539,6 +680,16 @@ def _build_one_subset(
         )
 
     elapsed = time.monotonic() - started
+    empty = [key for key, filled in zip(keys, field_fill, strict=True) if not filled]
+    if empty:
+        # The column was there (require_source_columns passed) but held no
+        # value in any row, so its layout-vector slot is dead weight.
+        print(
+            f"[{subset}] WARNING: no row carried a value for "
+            f"{', '.join(empty)}; {len(empty)} of {len(keys)} layout counts "
+            "are zero for every profile in this subset",
+            flush=True,
+        )
     print(
         f"[{subset}] {written:,} profiles "
         f"({counts['train']:,} train / {counts['validation']:,} validation) "
@@ -598,6 +749,35 @@ def verify_pool_sources(cache_path: str | Path) -> list[str]:
             problems.append(str(mismatch))
         except OSError as error:
             problems.append(f"{path} cannot be read ({error})")
+
+    # A rewritten source that dropped a serialized field is the one drift a
+    # hash mismatch alone does not explain, and it is the drift that would
+    # silently empty a field on the next rebuild.
+    keys = manifest.get("profile_keys") or []
+    readable = [
+        Path(stored["path"])
+        for stored in shards
+        if stored.get("path") and Path(stored["path"]).is_file()
+    ]
+    if keys and readable:
+        try:
+            missing = shard_missing_columns(readable, [IDENTITY_COLUMN, *keys])
+        except (OSError, pa.ArrowException) as error:
+            problems.append(f"source columns cannot be read ({error})")
+        else:
+            # One line per distinct set of dropped fields: a view that stopped
+            # exporting a column drops it from all sixteen shards at once, and
+            # sixteen identical lines only bury the other problems.
+            grouped: dict[tuple[str, ...], list[str]] = {}
+            for path, absent in sorted(missing.items()):
+                grouped.setdefault(tuple(absent), []).append(Path(path).name)
+            for absent, names in grouped.items():
+                problems.append(
+                    f"{len(names)} of {len(readable)} source shards no longer "
+                    f"have the serialized field(s) {', '.join(absent)} "
+                    f"(e.g. {names[0]}); rebuilding from them would cache "
+                    "those fields as empty"
+                )
     return problems
 
 
@@ -632,12 +812,19 @@ class CachedPooledProfileDataset(TorchDataset):
                 "algorithm": POOL_CACHE_ALGORITHM,
                 "profile_schema": TEN_M_PROFILE_SCHEMA.name,
                 "profile_keys": list(TEN_M_PROFILE_SCHEMA.keys),
-                "profile_serialization": PROFILE_SERIALIZATION,
+                "profile_serialization": TEN_M_PROFILE_SCHEMA.serialization,
                 "qwen_repository": QWEN_REPOSITORY,
                 "qwen_revision": QWEN_REVISION,
                 "encoder_repository": MODERNBERT_REPOSITORY,
                 "encoder_revision": MODERNBERT_REVISION,
             },
+            fail=self._cache_error,
+        )
+        # The normalizer is per subset, so it cannot live in the algorithm
+        # string without invalidating the untouched subset's cache too.
+        require_manifest_values(
+            self.manifest,
+            {"row_normalizer": row_normalizer_name(str(self.manifest.get("subset")))},
             fail=self._cache_error,
         )
         if tokenizer is not None and self.manifest.get(
@@ -689,6 +876,20 @@ class CachedPooledProfileDataset(TorchDataset):
         """Field vocabulary this split's field ids index into."""
         return tuple(self.manifest["profile_keys"])
 
+    @property
+    def field_fill(self) -> dict[str, int]:
+        """Rows of this subset that carried each field, as recorded at build.
+
+        Empty for caches built before the build started recording it. A zero
+        here means the field's layout-vector slot is constant across the whole
+        subset, which is what a source that stopped exporting the column looks
+        like from the reader's side.
+        """
+        recorded = self.manifest.get("field_fill")
+        if not isinstance(recorded, Mapping):
+            return {}
+        return {str(key): int(value) for key, value in recorded.items()}
+
     def stable_source_indices(self) -> tuple[int, ...]:
         values = self._dataset.column_values(
             "source_index", stop=self._index.base_length
@@ -731,7 +932,13 @@ __all__ = [
     "DEFAULT_SUBSETS",
     "DEFAULT_VALIDATION_SIZE",
     "POOL_CACHE_ALGORITHM",
+    "ADDRESS_STREET_NUMBER_NORMALIZER",
+    "ROW_NORMALIZERS",
     "CachedPooledProfileDataset",
     "build_pooled_profile_cache",
+    "prune_profile_address",
+    "row_normalizer_name",
+    "require_source_columns",
+    "shard_missing_columns",
     "verify_pool_sources",
 ]

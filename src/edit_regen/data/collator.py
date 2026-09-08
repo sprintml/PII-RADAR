@@ -488,7 +488,7 @@ class VAEProfileDDIMDataCollator:
         if encoder_tokenizer.padding_side != "right":
             raise ValueError("Profile DDIM requires right-padded ModernBERT inputs")
         # The layout vector is one count per field of the *configured* corpus,
-        # so a 10M-pool run conditions on 27 fields where Privasis has 20.
+        # so a 10M-pool run conditions on 21 fields where Privasis has 20.
         self.profile_keys = validate_profile_keys(profile_keys)
         self.encoder_tokenizer = encoder_tokenizer
         # Trainer uses the processing class for serialization; this collator

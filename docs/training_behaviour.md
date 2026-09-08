@@ -290,6 +290,6 @@ resolves the configured cache's field vocabulary at construction
 (`resolve_profile_keys` in `src/edit_regen/data/contracts.py`, which walks the
 `ConcatDataset` and requires every child to agree). A Privasis run reports its
 twenty fields; a run on the 10.67M pool (`data/profile_pairs=ten_m`) reports its
-twenty-seven, so the same key names the field the cache was actually built with
-— `train/profile_value_token_accuracy/mac_address` rather than a Privasis field
+twenty-one, so the same key names the field the cache was actually built with
+— `train/profile_value_token_accuracy/ip_address` rather than a Privasis field
 that the pool does not contain.
