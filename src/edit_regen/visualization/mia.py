@@ -19,7 +19,7 @@ from matplotlib.lines import Line2D
 from .data import DataError
 from .mia_data import METRICS, MIAData, attack_metrics, load_config, pool_pairs  # noqa: F401 (load_config: family hook)
 from .paper import PaperPlot, PaperStyle, PaperTable, grid, rc
-from .style import paper_style
+from .style import COLORS, HEATMAP_CMAP, MARKERS, PII_LABELS, PII_ORDER, paper_style
 
 ONION_CSV = "onion_w_benign/reference_pii_losses/smol_rmia_6refs_raw.csv"
 PRIVASIS_CSV = "privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv"
@@ -52,13 +52,8 @@ REDACTION_COHORTS = {
     "95%": _pair("onion_w_benign", "smol_text_pretrain_95", "onion_text_pretrain_{part}_95_w_pii"),
 }
 LABELS = {
+    **PII_LABELS,
     "scenario0": "No scrubbing",
-    "birth_place|city": "Birthplace",
-    "birthdate": "Birth date",
-    "credit_card|number": "Credit card",
-    "email": "Email",
-    "phone_number": "Phone",
-    "public_ipv4": "IPv4",
     "de_regen": "ReGen (DE)",
     "jap_regen": "ReGen (JA)",
     "redacted": "Redacted",
@@ -77,8 +72,6 @@ ORDER = [
     "scenario0", "redacted", "removed", "random", "shuffle", "regen", "de_regen", "jap_regen",
     "openpipe", "piiranha", "presidio", "privacy_filter", "privasis", "scrubadub",
 ]  # fmt: skip
-COLORS = ["#6F777C", "#D55E00", "#139FCD", "#8A5FA8", "#009E73", "#C18B19", "#052B38", "#CC79A7"]
-MARKERS = ["o", "s", "^", "D", "v", "P", "X", "<"]
 LOSS_LABELS = {
     "out_token_mean": "Mean token loss (out references)",
     "L_in": "Summed loss (mean over in references)",
@@ -108,8 +101,13 @@ def _label(value, style=None):
     return (style.labels if style else {}).get(value, LABELS.get(value, value))
 
 
-def _order(values):
-    return sorted(set(values), key=lambda v: (ORDER.index(v) if v in ORDER else len(ORDER), str(v)))
+def _order(values, order=ORDER):
+    """Strategies (or PII types) in the paper's fixed order, unknown names last alphabetically."""
+    return sorted(set(values), key=lambda v: (order.index(v) if v in order else len(order), str(v)))
+
+
+def _piis(values):
+    return _order(values, PII_ORDER)
 
 
 def _mapping(values, name):
@@ -203,12 +201,10 @@ def _series_legend(fig, entries, style, *, heading=None):
         loc="outside upper center",
         ncol=len(labels),
         frameon=False,
-        columnspacing=1.2,
-        handletextpad=0.4,
     )
 
 
-def _heatmap(ax, fig, matrix, style, title, *, signed=False, cmap="YlOrRd"):
+def _heatmap(ax, fig, matrix, style, title, *, signed=False, cmap=HEATMAP_CMAP):
     values = matrix.to_numpy(float)
     if signed:
         limit = max(float(np.nanmax(np.abs(values))) if np.isfinite(values).any() else 0, 1e-12)
@@ -231,7 +227,7 @@ def _heatmap(ax, fig, matrix, style, title, *, signed=False, cmap="YlOrRd"):
                 f"{value:.{digits}f}" if np.isfinite(value) else "N/A",
                 ha="center",
                 va="center",
-                fontsize=style.font_size - 1,
+                fontsize=style.font_size - 2,  # footnote size, like tick labels
                 color="white" if abs(value) > 0.65 * limit else "#17252D",
             )
     fig.colorbar(artist, ax=ax, shrink=0.75, pad=0.02)
@@ -655,7 +651,7 @@ def plot_mia_redaction(data=None, *, style=None, **options):
     table = table_mia_redaction(data, **options)
     style = style or PaperStyle(width_pt=480)
     frame = table.data
-    piis, strategies = list(frame.pii_type.unique()), _order(frame.strategy)
+    piis, strategies = _piis(frame.pii_type), _order(frame.strategy)
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, len(piis), columns=table.parameters["columns"], height=2.15)
         for ax, pii in zip(axes.flat, piis):
@@ -684,7 +680,7 @@ def plot_mia_redaction(data=None, *, style=None, **options):
                 xlim=style.xlim or (-5, 103),
             )
             ax.set_xticks(sorted(frame.protection_pct.unique()))
-            ax.grid(alpha=0.15)
+            ax.grid()
         if style.legend:
             handles, labels = axes.flat[0].get_legend_handles_labels()
             fig.legend(handles, labels, loc="outside lower center", ncol=min(4, len(labels)), frameon=False)
@@ -696,28 +692,28 @@ def _heatmap_plot(table, style, views):
     # Several backbones with identical strategy labels must remain separate.
     if frame[["model", "dataset", "strategy"]].drop_duplicates().strategy.duplicated().any():
         raise DataError("Several model/dataset identities share a strategy; narrow the CSV or pickle glob")
-    strategies, piis = _order(frame.strategy), list(frame.pii_type.unique())
+    strategies, piis = _order(frame.strategy), _piis(frame.pii_type)
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, len(views), columns=len(views), height=2.8)
-        for ax, (value, title, palette) in zip(axes.flat, views):
+        for ax, (value, title) in zip(axes.flat, views):
             matrix = frame.pivot(index="pii_type", columns="strategy", values=value).reindex(
                 index=piis, columns=strategies
             )
-            _heatmap(ax, fig, matrix, style, title, cmap=palette)
+            _heatmap(ax, fig, matrix, style, title)
     return PaperPlot(fig, axes, table, style)
 
 
 def plot_mia_scrubbers(data=None, *, style=None, **options):
     table = table_mia_scrubbers(data, **options)
-    views = [("mean_pct", f"{table.parameters['metric']} (%)", "YlOrRd")]
+    views = [("mean_pct", f"{table.parameters['metric']} (%)")]
     if table.parameters["show_detection"]:
-        views.append(("detection_pct", "PII detection TPR (%)", "Blues"))
+        views.append(("detection_pct", "PII detection TPR (%)"))
     return _heatmap_plot(table, style or PaperStyle(width_pt=480, annotate=True), views)
 
 
 def plot_mia_loss_attack(data=None, *, style=None, **options):
     table = table_mia_loss_attack(data, **options)
-    views = [("mean_pct", f"{table.parameters['metric']} (%)", "YlOrRd")]
+    views = [("mean_pct", f"{table.parameters['metric']} (%)")]
     return _heatmap_plot(table, style or PaperStyle(width_pt=480, annotate=True), views)
 
 
@@ -731,7 +727,7 @@ def _comparison_plot(table, style):
             matrix = (
                 frame[frame.cohort == cohort]
                 .pivot(index="pii_type", columns="strategy", values="mean_pct")
-                .reindex(index=frame.pii_type.unique(), columns=_order(frame.strategy))
+                .reindex(index=_piis(frame.pii_type), columns=_order(frame.strategy))
             )
             _heatmap(ax, fig, matrix, style, f"{_label(cohort, style)}\n{table.parameters['metric']} (%)")
     return PaperPlot(fig, axes, table, style)
@@ -769,7 +765,11 @@ def _relation_plot(
     error_scale = table.parameters["error_scale"]
     row_values = list(frame[rows].dropna().unique()) if rows else [None]
     col_values = list(frame[cols].dropna().unique())
-    series_values = sorted(frame[series].dropna().unique(), key=lambda v: (isinstance(v, str), str(v)))
+    series_values = (
+        _piis(frame[series].dropna())
+        if series == "pii_type"
+        else sorted(frame[series].dropna().unique(), key=lambda v: (isinstance(v, str), str(v)))
+    )
     ncols = len(col_values) if len(row_values) > 1 else min(int(columns or len(col_values)), len(col_values))
     count = len(row_values) * len(col_values)
     if rows:
@@ -800,7 +800,7 @@ def _relation_plot(
                         linestyle="none",
                         capsize=2,
                         markersize=style.marker_size,
-                        color=style.colors.get(str(key), COLORS[(i + 1) % len(COLORS)]),
+                        color=style.colors.get(str(key), COLORS[i % len(COLORS)]),
                         label=label,
                     )
                     legend.setdefault(label, artist)
@@ -817,7 +817,7 @@ def _relation_plot(
                     ylabel=row_label(row) if ylabel_all or index % ncols == 0 else "",
                     xlim=style.xlim or (-3, 103),
                 )
-                ax.grid(alpha=0.15)
+                ax.grid()
         for metric in frame.metric.unique():
             selected = [(ax, panel) for ax, panel in panels if (panel.metric == metric).all()]
             limits = style.ylim or ylim
@@ -1099,14 +1099,15 @@ def _distribution_plot(table, style):
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, frame.pii_type.nunique(), columns=parameters["columns"], height=2.1)
         legend = {}
-        for ax, (pii, group) in zip(axes.flat, frame.groupby("pii_type", sort=False)):
+        for ax, pii in zip(axes.flat, _piis(frame.pii_type)):
+            group = frame[frame.pii_type == pii]
             for i, (cohort, membership) in enumerate(series):
                 selected = curves[
                     (curves.pii_type == pii) & (curves.cohort == cohort) & (curves.membership == membership)
                 ]
                 stats = group[(group.cohort == cohort) & (group.membership == membership)].iloc[0]
                 label = _label(cohort, style) + (f" · {membership}" if membership != "All" else "")
-                color = style.colors.get(label, style.colors.get(cohort, COLORS[(i + 1) % len(COLORS)]))
+                color = style.colors.get(label, style.colors.get(cohort, COLORS[i % len(COLORS)]))
                 if not selected.empty:
                     (artist,) = ax.plot(
                         selected.loss, selected.density, label=label, color=color, linewidth=style.linewidth
@@ -1135,7 +1136,7 @@ def _distribution_plot(table, style):
             ax.set(title=title, xlabel=xlabel, ylabel="Density", ylim=(0, None))
             if style.xlim:
                 ax.set_xlim(style.xlim)
-            ax.grid(alpha=0.15)
+            ax.grid()
             if group.samples.sum() == 0:
                 ax.text(0.5, 0.5, "N/A", transform=ax.transAxes, ha="center")
         _series_legend(fig, legend, style)
@@ -1267,7 +1268,7 @@ def plot_mia_loss_differences(data=None, *, style=None, **options):
         fig, axes = grid(style, 3, columns=3, height=2.8)
         for ax, (statistic, group) in zip(axes.flat, frame.groupby("statistic", sort=False)):
             matrix = group.pivot(index="pii_type", columns="comparison", values="mean").reindex(
-                index=frame.pii_type.unique(), columns=frame.comparison.unique()
+                index=_piis(frame.pii_type), columns=frame.comparison.unique()
             )
             direction = (
                 table.parameters["lr_direction"].replace("_", " ")

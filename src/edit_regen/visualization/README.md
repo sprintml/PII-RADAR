@@ -25,7 +25,7 @@ python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.p
 | File | Role |
 | --- | --- |
 | `data.py` | `collect` snapshot, `Bundle`, `load_bundle`, `validate_bundle` (report inputs) |
-| `style.py` | palette, typography, shared axes helpers adapted from `sources/plot_utils.py` |
+| `style.py` | palette, typography, markers and shared axes helpers ported from `sources/plot_utils.py` (keep in sync) |
 | `export.py` | `Writer`: figures, tables, captions, review books, manifests for the report |
 | `vae.py`, `tables.py`, `downstream.py` | report figures and tables (VAE lineage; historical DM/ReGen PoC mockups) |
 | `audit.py`, `quality.py` | independent check of the narrative report's numbers; optional PyMuPDF output QA |

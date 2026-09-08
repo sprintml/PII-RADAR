@@ -7,10 +7,10 @@ shared:
   digits: 2
   style:
     width_pt: 480
-    font_size: 8
+    font_size: 9             # plot_utils main text; labels 8, ticks 7
     dpi: 120
-    marker_size: 4
-    linewidth: 0.9
+    marker_size: 5
+    linewidth: 1.25
     legend: true
     colors: {}
     labels: {}

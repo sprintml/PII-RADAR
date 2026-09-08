@@ -13,10 +13,10 @@ from .style import (
     COLORS,
     GOLD,
     GRAY,
+    HEATMAP_CMAP,
     INK,
     ONECOL,
     RED,
-    SEQUENTIAL,
     SUBSET_COLORS,
     SUBSET_LABELS,
     SUBSET_MARKERS,
@@ -863,7 +863,7 @@ def retrieval(b: Bundle, w: Writer):
     vmax = max(np.max(a) for a in matrices)
     for i, (subset, values) in enumerate(zip(b.subsets, matrices)):
         ax = axes[0, i]
-        mesh = ax.imshow(values, cmap=SEQUENTIAL, vmin=0, vmax=vmax, interpolation="nearest")
+        mesh = ax.imshow(values, cmap=HEATMAP_CMAP, vmin=0, vmax=vmax, interpolation="nearest")
         panel(
             ax,
             "ab"[i],

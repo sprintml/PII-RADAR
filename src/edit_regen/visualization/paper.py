@@ -22,7 +22,7 @@ import yaml
 
 from .data import REPO, DataError, sha256, write_json
 from .export import tex_escape
-from .style import BLUE, GRAY, INK, paper_style
+from .style import BLUE, FONT_SIZE_MAIN_PT, GRAY, INK, LINE_WIDTH_PT, MARKER_SIZE_PT, font_sizes, paper_style
 
 CONFIG_DIR = REPO / "config/visualization"
 
@@ -170,9 +170,9 @@ class PaperStyle:
 
     width_pt: float = 230
     height_in: float | None = None
-    font_size: float = 8
-    marker_size: float = 4
-    linewidth: float = 0.9
+    font_size: float = FONT_SIZE_MAIN_PT  # plot_utils hierarchy: labels one point smaller, ticks two
+    marker_size: float = MARKER_SIZE_PT
+    linewidth: float = LINE_WIDTH_PT
     dpi: int = 120
     title: str | None = None
     legend: bool = True
@@ -199,13 +199,9 @@ class PaperStyle:
 def rc(style: PaperStyle):
     return matplotlib.rc_context(
         {
-            "font.size": style.font_size,
-            "axes.labelsize": style.font_size,
-            "axes.titlesize": style.font_size,
-            "xtick.labelsize": style.font_size - 1,
-            "ytick.labelsize": style.font_size,
-            "legend.fontsize": style.font_size - 1,
+            **font_sizes(style.font_size),
             "lines.linewidth": style.linewidth,
+            "lines.markersize": style.marker_size,
         }
     )
 
@@ -229,7 +225,7 @@ def grid(style: PaperStyle, count=1, *, columns=1, height=2.5):
     for ax in axes.flat[count:]:
         ax.set_visible(False)
     if style.title:
-        fig.suptitle(style.title, fontsize=style.font_size)
+        fig.suptitle(style.title)
     return fig, axes
 
 

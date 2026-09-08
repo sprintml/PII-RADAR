@@ -10,9 +10,9 @@ shared:
   digits: 1                # table display precision; CSV retains full precision
   style:
     width_pt: 230           # one column; 480 for two columns
-    font_size: 8
-    marker_size: 4
-    linewidth: 0.9
+    font_size: 9             # plot_utils main text; labels 8, ticks 7
+    marker_size: 5
+    linewidth: 1.25
     dpi: 120
     title: null            # leave the claim in the paper's caption by default
     legend: true

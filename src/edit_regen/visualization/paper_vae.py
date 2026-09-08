@@ -20,7 +20,7 @@ from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS, TEN_M_PROFILE
 
 from .data import DEFAULT_CONFIG, MEAN, DataError, load_config
 from .paper import LiveFiles, PaperPlot, PaperStyle, PaperTable, grid, rc
-from .style import BLUE, GRAY, SUBSET_LABELS, SUBSET_MARKERS, paper_style, pretty
+from .style import BLUE, GRAY, SHADING_ALPHA, SUBSET_LABELS, SUBSET_MARKERS, paper_style, pretty
 
 # Every default field must be one the schema still scores: a stale name fails at
 # import rather than reaching `reindex`, which would draw the row as a silent gap.
@@ -239,7 +239,7 @@ def _paired_dots(
                 reference[good],
                 color=style.colors[subset],
                 linewidth=style.linewidth,
-                alpha=0.3,
+                alpha=SHADING_ALPHA,
             )
             # Zero format coverage is unavailable and has no target tick; for
             # truncated template listings one side can be known independently.
@@ -282,7 +282,7 @@ def _paired_dots(
     # Template rows are literal shape strings (D/a/A runs), never prettified.
     ax.set_yticks(range(len(rows)), [style.labels.get(r, pretty(r) if key == "field" else r) for r in rows])
     ax.set_ylim(len(rows) - 0.55, -0.55)
-    ax.grid(axis="x", alpha=0.4)
+    ax.grid(axis="x")
     ax.set_axisbelow(True)
     ax.tick_params(axis="y", length=0)
     if log:
@@ -593,7 +593,7 @@ def plot_field_templates(data=None, *, style=None, **options):
             ax.set_yticks(range(len(subsets)), [SUBSET_LABELS[s] for s in subsets])
             ax.set_ylim(len(subsets) - 0.55, -0.55)
             ax.set_xlabel(f"Mass in top {parameters['top_k']} templates (%)")
-            ax.grid(axis="x", alpha=0.4)
+            ax.grid(axis="x")
             ax.tick_params(axis="y", length=0)
             if style.legend:
                 fig.legend(loc="outside upper center", ncol=min(3, len(distributions)))
