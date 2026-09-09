@@ -148,18 +148,25 @@ its own.
 
 The catalog (`config/visualization/paper.yaml`; `smaller_beta.yaml` keeps the
 superseded 10M one-slot lineage) lists one continued-training lineage in stage
-order. Each stage has a `label`, its cumulative `epoch`, a `phase` (consecutive
-stages with the same phase are shaded and named together on the x axis; a
-` · ` in the name breaks the axis label into two lines), a snapshot `directory`,
-a `checkpoint_prefix` and the evaluation `source` with a `{subset}` placeholder.
+order. Each stage has a `label`, its cumulative `epoch`, a `phase` and its short `tag`
+(consecutive stages sharing a phase get one tag in a row under the x ticks, with a
+dotted rule at each change of phase, so grouping never costs space inside the axes),
+a snapshot `directory`, a `checkpoint_prefix` and the evaluation `source` with a
+`{subset}` placeholder.
 `vae.title`, `vae.note` and `vae.epoch_label` feed the README, captions and axis
 label. Whether a stage is variational comes from its manifest: autoencoder
 evaluations have two routes and no posterior tables, and loading maps their
 `deterministic`/`shuffled_deterministic` routes onto the posterior-mean and
 shuffled routes (`data.ROUTE_ALIASES`), so mixed AE-to-VAE lineages are one
 series; posterior views cover the variational stages only. Figures plot stages at
-equal spacing labelled with cumulative epochs (`Bundle.x`). The `dm`/`regen`
-mockup sections render only when the catalog lists their sources.
+equal spacing labelled with cumulative epochs (`Bundle.x`), and a panel that only
+applies to part of the lineage restricts its axis to those stages rather than
+leaving blank space (`epoch_axis(positions=...)`). Two main figures carry the
+result — `main/lineage` (value-token accuracy, canonical parse rate, aggregate
+latent variance against the prior) and `main/identifiers` (per-field shape and
+exact recovery at the final checkpoint) — with controls, per-field matrices,
+posterior geometry and diversity in the appendix. The `dm`/`regen` mockup sections
+render only when the catalog lists their sources.
 
 `collect` copies only the catalog's listed evaluations (the metric CSVs and the
 manifest per evaluation, optional downstream JSON files, context sources) and

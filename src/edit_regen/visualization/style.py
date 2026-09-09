@@ -178,46 +178,56 @@ def panel(ax, letter, title):
     ax.set_axisbelow(True)
 
 
-def epoch_axis(ax, bundle, *, percent=False, phases=True):
-    """Stage-order x axis labelled with cumulative epochs; catalog phases shaded and named.
+def _tag_runs(bundle, index):
+    """Runs of consecutive plotted stages sharing a catalog phase, as (first, last, tag)."""
+    runs: list[list] = []
+    for i in index:
+        if runs and runs[-1][2] == bundle.stages[i]["phase"]:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i, bundle.stages[i]["phase"], bundle.tags[i]])
+    return [(bundle.x[first], bundle.x[last], tag) for first, last, _, tag in runs]
 
-    Call after plotting: the top of the y range is extended to hold the phase names,
-    so nothing drawn later lands underneath them.
+
+def epoch_axis(ax, bundle, *, percent=False, phases=True, positions=None, floor=None, label=True):
+    """Lineage x axis: one tick per stage, labelled with its cumulative epoch.
+
+    Phase tags sit in a row under the ticks, one per run of stages sharing a phase,
+    and a dotted rule marks each change of phase, so grouping costs no space inside
+    the axes and nothing is ever drawn over the data. Pass ``positions`` to restrict
+    the axis to part of the lineage, so a panel that only applies there has no blank
+    space. ``floor`` starts a percentage axis below the lowest plotted value.
     """
-    ax.set_xticks(bundle.x, [str(e) for e in bundle.epochs])
-    ax.set_xlabel(bundle.config["vae"].get("epoch_label", "Cumulative training epoch"))
-    ax.set_xlim(-0.6, len(bundle.x) - 0.4)
+    index = list(range(len(bundle.stages))) if positions is None else list(positions)
+    ax.set_xticks([bundle.x[i] for i in index], [str(bundle.epochs[i]) for i in index])
+    # A panel beside one that already names the axis keeps the reserved tag row and
+    # drops the repeated text, which a narrow panel cannot fit anyway.
+    name = bundle.config["vae"].get("epoch_label", "Cumulative training epoch") if label else ""
+    ax.set_xlabel(f"\n{name}" if phases else name)
+    ax.set_xlim(min(index) - 0.6, max(index) + 0.6)
     ax.grid(axis="y")
     if percent:
-        ax.set_ylim(0, 103)
-        ax.set_yticks(range(0, 101, 20))
-    if not phases or len(bundle.phases) < 2:
+        low = 0 if floor is None else floor
+        ax.set_ylim(low, 100.5)
+        ax.set_yticks(range(int(math.ceil(low / 10) * 10), 101, 10 if low >= 40 else 20))
+    if not phases:
         return
-    band = 0.2
-    low, high = ax.get_ylim()
-    ticks = [t for t in ax.get_yticks() if low <= t <= high]
-    if ax.get_yscale() == "log":
-        ax.set_ylim(low, high * (high / low) ** band)
-    else:
-        ax.set_ylim(low, high + (high - low) * band)
-    ax.set_yticks(ticks)
-    start = -0.6
-    for i, (name, epochs) in enumerate(bundle.phases):
-        end = start + len(epochs)
-        if i % 2:
-            ax.axvspan(start, end, color=GOLD, alpha=0.15, linewidth=0, zorder=0)
-        ax.text(
-            (start + end) / 2,
-            1 - band / (1 + band) / 2,
-            name.replace(" · ", "\n"),
-            transform=ax.get_xaxis_transform(),
+    for first, last, tag in _tag_runs(bundle, index):
+        ax.annotate(
+            tag,
+            xy=((first + last) / 2, 0),
+            xycoords=("data", "axes fraction"),
+            xytext=(0, -13),
+            textcoords="offset points",
             ha="center",
-            va="center",
-            fontsize=5.5,
-            linespacing=1.1,
+            va="top",
+            fontsize=FONT_SIZE_FOOTNOTE_PT - 1.5,
             color=GRAY,
+            annotation_clip=False,
         )
-        start = end
+    for boundary in bundle.phase_boundaries:
+        if min(index) < boundary <= max(index):
+            ax.axvline(boundary - 0.5, color=GRAY, linewidth=0.4, linestyle=":", zorder=0)
 
 
 def subset_line(ax, x, y, subset, *, label=None, **kwargs):

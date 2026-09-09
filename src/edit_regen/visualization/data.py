@@ -87,6 +87,7 @@ def load_config(path: Path = DEFAULT_CONFIG) -> dict:
         if Path(s["directory"]).name != s["directory"]:
             raise DataError("Stage directory must be one path component")
         s.setdefault("phase", s["label"])
+        s.setdefault("tag", s["phase"])
     return config
 
 
@@ -205,6 +206,16 @@ class Bundle:
     def x(self) -> np.ndarray:
         """Plot positions: stage order, labelled with cumulative epochs by style.epoch_axis."""
         return np.arange(len(self.stages))
+
+    @property
+    def tags(self) -> list[str]:
+        """Short per-stage phase tag, carried in the x tick labels by style.epoch_axis."""
+        return [s["tag"] for s in self.stages]
+
+    @property
+    def phase_boundaries(self) -> list[int]:
+        """Stage indices where the catalog phase changes."""
+        return [i for i in range(1, len(self.stages)) if self.stages[i]["phase"] != self.stages[i - 1]["phase"]]
 
     @property
     def subsets(self) -> list[str]:
