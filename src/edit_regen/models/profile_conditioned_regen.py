@@ -13,6 +13,7 @@ from src.edit_regen.config import (
     ProfileEncoderConfig,
     ProfileProjectorConfig,
     ProfileQFormerConfig,
+    ProfileVAEConfig,
     TrainableComponentsConfig,
 )
 from src.edit_regen.data.contracts import (
@@ -30,7 +31,7 @@ from .lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from .profile_encoder import ModernBERTwQFormer, ModernBertProfileEncoder
+from .profile_encoder import GaussianProfileLatent, ModernBERTwQFormer, ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
 from .regen import Qwen3RegenLM
 
@@ -101,11 +102,49 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         self.lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
 
+    def _attach_reconstruction_posterior(self, metadata: Mapping) -> None:
+        """Restore the VAE conditioning topology without introducing trainables."""
+        topology = metadata.get("posterior_topology")
+        if not isinstance(topology, Mapping):
+            raise ValueError("Variational initialization requires posterior_topology")
+        required = {
+            "input_dim": self.encoder.output_dim,
+            "output_dim": self.encoder.output_dim,
+            "slots": self.encoder.output_slots,
+            "activation": "SiLU",
+            "mean_parameterization": "residual_delta",
+            "scale_parameterization": "clamped_log_variance",
+            "prior": "standard_normal",
+        }
+        mismatches = {key: (topology.get(key), value) for key, value in required.items()
+                      if topology.get(key) != value}
+        if mismatches:
+            raise ValueError(f"Incompatible reconstruction posterior: {mismatches}")
+        if hasattr(self, "posterior"):
+            if dict(topology) != self.posterior_topology:
+                raise ValueError("Cannot replace an attached posterior with a different topology")
+            return
+        vae_config = ProfileVAEConfig(**{key: topology[key] for key in
+            ("intermediate_dim", "log_variance_init", "min_log_variance", "max_log_variance")})
+        vae_config.validate()
+        self.posterior = GaussianProfileLatent(self.encoder.output_dim, vae_config).to(
+            device=next(self.parameters()).device, dtype=torch.float32)
+        self.posterior.requires_grad_(False)
+        self.posterior.eval()
+        self.posterior_topology = dict(topology)
+
+    def prepare_checkpoint_load(self, metadata: Mapping) -> None:
+        """Attach saved conditioning modules before canonical state-key checks."""
+        if metadata.get("checkpoint_type") == "profile_conditioned_regen" and metadata.get("format_version") == 3:
+            if metadata.get("conditioning") != "posterior_mean":
+                raise ValueError("Conditioned ReGen v3 requires posterior-mean conditioning")
+            self._attach_reconstruction_posterior(metadata)
+
     def load_reconstruction_initialization(
         self,
         checkpoint_path: str | Path,
     ) -> Path:
-        """Import encoder, projector, and decoder LoRAs from a profile model."""
+        """Import the complete conditioning stack and decoder LoRAs."""
         if not hasattr(self, "encoder"):
             raise RuntimeError("Attach profile conditioning before initialization")
         path = resolve_model_checkpoint(checkpoint_path)
@@ -116,10 +155,12 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         source_state = payload.get("state_dict")
         if not isinstance(metadata, Mapping) or not isinstance(source_state, dict):
             raise ValueError("Profile initialization requires an adapter checkpoint")
-        if metadata.get("format_version") not in {4, 5}:
-            raise ValueError("Profile initialization requires a v4/v5 adapter")
+        variational = metadata.get("checkpoint_type") == "variational_profile_encoder_decoder_adapter"
+        supported = metadata.get("format_version") == 2 if variational else metadata.get("format_version") in {4, 5}
+        if not supported:
+            raise ValueError("Profile initialization requires a deterministic v4/v5 or variational v2 adapter")
         required_metadata = {
-            "checkpoint_type": "profile_encoder_decoder_adapter",
+            "checkpoint_type": "variational_profile_encoder_decoder_adapter" if variational else "profile_encoder_decoder_adapter",
             "base_model_name_or_path": self.base_model_name_or_path,
             "qwen_revision": self.qwen_revision,
             "qwen_attention_mode": "bidirectional",
@@ -172,10 +213,12 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             raise ValueError("Profile initialization tokenizer fingerprint is invalid")
         if metadata.get("component_hashes") != checkpoint_component_hashes(source_state):
             raise ValueError("Profile initialization component hashes are invalid")
+        if variational:
+            self._attach_reconstruction_posterior(metadata)
 
         selected: dict[str, Tensor] = {}
         for name, value in source_state.items():
-            if name.startswith("encoder.") or name.startswith("projector."):
+            if name.startswith(("encoder.", "projector.")) or (variational and name.startswith("posterior.")):
                 selected[name] = value
             elif name.startswith("decoder.") and (
                 name.endswith(".lora_A") or name.endswith(".lora_B")
@@ -187,6 +230,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             for name in current
             if name.startswith("encoder.")
             or name.startswith("projector.")
+            or name.startswith("posterior.")
             or name.endswith(".lora_A")
             or name.endswith(".lora_B")
         }
@@ -202,13 +246,16 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
                 f"Unexpected profile initialization keys: {incompatible.unexpected_keys}"
             )
         self.initialization_ancestry = {
-            "operation": "profile_reconstruction_warm_start",
+            "operation": "variational_reconstruction_posterior_mean_warm_start" if variational else "profile_reconstruction_warm_start",
             "source_checkpoint": str(path.resolve()),
             "source_sha256": sha256_file(path),
             "source_format_version": metadata.get("format_version"),
-            "transferred_components": ["encoder", "projector", "decoder_lora"],
+            "transferred_components": ["encoder", "posterior", "projector", "decoder_lora"] if variational else ["encoder", "projector", "decoder_lora"],
             "discarded_components": ["canvas"],
         }
+        if variational:
+            self.initialization_ancestry["conditioning"] = "posterior_mean"
+            self.initialization_ancestry["posterior_component_sha256"] = metadata["component_hashes"]["posterior"]
         return path
 
     def finalize_trainability(self) -> None:
@@ -241,6 +288,8 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             self.encoder.eval()
         if hasattr(self, "projector") and "projector" not in self.trainable_components:
             self.projector.eval()
+        if hasattr(self, "posterior"):
+            self.posterior.eval()
         return self
 
     def gradient_checkpointing_enable(self, *args, **kwargs):
@@ -321,6 +370,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             if profile_code is None
             else profile_code
         )
+        # profile_code is always the RAW encoder output, including the shared
+        # code cached by two-pass CTC and generation. Transform it exactly once
+        # here so gate evaluation and both training passes use the same latent.
+        if hasattr(self, "posterior"):
+            pooled = self.posterior(pooled, sample=False).mean
         projected = self.projector(pooled)
         if projected.shape != (
             batch_size,
@@ -358,7 +412,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
 
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity and initialization metadata for conditioned checkpoints."""
-        return {
+        metadata = {
             "checkpoint_type": "profile_conditioned_regen",
             "format_version": 2,
             "base_model_name_or_path": self.base_model_name_or_path,
@@ -400,6 +454,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             "trainable_components": list(self.trainable_components),
             "initialization_ancestry": dict(self.initialization_ancestry),
         }
+        if hasattr(self, "posterior"):
+            metadata.update({"format_version": 3, "conditioning": "posterior_mean",
+                             "posterior_topology": dict(self.posterior_topology)})
+        return metadata
 
     def checkpoint_state_dict(self) -> dict[str, Tensor]:
         """Save every non-base component, or all Qwen weights after a dense merge."""
@@ -408,6 +466,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         for name, value in state.items():
             include = (
                 name.startswith("encoder.")
+                or name.startswith("posterior.")
                 or name.startswith("projector.")
                 or name.startswith("copy_gate.")
             )

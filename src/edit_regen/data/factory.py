@@ -147,6 +147,13 @@ def build_data_bundle(
         encoder_tokenizer=encoder_tokenizer,
         catalog=catalog,
     )
+    if any(getattr(child, "requires_variable_length_objective", False)
+           for child in getattr(dataset, "datasets", (dataset,))):
+        raise ValueError(
+            "This dataset stores variable-length replacement targets separately from "
+            "detection labels. Use experiments.profile_conditioned_500k.train; the "
+            "aligned production trainers cannot consume its replacement objective."
+        )
     if mode is DataMode.VAE_PROFILE_DDIM:
         return DataBundle(
             dataset=dataset,

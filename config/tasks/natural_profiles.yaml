@@ -1,0 +1,11 @@
+# Source-side detection labels and separate variable-length replacement targets.
+# These caches require the experimental CTC training procedure, not aligned CE.
+natural_profile_conditioned_500k_train:
+  _target_: src.edit_regen.data.natural.CachedNaturalProfileDataset
+  cache_path: data/profile_conditioned_500k/dclm_500k_v4
+  split: train
+
+natural_profile_conditioned_500k_validation:
+  _target_: src.edit_regen.data.natural.CachedNaturalProfileDataset
+  cache_path: data/profile_conditioned_500k/dclm_500k_v4
+  split: validation

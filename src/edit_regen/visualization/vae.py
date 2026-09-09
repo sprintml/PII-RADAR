@@ -132,12 +132,11 @@ def main_lineage(b: Bundle, w: Writer):
         ax.set_ylim(0, 1.32)
         ax.set_yticks([0, 0.5, 1.0])
         ax.text(variational[0] - 0.55, 1.03, "Standard-normal prior", fontsize=6.3, color=GRAY, va="bottom")
-        # Only the endpoints are annotated: a long variational phase would otherwise
-        # print more KL labels than the panel is wide.
-        ends = {variational[0]: "left", variational[-1]: "right"} if len(variational) > 1 else {variational[0]: "center"}
-        for p, align in ends.items():
+        # Only the endpoints are annotated, in thousands: a long variational phase
+        # would otherwise print more KL labels than the panel is wide.
+        for p in dict.fromkeys([variational[0], variational[-1]]):
             kl = np.mean([series(b, "posterior_summary", "kl_per_profile_mean", s)[p] for s in b.subsets])
-            ax.text(b.x[p], 1.19, f"KL {kl:,.0f}", ha=align, fontsize=6.3, color=INK)
+            ax.text(b.x[p], 1.19, f"KL {kl / 1000:.1f}k", ha="center", fontsize=6.3, color=INK)
         epoch_axis(ax, b, positions=variational, label=False)
     controls = 100 * b.select("route_summary", route=SHUFFLED).value_accuracy
     schema = 100 * b.select("validity", route=MEAN, flag="schema_valid").rate
