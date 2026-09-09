@@ -1,9 +1,0 @@
-# @package trainer
-
-defaults:
-  - base
-  - _self_
-
-name: low_lr
-learning_rate: 0.00001
-lambda_copy: 0.1

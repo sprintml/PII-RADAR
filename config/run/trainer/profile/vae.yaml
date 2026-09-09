@@ -1,7 +1,7 @@
 # @package trainer
 
 defaults:
-  - campaign_modernbert
+  - autoencoder
   - _self_
 
 name: vae
@@ -14,5 +14,4 @@ vae_kl_warmup_ratio: 0.2
 vae_kl_beta_max: 0.001
 
 num_train_epochs: 10
-global_train_batch_size: 1024
 save_strategy: "no"

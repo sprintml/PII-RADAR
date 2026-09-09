@@ -7,7 +7,7 @@ defaults:
   - /trainer/conditioned_regen: base
   - /model/encoder: modernbert_pretrained
   - /model/projector: base
-  - /model/lora: rank8
+  - /model/lora: rank64
   - /model/trainable: loras_copy_gate
   - _self_
 

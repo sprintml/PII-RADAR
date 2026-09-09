@@ -8,10 +8,10 @@ defaults:
   - /model/architecture: profile_encoding_qwen3
   - /model/backbone: qwen3_0_6b
   - /data/profile_pairs: ten_m
-  - /trainer/profile: campaign_modernbert
+  - /trainer/profile: autoencoder
   - /model/encoder: modernbert_pretrained
   - /model/projector: base
-  - /model/lora: rank8
+  - /model/lora: rank64
   - _self_
 
 # `_self_` is last in the defaults list above, so these win over whichever
@@ -20,5 +20,5 @@ trainer:
   # The 10.57M-profile pool is ~10,300 optimizer steps per epoch at
   # global_train_batch_size=1024, so three epochs is already ~31k steps —
   # roughly 3x the old 10-epoch Privasis campaign, at twice the sequence length.
-  num_train_epochs: 3
+  num_train_epochs: 10
   save_strategy: epoch

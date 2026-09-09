@@ -16,7 +16,8 @@ warmup_steps: 0.03
 global_train_batch_size: 128
 per_device_train_batch_size: 32
 
-bf16: true
+bf16: false
+lambda_copy: 0.1
 
 # Scalar reductions happen at this cadence; decoded W&B tables are independent.
 logging_steps: 25
