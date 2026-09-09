@@ -172,6 +172,28 @@ and `pretrained_ckpt_path`-based resume contract for the trained denoiser
 checkpoint. The wandb text-decode monitor and `src.edit_regen.evaluate` CLI
 path are only implemented for `preset=ddim/vae` so far.
 
+Every `ddim_decode_logging_steps` optimizer steps that monitor samples
+`ddim_format_samples` latents (100) from fixed noise on rank zero, decodes them
+in chunks of `ddim_decode_samples` (10), and reports the whole-profile validity
+rates (`ddim_monitor/*_rate`) over the full cohort; only the first
+`ddim_decode_samples` decoded profiles are appended to the
+`ddim_monitor/samples` W&B table. Identifier values in the parsed profiles are
+scored the way the reconstruction eval scores them: `ddim_monitor/format/
+{field}/template_rate`, `relaxed_template_rate` and `region_template_rate` are
+mined-template validity against the union of `ddim_format_inventories` (the
+cohort mixes both held-out subsets, so both subsets' inventories are listed),
+with `region` taken from the profile's own `region` entry; `semantic_rate` is
+`format_verification.semantics.semantic_valid` over the values it can check
+(`semantic_checked`), which exists only for `credit_card_number`,
+`date_of_birth`, `card_expiry`, `cvv`, `ip_address` and `email`. The
+denominator is the number of values the parsed samples actually state
+(`.../values`), so a field the decoder drops or misspells the key of is absent
+from that step rather than counted as invalid; `field_presence_match_rate`
+covers that failure. Unprefixed `ddim_monitor/format/*` pools all identifier
+fields, and `profile_template_valid_rate` is the share of profiles whose every
+stated identifier passes the global template check. The table's `field_format`
+column holds the same per-value verdicts for the shown rows.
+
 Each training log window reports `vae_objective`, reconstruction NLL per
 profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,
 posterior standard-deviation range, posterior-mean norm, and KL range. The

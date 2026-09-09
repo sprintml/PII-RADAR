@@ -9,6 +9,7 @@ from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS, grammar_for_keys
 from .data import MEAN, SHUFFLED, Bundle
 from .export import Writer, number
 from .style import SUBSET_LABELS, pretty
+from .vae import DELTAS, ROUTE_NOTE, lineage_note
 
 
 def route_label(route):
@@ -48,7 +49,7 @@ def render(b: Bundle, w: Writer):
             rows.append(
                 [
                     SUBSET_LABELS[subset],
-                    str(stage["epoch"]) + ("*" if stage["format_loss"] else ""),
+                    str(stage["epoch"]),
                     number(r.ce_per_token),
                     number(100 * r.overall_accuracy, 2),
                     number(100 * r.value_accuracy, 2),
@@ -71,7 +72,10 @@ def render(b: Bundle, w: Writer):
             "Parse %",
         ],
         rows,
-        "Held-out reconstruction, 10,000 profiles per subset. CE is nats/token; accuracies are token-weighted. Gap is value accuracy minus shuffled-code accuracy. Schema and canonical parse use profiles as denominator. * marks format-loss training. Full-profile and full-value exact recovery are zero for every route at every stage.",
+        "Held-out reconstruction, 10,000 profiles per subset. CE is nats/token; accuracies are token-weighted. Gap is value accuracy minus shuffled-code accuracy. Schema and canonical parse use profiles as denominator. "
+        + ROUTE_NOTE
+        + " "
+        + lineage_note(b),
     )
 
     rows = []
@@ -81,23 +85,19 @@ def render(b: Bundle, w: Writer):
             [
                 stage["label"],
                 stage["epoch"],
-                "Yes" if stage["format_loss"] else "No",
+                stage["phase"],
+                "VAE" if m["variational"] else "AE",
                 m["checkpoint_sha256"][:16],
-                m["git_commit"][:12],
+                (m.get("git_commit") or "—")[:12],
             ]
         )
     w.table(
         "appendix",
         "lineage",
-        [
-            "Stage label",
-            "Cumul. epoch",
-            "Format loss",
-            "Checkpoint SHA prefix",
-            "Eval commit",
-        ],
+        ["Stage label", "Cumul. epoch", "Phase", "Objective", "Checkpoint SHA prefix", "Eval commit"],
         rows,
-        "One continued-training lineage. Cumulative epochs are the user-confirmed mapping in the supplied lineage report, not parsed from directory names or local optimizer steps. Both subsets bind to the same checkpoint per stage. Complete paths and SHA-256 identities are retained in the input manifests and bundle index.",
+        "One continued-training lineage in stage order. Cumulative epochs are the catalog's mapping, not parsed from directory names or optimizer steps; the objective comes from each evaluation manifest. Both subsets bind to the same checkpoint per stage. Complete paths and SHA-256 identities are retained in the input manifests and bundle index. "
+        + lineage_note(b),
     )
 
     for subset in b.subsets:
@@ -160,7 +160,8 @@ def render(b: Bundle, w: Writer):
                 "EOS",
             ],
             rows,
-            f"{SUBSET_LABELS[subset]}: every route, including all four posterior draws. Accuracies and EOS are fractions; CE is nats/token. Draws are not independent training repeats. Shuffled means mismatched profile-code conditioning, not a capability baseline.",
+            f"{SUBSET_LABELS[subset]}: every route, including all posterior draws at variational stages. Accuracies and EOS are fractions; CE is nats/token. Draws are not independent training repeats. Shuffled means mismatched profile-code conditioning, not a capability baseline. "
+            + ROUTE_NOTE,
         )
 
         for spec in METRIC_TABLES:
@@ -194,7 +195,7 @@ def render(b: Bundle, w: Writer):
                 *map(str, b.epochs),
                 *(["Target" if target else "Shuffle"] if extra is not None else []),
             ]
-            caption = f"{SUBSET_LABELS[subset]}: {title.lower()} for all seven posterior-mean checkpoints. Column headings are cumulative epochs. "
+            caption = f"{SUBSET_LABELS[subset]}: {title.lower()} for all {len(b.epochs)} posterior-mean checkpoints. Column headings are cumulative epochs. "
             caption += (
                 "Support/counts are absolute. "
                 if metric in ("effective_support", "distinct_values")
@@ -237,7 +238,10 @@ def render(b: Bundle, w: Writer):
             f"{SUBSET_LABELS[subset]} serialization rates over 10,000 profiles. Canonical parsing includes exact text/token round trips; it does not require matching the source values. Mockaroo's complete-schema rate is limited by sparse reference profiles. Shuffle is the final-stage control.",
         )
 
-        summary = b.select("posterior_summary", subset=subset).set_index("epoch").reindex(b.epochs)
+        if not b.variational_epochs:
+            continue
+        summary = b.select("posterior_summary", subset=subset).set_index("epoch").reindex(b.variational_epochs)
+        geometry = b.manifest(subset=subset)
         metrics = [
             ("kl_per_profile_mean", "KL / profile (nats)", 3),
             ("kl_per_dimension", "KL / dimension", 4),
@@ -262,9 +266,9 @@ def render(b: Bundle, w: Writer):
         w.table(
             "appendix",
             f"posterior_{subset}",
-            ["Metric", *map(str, b.epochs)],
+            ["Metric", *map(str, b.variational_epochs)],
             rows,
-            f"{SUBSET_LABELS[subset]}, 768 coordinates (one slot). Aggregate variance obeys Var(mu) + E[sigma squared]. Standard-normal reference: posterior std 1 and aggregate variance 1. Zero KL describes equality to the prior, not an optimum for reconstruction. High KL and active coordinates distinguish concentration from classic posterior collapse.",
+            f"{SUBSET_LABELS[subset]}, {geometry['latent_dim']} coordinates ({geometry['latent_slots']} slots × {geometry['latent_width']}); variational stages only. Aggregate variance obeys Var(mu) + E[sigma squared]. Standard-normal reference: posterior std 1 and aggregate variance 1. Zero KL describes equality to the prior, not an optimum for reconstruction. High KL and active coordinates distinguish concentration from classic posterior collapse.",
         )
 
     # Luhn only: IBAN mod-97 left with the iban field.
@@ -349,47 +353,29 @@ def render(b: Bundle, w: Writer):
         "Cross-loss conditioning probe in the 32-profile equal-length cohort. Margins are nats per value token; this restricted retrieval test is not exact value recovery or full-cohort retrieval.",
     )
 
+    transitions = list(zip(b.epochs[:-1], b.epochs[1:]))
     rows = []
     for subset in b.subsets:
-        for field in b.identifiers:
-            values = []
-            for table, metric in [
-                ("field_accuracy", "value_accuracy"),
-                ("field_format", "template_match_rate"),
-                ("field_format", "exact_value_match_rate"),
-            ]:
-                a = b.row(table, subset=subset, epoch=14, field=field, route=MEAN)[metric]
-                for epoch in (15, 16):
-                    z = b.row(table, subset=subset, epoch=epoch, field=field, route=MEAN)[metric]
-                    if (
-                        metric == "template_match_rate"
-                        and b.row(
-                            table,
-                            subset=subset,
-                            epoch=epoch,
-                            field=field,
-                            route="target",
-                        )[metric]
-                        == 0
-                    ):
-                        z = np.nan
-                    values.append(number(100 * (z - a), 2))
-            rows.append([SUBSET_LABELS[subset], pretty(field), *values])
+        matrices = [
+            b.field_matrix(table, metric, subset, coverage=metric == "template_match_rate")
+            for table, metric, _ in DELTAS
+        ]
+        for i, field in enumerate(b.identifiers):
+            for j, (start, end) in enumerate(transitions):
+                rows.append(
+                    [
+                        SUBSET_LABELS[subset],
+                        pretty(field),
+                        f"{start}→{end}",
+                        *[number(100 * (m[i, j + 1] - m[i, j]), 2) for m in matrices],
+                    ]
+                )
     w.table(
         "appendix",
-        "format_stage_deltas",
-        [
-            "Subset",
-            "Field",
-            "Acc +1",
-            "Acc +2",
-            "Shape +1",
-            "Shape +2",
-            "Exact +1",
-            "Exact +2",
-        ],
+        "stage_deltas",
+        ["Subset", "Field", "Epochs", "Acc pp", "Shape pp", "Exact pp"],
         rows,
-        "Changes in percentage points from epoch 14 to epochs 15 (+1) and 16 (+2). All identifier fields are included. Extra training and enabling format loss occur together; no causal attribution to the auxiliary loss is justified by this comparison.",
+        "Changes in percentage points between consecutive checkpoints in value-token accuracy, global template match (dash: no target format coverage) and exact whole-value recovery, for all identifier fields. Consecutive checkpoints differ in training data, objective or beta together; no causal attribution to one factor is justified by this comparison.",
     )
 
     # Preserve every precommitted example verbatim in a portable text supplement.
@@ -422,7 +408,7 @@ def render(b: Bundle, w: Writer):
         w.table(
             "appendix",
             f"example_zero_{subset}",
-            ["Field", "Target (row 0)", "Epoch 16 reconstruction"],
+            ["Field", "Target (row 0)", f"Epoch {b.final} reconstruction"],
             rows,
             f"{SUBSET_LABELS[subset]}: verbatim value excerpts from precommitted global row 0, posterior-mean route. The same eight fields are shown in both subsets; an absent field is marked as such. These illustrative excerpts are not selected for output quality and do not establish whole-profile correctness. All routes and eight precommitted profiles are in examples_verbatim.txt.",
             align=r"p{1.05in}p{2.4in}p{2.4in}",

@@ -1,4 +1,9 @@
-"""Main-paper messages and comprehensive appendix views of the VAE lineage."""
+"""Main-paper messages and comprehensive appendix views of one training lineage.
+
+Stages may change objective along the way: autoencoder checkpoints carry their
+deterministic code on the posterior-mean route and have no posterior tables
+(see data.ROUTE_ALIASES), so posterior views cover the variational stages only.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,6 @@ from .export import Writer
 from .style import (
     BLUE,
     COLORS,
-    GOLD,
     GRAY,
     HEATMAP_CMAP,
     INK,
@@ -30,15 +34,34 @@ from .style import (
 )
 
 PROTOCOL = "Held-out reconstruction of 10,000 profiles per subset; one bidirectional argmax pass at source canvas lengths."
-STAGE_NOTE = "Gold shading marks continued training with format-verification loss after epoch 14; no matched continuation without that loss was evaluated."
 IDENTIFIER_NOTE = "Diversity describes reconstructions across encoded held-out profiles, not unconditional samples; matching marginal support does not establish distributional equality or privacy."
-POSTERIOR_NOTE = "Small conditional variance is posterior concentration, not classic posterior collapse to the prior: KL remains high and all 768 coordinates are active."
+ROUTE_NOTE = "At autoencoder stages the posterior-mean route is the deterministic code and the shuffled route its mismatched-code control."
+DELTAS = [
+    ("field_accuracy", "value_accuracy", "Acc"),
+    ("field_format", "template_match_rate", "Shape"),
+    ("field_format", "exact_value_match_rate", "Exact"),
+]
 
 
 def series(b: Bundle, table: str, metric: str, subset: str, **filters):
     return (
         b.select(table, subset=subset, **filters).set_index("epoch").reindex(b.epochs)[metric].to_numpy(float)
     )
+
+
+def lineage_note(b: Bundle) -> str:
+    spans = "; ".join(
+        f"{name}: epoch {epochs[0]}" if len(epochs) == 1 else f"{name}: epochs {epochs[0]}–{epochs[-1]}"
+        for name, epochs in b.phases
+    )
+    return f"Stages ({spans}). " + b.config["vae"].get("note", "")
+
+
+def milestones(b: Bundle) -> list[int]:
+    """First checkpoint, the last one before the objective changed (else the middle), and the final one."""
+    deterministic = [s["epoch"] for s in b.stages if not b.is_variational(s["label"])]
+    middle = deterministic[-1] if deterministic and deterministic[-1] != b.final else b.epochs[len(b.epochs) // 2]
+    return list(dict.fromkeys([b.epochs[0], middle, b.final]))
 
 
 def wilson(rate, count, z=1.959963984540054):
@@ -52,19 +75,10 @@ def wilson(rate, count, z=1.959963984540054):
 
 
 def main_reconstruction(b: Bundle, w: Writer):
-    fig, axes = figure(
-        cols=3,
-        height=2.75,
-        title="Training improves reconstruction; the decoder uses the profile code",
-    )
+    fig, axes = figure(cols=3, height=2.75, title="Reconstruction and code use along the lineage")
     definitions = [
         ("Value-token accuracy", "route_summary", "value_accuracy", {"route": MEAN}),
-        (
-            "Canonical serialization",
-            "validity",
-            "rate",
-            {"route": MEAN, "flag": "parse_valid"},
-        ),
+        ("Serialization validity", "validity", "rate", {"route": MEAN, "flag": "parse_valid"}),
         ("Cross-loss retrieval", "retrieval", "mean_margin", {}),
     ]
     for i, (title, table, metric, filters) in enumerate(definitions):
@@ -72,48 +86,47 @@ def main_reconstruction(b: Bundle, w: Writer):
         panel(ax, "abc"[i], title)
         for subset in b.subsets:
             scale = 1 if table == "retrieval" else 100
-            subset_line(
-                ax,
-                b.epochs,
-                scale * series(b, table, metric, subset, **filters),
-                subset,
-            )
+            subset_line(ax, b.x, scale * series(b, table, metric, subset, **filters), subset)
             if i == 0:
                 ax.plot(
-                    b.epochs,
+                    b.x,
                     100 * series(b, table, metric, subset, route=SHUFFLED),
                     color=SUBSET_COLORS[subset],
                     linestyle="--",
                     linewidth=1,
                 )
-        epoch_axis(ax, b, percent=i < 2)
+            if i == 1:
+                ax.plot(
+                    b.x,
+                    100 * series(b, table, metric, subset, route=MEAN, flag="schema_valid"),
+                    color=SUBSET_COLORS[subset],
+                    linestyle=":",
+                    linewidth=1,
+                )
         ax.set_ylabel("Accuracy (%)" if i == 0 else "Profiles (%)" if i == 1 else "Mean margin (nats/token)")
         if i == 0:
-            ax.legend(loc="upper left")
+            ax.legend(loc="center left")
+            ax.text(0.05, 0.3, "Dashed: shuffled control", transform=ax.transAxes, fontsize=6.5, color=GRAY)
+        if i == 1:
             ax.text(
-                0.05,
-                0.19,
-                "Dashed: shuffled control",
-                transform=ax.transAxes,
-                fontsize=6.5,
-                color=GRAY,
+                0.05, 0.06, "Dotted: schema valid; solid: canonical parse", transform=ax.transAxes, fontsize=6.3, color=GRAY
             )
         if i == 2:
-            ax.text(
-                0.04,
-                0.06,
-                "32/32 retrieval at every stage",
-                transform=ax.transAxes,
-                fontsize=6.3,
-            )
-            ax.set_ylim(0, 12)
+            retrieval = b.tables["retrieval"]
+            cohort = int(retrieval.cohort_size.iloc[0])
+            if retrieval.retrieval_accuracy.eq(1).all():
+                ax.text(0.04, 0.06, f"{cohort}/{cohort} retrieval at every stage", transform=ax.transAxes, fontsize=6.3)
+            ax.set_ylim(0, None)
+        epoch_axis(ax, b, percent=i < 2)
     w.figure(
         "main",
         "reconstruction_and_latent_use",
         fig,
         PROTOCOL
-        + " Dashed lines are mismatched-code controls. Canonical validity requires exact text/token round trips, not equality to the input profile. Retrieval is restricted to the 32-profile equal-length cohort; it does not establish exact identifier recovery. "
-        + STAGE_NOTE,
+        + " Dashed lines are mismatched-code controls. In (b) solid lines are canonical validity (exact text/token round trips, not equality to the input profile) and dotted lines schema validity. Retrieval is restricted to the equal-length cohort; it does not establish exact identifier recovery. "
+        + ROUTE_NOTE
+        + " "
+        + lineage_note(b),
         data=b.tables["route_summary"],
     )
 
@@ -122,26 +135,14 @@ def main_identifiers(b: Bundle, w: Writer):
     fields = sorted(
         b.identifiers,
         key=lambda f: (
-            b.row(
-                "field_diversity",
-                subset=b.subsets[0],
-                epoch=b.final,
-                field=f,
-                route=MEAN,
-            ).effective_support
-            / b.row(
-                "field_diversity",
-                subset=b.subsets[0],
-                epoch=b.final,
-                field=f,
-                route="target",
-            ).effective_support
+            b.row("field_diversity", subset=b.subsets[0], epoch=b.final, field=f, route=MEAN).effective_support
+            / b.row("field_diversity", subset=b.subsets[0], epoch=b.final, field=f, route="target").effective_support
         ),
     )
     fig, axes = figure(
         cols=3,
-        height=4.85,
-        title="Broad identifier support can coexist with weak exact recovery",
+        height=max(3.2, 0.3 * len(fields) + 1.2),
+        title="Identifier shape, diversity and exact recovery at the final checkpoint",
         sharey=True,
         gridspec_kw={"width_ratios": [1.2, 1.05, 1.05]},
     )
@@ -151,6 +152,7 @@ def main_identifiers(b: Bundle, w: Writer):
         ("Exact recovery", "field_format", "exact_value_match_rate", 100),
     ]
     records = []
+    uncovered = []
     y = np.arange(len(fields))
     for i, (title, table, metric, scale) in enumerate(specs):
         ax = axes[0, i]
@@ -169,6 +171,7 @@ def main_identifiers(b: Bundle, w: Writer):
                 .to_numpy(float)
             )
             if i == 0:
+                uncovered += [f"{SUBSET_LABELS[subset]} {pretty(f)}" for f, t in zip(fields, target) if t == 0]
                 predicted = np.where(target > 0, predicted, np.nan)
                 target = np.where(target > 0, target, np.nan)
                 ax.scatter(
@@ -193,13 +196,7 @@ def main_identifiers(b: Bundle, w: Writer):
             )
             for field, value, reference in zip(fields, predicted, target):
                 records.append(
-                    {
-                        "subset": subset,
-                        "field": field,
-                        "metric": metric,
-                        "plotted_value": value * scale,
-                        "target": reference,
-                    }
+                    {"subset": subset, "field": field, "metric": metric, "plotted_value": value * scale, "target": reference}
                 )
         ax.set_yticks(y, [pretty(f) for f in fields])
         ax.grid(axis="both", linewidth=0.25)
@@ -209,173 +206,86 @@ def main_identifiers(b: Bundle, w: Writer):
         if i == 1:
             ax.axvline(1, color=GRAY, linestyle="--", linewidth=0.8)
             ax.set_xticks([0, 0.5, 1])
-            ax.legend(
-                loc="lower left",
-                bbox_to_anchor=(0.03, 0.25),
-                facecolor="white",
-                frameon=True,
-                edgecolor="none",
-            )
+            ax.legend(loc="lower left", bbox_to_anchor=(0.03, 0.25), facecolor="white", frameon=True, edgecolor="none")
         else:
             ax.set_xticks([0, 50, 100])
+    omitted = f" ({', '.join(uncovered)})" if uncovered else ""
     w.figure(
         "main",
         "identifier_diversity_and_fidelity",
         fig,
-        f"Epoch {b.final}, posterior mean; all 15 identifier fields. Short vertical marks in (a) are the target inventory coverage, and unavailable coverage is omitted (Mockaroo birth date and postcode). Effective support is exp(entropy); the line at one is the target ratio. Exact recovery is whole-string equality. "
+        f"Epoch {b.final}, posterior mean; all {len(fields)} identifier fields, sorted by the {SUBSET_LABELS[b.subsets[0]]} support ratio. Short vertical marks in (a) are the target inventory coverage; unavailable coverage is omitted{omitted}. Effective support is exp(entropy); the line at one is the target ratio. Exact recovery is whole-string equality. "
         + IDENTIFIER_NOTE,
         data=pd.DataFrame(records),
     )
 
 
-def main_format_stage(b: Bundle, w: Writer):
-    epochs = [e for e in b.epochs if e >= 14]
-    fig, axes = figure(cols=3, height=2.8, title="The format-loss stage brings mixed changes")
-    for i, (field, metric, title) in enumerate(
-        [
-            ("card_expiry", "exact_value_match_rate", "Expiry recovery"),
-            ("national_id", "template_match_rate", "National ID shape"),
-            ("tax_id", "template_match_rate", "Tax ID shape"),
-        ]
-    ):
-        ax = axes[0, i]
-        panel(ax, "abc"[i], title)
-        for subset in b.subsets:
-            rows = b.select("field_format", subset=subset, field=field, route=MEAN).set_index("epoch")
-            subset_line(ax, epochs, rows.loc[epochs, metric] * 100, subset)
-            target = b.row(
-                "field_format",
-                subset=subset,
-                epoch=b.final,
-                field=field,
-                route="target",
-            )[metric]
-            if i > 0:
-                ax.axhline(
-                    target * 100,
-                    color=SUBSET_COLORS[subset],
-                    linestyle=":",
-                    linewidth=0.8,
-                )
-        ax.set_xticks(epochs)
-        ax.set_xlim(13.85, 16.15)
-        ax.set_xlabel("Cumulative training epoch")
-        ax.set_ylabel("Whole-value match (%)" if i == 0 else "Template match (%)")
-        ax.set_ylim(0, 30) if i == 0 else ax.set_ylim(40, 103) if i == 1 else ax.set_ylim(85, 101)
-        ax.axvspan(14, 16.15, color=GOLD, alpha=0.20, zorder=0)
-        ax.grid(axis="y")
-        if i == 0:
-            ax.legend(loc="upper left")
-    w.figure(
-        "main",
-        "format_stage_tradeoffs",
-        fig,
-        "Epochs 14, 15 and 16: exact card-expiry recovery, global national-ID template match, and global tax-ID template match. Dotted lines are target format coverage; panels (b,c) use restricted vertical ranges. "
-        + STAGE_NOTE
-        + " These changes cannot be attributed to the auxiliary loss alone; expiry accuracy is a proxy, not a direct measurement of the expiry-month rule.",
-        data=b.select("field_format", route=MEAN).loc[lambda d: d.epoch.ge(14)],
-    )
-
-
 def main_posterior(b: Bundle, w: Writer):
-    fig, axes = figure(cols=3, height=2.8, title="Informative codes retain very little posterior noise")
+    if not b.variational_epochs:
+        return
+    positions = [b.epochs.index(e) for e in b.variational_epochs]
+    fig, axes = figure(cols=3, height=2.8, title="Posterior geometry at the variational stages")
     for i, (metric, title, ylabel) in enumerate(
         [
-            ("kl_per_profile_mean", "High information rate", "KL per profile (nats)"),
-            ("posterior_std_mean", "Concentrated posterior", "Mean conditional std"),
-            (
-                "aggregate_variance_mean",
-                "Prior scale mismatch",
-                "Mean aggregate variance",
-            ),
+            ("kl_per_profile_mean", "Information rate", "KL per profile (nats)"),
+            ("posterior_std_mean", "Conditional noise", "Mean posterior std"),
+            ("aggregate_variance_mean", "Prior scale", "Mean aggregate variance"),
         ]
     ):
         ax = axes[0, i]
         panel(ax, "abc"[i], title)
         for subset in b.subsets:
-            subset_line(ax, b.epochs, series(b, "posterior_summary", metric, subset), subset)
-        epoch_axis(ax, b)
+            values = series(b, "posterior_summary", metric, subset)[positions]
+            subset_line(ax, positions, values, subset)
         ax.set_ylabel(ylabel)
         if i:
             ax.set_yscale("log")
             ax.axhline(1, color=GRAY, linestyle="--", linewidth=0.8)
-            ax.text(
-                0.05,
-                0.87,
-                "Standard normal: 1",
-                transform=ax.transAxes,
-                fontsize=6.5,
-                color=GRAY,
-            )
-            ax.set_ylim((0.005, 1.7) if i == 1 else (0.02, 1.7))
+            ax.text(0.05, 0.06, "Dashed: standard normal", transform=ax.transAxes, fontsize=6.5, color=GRAY)
         else:
-            ax.set_ylim(0, 3800)
-            ax.legend(loc="lower left")
+            ax.set_ylim(0, None)
+            ax.legend(loc="lower right")
+        epoch_axis(ax, b)
     w.figure(
         "main",
-        "posterior_concentration",
+        "posterior_geometry",
         fig,
         PROTOCOL
-        + " Aggregate variance is Var(mu) + E[sigma squared], a marginal diagnostic; it does not determine joint Gaussianity or sampleability. "
-        + POSTERIOR_NOTE
-        + " The mismatch motivates evaluating a learned latent prior separately. "
-        + STAGE_NOTE,
+        + " Only variational stages have a posterior; autoencoder stages are left blank. Aggregate variance is Var(mu) + E[sigma squared], a marginal diagnostic that does not determine joint Gaussianity or sampleability; the dashed line is the standard-normal prior scale. "
+        + lineage_note(b),
         data=b.tables["posterior_summary"],
     )
 
 
 def main_diversity_compact(b: Bundle, w: Writer):
     fig, axes = plt.subplots(2, 1, figsize=(ONECOL, 3.6), sharex=True, sharey=True)
-    fig.suptitle("Diversity improves selectively", fontsize=9, fontweight="bold")
+    fig.suptitle("Identifier diversity relative to the target", fontsize=9, fontweight="bold")
     records = []
     for i, subset in enumerate(b.subsets):
         ax = axes[i]
-        for field, color, marker in [
-            ("passport", BLUE, "o"),
-            ("card_expiry", INK, "s"),
-            ("cvv", RED, "d"),
-        ]:
-            values = b.field_matrix(
-                "field_diversity",
-                "effective_support",
-                subset,
-                fields=[field],
-                relative=True,
-            )[0]
-            ax.plot(
-                b.epochs,
-                values,
-                color=color,
-                marker=marker,
-                markersize=3,
-                label=pretty(field),
-            )
+        for field, color, marker in [("passport", BLUE, "o"), ("card_expiry", INK, "s"), ("cvv", RED, "d")]:
+            values = b.field_matrix("field_diversity", "effective_support", subset, fields=[field], relative=True)[0]
+            ax.plot(b.x, values, color=color, marker=marker, markersize=3, label=pretty(field))
             records.extend(
-                {
-                    "subset": subset,
-                    "field": field,
-                    "epoch": epoch,
-                    "effective_support_ratio": value,
-                }
+                {"subset": subset, "field": field, "epoch": epoch, "effective_support_ratio": value}
                 for epoch, value in zip(b.epochs, values)
             )
         ax.axhline(1, color=GRAY, linewidth=0.7, linestyle="--")
+        ax.set_ylim(0, None)
         epoch_axis(ax, b)
-        ax.set_ylim(0, 1.75)
-        ax.set_yticks([0, 0.5, 1, 1.5])
         ax.set_ylabel("Support / target")
         panel(ax, "ab"[i], SUBSET_LABELS[subset])
         if i == 0:
             ax.set_xlabel("")
-            ax.legend(loc="upper left", fontsize=6, ncol=2)
+            ax.legend(loc="center left", fontsize=6, ncol=3)
     w.figure(
         "main",
         "diversity_compact",
         fig,
-        "Single-column view of three contrasting field trajectories, selected to show recovery (passport), under/over-dispersion (card expiry), and persistent concentration (CVV). The appendix includes all 15 fields, including birth-date concentration. One is the target effective support; it is not a validity or full-distribution score. "
+        "Single-column view of three contrasting identifier fields (passport, card expiry, CVV). The appendix includes all identifier fields. One is the target effective support; it is not a validity or full-distribution score. "
         + IDENTIFIER_NOTE
         + " "
-        + STAGE_NOTE,
+        + lineage_note(b),
         data=pd.DataFrame(records),
     )
 
@@ -423,10 +333,7 @@ def field_heatmaps(b: Bundle, w: Writer):
                 column_labels.append("Target")
             if control:
                 values = np.column_stack(
-                    [
-                        values,
-                        b.field_matrix(table, metric, subset, fields=fields, route=SHUFFLED)[:, -1],
-                    ]
+                    [values, b.field_matrix(table, metric, subset, fields=fields, route=SHUFFLED)[:, -1]]
                 )
                 column_labels.append("Shuffle")
             scale = 1 if ratio or metric == "template_total_variation" else 100
@@ -441,40 +348,27 @@ def field_heatmaps(b: Bundle, w: Writer):
             )
             ax.set_xlabel("Cumulative epoch" + ("; final-stage control" if control else ""))
             panel(ax, "ab"[i], SUBSET_LABELS[subset])
-        fig.colorbar(
-            last,
-            ax=list(axes.flat),
-            location="bottom",
-            shrink=0.65,
-            fraction=0.04,
-            pad=0.07,
-            label=title,
-        )
-        caption = f"{title} for all {'27 schema' if len(fields) == 27 else '15 identifier'} fields and all seven posterior-mean checkpoints, with identical row order across subsets. "
+        fig.colorbar(last, ax=list(axes.flat), location="bottom", shrink=0.65, fraction=0.04, pad=0.07, label=title)
+        kind = "schema" if spec.get("all_fields") else "identifier"
+        caption = f"{title} for all {len(fields)} {kind} fields and all {len(b.epochs)} posterior-mean checkpoints, with identical row order across subsets. "
         if target_column:
             caption += "Target is the cohort's own reference scored with the same metric. "
         if coverage:
             caption += "Gray dashes mean the inventory has zero target coverage, not model failure. "
         if ratio:
-            caption += (
-                "One is matched effective support; values above one are over-dispersed by this metric. "
-            )
+            caption += "One is matched effective support; values above one are over-dispersed by this metric. "
         if "template" in metric:
             caption += "Templates measure character-class shape; TV/unseen mass compare against the cohort's target template distribution, not the training inventory. "
         if ratio:
-            caption += IDENTIFIER_NOTE
+            caption += IDENTIFIER_NOTE + " "
         if control:
-            caption += "Shuffle is the final checkpoint's mismatched-code control."
-        w.figure("appendix", name, fig, caption, data=b.tables[table])
+            caption += "Shuffle is the final checkpoint's mismatched-code control. "
+        w.figure("appendix", name, fig, caption + ROUTE_NOTE, data=b.tables[table])
 
 
 def serialization(b: Bundle, w: Writer):
     flags = b.select("validity", epoch=b.final, subset=b.subsets[0], route=MEAN).flag.tolist()
-    fig, axes = figure(
-        cols=2,
-        height=4.75,
-        title="Canonical round trips remain the serialization bottleneck",
-    )
+    fig, axes = figure(cols=2, height=4.75, title="Serialization flags along the lineage")
     for i, subset in enumerate(b.subsets):
         ax = axes[0, i]
         values = (
@@ -484,10 +378,7 @@ def serialization(b: Bundle, w: Writer):
             .to_numpy()
         )
         controls = (
-            b.select("validity", route=SHUFFLED, subset=subset, epoch=b.final)
-            .set_index("flag")
-            .reindex(flags)
-            .rate
+            b.select("validity", route=SHUFFLED, subset=subset, epoch=b.final).set_index("flag").reindex(flags).rate
         )
         mesh = heatmap(
             ax,
@@ -498,21 +389,14 @@ def serialization(b: Bundle, w: Writer):
         )
         panel(ax, "ab"[i], SUBSET_LABELS[subset])
         ax.set_xlabel("Cumulative epoch; final-stage control")
-    fig.colorbar(
-        mesh,
-        ax=list(axes.flat),
-        location="bottom",
-        shrink=0.65,
-        fraction=0.04,
-        pad=0.07,
-        label="Profiles (%)",
-    )
+    fig.colorbar(mesh, ax=list(axes.flat), location="bottom", shrink=0.65, fraction=0.04, pad=0.07, label="Profiles (%)")
     w.figure(
         "appendix",
         "serialization",
         fig,
         PROTOCOL
-        + " All 15 serialization flags. A canonical parse is a successful serialization round trip, not recovery of the source values. All-27-field completeness is structurally limited by sparse Mockaroo reference profiles and must not be compared as an unconditional quality score across subsets.",
+        + f" All {len(flags)} serialization flags. A canonical parse is a successful serialization round trip, not recovery of the source values; the token round trip fails on non-canonical BPE segmentations of otherwise correct text. Complete-schema rates are structurally limited by sparse Mockaroo reference profiles and must not be compared as an unconditional quality score across subsets. "
+        + ROUTE_NOTE,
         data=b.tables["validity"],
     )
 
@@ -520,23 +404,22 @@ def serialization(b: Bundle, w: Writer):
 def checksums(b: Bundle, w: Writer):
     # Luhn is the only arithmetic checksum the schema still carries: IBAN
     # mod-97 went with the iban field, so this is one row of panels, not two.
-    fig, axes = figure(1, 2, height=2.6, title="Arithmetic checksum validity stays close to chance")
+    fig, axes = figure(1, 2, height=2.6, title="Arithmetic checksum validity against chance")
     records = []
     for i, (field, chance, rule) in enumerate([("credit_card_number", 0.1, "Luhn")]):
         for j, subset in enumerate(b.subsets):
             ax = axes[i, j]
-            for route, linestyle, marker in [
-                (MEAN, "-", SUBSET_MARKERS[subset]),
-                (SHUFFLED, "--", "x"),
-            ]:
+            plotted = [chance]
+            for route, linestyle, marker in [(MEAN, "-", SUBSET_MARKERS[subset]), (SHUFFLED, "--", "x")]:
                 rows = b.select("field_format", field=field, subset=subset, route=route).sort_values("epoch")
                 y = rows.checksum_valid_rate.to_numpy(float)
                 intervals = np.array(
                     [wilson(row.checksum_valid_rate, row.checksum_checked) for row in rows.itertuples()]
                 )
+                plotted += [*y, *intervals[np.isfinite(intervals)]]
                 if route == MEAN:
                     ax.errorbar(
-                        rows.epoch,
+                        b.x,
                         y * 100,
                         yerr=np.stack([y - intervals[:, 0], intervals[:, 1] - y]) * 100,
                         color=SUBSET_COLORS[subset],
@@ -546,14 +429,7 @@ def checksums(b: Bundle, w: Writer):
                         label="Own code (95% Wilson)",
                     )
                 else:
-                    ax.plot(
-                        rows.epoch,
-                        y * 100,
-                        linestyle=linestyle,
-                        marker=marker,
-                        color=GRAY,
-                        label="Shuffled control",
-                    )
+                    ax.plot(b.x, y * 100, linestyle=linestyle, marker=marker, color=GRAY, label="Shuffled control")
                 for row, (low, high) in zip(rows.itertuples(), intervals):
                     records.append(
                         {
@@ -568,79 +444,36 @@ def checksums(b: Bundle, w: Writer):
                             "chance": chance,
                         }
                     )
-            ax.axhline(
-                chance * 100,
-                color=RED,
-                linestyle=":",
-                label=f"Chance: {chance * 100:.2f}%",
-            )
+            ax.axhline(chance * 100, color=RED, linestyle=":", label=f"Chance: {chance * 100:.2f}%")
             panel(ax, "abcd"[i * 2 + j], f"{rule} · {SUBSET_LABELS[subset]}")
             ax.set_ylabel("Valid / checkable values (%)")
+            ax.set_ylim(max(0, 100 * min(plotted) - 1), 100 * max(plotted) + 1)
             epoch_axis(ax, b)
-            ax.set_ylim((7, 13.5) if i == 0 else (0, 4.8))
-            ax.text(
-                0.98,
-                0.94,
-                "Target: 100% (off scale)",
-                ha="right",
-                transform=ax.transAxes,
-                fontsize=6.3,
-                color=GRAY,
-            )
+            ax.text(0.98, 0.06, "Target: 100% (off scale)", ha="right", transform=ax.transAxes, fontsize=6.3, color=GRAY)
             if i == 0 and j == 0:
                 ax.legend(loc="lower left", fontsize=6)
-            if i == 1:
-                ax.text(
-                    0.03,
-                    0.79,
-                    f"Chance: {100 / 97:.2f}%",
-                    transform=ax.transAxes,
-                    color=RED,
-                    fontsize=6.5,
-                )
     w.figure(
         "appendix",
         "checksum_controls",
         fig,
         "Checksum rates use each route's actual checkable-value denominator, not 10,000. Bars are descriptive 95% binomial Wilson intervals for the mean route; they are not across-run uncertainty or a paired significance test. Chance is 1/10 for Luhn; all checkable target values pass. Similar rates do not by themselves prove statistical independence of check digits and codes. "
-        + STAGE_NOTE,
+        + ROUTE_NOTE,
         data=pd.DataFrame(records),
     )
 
 
 def diversity_detail(b: Bundle, w: Writer):
-    fig, axes = figure(
-        2,
-        2,
-        height=5.0,
-        title="Distinct values alone can hide concentrated predictions",
-    )
+    fig, axes = figure(2, 2, height=5.0, title="Distinct values alone can hide concentrated predictions")
     fields = b.identifiers
     for i, subset in enumerate(b.subsets):
-        for j, (metric, title) in enumerate(
-            [
-                ("top1_share", "Largest value mode"),
-                ("distinct_ratio", "Distinct / observed values"),
-            ]
-        ):
+        for j, (metric, title) in enumerate([("top1_share", "Largest value mode"), ("distinct_ratio", "Distinct / observed values")]):
             ax = axes[i, j]
             for route, offset, color, marker, label in [
                 ("target", -0.18, GRAY, "|", "Target"),
-                (MEAN, 0.18, SUBSET_COLORS[subset], SUBSET_MARKERS[subset], "Epoch 16"),
+                (MEAN, 0.18, SUBSET_COLORS[subset], SUBSET_MARKERS[subset], f"Epoch {b.final}"),
             ]:
-                rows = (
-                    b.select("field_diversity", subset=subset, epoch=b.final, route=route)
-                    .set_index("field")
-                    .reindex(fields)
-                )
-                ax.scatter(
-                    rows[metric] * 100,
-                    np.arange(len(fields)) + offset,
-                    color=color,
-                    marker=marker,
-                    label=label,
-                    s=15,
-                )
+                rows = b.select("field_diversity", subset=subset, epoch=b.final, route=route).set_index("field").reindex(fields)
+                ax.scatter(rows[metric] * 100, np.arange(len(fields)) + offset, color=color, marker=marker, label=label, s=15)
             ax.set_yticks(range(len(fields)), [pretty(f) for f in fields])
             ax.invert_yaxis()
             ax.set_xlabel("Observed values (%)")
@@ -663,21 +496,16 @@ def diversity_detail(b: Bundle, w: Writer):
 
 
 def posterior_detail(b: Bundle, w: Writer):
-    fig, axes = figure(
-        2,
-        2,
-        height=4.6,
-        title="The final posterior varies across every latent coordinate",
-    )
+    if not b.variational_epochs:
+        return
+    manifest = b.manifest()
+    slots, width, dim = manifest["latent_slots"], manifest["latent_width"], manifest["latent_dim"]
+    fig, axes = figure(2, 2, height=4.6, title="Final-checkpoint posterior geometry per latent coordinate")
     for i, (metric, title, ylabel) in enumerate(
         [
             ("mu_variance", "Variation between profiles", "Var(mu)"),
             ("expected_sigma_squared", "Noise within a profile", "E[sigma squared]"),
-            (
-                "aggregate_variance",
-                "Total marginal variance",
-                "Var(mu) + E[sigma squared]",
-            ),
+            ("aggregate_variance", "Total marginal variance", "Var(mu) + E[sigma squared]"),
             ("coordinate_kl", "Coordinate information rate", "KL (nats)"),
         ]
     ):
@@ -695,8 +523,10 @@ def posterior_detail(b: Bundle, w: Writer):
                 rasterized=False,
                 label=SUBSET_LABELS[subset],
             )
+        for k in range(1, slots):
+            ax.axvline(k * width - 0.5, color=GRAY, linewidth=0.4, linestyle=":")
         panel(ax, "abcd"[i], title)
-        ax.set_xlabel("Latent coordinate (1 slot × 768)")
+        ax.set_xlabel(f"Latent coordinate ({slots} slots × {width})")
         ax.set_ylabel(ylabel)
         ax.grid(axis="y")
         if i < 3:
@@ -706,49 +536,34 @@ def posterior_detail(b: Bundle, w: Writer):
         if i == 0:
             ax.axhline(0.01, color=RED, linestyle=":", linewidth=0.8)
             ax.legend(loc="upper left", markerscale=2, fontsize=6)
+    active = ", ".join(
+        f"{SUBSET_LABELS[s]} {int(b.row('posterior_summary', subset=s, epoch=b.final).active_dimensions_variance_of_mu)}/{dim}"
+        for s in b.subsets
+    )
     w.figure(
         "appendix",
         "posterior_coordinates",
         fig,
-        "Epoch 16; the coordinate indices are preserved, not independently rank-sorted. Dashed line: standard-normal aggregate variance 1; dotted line: active-coordinate threshold Var(mu) > 0.01. Both subsets have 768/768 active coordinates. "
-        + POSTERIOR_NOTE,
+        f"Epoch {b.final}; coordinate indices are preserved, not rank-sorted, and dotted vertical lines separate the encoder slots. Dashed line: standard-normal aggregate variance 1; dotted red line: active-coordinate threshold Var(mu) > 0.01. Active coordinates: {active}. Aggregate variance uses the law of total variance and does not establish joint Gaussianity.",
         data=b.select("posterior_coordinates", epoch=b.final),
     )
 
 
 def profiles_and_draws(b: Bundle, w: Writer):
-    fig, axes = figure(
-        2,
-        2,
-        height=4.9,
-        title="Reconstruction gains span profiles; posterior draws change little",
-    )
+    marks = milestones(b)
+    draws = [r for r in b.manifest()["routes"] if r.startswith("posterior_draw_")]
+    fig, axes = figure(2 if draws else 1, 2, height=4.9 if draws else 2.8, title="Per-profile reconstruction and posterior-draw sensitivity")
     records = []
     for i, subset in enumerate(b.subsets):
         ax = axes[0, i]
-        for epoch, color, linestyle in [
-            (b.epochs[0], GRAY, ":"),
-            (14, BLUE, "--"),
-            (b.final, INK, "-"),
-        ]:
+        for epoch, (color, linestyle) in zip(marks, [(GRAY, ":"), (BLUE, "--"), (INK, "-")][-len(marks):]):
             rows = b.select("per_profile", subset=subset, epoch=epoch, route=MEAN)
             values = np.sort(rows.value_accuracy.to_numpy(float)) * 100
-            ax.plot(
-                values,
-                np.arange(1, len(values) + 1) / len(values) * 100,
-                color=color,
-                linestyle=linestyle,
-                label=f"Epoch {epoch}",
+            ax.plot(values, np.arange(1, len(values) + 1) / len(values) * 100, color=color, linestyle=linestyle, label=f"Epoch {epoch}")
+            records.extend(
+                {"subset": subset, "epoch": epoch, "quantile": q, "value_accuracy": float(np.quantile(values / 100, q))}
+                for q in [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]
             )
-            for q in [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]:
-                records.append(
-                    {
-                        "subset": subset,
-                        "epoch": epoch,
-                        "quantile": q,
-                        "value_accuracy": float(np.quantile(values / 100, q)),
-                    }
-                )
         panel(ax, "ab"[i], SUBSET_LABELS[subset] + " · profile distribution")
         ax.set_xlabel("Per-profile value-token accuracy (%)")
         ax.set_ylabel("Profiles at or below (%)")
@@ -757,24 +572,17 @@ def profiles_and_draws(b: Bundle, w: Writer):
         ax.grid()
         if i == 0:
             ax.legend(loc="upper left")
+        if not draws:
+            continue
         ax = axes[1, i]
         reference = series(b, "route_summary", "value_accuracy", subset, route=MEAN)
-        for k in range(4):
-            difference = (
-                series(
-                    b,
-                    "route_summary",
-                    "value_accuracy",
-                    subset,
-                    route=f"posterior_draw_{k}",
-                )
-                - reference
-            ) * 100
+        for k, route in enumerate(draws):
+            difference = (series(b, "route_summary", "value_accuracy", subset, route=route) - reference) * 100
             ax.plot(
-                b.epochs,
+                b.x,
                 difference,
-                color=COLORS[[0, 2, 3, 5][k]],
-                marker=["o", "d", "s", "^"][k],
+                color=COLORS[[0, 2, 3, 5][k % 4]],
+                marker=["o", "d", "s", "^"][k % 4],
                 linewidth=1,
                 markersize=3,
                 label=f"Draw {k}",
@@ -784,48 +592,26 @@ def profiles_and_draws(b: Bundle, w: Writer):
         ax.set_ylabel("Value accuracy difference (pp)")
         epoch_axis(ax, b)
         if i == 0:
-            ax.legend(loc="lower right", ncol=2, fontsize=6)
-    w.figure(
-        "appendix",
-        "profile_distributions_and_draws",
-        fig,
-        "Top: empirical CDFs of per-profile value-token accuracy, weighting each profile equally; these are not the token-weighted route averages. Bottom: all four posterior draws minus the posterior-mean route; draws are decoding perturbations, not independent training seeds and not confidence intervals. "
-        + STAGE_NOTE,
-        data=pd.DataFrame(records),
-    )
+            ax.legend(loc="lower left", ncol=2, fontsize=6)
+    caption = f"Top: empirical CDFs of per-profile value-token accuracy at epochs {', '.join(map(str, marks))}, weighting each profile equally; these are not the token-weighted route averages. "
+    if draws:
+        caption += "Bottom: every posterior draw minus the posterior-mean route at the variational stages (autoencoder stages have no draws); draws are decoding perturbations, not independent training seeds and not confidence intervals. "
+    w.figure("appendix", "profile_distributions_and_draws", fig, caption + lineage_note(b), data=pd.DataFrame(records))
 
-    fig, axes = figure(
-        cols=2,
-        height=2.8,
-        title="Reconstruction quality as a function of profile length",
-    )
+    fig, axes = figure(cols=2, height=2.8, title="Reconstruction quality as a function of profile length")
     records = []
     for i, subset in enumerate(b.subsets):
         ax = axes[0, i]
         final = b.select("per_profile", subset=subset, epoch=b.final, route=MEAN)
         edges = np.unique(np.quantile(final.length, np.linspace(0, 1, 9)))
-        for epoch, color, marker in [
-            (b.epochs[0], GRAY, "d"),
-            (b.final, SUBSET_COLORS[subset], SUBSET_MARKERS[subset]),
-        ]:
+        for epoch, color, marker in [(b.epochs[0], GRAY, "d"), (b.final, SUBSET_COLORS[subset], SUBSET_MARKERS[subset])]:
             rows = b.select("per_profile", subset=subset, epoch=epoch, route=MEAN).copy()
             rows["bin"] = pd.cut(rows.length, edges, include_lowest=True)
             grouped = rows.groupby("bin", observed=True).agg(
-                length=("length", "mean"),
-                accuracy=("value_accuracy", "mean"),
-                profiles=("source_index", "size"),
+                length=("length", "mean"), accuracy=("value_accuracy", "mean"), profiles=("source_index", "size")
             )
-            ax.plot(
-                grouped.length,
-                grouped.accuracy * 100,
-                color=color,
-                marker=marker,
-                label=f"Epoch {epoch}",
-            )
-            records.extend(
-                {"subset": subset, "epoch": epoch, "bin": str(key), **row.to_dict()}
-                for key, row in grouped.iterrows()
-            )
+            ax.plot(grouped.length, grouped.accuracy * 100, color=color, marker=marker, label=f"Epoch {epoch}")
+            records.extend({"subset": subset, "epoch": epoch, "bin": str(key), **row.to_dict()} for key, row in grouped.iterrows())
         panel(ax, "ab"[i], SUBSET_LABELS[subset])
         ax.set_xlabel("Mean canvas length in bin (tokens)")
         ax.set_ylabel("Mean profile value accuracy (%)")
@@ -842,21 +628,11 @@ def profiles_and_draws(b: Bundle, w: Writer):
 
 
 def retrieval(b: Bundle, w: Writer):
-    fig, axes = figure(
-        cols=2,
-        height=3.25,
-        title="The correct code is identifiable within the retrieval cohort",
-    )
+    fig, axes = figure(cols=2, height=3.25, title="The correct code is identifiable within the retrieval cohort")
     matrices = []
     frames = []
     for subset in b.subsets:
-        path = (
-            b.config["data_root"]
-            / "vae"
-            / b.stages[-1]["directory"]
-            / subset
-            / "metrics/retrieval_matrix.csv"
-        )
+        path = b.config["data_root"] / "vae" / b.stages[-1]["directory"] / subset / "metrics/retrieval_matrix.csv"
         frame = pd.read_csv(path, float_precision="round_trip")
         matrices.append(frame.filter(regex="^target_").to_numpy())
         frames.append(frame.assign(subset=subset))
@@ -864,126 +640,88 @@ def retrieval(b: Bundle, w: Writer):
     for i, (subset, values) in enumerate(zip(b.subsets, matrices)):
         ax = axes[0, i]
         mesh = ax.imshow(values, cmap=HEATMAP_CMAP, vmin=0, vmax=vmax, interpolation="nearest")
-        panel(
-            ax,
-            "ab"[i],
-            SUBSET_LABELS[subset] + f" · {len(values)}/{len(values)} correct",
-        )
-        ax.set_xlabel("Target profile in cohort")
-        ax.set_ylabel("Code donor in cohort")
-        ax.set_xticks([0, 10, 20, 31])
-        ax.set_yticks([0, 10, 20, 31])
         off_diagonal = np.where(np.eye(len(values), dtype=bool), np.inf, values)
         margins = np.min(off_diagonal, axis=1) - np.diag(values)
+        correct = int((margins > 0).sum())
+        panel(ax, "ab"[i], SUBSET_LABELS[subset] + f" · {correct}/{len(values)} correct")
+        ax.set_xlabel("Target profile in cohort")
+        ax.set_ylabel("Code donor in cohort")
+        ax.set_xticks([0, 10, 20, len(values) - 1])
+        ax.set_yticks([0, 10, 20, len(values) - 1])
         summary = b.row("retrieval", subset=subset, epoch=b.final)
         if (
-            not (margins > 0).all()
+            correct != round(summary.retrieval_accuracy * len(values))
             or not np.isclose(margins.min(), summary.minimum_margin)
             or not np.isclose(margins.mean(), summary.mean_margin)
         ):
-            raise ValueError("Retrieval matrix contradicts the strict-diagonal result")
-    fig.colorbar(
-        mesh,
-        ax=list(axes.flat),
-        location="bottom",
-        shrink=0.65,
-        fraction=0.05,
-        label="Value cross-entropy (nats/token)",
-    )
+            raise ValueError("Retrieval matrix contradicts the summary table")
+    fig.colorbar(mesh, ax=list(axes.flat), location="bottom", shrink=0.65, fraction=0.05, label="Value cross-entropy (nats/token)")
+    n = len(matrices[0])
     w.figure(
         "appendix",
         "retrieval_cross_loss",
         fig,
-        "Epoch 16, actual 32-by-32 value cross-loss matrices from the manifest-bound retrieval Arrow artifacts, exported to CSV in plot_data. Colors share a common scale. Every diagonal is the unique row minimum. This is a small equal-length conditioning probe, not a retrieval evaluation over the full 10,000 profiles.",
+        f"Epoch {b.final}, actual {n}-by-{n} value cross-loss matrices from the manifest-bound retrieval Arrow artifacts, exported to CSV in plot_data. Colors share a common scale. A correct row has its diagonal as the unique minimum. This is a small equal-length conditioning probe, not a retrieval evaluation over the full 10,000 profiles.",
         data=pd.concat(frames),
     )
 
 
 def stage_deltas(b: Bundle, w: Writer):
     fields = b.identifiers
+    transitions = list(zip(b.epochs[:-1], b.epochs[1:]))
     fig, axes = figure(
-        cols=2,
-        height=4.7,
-        title="Every identifier's change during the format-loss stage",
+        rows=len(b.subsets),
+        cols=1,
+        height=len(b.subsets) * (len(fields) * 0.2 + 1.3),
+        title="Per-field change between consecutive checkpoints",
     )
-    records = []
-    for i, subset in enumerate(b.subsets):
-        columns = []
-        for table, metric in [
-            ("field_accuracy", "value_accuracy"),
-            ("field_format", "template_match_rate"),
-            ("field_format", "exact_value_match_rate"),
-        ]:
+    records, matrices, labels = [], [], []
+    for subset in b.subsets:
+        columns, labels = [], []
+        for table, metric, short in DELTAS:
             matrix = b.field_matrix(table, metric, subset, coverage=metric == "template_match_rate")
-            for final in (15, 16):
-                delta = 100 * (matrix[:, b.epochs.index(final)] - matrix[:, b.epochs.index(14)])
+            for j, (start, end) in enumerate(transitions):
+                delta = 100 * (matrix[:, j + 1] - matrix[:, j])
                 columns.append(delta)
+                labels.append(f"{short}\n{start}→{end}")
                 records.extend(
                     {
                         "subset": subset,
                         "field": field,
                         "metric": metric,
-                        "from_epoch": 14,
-                        "to_epoch": final,
+                        "from_epoch": start,
+                        "to_epoch": end,
                         "delta_pp": None if not np.isfinite(value) else value,
                     }
                     for field, value in zip(fields, delta)
                 )
-        values = np.column_stack(columns)
-        mesh = heatmap(
-            axes[0, i],
-            values,
-            [pretty(f) for f in fields],
-            [
-                "Acc\n+1ep",
-                "Acc\n+2ep",
-                "Shape\n+1ep",
-                "Shape\n+2ep",
-                "Exact\n+1ep",
-                "Exact\n+2ep",
-            ],
-            vmin=-21,
-            vmax=21,
-            center=0,
-            fmt="+.1f",
-        )
-        panel(axes[0, i], "ab"[i], SUBSET_LABELS[subset])
-    fig.colorbar(
-        mesh,
-        ax=list(axes.flat),
-        location="bottom",
-        shrink=0.65,
-        fraction=0.05,
-        label="Change from epoch 14 (percentage points)",
-    )
+        matrices.append(np.column_stack(columns))
+    limit = max(1.0, float(np.ceil(np.nanmax(np.abs(np.concatenate([m.ravel() for m in matrices]))))))
+    for i, (subset, values) in enumerate(zip(b.subsets, matrices)):
+        values = np.where(np.abs(values) < 0.5, 0.0, values)  # no "-0" cells
+        mesh = heatmap(axes[i, 0], values, [pretty(f) for f in fields], labels, vmin=-limit, vmax=limit, center=0, fmt="+.0f")
+        panel(axes[i, 0], "ab"[i], SUBSET_LABELS[subset])
+    fig.colorbar(mesh, ax=list(axes.flat), location="bottom", shrink=0.65, fraction=0.03, pad=0.04, label="Change (percentage points)")
     w.figure(
         "appendix",
-        "format_stage_all_fields",
+        "stage_deltas",
         fig,
-        f"All {len(b.identifiers)} identifier fields, changes from epoch 14 to epochs 15 and 16 in value-token accuracy, global template match, and exact whole-value recovery. Blue/red indicate increases/decreases; gray denotes unavailable target format coverage. Additional training is confounded with enabling the format loss; this is a stage comparison, not a causal ablation.",
+        f"All {len(fields)} identifier fields; each column is the change from one checkpoint to the next in value-token accuracy (Acc), global template match (Shape) and exact whole-value recovery (Exact). Blue/red are increases/decreases; gray marks unavailable target format coverage. Consecutive checkpoints differ in more than one factor (training data, objective, beta), so no column is a controlled ablation. "
+        + lineage_note(b),
         data=pd.DataFrame(records),
     )
 
 
 def templates(b: Bundle, w: Writer):
+    columns = [("target", b.final, "Target"), *[(MEAN, epoch, f"Ep {epoch}") for epoch in milestones(b)]]
     for field in ("cvv", "card_expiry", "national_id", "tax_id"):
-        fig, axes = figure(
-            cols=2,
-            height=2.85,
-            title=f"{pretty(field)}: which character-class templates receive the mass?",
-        )
+        fig, axes = figure(cols=2, height=2.85, title=f"{pretty(field)}: which character-class templates receive the mass?")
         records = []
         for i, subset in enumerate(b.subsets):
             data = b.select("field_format_templates", subset=subset, field=field)
             target = data.loc[data.route.eq("target") & data.epoch.eq(b.final)].sort_values("rank")
             final = data.loc[data.route.eq(MEAN) & data.epoch.eq(b.final)].sort_values("rank")
             selected = list(dict.fromkeys([*target.template.head(3), *final.template.head(3)]))
-            columns = [
-                ("target", b.final, "Target"),
-                (MEAN, b.epochs[0], f"Ep {b.epochs[0]}"),
-                (MEAN, 14, "Ep 14"),
-                (MEAN, b.final, "Ep 16"),
-            ]
             left = np.zeros(len(columns))
             ax = axes[0, i]
             # Top-template CSVs are truncated. An unlisted selected template is
@@ -1005,25 +743,9 @@ def templates(b: Bundle, w: Writer):
                             "listed_share": float(match.share.iloc[0]) if len(match) else np.nan,
                         }
                     )
-                ax.barh(
-                    range(len(columns)),
-                    shares,
-                    left=left,
-                    height=0.65,
-                    color=COLORS[k],
-                    label=template,
-                    linewidth=0,
-                )
+                ax.barh(range(len(columns)), shares, left=left, height=0.65, color=COLORS[k], label=template, linewidth=0)
                 left += shares
-            ax.barh(
-                range(len(columns)),
-                np.maximum(0, 100 - left),
-                left=left,
-                height=0.65,
-                color="#E5E7E9",
-                label="Remainder",
-                linewidth=0,
-            )
+            ax.barh(range(len(columns)), np.maximum(0, 100 - left), left=left, height=0.65, color="#E5E7E9", label="Remainder", linewidth=0)
             ax.set_yticks(range(len(columns)), [c[2] for c in columns])
             ax.invert_yaxis()
             ax.set_xlim(0, 100)
@@ -1034,7 +756,7 @@ def templates(b: Bundle, w: Writer):
             "appendix",
             f"templates_{field}",
             fig,
-            f"{pretty(field)}: union of the three highest-ranked target and final predicted templates, displayed at the initial, epoch-14 and final stages. D/a/A denote digit/lowercase/uppercase runs. The source lists only the top 20 templates: only listed mass is drawn; an unlisted selected template remains in the gray remainder and is not asserted to have zero probability. Fields use their own observed-value denominators.",
+            f"{pretty(field)}: union of the three highest-ranked target and final predicted templates, displayed at epochs {', '.join(str(c[1]) for c in columns[1:])}. D/a/A denote digit/lowercase/uppercase runs. The source lists only the top 20 templates: only listed mass is drawn; an unlisted selected template remains in the gray remainder and is not asserted to have zero probability. Fields use their own observed-value denominators.",
             data=pd.DataFrame(records),
         )
 
@@ -1042,7 +764,6 @@ def templates(b: Bundle, w: Writer):
 def render(b: Bundle, w: Writer):
     main_reconstruction(b, w)
     main_identifiers(b, w)
-    main_format_stage(b, w)
     main_posterior(b, w)
     main_diversity_compact(b, w)
     field_heatmaps(b, w)

@@ -1,4 +1,4 @@
-"""Collection, provenance, and checked joins for the paper's evaluation bundle."""
+"""Collection, provenance, and checked joins for one lineage's evaluation bundle."""
 
 from __future__ import annotations
 
@@ -27,8 +27,15 @@ TABLES = (
     "per_profile",
     "examples",
 )
+POSTERIOR_TABLES = ("posterior_summary", "posterior_coordinates")
 MEAN = "posterior_mean"
 SHUFFLED = "shuffled_posterior_mean"
+# A deterministic autoencoder is the zero-variance limit of the VAE: its code is
+# the posterior mean and its mismatched-code control is the shuffled mean. Loading
+# maps the autoencoder route names onto the VAE names so a lineage that changes
+# objective is one series; the `variational` column records which stages are which.
+ROUTE_ALIASES = {"deterministic": MEAN, "shuffled_deterministic": SHUFFLED}
+DOWNSTREAM = ("dm", "regen")
 
 
 class DataError(ValueError):
@@ -54,6 +61,13 @@ def write_json(path: Path, value: dict) -> None:
     temporary.replace(path)
 
 
+def stage_tables(manifest: dict) -> tuple[str, ...]:
+    """Autoencoder evaluations write no posterior tables."""
+    if manifest.get("variational", True):
+        return TABLES
+    return tuple(name for name in TABLES if name not in POSTERIOR_TABLES)
+
+
 def load_config(path: Path = DEFAULT_CONFIG) -> dict:
     path = path.resolve()
     config = yaml.safe_load(path.read_text())
@@ -72,6 +86,7 @@ def load_config(path: Path = DEFAULT_CONFIG) -> dict:
     for s in stages:
         if Path(s["directory"]).name != s["directory"]:
             raise DataError("Stage directory must be one path component")
+        s.setdefault("phase", s["label"])
     return config
 
 
@@ -93,7 +108,9 @@ def collect(config: dict, *, refresh: bool = False) -> dict:
             if not manifest["checkpoint_sha256"].startswith(stage["checkpoint_prefix"]):
                 raise DataError(f"Checkpoint binding mismatch: {source}")
             files.append((source / "manifest.json", target / "manifest.json"))
-            files.extend((source / "metrics" / f"{t}.csv", target / "metrics" / f"{t}.csv") for t in TABLES)
+            files.extend(
+                (source / "metrics" / f"{t}.csv", target / "metrics" / f"{t}.csv") for t in stage_tables(manifest)
+            )
             if stage == config["vae"]["stages"][-1]:
                 candidates = list((source / "decode").glob("*/retrieval-shard-*.arrow"))
                 spec = manifest["decode_spec_id"]
@@ -101,8 +118,9 @@ def collect(config: dict, *, refresh: bool = False) -> dict:
                 if len(candidates) != 1:
                     raise DataError(f"Expected one bound retrieval probe in {source}, got {candidates}")
                 probes.append((candidates[0], target / "metrics/retrieval_matrix.csv"))
-    for component in ("dm", "regen"):
-        files.append((root / config[component]["source"], Path(config[component]["file"])))
+    for component in DOWNSTREAM:
+        if component in config:
+            files.append((root / config[component]["source"], Path(config[component]["file"])))
     files.extend(
         (root / name, Path("context") / Path(name).name) for name in config.get("context_sources", [])
     )
@@ -184,6 +202,11 @@ class Bundle:
         return [s["epoch"] for s in self.stages]
 
     @property
+    def x(self) -> np.ndarray:
+        """Plot positions: stage order, labelled with cumulative epochs by style.epoch_axis."""
+        return np.arange(len(self.stages))
+
+    @property
     def subsets(self) -> list[str]:
         return self.config["subsets"]
 
@@ -198,6 +221,28 @@ class Bundle:
     @property
     def identifiers(self) -> list[str]:
         return self.manifests[(self.stages[0]["label"], self.subsets[0])]["metrics"]["scored_fields"]
+
+    def is_variational(self, label: str) -> bool:
+        return bool(self.manifests[(label, self.subsets[0])]["variational"])
+
+    @property
+    def variational_epochs(self) -> list[int]:
+        return [s["epoch"] for s in self.stages if self.is_variational(s["label"])]
+
+    @property
+    def phases(self) -> list[tuple[str, list[int]]]:
+        """Consecutive stages sharing a catalog phase name, in lineage order."""
+        groups: list[tuple[str, list[int]]] = []
+        for stage in self.stages:
+            if groups and groups[-1][0] == stage["phase"]:
+                groups[-1][1].append(stage["epoch"])
+            else:
+                groups.append((stage["phase"], [stage["epoch"]]))
+        return groups
+
+    def manifest(self, epoch: int | None = None, subset: str | None = None) -> dict:
+        label = next(s["label"] for s in self.stages if s["epoch"] == (self.final if epoch is None else epoch))
+        return self.manifests[(label, subset or self.subsets[0])]
 
     def select(self, table: str, **filters) -> pd.DataFrame:
         frame = self.tables[table]
@@ -261,29 +306,33 @@ def load_bundle(config: dict, *, verify_hashes: bool = True) -> Bundle:
             manifest = read_json(directory / "manifest.json")
             if not manifest["checkpoint_sha256"].startswith(stage["checkpoint_prefix"]):
                 raise DataError(f"Wrong checkpoint: {directory}")
+            manifest["routes"] = [ROUTE_ALIASES.get(route, route) for route in manifest["routes"]]
             manifests[(stage["label"], subset)] = manifest
-            for name in TABLES:
+            for name in stage_tables(manifest):
                 path = directory / "metrics" / f"{name}.csv"
                 if path.relative_to(root).as_posix() not in indexed:
                     raise DataError(f"Unindexed table: {path}")
                 frame = pd.read_csv(path, float_precision="round_trip", keep_default_na=True)
                 if frame.empty:
                     raise DataError(f"Empty table: {path}")
+                if "route" in frame:
+                    frame["route"] = frame["route"].replace(ROUTE_ALIASES)
                 for key, value in (
                     ("stage", stage["label"]),
                     ("epoch", stage["epoch"]),
                     ("subset", subset),
-                    ("format_loss", stage["format_loss"]),
+                    ("variational", bool(manifest["variational"])),
                 ):
                     frame.insert(0, key, value)
                 tables[name].append(frame)
+    downstream = {c: read_json(root / config[c]["file"]) if c in config else {} for c in DOWNSTREAM}
     bundle = Bundle(
         config,
-        {k: pd.concat(v, ignore_index=True) for k, v in tables.items()},
+        {k: pd.concat(v, ignore_index=True) if v else pd.DataFrame() for k, v in tables.items()},
         manifests,
         index,
-        read_json(root / config["dm"]["file"]),
-        read_json(root / config["regen"]["file"]),
+        downstream["dm"],
+        downstream["regen"],
     )
     bundle.validation = validate_bundle(bundle)
     return bundle
@@ -302,7 +351,8 @@ def validate_bundle(bundle: Bundle) -> dict:
         "examples": ["route", "global_row"],
     }
     for name, columns in keys.items():
-        if bundle.tables[name].duplicated(["stage", "subset", *columns]).any():
+        table = bundle.tables[name]
+        if len(table) and table.duplicated(["stage", "subset", *columns]).any():
             raise DataError(f"Duplicate identities in {name}")
     profile_groups = dict(
         tuple(bundle.tables["per_profile"].groupby(["stage", "subset", "route"], sort=False))
@@ -310,27 +360,24 @@ def validate_bundle(bundle: Bundle) -> dict:
     for subset in bundle.subsets:
         first = bundle.manifests[(bundle.stages[0]["label"], subset)]
         previous_ids = None
+        geometries = set()
         for stage in bundle.stages:
             args = {"stage": stage["label"], "subset": subset}
             manifest = bundle.manifests[(stage["label"], subset)]
+            # Batch size only changes padding; the decode is one argmax pass either way.
             for key in (
                 "profiles",
                 "heldout_split_rows",
                 "cache_manifest_sha256",
-                "batch_size",
                 "seed",
                 "decoder_tokenizer",
-                "latent_dim",
-                "latent_slots",
-                "latent_width",
                 "profile_keys",
                 "eval_tasks",
-                "routes",
             ):
                 if manifest[key] != first[key]:
                     raise DataError(f"Incompatible {key}: {args}")
-            if not manifest["variational"] or not manifest["integrity"]["verified"]:
-                raise DataError(f"Unverified/non-VAE run: {args}")
+            if not manifest["integrity"]["verified"]:
+                raise DataError(f"Unverified run: {args}")
             routes = bundle.select("route_summary", **args)
             if (
                 set(routes.route) != set(manifest["routes"])
@@ -378,12 +425,17 @@ def validate_bundle(bundle: Bundle) -> dict:
                     count = profile_groups[(stage["label"], subset, route)][flag].sum()
                     if count != record["count"] or not np.isclose(count / manifest["profiles"], record.rate):
                         raise DataError(f"Validity denominator mismatch: {args}, {route}, {flag}")
-            coordinate = bundle.select("posterior_coordinates", **args)
-            if len(coordinate) != manifest["latent_dim"] or not np.allclose(
-                coordinate.aggregate_variance,
-                coordinate.mu_variance + coordinate.expected_sigma_squared,
-            ):
-                raise DataError(f"Posterior geometry mismatch: {args}")
+            if manifest["variational"]:
+                geometries.add(tuple(manifest[key] for key in ("latent_dim", "latent_slots", "latent_width")))
+                bundle.row("posterior_summary", **args)
+                coordinate = bundle.select("posterior_coordinates", **args)
+                if len(coordinate) != manifest["latent_dim"] or not np.allclose(
+                    coordinate.aggregate_variance,
+                    coordinate.mu_variance + coordinate.expected_sigma_squared,
+                ):
+                    raise DataError(f"Posterior geometry mismatch: {args}")
+        if len(geometries) > 1:
+            raise DataError(f"Incompatible latent geometry across variational stages: {subset}")
     for stage in bundle.stages:
         if (
             len(
@@ -405,6 +457,7 @@ def validate_bundle(bundle: Bundle) -> dict:
     return {
         "evaluations": len(bundle.manifests),
         "stages": len(bundle.stages),
+        "variational_stages": len(bundle.variational_epochs),
         "subsets": bundle.subsets,
         "routes": len(bundle.tables["route_summary"]),
         "profiles_per_evaluation": int(bundle.tables["route_summary"].profiles.iloc[0]),

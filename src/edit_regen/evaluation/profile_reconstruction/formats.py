@@ -233,6 +233,39 @@ def write_inventory(path: str | Path, inventory: Mapping[str, Any]) -> Path:
     return write_json(Path(path), inventory)
 
 
+def merge_inventories(*inventories: Mapping[str, Any]) -> dict[str, Any]:
+    """Union the template tallies of several inventories over one schema."""
+    if not inventories:
+        raise ValueError("merge_inventories needs at least one inventory")
+    if len(inventories) == 1:
+        return dict(inventories[0])
+    schemas = {str(inventory.get("schema", "")) for inventory in inventories}
+    if len(schemas) != 1:
+        raise ValueError(f"Cannot merge inventories of different schemas: {sorted(schemas)}")
+    fields: dict[str, dict[str, Any]] = {}
+    for inventory in inventories:
+        for field, tally in (inventory.get("fields") or {}).items():
+            merged = fields.setdefault(
+                field, {"global": {}, "relaxed": {}, "by_region": {}}
+            )
+            for kind in ("global", "relaxed"):
+                for template, count in (tally.get(kind) or {}).items():
+                    merged[kind][template] = merged[kind].get(template, 0) + int(count)
+            for region, templates in (tally.get("by_region") or {}).items():
+                target = merged["by_region"].setdefault(region, {})
+                for template, count in templates.items():
+                    target[template] = target.get(template, 0) + int(count)
+    return {
+        "schema": schemas.pop(),
+        "subset": "+".join(str(inventory.get("subset", "")) for inventory in inventories),
+        "source_sha256": "+".join(
+            str(inventory.get("source_sha256", "")) for inventory in inventories
+        ),
+        "rows_scanned": sum(int(inventory.get("rows_scanned", 0)) for inventory in inventories),
+        "fields": fields,
+    }
+
+
 class InventoryScorer:
     """Membership tests against a mined inventory.
 
@@ -261,8 +294,33 @@ class InventoryScorer:
             }
 
     @classmethod
-    def load(cls, path: str | Path) -> InventoryScorer:
-        return cls(json.loads(Path(path).read_text(encoding="utf-8")))
+    def load(
+        cls, *paths: str | Path, required_fields: Sequence[str] = ()
+    ) -> InventoryScorer:
+        """Load one inventory, or the union of several.
+
+        The 10M pool's two subsets are inventoried separately, so a consumer
+        whose samples mix them (the DDIM monitor draws its cohort from both
+        held-out splits) passes both paths and a value counts as valid when
+        either subset states the template.  ``required_fields`` names the
+        fields the caller will score; an inventory without templates for one
+        of them would silently report that field as always invalid.
+        """
+        if not paths:
+            raise ValueError("InventoryScorer.load needs at least one inventory")
+        inventories = [
+            json.loads(Path(path).read_text(encoding="utf-8")) for path in paths
+        ]
+        scorer = cls(merge_inventories(*inventories))
+        missing = set(str(field) for field in required_fields) - set(scorer.fields)
+        if missing:
+            joined = ", ".join(str(path) for path in paths)
+            raise ValueError(
+                f"{joined} has no templates for {sorted(missing)}; mine an "
+                "inventory covering every scored field or drop those fields "
+                "from the scan"
+            )
+        return scorer
 
     def template_seen(self, field: str, value: str) -> bool:
         return value_template(value) in self._global.get(field, frozenset())
@@ -291,6 +349,7 @@ class InventoryScorer:
 __all__ = [
     "DEFAULT_SOURCE_ROOT",
     "InventoryScorer",
+    "merge_inventories",
     "mine_inventory",
     "value_template",
     "write_inventory",

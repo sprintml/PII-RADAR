@@ -639,6 +639,26 @@ def test_format_tables_score_predictions_against_the_mined_inventory(tmp_path):
     assert float(top[0]["share"]) == 1.0
 
 
+def test_inventory_scorer_unions_several_inventories(tmp_path):
+    from src.edit_regen.evaluation.profile_reconstruction.formats import (
+        InventoryScorer,
+    )
+
+    ours = _inventory(tmp_path / "ours.json", ("email", "postcode"), {"postcode": ("D5",)})
+    mockaroo = _inventory(
+        tmp_path / "mockaroo.json", ("email", "postcode"), {"postcode": ("A2D2",)}
+    )
+
+    scorer = InventoryScorer.load(ours, mockaroo, required_fields=("postcode",))
+
+    assert scorer.template_seen("postcode", "12345")
+    assert scorer.template_seen("postcode", "AB12")
+    assert not scorer.template_seen("postcode", "1")
+    assert scorer.rows_scanned == 2 * InventoryScorer.load(ours).rows_scanned
+    with pytest.raises(ValueError, match="phone_number"):
+        InventoryScorer.load(ours, mockaroo, required_fields=("phone_number",))
+
+
 def test_format_tables_are_absent_without_an_inventory(tmp_path):
     tokenizer = _tokenizer()
     run_dir = tmp_path / "reconstruction_eval"

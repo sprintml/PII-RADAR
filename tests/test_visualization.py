@@ -33,20 +33,8 @@ from src.edit_regen.visualization.vae import wilson
 @pytest.fixture
 def tiny_bundle(tmp_path):
     stages = [
-        {
-            "label": "3ep",
-            "epoch": 3,
-            "directory": "3ep",
-            "checkpoint_prefix": "a",
-            "format_loss": False,
-        },
-        {
-            "label": "5ep",
-            "epoch": 6,
-            "directory": "5ep",
-            "checkpoint_prefix": "b",
-            "format_loss": False,
-        },
+        {"label": "3ep", "epoch": 3, "phase": "first", "directory": "3ep", "checkpoint_prefix": "a"},
+        {"label": "5ep", "epoch": 6, "phase": "second", "directory": "5ep", "checkpoint_prefix": "b"},
     ]
     manifests = {}
     tables = {
@@ -71,7 +59,7 @@ def tiny_bundle(tmp_path):
                 "stage": stage["label"],
                 "epoch": stage["epoch"],
                 "subset": subset,
-                "format_loss": False,
+                "variational": True,
             }
             manifests[(stage["label"], subset)] = {
                 "profiles": 2,
@@ -223,7 +211,8 @@ def tiny_bundle(tmp_path):
 def test_epoch_mapping_and_paths_do_not_depend_on_cwd(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     config = load_config()
-    assert [s["epoch"] for s in config["vae"]["stages"]] == [3, 6, 8, 11, 14, 15, 16]
+    assert [s["epoch"] for s in config["vae"]["stages"]] == [3, 4, 14, 24, 27, 37]
+    assert [s["phase"] for s in config["vae"]["stages"]][:2] == ["AE · 10M pool", "AE · 10M pool"]
     assert config["data_root"].name == "plot_data"
     assert config["data_root"].parent != tmp_path
 
@@ -270,7 +259,7 @@ def test_corrupt_scientific_inputs_fail(tiny_bundle, mutation, match):
     elif mutation == "missing_field":
         b.tables["field_format"] = b.tables["field_format"].iloc[1:]
     elif mutation == "protocol":
-        b.manifests[("5ep", "ours")]["batch_size"] = 4
+        b.manifests[("5ep", "ours")]["seed"] = 4
     with pytest.raises(DataError, match=match):
         validate_bundle(b)
 
@@ -306,15 +295,33 @@ def test_snapshot_renders_without_original_paths_and_detects_tampering(tiny_bund
     b = tiny_bundle
     root = b.config["data_root"]
     index = {"files": [], "derived_files": []}
+    # The first stage is written as an autoencoder evaluation: deterministic route
+    # names, no posterior tables, zero latent geometry.
+    aliases = {MEAN: "deterministic", SHUFFLED: "shuffled_deterministic"}
     for (label, subset), manifest in b.manifests.items():
         directory = root / "vae" / label / subset
+        autoencoder = label == "3ep"
+        if autoencoder:
+            manifest = {
+                **manifest,
+                "variational": False,
+                "latent_dim": 0,
+                "latent_slots": 0,
+                "latent_width": 0,
+                "routes": [aliases[r] for r in manifest["routes"]],
+            }
         write_json(directory / "manifest.json", manifest)
         for name, frame in b.tables.items():
+            if autoencoder and name.startswith("posterior"):
+                continue
             target = directory / "metrics" / f"{name}.csv"
             target.parent.mkdir(parents=True, exist_ok=True)
-            frame.loc[frame.stage.eq(label) & frame.subset.eq(subset)].drop(
-                columns=["stage", "subset", "epoch", "format_loss"]
-            ).to_csv(target, index=False)
+            frame = frame.loc[frame.stage.eq(label) & frame.subset.eq(subset)].drop(
+                columns=["stage", "subset", "epoch", "variational"]
+            )
+            if autoencoder and "route" in frame:
+                frame = frame.assign(route=frame.route.replace(aliases))
+            frame.to_csv(target, index=False)
     for component in ["dm", "regen"]:
         write_json(root / b.config[component]["file"], {})
     for path in root.rglob("*"):
@@ -329,6 +336,12 @@ def test_snapshot_renders_without_original_paths_and_detects_tampering(tiny_bund
     write_json(root / "bundle.json", index)
     restored = load_bundle(b.config)
     assert restored.validation["evaluations"] == 4
+    assert restored.validation["variational_stages"] == 1
+    assert restored.variational_epochs == [6]
+    assert set(restored.tables["route_summary"].route) == {MEAN, SHUFFLED}
+    assert restored.manifests[("3ep", "ours")]["routes"] == [MEAN, SHUFFLED]
+    assert restored.phases == [("first", [3]), ("second", [6])]
+    assert list(restored.x) == [0, 1]
     changed = root / "vae/3ep/ours/metrics/route_summary.csv"
     changed.write_text(changed.read_text().replace("0.6666666666666666", "0.5"))
     with pytest.raises(DataError, match="integrity check failed"):

@@ -27,7 +27,7 @@ python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.p
 | `data.py` | `collect` snapshot, `Bundle`, `load_bundle`, `validate_bundle` (report inputs) |
 | `style.py` | palette, typography, markers and shared axes helpers ported from `sources/plot_utils.py` (keep in sync) |
 | `export.py` | `Writer`: figures, tables, captions, review books, manifests for the report |
-| `vae.py`, `tables.py`, `downstream.py` | report figures and tables (VAE lineage; historical DM/ReGen PoC mockups) |
+| `vae.py`, `tables.py`, `downstream.py` | report figures and tables (one training lineage; historical DM/ReGen PoC mockups) |
 | `audit.py`, `quality.py` | independent check of the narrative report's numbers; optional PyMuPDF output QA |
 | `paper.py` | single-visual framework: `PaperStyle`, `PaperTable`, `PaperPlot`, `LiveFiles` cache, recipes, `render_one`, watch loop |
 | `paper_vae.py` | `PaperData` and the five VAE visuals |
@@ -87,7 +87,7 @@ table_global_format(data, fields=["passport", "national_id"]).save(
 `global_format`, `regional_format`, `relaxed_format`, `mode_concentration`,
 `field_templates`. All share `fields`, `subsets`, `epoch` and `route` (default
 `posterior_mean`); `fields: all` restores every identifier in source order.
-`epoch` is always the configured cumulative epoch (`5ep` means six). Defaults are
+`epoch` is always the configured cumulative epoch of `paper.yaml`. Defaults are
 deliberate selections: five fields for the three format metrics, four for
 concentration, and one field (`national_id`) for templates. Default field names
 must be identifiers the schema still scores; a stale one fails at import.
@@ -146,8 +146,23 @@ its own.
 
 ## Report
 
-`collect` copies only the catalog's listed evaluations (11 metric CSVs and the
-manifest per VAE evaluation, the two downstream JSON files, context sources) and
+The catalog (`config/visualization/paper.yaml`; `smaller_beta.yaml` keeps the
+superseded 10M one-slot lineage) lists one continued-training lineage in stage
+order. Each stage has a `label`, its cumulative `epoch`, a `phase` (consecutive
+stages with the same phase are shaded and named together on the x axis; a
+` · ` in the name breaks the axis label into two lines), a snapshot `directory`,
+a `checkpoint_prefix` and the evaluation `source` with a `{subset}` placeholder.
+`vae.title`, `vae.note` and `vae.epoch_label` feed the README, captions and axis
+label. Whether a stage is variational comes from its manifest: autoencoder
+evaluations have two routes and no posterior tables, and loading maps their
+`deterministic`/`shuffled_deterministic` routes onto the posterior-mean and
+shuffled routes (`data.ROUTE_ALIASES`), so mixed AE-to-VAE lineages are one
+series; posterior views cover the variational stages only. Figures plot stages at
+equal spacing labelled with cumulative epochs (`Bundle.x`). The `dm`/`regen`
+mockup sections render only when the catalog lists their sources.
+
+`collect` copies only the catalog's listed evaluations (the metric CSVs and the
+manifest per evaluation, optional downstream JSON files, context sources) and
 converts the final retrieval probe from Arrow to CSV; nothing large is copied. It
 refuses a changed existing input without `--refresh` and commits `bundle.json`
 last, so `render`/`validate` reject partial or modified snapshots. Rendering
@@ -156,21 +171,23 @@ reads only `plot_data`; the directory can be copied to another machine.
 ```text
 plot_data/
   bundle.json                      # destination hashes and original provenance
-  vae/{3ep,5ep,ep8,ep11,ep14,ep15,ep16}/{ours,mockaroo}/{manifest.json,metrics/*.csv}
-  dm/heldout_profile_ddim_metrics.json   regen/conditioning_controls.json   context/
+  vae/<stage directory>/{ours,mockaroo}/{manifest.json,metrics/*.csv}
+  smaller_beta/                    # the superseded lineage's snapshot (smaller_beta.yaml)
   mia/{onion_w_benign,onion_pretrain,privasis,privasis_random,scrub_txt} -> ../multimodal_memorization/out/...
 plots_out/
   README.md                        # start here
   paper/{vae,mia}/                 # independent previews and exports
-  {vae,dm,regen}/                  # README, main/, appendix/, mockups/, tables/, figures.{pdf,tex}, tables.tex, manifest.json
+  vae/                             # README, main/, appendix/, tables/, figures.{pdf,tex}, tables.tex, manifest.json
+  smaller_beta/{vae,dm,regen}/     # the superseded lineage's report
 ```
 
-`validate` checks hashes, checkpoint bindings, protocol compatibility, unique row
-identities, route/field coverage, matched cohorts, token-weighted aggregates,
-validity counts, posterior variance identities, checksum denominators and stable
-targets. `--audit-report` compares the narrative lineage report's numeric tables
-to the CSVs at their displayed precision and writes `lineage_report_audit.json`;
-the CSV remains authoritative. `check-output` (extra `plots-qa`) verifies output
+`validate` checks hashes, checkpoint bindings, protocol compatibility (same
+cohort, seed, tokenizer and schema at every stage; the same latent geometry at
+every variational stage), unique row identities, route/field coverage, matched
+cohorts, token-weighted aggregates, validity counts, posterior variance
+identities, checksum denominators and stable targets. `--audit-report` compares
+the smaller-beta narrative report's numeric tables to the CSVs at their displayed
+precision and writes `lineage_report_audit.json`; it applies to that catalog only. `check-output` (extra `plots-qa`) verifies output
 hashes, native dimensions, editable SVG text, embedded fonts, text within page
 bounds and TeX diagnostics.
 
@@ -191,11 +208,10 @@ wrapper uses DejaVu fonts via `fontspec`.
 - Effective support is `exp(entropy)`; matching the target's support does not
   establish distributional equality. Mode share and distinct counts show the
   remaining concentration.
-- The posterior concentrates while KL stays high and all dimensions are active;
-  this is not classic collapse to the prior. Aggregate variance uses the law of
-  total variance and does not establish joint Gaussianity.
-- Format loss and extra training are confounded at epochs 15/16; there is no
-  matched continuation without the loss.
+- Aggregate variance uses the law of total variance and does not establish
+  joint Gaussianity; posterior draws perturb one model and are not seeds.
+- Consecutive stages change more than one factor (training subset, objective,
+  beta, or an auxiliary loss), so stage-to-stage differences are not ablations.
 - Checksum rates divide by checkable values; Wilson bars are descriptive.
   Posterior draws are perturbations of one model, not independent runs; the
   retrieval probe holds 32 equal-length profiles.

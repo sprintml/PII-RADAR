@@ -431,6 +431,8 @@ class TextTrainingArguments(HFTrainingArguments):
     format_loss_weight: float = 0.1
     ddim_decode_logging_steps: int = 100
     ddim_decode_samples: int = 10
+    ddim_format_samples: int = 100
+    ddim_format_inventories: list[str] | None = None
     ddim_monitor_cohort_seed: int = 2137
     ddim_monitor_noise_seed: int = 7331
     ddim_validation_seed: int = 9173
@@ -529,6 +531,7 @@ class TextTrainingArguments(HFTrainingArguments):
         for name in (
             "ddim_decode_logging_steps",
             "ddim_decode_samples",
+            "ddim_format_samples",
             "ddim_validation_samples",
             "ddim_sliced_wasserstein_projections",
         ):
@@ -545,6 +548,20 @@ class TextTrainingArguments(HFTrainingArguments):
             if isinstance(value, bool):
                 raise ValueError(f"{name} must be an integer")
             setattr(self, name, int(value))
+        if self.ddim_format_samples < self.ddim_decode_samples:
+            raise ValueError(
+                "ddim_format_samples must be at least ddim_decode_samples: the "
+                "W&B table shows the first ddim_decode_samples of the scored cohort"
+            )
+        if self.ddim_format_inventories is not None:
+            paths = self.ddim_format_inventories
+            if isinstance(paths, (str, bytes)) or not all(
+                isinstance(path, str) and path.strip() for path in paths
+            ):
+                raise ValueError(
+                    "ddim_format_inventories must be a list of non-empty paths"
+                )
+            self.ddim_format_inventories = [str(path) for path in paths]
         if self.trainer_class == "FixedNoiseProfileEncodingTrainer":
             if not self.fixed_noise_stats_path:
                 raise ValueError(

@@ -273,6 +273,13 @@ def test_ddim_preset_trains_on_the_ten_m_pool():
     # The layout width, the corpus, and the frozen source VAE must agree.
     assert config.model.ddim.layout_fields == len(TEN_M_PROFILE_KEYS)
     assert "10M" in config.model.architecture.vae_checkpoint_path
+    # The monitor cohort mixes both held-out subsets, so template validity is
+    # scored against both subsets' inventories.
+    assert list(config.trainer.ddim_format_inventories) == [
+        "data/format_inventory/ten_m_ours_1m.json",
+        "data/format_inventory/ten_m_mockaroo_1m.json",
+    ]
+    assert config.trainer.ddim_format_samples >= config.trainer.ddim_decode_samples
 
 
 @pytest.mark.parametrize(
@@ -438,3 +445,144 @@ def test_rank_zero_monitor_recording_bypasses_callbacks_and_training_flush(
         "step": 100,
     }
     trainer.accelerator.end_training()
+
+
+def _parsed(text: str):
+    from src.edit_regen.evaluation.generation import parse_profile_text
+
+    return parse_profile_text(text, profile_keys=TEN_M_PROFILE_KEYS)
+
+
+def _inventory():
+    from src.edit_regen.evaluation.profile_reconstruction.formats import (
+        InventoryScorer,
+    )
+
+    return InventoryScorer(
+        {
+            "schema": "10m-profiles-v1",
+            "fields": {
+                "cvv": {
+                    "global": {"D3": 5},
+                    "relaxed": {"X3": 5},
+                    "by_region": {"Brazil": {"D3": 5}},
+                },
+                "postcode": {
+                    "global": {"D5": 3, "A2D2": 1},
+                    "relaxed": {"X5": 3, "X4": 1},
+                    "by_region": {"Brazil": {"D5": 3}, "Poland": {"A2D2": 1}},
+                },
+            },
+        }
+    )
+
+
+def test_field_format_summary_scores_templates_and_semantic_rules():
+    from src.edit_regen.evaluation.generation import grammar_for_keys
+    from src.edit_regen.trainer.vae_profile_ddim import _field_format_summary
+
+    grammar = grammar_for_keys(TEN_M_PROFILE_KEYS)
+    render = lambda pairs: grammar.field.join(  # noqa: E731
+        f"{key}{grammar.pair}{value}" for key, value in pairs
+    )
+    profiles = [
+        # Every value valid; postcode template belongs to Brazil.
+        _parsed(render([("region", "Brazil"), ("postcode", "12345"), ("cvv", "123")])),
+        # Region-conditional check fails (Polish skeleton on a Brazilian row);
+        # cvv passes the shape but its semantic rule sees a letter.
+        _parsed(render([("region", "Brazil"), ("postcode", "AB12"), ("cvv", "12a")])),
+        # No region stated: region check falls back to the global inventory.
+        # A five-character cvv has no checkable layout, so it is not counted.
+        _parsed(render([("postcode", "99999"), ("cvv", "12345")])),
+        # Nothing scored at all.
+        _parsed(render([("region", "Brazil"), ("given_name", "Ana")])),
+    ]
+
+    metrics, descriptions = _field_format_summary(
+        profiles, ("postcode", "cvv", "passport"), _inventory()
+    )
+
+    assert metrics["ddim_monitor/format/values"] == 6.0
+    assert metrics["ddim_monitor/format/template_rate"] == pytest.approx(4 / 6)
+    assert metrics["ddim_monitor/format/relaxed_template_rate"] == pytest.approx(5 / 6)
+    assert metrics["ddim_monitor/format/region_template_rate"] == pytest.approx(3 / 6)
+    assert metrics["ddim_monitor/format/semantic_checked"] == 2.0
+    assert metrics["ddim_monitor/format/semantic_rate"] == 0.5
+    assert metrics["ddim_monitor/format/profile_template_valid_rate"] == pytest.approx(1 / 3)
+    assert metrics["ddim_monitor/format/postcode/values"] == 3.0
+    assert metrics["ddim_monitor/format/postcode/template_rate"] == 1.0
+    assert metrics["ddim_monitor/format/postcode/region_template_rate"] == pytest.approx(2 / 3)
+    assert metrics["ddim_monitor/format/postcode/semantic_checked"] == 0.0
+    assert "ddim_monitor/format/postcode/semantic_rate" not in metrics
+    assert metrics["ddim_monitor/format/cvv/template_rate"] == pytest.approx(1 / 3)
+    assert metrics["ddim_monitor/format/cvv/semantic_rate"] == 0.5
+    assert not any(key.startswith("ddim_monitor/format/passport") for key in metrics)
+    assert len(descriptions) == 4
+    assert json.loads(descriptions[1]) == {
+        "cvv": {"template": False, "relaxed": True, "region": False, "semantic": False},
+        "postcode": {"template": True, "relaxed": True, "region": False, "semantic": None},
+    }
+    assert json.loads(descriptions[3]) == {}
+
+
+def test_field_format_summary_without_an_inventory_keeps_semantic_rates():
+    from src.edit_regen.trainer.vae_profile_ddim import _field_format_summary
+
+    metrics, descriptions = _field_format_summary(
+        [_parsed("cvv:123")], ("cvv",), None
+    )
+    assert metrics == {
+        "ddim_monitor/format/values": 1.0,
+        "ddim_monitor/format/semantic_checked": 1.0,
+        "ddim_monitor/format/semantic_rate": 1.0,
+        "ddim_monitor/format/cvv/values": 1.0,
+        "ddim_monitor/format/cvv/semantic_checked": 1.0,
+        "ddim_monitor/format/cvv/semantic_rate": 1.0,
+    }
+    assert json.loads(descriptions[0]) == {"cvv": {"semantic": True}}
+
+
+def test_format_monitor_arguments_are_validated(tmp_path: Path):
+    args = TextTrainingArguments(
+        output_dir=str(tmp_path),
+        use_cpu=True,
+        report_to="none",
+        ddim_format_inventories=["a.json", "b.json"],
+    )
+    args.validate_text()
+    assert args.ddim_format_inventories == ["a.json", "b.json"]
+    assert args.ddim_format_samples == 100
+    with pytest.raises(ValueError, match="ddim_format_samples"):
+        TextTrainingArguments(
+            output_dir=str(tmp_path), use_cpu=True, report_to="none",
+            ddim_decode_samples=10, ddim_format_samples=5,
+        ).validate_text()
+    with pytest.raises(ValueError, match="ddim_format_inventories"):
+        TextTrainingArguments(
+            output_dir=str(tmp_path), use_cpu=True, report_to="none",
+            ddim_format_inventories="a.json",
+        ).validate_text()
+
+
+def test_wandb_monitor_refuses_an_inventory_missing_a_scored_field(tmp_path: Path):
+    class Rows(list):
+        def __init__(self):
+            super().__init__([{"source_index": index} for index in range(4)])
+            self.profile_keys = TEN_M_PROFILE_KEYS
+
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text(json.dumps({"schema": "10m-profiles-v1", "fields": {"cvv": {}}}))
+    with pytest.raises(ValueError, match="phone_number"):
+        VAEProfileDDIMTrainer(
+            model=_model(layout_fields=21),
+            args=TextTrainingArguments(
+                output_dir=str(tmp_path),
+                use_cpu=True,
+                report_to="wandb",
+                ddim_decode_samples=1,
+                ddim_format_samples=2,
+                ddim_format_inventories=[str(inventory)],
+            ),
+            train_dataset=torch.utils.data.ConcatDataset([Rows()]),
+            eval_dataset=torch.utils.data.ConcatDataset([Rows()]),
+        )

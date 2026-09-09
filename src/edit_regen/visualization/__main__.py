@@ -17,11 +17,10 @@ LABELS = {
     "regen": "ReGen: historical PoC mockups and architecture",
 }
 VAE_INTRO = (
-    "Seven checkpoints, two subsets, six routes: the complete 10M smaller-beta lineage. Start with the "
-    "main-paper diversity/fidelity figure and reconstruction/conditioning figure; the posterior and "
-    "format-stage figures support more focused messages. Every number comes from the isolated plot_data "
-    "snapshot. Format coverage, exact recovery, output diversity and posterior concentration are separate "
-    "diagnostics. This suite does not claim unconditional sample quality, privacy, or a matched LM/Faker comparison."
+    "Start with the reconstruction/code-use figure and the identifier diversity/fidelity figure; the posterior "
+    "figures cover the variational stages only. Every number comes from the isolated plot_data snapshot. Format "
+    "coverage, exact recovery, output diversity and posterior geometry are separate diagnostics. This suite does "
+    "not claim unconditional sample quality, privacy, or a matched LM/Faker comparison."
 )
 INDEX_NOTES = (
     "Vector PDF and SVG preserve the supplied 230/480-TeX-point widths; PNG previews use the configured DPI. "
@@ -79,6 +78,8 @@ def render_report(config, bundle, components, formats, checks):
     from .export import Writer
     from .style import paper_style
 
+    # Downstream PoC mockups render only when the catalog lists their sources.
+    components = [c for c in components if c == "vae" or c in config]
     results = []
     with paper_style(config["dpi"]):
         for component in components:
@@ -86,7 +87,11 @@ def render_report(config, bundle, components, formats, checks):
             if component == "vae":
                 vae.render(bundle, writer)
                 tables.render(bundle, writer)
-                intro = VAE_INTRO
+                stages = config["vae"]["stages"]
+                intro = (
+                    f"{len(stages)} checkpoints, {len(config['subsets'])} subsets: "
+                    f"{config['vae'].get('title', 'one continued-training lineage')}. " + VAE_INTRO
+                )
             else:
                 getattr(downstream, f"render_{component}")(bundle, writer)
                 intro = downstream.DM_SCOPE if component == "dm" else downstream.REGEN_SCOPE

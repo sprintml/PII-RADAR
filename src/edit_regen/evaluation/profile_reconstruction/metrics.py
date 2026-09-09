@@ -595,14 +595,7 @@ def _load_scorer(
 ) -> InventoryScorer | None:
     if path is None:
         return None
-    scorer = InventoryScorer.load(path)
-    missing = set(scored_fields) - set(scorer.fields)
-    if missing:
-        raise ValueError(
-            f"{path} has no templates for {sorted(missing)}; mine an inventory "
-            "covering every scored field or drop those fields from the scan"
-        )
-    return scorer
+    return InventoryScorer.load(path, required_fields=scored_fields)
 
 
 def _decode_spans(

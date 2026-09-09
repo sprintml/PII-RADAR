@@ -3,7 +3,7 @@
 version: 1
 shared:
   subsets: [ours, mockaroo]
-  epoch: 16
+  epoch: 37
   route: posterior_mean
   kind: plot                # plot | table | both (table writes TeX + exact CSV)
   formats: [png]            # add pdf/svg only when ready to export

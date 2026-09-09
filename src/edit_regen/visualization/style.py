@@ -178,24 +178,46 @@ def panel(ax, letter, title):
     ax.set_axisbelow(True)
 
 
-def epoch_axis(ax, bundle, *, percent=False, shade=True):
-    # Sparse ticks keep the unequal epoch spacing legible in one-column panels.
-    ticks = []
-    for epoch in reversed(bundle.epochs):
-        if not ticks or ticks[-1] - epoch >= 2:
-            ticks.append(epoch)
-    ticks = sorted({bundle.epochs[0], *ticks})
-    ax.set_xticks(ticks, [str(e) for e in ticks])
-    ax.set_xlabel("Cumulative training epoch")
-    ax.set_xlim(min(bundle.epochs) - 0.6, max(bundle.epochs) + 0.6)
+def epoch_axis(ax, bundle, *, percent=False, phases=True):
+    """Stage-order x axis labelled with cumulative epochs; catalog phases shaded and named.
+
+    Call after plotting: the top of the y range is extended to hold the phase names,
+    so nothing drawn later lands underneath them.
+    """
+    ax.set_xticks(bundle.x, [str(e) for e in bundle.epochs])
+    ax.set_xlabel(bundle.config["vae"].get("epoch_label", "Cumulative training epoch"))
+    ax.set_xlim(-0.6, len(bundle.x) - 0.4)
     ax.grid(axis="y")
     if percent:
         ax.set_ylim(0, 103)
-    active = [s["epoch"] for s in bundle.stages if s["format_loss"]]
-    if shade and active:
-        # The interval starts after the last checkpoint without format loss.
-        prior = max((e for e in bundle.epochs if e < min(active)), default=min(active))
-        ax.axvspan(prior, max(active) + 0.6, color=GOLD, alpha=0.20, zorder=0)
+        ax.set_yticks(range(0, 101, 20))
+    if not phases or len(bundle.phases) < 2:
+        return
+    band = 0.2
+    low, high = ax.get_ylim()
+    ticks = [t for t in ax.get_yticks() if low <= t <= high]
+    if ax.get_yscale() == "log":
+        ax.set_ylim(low, high * (high / low) ** band)
+    else:
+        ax.set_ylim(low, high + (high - low) * band)
+    ax.set_yticks(ticks)
+    start = -0.6
+    for i, (name, epochs) in enumerate(bundle.phases):
+        end = start + len(epochs)
+        if i % 2:
+            ax.axvspan(start, end, color=GOLD, alpha=0.15, linewidth=0, zorder=0)
+        ax.text(
+            (start + end) / 2,
+            1 - band / (1 + band) / 2,
+            name.replace(" · ", "\n"),
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="center",
+            fontsize=5.5,
+            linespacing=1.1,
+            color=GRAY,
+        )
+        start = end
 
 
 def subset_line(ax, x, y, subset, *, label=None, **kwargs):

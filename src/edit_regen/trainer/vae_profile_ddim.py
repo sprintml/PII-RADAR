@@ -7,14 +7,26 @@ import json
 import os
 import time
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
 import torch
 from torch import Tensor
 from transformers import Trainer, TrainerCallback
 
-from src.edit_regen.data.contracts import resolve_profile_keys
-from src.edit_regen.evaluation.generation import parse_eos_truncated_profile
+from src.edit_regen.data.contracts import (
+    TEN_M_IDENTIFIER_FIELDS,
+    resolve_profile_keys,
+)
+from src.edit_regen.evaluation.generation import (
+    ParsedProfile,
+    parse_eos_truncated_profile,
+)
+from src.edit_regen.evaluation.profile_reconstruction.formats import (
+    REGION_FIELD,
+    InventoryScorer,
+)
+from src.edit_regen.format_verification.semantics import semantic_valid
 from src.edit_regen.models.checkpoints import sha256_file
 from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
 
@@ -34,12 +46,107 @@ _MONITOR_COLUMNS = (
     "eos_valid",
     "field_presence_match",
     "exact_requested_layout_match",
+    "field_format",
 )
+_MONITOR_FLAGS = (
+    "parse_valid",
+    "schema_valid",
+    "eos_valid",
+    "field_presence_match",
+    "exact_requested_layout_match",
+)
+_FORMAT_PREFIX = "ddim_monitor/format"
+_TEMPLATE_CHECKS = {
+    "template": "template_rate",
+    "relaxed": "relaxed_template_rate",
+    "region": "region_template_rate",
+}
 
 
 def _wandb_enabled(report_to: Any) -> bool:
     values = (report_to,) if isinstance(report_to, str) else (report_to or ())
     return "wandb" in {str(value).strip().lower() for value in values}
+
+
+def _field_format_summary(
+    profiles: Sequence[ParsedProfile],
+    fields: Sequence[str],
+    scorer: InventoryScorer | None,
+) -> tuple[dict[str, float], list[str]]:
+    """Score every identifier value the decoded profiles state.
+
+    Samples are generated from noise, so there is no target to match; the
+    question is only whether each value has a shape the corpus uses (mined
+    templates, when an inventory is given) and satisfies the field's semantic
+    rule (Luhn, calendar date, ...) where one exists.  Region-conditional
+    validity uses the region the same profile states for itself.  Returns the
+    rate payload and one compact JSON description per profile for the table.
+    """
+    checks = tuple(_TEMPLATE_CHECKS) if scorer is not None else ()
+    tallies: dict[str, dict[str, int]] = {
+        field: {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
+        for field in fields
+    }
+    pooled = {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
+    profiles_scored = 0
+    profiles_valid = 0
+    descriptions: list[str] = []
+    for parsed in profiles:
+        region = dict(parsed.entries).get(REGION_FIELD, "")
+        description: dict[str, dict[str, bool | None]] = {}
+        scored_any = False
+        all_valid = True
+        for key, value in parsed.entries:
+            if key not in tallies:
+                continue
+            tally = tallies[key]
+            outcome: dict[str, bool | None] = {}
+            if scorer is not None:
+                outcome["template"] = scorer.template_seen(key, value)
+                outcome["relaxed"] = scorer.relaxed_template_seen(key, value)
+                outcome["region"] = scorer.region_template_seen(key, region, value)
+                all_valid &= outcome["template"]
+            outcome["semantic"] = semantic_valid(key, value)
+            scored_any = True
+            for name, passed in outcome.items():
+                if name == "semantic":
+                    if passed is None:
+                        continue
+                    tally["semantic_checked"] += 1
+                    pooled["semantic_checked"] += 1
+                tally[name] += int(passed)
+                pooled[name] += int(passed)
+            tally["values"] += 1
+            pooled["values"] += 1
+            description[key] = outcome
+        if scored_any:
+            profiles_scored += 1
+            profiles_valid += int(all_valid)
+        descriptions.append(json.dumps(description, sort_keys=True))
+
+    def rates(prefix: str, tally: dict[str, int]) -> dict[str, float]:
+        payload = {f"{prefix}/values": float(tally["values"])}
+        if tally["values"]:
+            for check in checks:
+                payload[f"{prefix}/{_TEMPLATE_CHECKS[check]}"] = (
+                    tally[check] / tally["values"]
+                )
+        payload[f"{prefix}/semantic_checked"] = float(tally["semantic_checked"])
+        if tally["semantic_checked"]:
+            payload[f"{prefix}/semantic_rate"] = (
+                tally["semantic"] / tally["semantic_checked"]
+            )
+        return payload
+
+    metrics = rates(_FORMAT_PREFIX, pooled)
+    if scorer is not None and profiles_scored:
+        metrics[f"{_FORMAT_PREFIX}/profile_template_valid_rate"] = (
+            profiles_valid / profiles_scored
+        )
+    for field, tally in tallies.items():
+        if tally["values"]:
+            metrics.update(rates(f"{_FORMAT_PREFIX}/{field}", tally))
+    return metrics, descriptions
 
 
 class _DDIMMonitorCallback(TrainerCallback):
@@ -103,6 +210,12 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
         self._last_monitor_step = -1
         self._monitor_records: list[dict[str, Any]] = []
         self._monitor_initial_noise: Tensor | None = None
+        self._format_fields = tuple(
+            field
+            for field in TEN_M_IDENTIFIER_FIELDS
+            if field in self.profile_field_names
+        )
+        self._format_scorer: InventoryScorer | None = None
         if _wandb_enabled(self.args.report_to):
             self._initialize_monitor_cohort()
             self.add_callback(_DDIMMonitorCallback(self))
@@ -110,7 +223,7 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
     def _initialize_monitor_cohort(self) -> None:
         if self.eval_dataset is None:
             raise ValueError("W&B DDIM monitoring requires an evaluation dataset")
-        count = int(self.args.ddim_decode_samples)
+        count = int(self.args.ddim_format_samples)
         if len(self.eval_dataset) < count:
             raise ValueError(
                 f"DDIM monitor needs {count} validation rows, found "
@@ -137,6 +250,12 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             generator=generator,
             dtype=torch.float32,
         )
+        # Load eagerly so a missing inventory fails before any step is taken.
+        if self.args.ddim_format_inventories:
+            self._format_scorer = InventoryScorer.load(
+                *self.args.ddim_format_inventories,
+                required_fields=self._format_fields,
+            )
 
     def create_optimizer(self):
         """Create one explicit AdamW group containing DDIM parameters only."""
@@ -421,16 +540,30 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
             lengths,
             initial_noise=self._monitor_initial_noise.to(self.args.device),
         )
-        decoded = self._monitor_decoder.decode_prior(latents, lengths)
-        predicted = decoded.target_logits.argmax(dim=-1)
+        # Decode in table-sized chunks: full-vocabulary logits for the whole
+        # cohort at once would dwarf the denoiser's own memory footprint.
+        chunk = int(self.args.ddim_decode_samples)
+        predicted: list[list[int]] = []
+        for start in range(0, latents.shape[0], chunk):
+            chunk_lengths = lengths[start : start + chunk]
+            decoded = self._monitor_decoder.decode_prior(
+                latents[start : start + chunk], chunk_lengths
+            )
+            ids = decoded.target_logits.argmax(dim=-1).cpu()
+            predicted.extend(
+                ids[index, : int(length)].tolist()
+                for index, length in enumerate(chunk_lengths.tolist())
+            )
         if self._monitor_table is None:
             self._monitor_table = wandb.Table(
                 columns=list(_MONITOR_COLUMNS), log_mode="INCREMENTAL"
             )
         rows = []
+        parsed_profiles: list[ParsedProfile] = []
+        field_names = self.profile_field_names
         for monitor_index, record in enumerate(self._monitor_records):
             length = int(lengths[monitor_index])
-            token_ids = predicted[monitor_index, :length].detach().cpu().tolist()
+            token_ids = predicted[monitor_index]
             parsed = parse_eos_truncated_profile(
                 token_ids,
                 eos_token_id=int(self._monitor_tokenizer.eos_token_id),
@@ -443,10 +576,10 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                 encode_text=lambda text: self._monitor_tokenizer.encode(
                     text, add_special_tokens=False
                 ),
-                profile_keys=self.profile_field_names,
+                profile_keys=field_names,
             )
+            parsed_profiles.append(parsed)
             layout_counts = layouts[monitor_index].tolist()
-            field_names = self.profile_field_names
             requested = tuple(
                 field_names[field_id]
                 for field_id, count in enumerate(layout_counts)
@@ -458,37 +591,40 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                 if count > 0
             ]
             present = tuple(key for key, _ in parsed.entries)
-            row = {
-                "optimizer_step": optimizer_step,
-                "monitor_index": monitor_index,
-                "source_index": int(record["source_index"]),
-                "requested_field_layout": json.dumps(requested_layout),
-                "qwen_total_length": length,
-                "decoded_profile_text": parsed.text,
-                "parse_valid": parsed.parse_valid,
-                "schema_valid": parsed.schema_valid,
-                "eos_valid": parsed.eos_valid,
-                "field_presence_match": set(present) == set(requested),
-                "exact_requested_layout_match": present == requested,
-            }
+            rows.append(
+                {
+                    "optimizer_step": optimizer_step,
+                    "monitor_index": monitor_index,
+                    "source_index": int(record["source_index"]),
+                    "requested_field_layout": json.dumps(requested_layout),
+                    "qwen_total_length": length,
+                    "decoded_profile_text": parsed.text,
+                    "parse_valid": parsed.parse_valid,
+                    "schema_valid": parsed.schema_valid,
+                    "eos_valid": parsed.eos_valid,
+                    "field_presence_match": set(present) == set(requested),
+                    "exact_requested_layout_match": present == requested,
+                }
+            )
+        format_metrics, descriptions = _field_format_summary(
+            parsed_profiles, self._format_fields, self._format_scorer
+        )
+        for row, description in zip(rows, descriptions, strict=True):
+            row["field_format"] = description
+        for row in rows[:chunk]:
             self._monitor_table.add_data(
                 *(row[column] for column in _MONITOR_COLUMNS)
             )
-            rows.append(row)
         wandb.run.log(
             {"ddim_monitor/samples": self._monitor_table}, commit=False
         )
         metrics = {
             f"ddim_monitor/{name}_rate": sum(bool(row[name]) for row in rows)
             / len(rows)
-            for name in (
-                "parse_valid",
-                "schema_valid",
-                "eos_valid",
-                "field_presence_match",
-                "exact_requested_layout_match",
-            )
+            for name in _MONITOR_FLAGS
         }
+        metrics["ddim_monitor/cohort_size"] = float(len(rows))
+        metrics.update(format_metrics)
         metrics["ddim_monitor/runtime_seconds"] = time.perf_counter() - started
         self._record_rank_zero_monitor_metrics(metrics)
         # This commits the incremental table logged above without invoking

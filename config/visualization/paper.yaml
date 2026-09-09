@@ -1,5 +1,7 @@
 # Paths are relative to the repository, never the invoking shell's directory.
 # Rendering reads ONLY data_root. Original evaluation paths are used by collect.
+# Stages are one continued-training lineage in order; `phase` groups consecutive
+# stages for shading, and whether a stage is variational comes from its manifest.
 version: 1
 data_root: plot_data
 output_root: plots_out
@@ -7,28 +9,18 @@ formats: [pdf, svg, png]
 dpi: 300
 subsets: [ours, mockaroo]
 vae:
+  title: the four-slot autoencoder-to-VAE lineage (windowed-mean pooling, LoRA rank 64, v2 profile cache)
+  epoch_label: Cumulative epoch
+  note: >-
+    Epochs 1–4 pass over the full 10.67M-profile pool; every later epoch passes over the same
+    1M-profile subset (500k per source), so epochs count passes, not equal amounts of data.
+    Both VAE stages warm-start from the preceding checkpoint with a linear KL warm-up:
+    beta 0.001 planned over ten epochs and stopped after three, then beta 0.01 reached at
+    epoch five of ten.
   stages:
-    - {label: 3ep, epoch: 3, format_loss: false, directory: 3ep, checkpoint_prefix: 8c21e054565502b2, source: "outputs/profile_reconstruction/10M_vae_smaller_beta/reconstruction_eval_{subset}"}
-    # The directory label 5ep actually represents six cumulative epochs.
-    - {label: 5ep, epoch: 6, format_loss: false, directory: 5ep, checkpoint_prefix: bd47c73e62695529, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_5ep/reconstruction_eval_{subset}"}
-    - {label: ep8, epoch: 8, format_loss: false, directory: ep8, checkpoint_prefix: 41a4cd28eccf67df, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_10ep/reconstruction_eval_ep8_{subset}"}
-    - {label: ep11, epoch: 11, format_loss: false, directory: ep11, checkpoint_prefix: c2a70a64a96b70a0, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_13ep/reconstruction_eval_ep11_{subset}"}
-    - {label: ep14, epoch: 14, format_loss: false, directory: ep14, checkpoint_prefix: c1335ccd8bc5543d, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_20ep/reconstruction_eval_ep14_{subset}"}
-    - {label: ep15, epoch: 15, format_loss: true, directory: ep15, checkpoint_prefix: 2fe841136a809067, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/reconstruction_eval_ep15_{subset}"}
-    - {label: ep16, epoch: 16, format_loss: true, directory: ep16, checkpoint_prefix: 982014f92af2ed17, source: "outputs/profile_reconstruction/10M_vae_smaller_beta_16ep_verified/reconstruction_eval_ep16_{subset}"}
-dm:
-  status: historical_poc_mockup
-  file: dm/heldout_profile_ddim_metrics.json
-  source: evaluation_outputs/vae_profile_ddim_10ep/heldout_profile_ddim_metrics.json
-regen:
-  status: historical_poc_mockup
-  file: regen/conditioning_controls.json
-  source: reports/profile_conditioned_regen_qwen3_privasis_conditioning_controls.json
-context_sources:
-  - sources/10M_vae_smaller_beta_lineage.md
-  - sources/vae_profile_ddim_10ep_heldout_eval.md
-  - sources/profile_conditioned_regen_qwen3_privasis.md
-  - sources/profile_conditioned_regen_qwen3_privasis_conditioning_controls.md
-  - sources/format_verification_performance.md
-  - sources/format_verification_performance_round2.md
-  - sources/plot_utils.py
+    - {label: ae10m_ep3, epoch: 3, phase: "AE · 10M pool", directory: ae10m_ep3, checkpoint_prefix: 012c4605c0eada2a, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep3v2_{subset}"}
+    - {label: ae10m_ep4, epoch: 4, phase: "AE · 10M pool", directory: ae10m_ep4, checkpoint_prefix: 6686d6b65e3c6ecb, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep4_{subset}"}
+    - {label: ae1m_ep10, epoch: 14, phase: "AE · 1M subset", directory: ae1m_ep10, checkpoint_prefix: 00f9b105f73105c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit/reconstruction_eval_ep10_{subset}"}
+    - {label: ae1m_ep20, epoch: 24, phase: "AE · 1M subset", directory: ae1m_ep20, checkpoint_prefix: 5b9d8d32b38743c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit_20ep/reconstruction_eval_ep20_{subset}"}
+    - {label: vae_lowbeta_ep3, epoch: 27, phase: "VAE · β=0.001", directory: vae_lowbeta_ep3, checkpoint_prefix: 26e1de7cd5c2c4f6, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae/reconstruction_eval_lowbeta_{subset}"}
+    - {label: vae_incbeta_ep10, epoch: 37, phase: "VAE · β=0.01", directory: vae_incbeta_ep10, checkpoint_prefix: 5d2104c6a5a27435, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/reconstruction_eval_incbeta_{subset}"}
