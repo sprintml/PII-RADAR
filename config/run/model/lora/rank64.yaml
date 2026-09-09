@@ -1,7 +1,7 @@
 # @package model.lora
 
 name: rank8
-rank: 8
-alpha: 8.0
+rank: 64
+alpha: 64.0
 dropout: 0.0
 targets: [q_proj, k_proj, v_proj, o_proj]
