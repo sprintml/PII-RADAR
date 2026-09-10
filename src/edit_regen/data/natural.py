@@ -166,13 +166,17 @@ def natural_arrow_schema() -> pa.Schema:
 class CachedNaturalProfileDataset(Dataset):
     """Memory-mapped natural documents with source-side gates and variable edits."""
     requires_variable_length_objective = True
+    # The manifest algorithm a cache must declare. Caches that share this row
+    # layout but were built differently (src.edit_regen.data.templates) subclass
+    # and override it, so a foreign cache is still refused at load time.
+    algorithm = NATURAL_ALGORITHM
 
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
                  encoder_tokenizer=None, split="train", num_samples=None, **kwargs):
         del args
         self.cache_path = Path(cache_path)
         self.manifest = read_cache_manifest(self.cache_path, fail=self._fail)
-        expected = dict(complete=True, schema_version=NATURAL_SCHEMA_VERSION, algorithm=NATURAL_ALGORITHM)
+        expected = dict(complete=True, schema_version=NATURAL_SCHEMA_VERSION, algorithm=self.algorithm)
         tokenizer = qwen_tokenizer if qwen_tokenizer is not None else tokenizer
         if tokenizer is not None:
             expected["qwen_tokenizer_fingerprint"] = tokenizer_fingerprint(tokenizer)

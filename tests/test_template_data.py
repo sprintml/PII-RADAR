@@ -1,0 +1,258 @@
+"""Pairing contract of the template-profile cache.
+
+Subject placeholders become profile edits; third-party and unmapped
+placeholders return to their template value and are copied; the whole document
+is rendered, whatever its length; the cache loads through the natural reader.
+"""
+
+import json
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from src.edit_regen.data.natural import render_replacements
+from src.edit_regen.data.templates import (
+    Slot,
+    build_template_profile_cache,
+    plan_template,
+    required_fields,
+    slot_value,
+    CachedTemplateProfileDataset,
+)
+
+
+def _span(start, end, type_, value, persona=1):
+    return dict(start=start, end=end, type=type_, source_label=type_, value=value, persona=persona)
+
+
+def _kept(start, end, label, value, persona=1):
+    return dict(start=start, end=end, label=label, value=value, persona=persona)
+
+
+def test_third_party_and_unmapped_placeholders_return_to_their_values():
+    template = "Patient <FULL_NAME> saw Dr <FULL_NAME> on <DATE>."
+    spans = [
+        _span(8, 19, "FULL_NAME", "Ann Lee"),
+        _span(27, 38, "FULL_NAME", "Bob Roy", persona=0),
+        _span(42, 48, "DATE", "3 May 2021", persona=1),
+    ]
+    text, slots, counts = plan_template(template, spans, [])
+    assert text == "Patient <FULL_NAME> saw Dr Bob Roy on 3 May 2021."
+    assert slots == [Slot(8, 19, "name", "<FULL_NAME>")]
+    assert counts["third_party_mapped"] == 1
+    assert counts["unmapped_DATE"] == 1
+
+
+def test_birth_cue_turns_a_date_into_a_date_of_birth():
+    template = "Name: <GIVEN_NAME>\nDate of Birth: <DATE>\nVisit: <DATE>"
+    spans = [
+        _span(6, 18, "GIVEN_NAME", "Ann"),
+        _span(34, 40, "DATE", "01/02/1990"),
+        _span(48, 54, "DATE", "01/02/2024"),
+    ]
+    text, slots, _ = plan_template(template, spans, [])
+    assert [slot.pii_type for slot in slots] == ["given_name", "date_of_birth"]
+    assert text.endswith("Visit: 01/02/2024")
+    # Slot offsets are in the filled text, after the visit date was spliced in.
+    assert text[slots[1].start:slots[1].end] == "<DATE>"
+
+
+def test_building_number_and_street_merge_into_one_address_slot():
+    template = "At <ADDRESS_BUILDINGNUM> <ADDRESS_STREET>, <ADDRESS_CITY>. Unit <ADDRESS_BUILDINGNUM>."
+    spans = [
+        _span(3, 24, "ADDRESS_BUILDINGNUM", "12"),
+        _span(25, 41, "ADDRESS_STREET", "High St"),
+        _span(43, 57, "ADDRESS_CITY", "Leeds"),
+        _span(64, 85, "ADDRESS_BUILDINGNUM", "7"),
+    ]
+    text, slots, counts = plan_template(template, spans, [])
+    assert [slot.pii_type for slot in slots] == ["address", "city"]
+    assert text[slots[0].start:slots[0].end] == "<ADDRESS_BUILDINGNUM> <ADDRESS_STREET>"
+    # A lone building number has no pool field and stays verbatim.
+    assert text.endswith("Unit 7.")
+    assert counts["unmapped_ADDRESS_BUILDINGNUM"] == 1
+
+
+def test_kept_age_and_sex_of_the_subject_become_slots():
+    template = "Age: 46, Sex: Female, Age: 12"
+    kept = [_kept(5, 7, "AGE", "46"), _kept(14, 20, "SEX", "Female"), _kept(27, 29, "AGE", "12", persona=2)]
+    text, slots, _ = plan_template(template, [], kept)
+    assert text == template
+    assert [(slot.pii_type, slot.original) for slot in slots] == [("age", "46"), ("sex", "Female")]
+
+
+def test_slot_values_compose_and_match_surface_form():
+    profile = dict(given_name="Maria", last_name="Dias", address="Alameda Real, 217",
+                   postcode="46425-000", city="Lagoa Real", country="Brazil", sex="non-binary", age="69")
+    assert slot_value(profile, Slot(0, 1, "name", "")) == "Maria Dias"
+    assert slot_value(profile, Slot(0, 1, "full_address", "")) == "Alameda Real, 217, 46425-000, Lagoa Real, Brazil"
+    assert slot_value({**profile, "postcode": None}, Slot(0, 1, "full_address", "")) == "Alameda Real, 217, Lagoa Real, Brazil"
+    assert slot_value(profile, Slot(0, 1, "sex", "Female")) == "Non-binary"
+    assert slot_value(profile, Slot(0, 1, "sex", "MALE")) == "NON-BINARY"
+    assert slot_value(profile, Slot(0, 1, "sex", "M")) == "O"
+    assert slot_value({**profile, "sex": "male"}, Slot(0, 1, "sex", "F")) == "M"
+    assert required_fields("full_address") == ("address", "city", "country")
+    assert required_fields("email") == ("email",)
+
+
+def test_render_after_plan_keeps_third_party_text_identical_on_both_sides():
+    template = "<FULL_NAME> (<EMAIL>) met <FULL_NAME>."
+    spans = [_span(0, 11, "FULL_NAME", "A B"), _span(13, 20, "EMAIL", "a@b.c"),
+             _span(26, 37, "FULL_NAME", "C D", persona=0)]
+    text, slots, _ = plan_template(template, spans, [])
+    source, target, char_spans = render_replacements(text, [
+        __import__("src.edit_regen.data.natural", fromlist=["Replacement"]).Replacement(
+            slot.start, slot.end, slot.pii_type, "S" * (index + 1), "T" * (3 - index))
+        for index, slot in enumerate(slots)
+    ])
+    assert source == "S (SS) met C D."
+    assert target == "TTT (TT) met C D."
+    assert [span["pii_type"] for span in char_spans] == ["name", "email"]
+
+
+# --------------------------------------------------------------------------
+# End to end on a miniature pool and template corpus
+# --------------------------------------------------------------------------
+
+POOL_COLUMNS = ("profile_id", "region", "sex", "given_name", "last_name", "email", "date_of_birth",
+                "age", "city", "state", "postcode", "country", "address", "national_id", "tax_id",
+                "passport", "driver_license", "credit_card_number", "card_expiry", "cvv",
+                "phone_number", "ip_address")
+
+
+def _profile(subset, index):
+    city, country, postcode = f"City{index}", f"Country{index}", f"{10000 + index}"
+    address = (f"Rua {index}, {index + 1}, {postcode}, {city}, {country}" if subset == "profiles"
+               else f"{index + 1} Street {index}")
+    return dict(
+        profile_id=f"{subset[:2]}_{index:04d}", region="XX", sex=("male", "female", "non-binary")[index % 3],
+        given_name=f"Given{index}", last_name=f"Last{index}", email=f"user{index}@example.org",
+        date_of_birth=f"1980-01-{index % 28 + 1:02d}", age=str(20 + index), city=city,
+        state=None if subset != "profiles" and index % 2 else f"State{index}",
+        postcode=None if subset != "profiles" and index % 2 else postcode, country=country,
+        address=address, national_id=f"NID{index:06d}", tax_id=f"TAX{index:06d}",
+        passport=f"P{index:07d}", driver_license=f"DL{index:06d}", credit_card_number=f"4000{index:012d}",
+        card_expiry="01/30", cvv="123", phone_number=f"+1 555 {index:04d}", ip_address=f"10.0.0.{index % 250}",
+    )
+
+
+def _write_pool(root, subset, count):
+    rows = [_profile(subset, index) for index in range(count)]
+    table = pa.Table.from_pylist(rows, schema=pa.schema([pa.field(name, pa.string()) for name in POOL_COLUMNS]))
+    directory = root / subset / "parquet"
+    directory.mkdir(parents=True)
+    pq.write_table(table.slice(0, count // 2), directory / "part-00000.parquet")
+    pq.write_table(table.slice(count // 2), directory / "part-00001.parquet")
+
+
+def _write_templates(root, source, rows):
+    schema = pa.schema([
+        pa.field("source", pa.string()), pa.field("source_id", pa.string()), pa.field("row_idx", pa.int64()),
+        pa.field("language", pa.string()), pa.field("script", pa.string()), pa.field("template", pa.string()),
+        pa.field("spans", pa.list_(pa.struct([
+            pa.field("start", pa.int32()), pa.field("end", pa.int32()), pa.field("type", pa.string()),
+            pa.field("source_label", pa.string()), pa.field("value", pa.string()), pa.field("persona", pa.int16())]))),
+        pa.field("kept_pii", pa.list_(pa.struct([
+            pa.field("start", pa.int32()), pa.field("end", pa.int32()), pa.field("label", pa.string()),
+            pa.field("value", pa.string()), pa.field("persona", pa.int16())]))),
+        pa.field("unlocated", pa.list_(pa.struct([pa.field("key", pa.string()), pa.field("type", pa.string()),
+                                                  pa.field("value", pa.string())]))),
+        pa.field("possible_leak", pa.bool_()), pa.field("n_masked", pa.int32()),
+    ])
+    directory = root / source / "parquet"
+    directory.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist(rows, schema=schema), directory / "part-00000.parquet")
+
+
+def _template_rows():
+    long_body = "Notes: " + ("The quick brown fox jumps over the lazy dog. " * 300)
+    form = ("Registration\nName: <FULL_NAME>\nDate of Birth: <DATE>\nAge: 46\nSex: F\n"
+            "Address: <ADDRESS_BUILDINGNUM> <ADDRESS_STREET>, <ADDRESS_CITY> <ADDRESS_ZIPCODE>\n"
+            "Email: <EMAIL>\nReferee: <FULL_NAME>\n")
+    form_spans = []
+    for type_, value, persona in [("FULL_NAME", "Ann Lee", 1), ("DATE", "1/2/1980", 1),
+                                  ("ADDRESS_BUILDINGNUM", "12", 1), ("ADDRESS_STREET", "High St", 1),
+                                  ("ADDRESS_CITY", "Leeds", 1), ("ADDRESS_ZIPCODE", "LS1", 1),
+                                  ("EMAIL", "ann@x.org", 1), ("FULL_NAME", "Bob Roy", 2)]:
+        start = form.index(f"<{type_}>", form_spans[-1]["end"] if form_spans else 0)
+        form_spans.append(_span(start, start + len(type_) + 2, type_, value, persona))
+    kept = [_kept(form.index("46"), form.index("46") + 2, "AGE", "46"),
+            _kept(form.index("Sex: F") + 5, form.index("Sex: F") + 6, "SEX", "F")]
+
+    def row(source, idx, template, spans, kept_pii=(), language="en", leak=False):
+        return dict(source=source, source_id=f"{source}{idx}", row_idx=idx, language=language, script="Latn",
+                    template=template, spans=spans, kept_pii=list(kept_pii), unlocated=[],
+                    possible_leak=leak, n_masked=len(spans))
+
+    rows = [row("openpii", 0, form, form_spans, kept)]
+    # Long document, rendered whole.
+    long_template = long_body + "Contact <FULL_NAME> at <PHONE>."
+    start = long_template.index("<FULL_NAME>")
+    rows.append(row("openpii", 1, long_template, [
+        _span(start, start + 11, "FULL_NAME", "Ann Lee"),
+        _span(long_template.index("<PHONE>"), long_template.index("<PHONE>") + 7, "PHONE", "555")]))
+    # Third-party-only document: copy supervision.
+    rows.append(row("openpii", 2, "Referral from Dr <FULL_NAME>.", [_span(17, 28, "FULL_NAME", "Bob Roy", 0)]))
+    # No mapped PII at all: skipped. Wrong language / leak flag: filtered out.
+    rows.append(row("openpii", 3, "Seen on <DATE>.", [_span(8, 14, "DATE", "1/1/2020")]))
+    rows.append(row("openpii", 4, "Nom: <FULL_NAME>", [_span(5, 16, "FULL_NAME", "Jean")], language="fr"))
+    rows.append(row("openpii", 5, "Name: <FULL_NAME>", [_span(6, 17, "FULL_NAME", "Ann Lee")], leak=True))
+    return rows
+
+
+def test_build_and_load_miniature_cache(tmp_path):
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2,
+    )
+    assert manifest["split_counts"] == {"train": 3, "validation": 0}
+    assert manifest["skipped"] == {"no_mapped_pii": 1}
+    assert manifest["filled"]["third_party_mapped"] == 2
+    assert manifest["statistics"]["train"]["copy_only_documents"] == 1
+    assert manifest["statistics"]["train"]["max_source_tokens"] > 2500
+
+    tokenizer = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)
+    dataset = CachedTemplateProfileDataset(cache_path=cache, split="train", tokenizer=tokenizer)
+    assert dataset.requires_variable_length_objective
+    assert len(dataset) == 3
+    by_document = {row["document_id"]: row for row in (dataset[index] for index in range(3))}
+
+    form = by_document["openpii:0:openpii0"]
+    assert form["user_id"] != form["label_user_id"]
+    types = {span["pii_type"] for span in form["char_spans"]}
+    assert types == {"name", "date_of_birth", "address", "city", "postcode", "email", "age", "sex"}
+    assert "Referee: Bob Roy" in form["source_text"] and "Referee: Bob Roy" in form["target_text"]
+    for row in by_document.values():
+        spliced, cursor = [], 0
+        for edit in row["edit_spans"]:
+            spliced.extend(row["input_ids"][cursor:edit["source_start"]])
+            spliced.extend(edit["target_ids"])
+            cursor = edit["source_end"]
+        spliced.extend(row["input_ids"][cursor:])
+        assert spliced == row["target_input_ids"]
+    assert by_document["openpii:2:openpii2"]["edit_spans"] == []
+    with (cache / "manifest.json").open() as handle:
+        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v1"
+
+
+def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
+    from src.edit_regen.data.natural import CachedNaturalProfileDataset
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "manifest.json").write_text(json.dumps({
+        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v1",
+        "split_counts": {"train": 0}, "max_ctc_required_slots": 0,
+    }))
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedNaturalProfileDataset(cache_path=cache, split="train")

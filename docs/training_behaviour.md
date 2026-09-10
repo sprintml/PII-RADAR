@@ -9,8 +9,13 @@ config layout and the exact override paths, see
 ReGen trains on `data/conditioned=natural_500k`: independently sampled 10M
 profiles rendered into filtered DCLM documents, with detection labels in source
 coordinates and variable-length replacement targets stored separately (see
-[Variable-length replacement](#variable-length-replacement)). Evaluation runs on
-the catalog tasks in `config/tasks/regen_eval.yaml`.
+[Variable-length replacement](#variable-length-replacement)).
+`data/conditioned=templates` adds the OpenPII and Privasis-Zero placeholder
+templates filled the same way (`src/edit_regen/data/templates.py`): the subject
+persona's placeholders are profile edits, every other placeholder keeps its
+template value and is copied, and documents are rendered whole, so a row can
+run to thousands of tokens. `natural_templates` trains on both. Evaluation runs
+on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
 `metrics.pii_type_metrics`, keyed by the dataset's original PII annotation

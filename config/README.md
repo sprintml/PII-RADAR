@@ -182,6 +182,26 @@ only — it never reveals a target length — and a cache whose widest replaceme
 needs more slots than are configured is rejected at startup rather than
 filtered or truncated.
 
+### Template documents
+
+`data/conditioned=templates` trains the same recipe on the OpenPII and
+Privasis-Zero placeholder templates (`/storage4/scronion/dataset_templates`,
+English, `possible_leak=false`) filled with independently sampled 10M profiles;
+`natural_templates` concatenates them with the DCLM documents. The subject
+persona's placeholders (`FULL_NAME`, `EMAIL`, `PHONE`, the `ADDRESS_*` parts,
+`DOB`, the id and card numbers, plus verbatim `AGE`/`SEX`/`IP_ADDRESS`) take the
+source profile in the input and the target profile in the target; every other
+placeholder (third-party personas, `DATE` without a birth cue, a lone building
+number) gets its template value in both, so third-party PII is copy
+supervision. Documents are rendered whole with no length cap: Privasis rows run
+to thousands of tokens, and `expanded_sequence_lengths` bins them accordingly.
+The mapping, cue and split rules are recorded in the cache manifest under
+`templates`. Build it with:
+
+```bash
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+```
+
 Because there are no aligned token targets, the Hugging Face evaluation loop
 cannot score this recipe. `trainer/regen=replacement` instead runs
 source-coordinate detection on AI4Privacy English validation every
@@ -251,10 +271,11 @@ config/
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
-│       └── conditioned/natural_500k.yaml
+│       └── conditioned/{natural_500k,templates,natural_templates}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
+    ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
     ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
     └── privasis.yaml           # membership-inference text corpora
 ```
@@ -264,8 +285,9 @@ pretrained checkpoint, `model/architecture` selects the Python implementation in
 `src/edit_regen/models/`, a `data/` config selects training data and sampling
 policy, and `tasks/` holds the paths and constructor settings for individually
 loadable tasks. The pool cache is built by
-`bash_scripts/regen/precompute_10m_profiles.bash`; the natural-document cache is
-built outside this repository and read as-is. Evaluation is a root command
+`bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by
+`bash_scripts/regen/precompute_template_profiles.bash`; the natural-document
+cache is built outside this repository and read as-is. Evaluation is a root command
 because it can select across data groups.
 
 ## Adding a variant

@@ -1,0 +1,14 @@
+# @package data
+
+# OpenPII + Privasis-Zero templates filled with independently sampled 10M
+# profiles. Same variable-length contract as natural_500k, so it also requires
+# model.architecture.replacement_objective=ce|ctc.
+name: template_profile_conditioned
+tasks:
+  - template_profile_conditioned_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_conditioned_validation
+eval_num_samples: null

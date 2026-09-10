@@ -384,7 +384,7 @@ def validation_flags(total: int, validation_size: int, split_seed: int) -> np.nd
     return flags
 
 
-def _bounded_imap(pool, function, iterable, *, window: int):
+def bounded_imap(pool, function, iterable, *, window: int):
     """``pool.imap`` that keeps at most ``window`` chunks in flight.
 
     ``Pool.imap`` drains its input as fast as it can, so handing it a generator
@@ -627,7 +627,7 @@ def _build_one_subset(
                     )
                     try:
                         consume(
-                            _bounded_imap(
+                            bounded_imap(
                                 pool,
                                 _tokenize_rows,
                                 chunks,
@@ -951,5 +951,6 @@ __all__ = [
     "row_normalizer_name",
     "require_source_columns",
     "shard_missing_columns",
+    "bounded_imap",
     "verify_pool_sources",
 ]

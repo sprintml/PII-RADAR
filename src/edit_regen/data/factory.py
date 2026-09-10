@@ -175,7 +175,7 @@ def build_data_bundle(
             raise ValueError(
                 "The replacement objective needs a dataset that stores its "
                 "replacement targets separately from the detection labels; "
-                "select data/conditioned=natural_500k."
+                "select data/conditioned=natural_500k, templates or natural_templates."
             )
         if replacement_objective is None:
             raise ValueError(
