@@ -15,11 +15,79 @@ from src.edit_regen.evaluation.regen import (
     _print_results,
     evaluate_configured_regen,
 )
+from src.edit_regen.evaluation.regen.detection import evaluate_detection_phase
+
+_DETECTION_PHASES = ("gate", "paired", "detection")
 
 
 def evaluate(config: DictConfig) -> Path:
     """Evaluate one composed experiment and persist its metrics."""
     options = config.evaluation
+    phase = str(options.get("phase", "regen"))
+    if phase not in ("regen", *_DETECTION_PHASES):
+        raise ValueError(
+            f"Unknown evaluation.phase {phase!r}; expected 'regen', "
+            + ", ".join(repr(name) for name in _DETECTION_PHASES)
+        )
+    if phase in _DETECTION_PHASES:
+        written = evaluate_detection_phase(
+            config,
+            phase=phase,
+            output_dir=str(options.output_dir),
+            target_ckpt_path=(
+                str(options.target_ckpt_path)
+                if options.target_ckpt_path is not None
+                else None
+            ),
+            dataset_task=(
+                str(options.dataset_task)
+                if options.dataset_task is not None
+                else None
+            ),
+            tasks=(
+                [str(task) for task in options.tasks]
+                if options.get("tasks") is not None
+                else None
+            ),
+            thresholds=[float(value) for value in options.get("thresholds", [0.5])],
+            selection_json=(
+                str(options.selection_json)
+                if options.get("selection_json") is not None
+                else None
+            ),
+            num_samples=(
+                int(options.num_samples)
+                if options.num_samples is not None
+                else None
+            ),
+            batch_size=int(options.batch_size),
+            seed=int(options.seed),
+            paired_cache=(
+                str(options.paired_cache)
+                if options.get("paired_cache") is not None
+                else None
+            ),
+            paired_num_samples=(
+                int(options.paired_num_samples)
+                if options.get("paired_num_samples") is not None
+                else None
+            ),
+            replacement_objective=(
+                str(options.replacement_objective)
+                if options.get("replacement_objective") is not None
+                else None
+            ),
+            canvas_slots=int(options.get("canvas_slots", 64)),
+            allow_untrained_initialization=bool(
+                options.get("allow_untrained_initialization", False)
+            ),
+            artifact_checkpoint_sha256=bool(
+                options.get("artifact_checkpoint_sha256", True)
+            ),
+        )
+        for path in written:
+            print(f"Saved {phase} evaluation results to {path}")
+        return written[-1]
     dataset_task = (
         str(options.dataset_task) if options.dataset_task is not None else None
     )
@@ -79,6 +147,9 @@ def evaluate(config: DictConfig) -> Path:
             artifact_dir=str(artifact_dir) if artifact_dir is not None else None,
             artifact_checkpoint_sha256=bool(
                 options.get("artifact_checkpoint_sha256", True)
+            ),
+            allow_untrained_initialization=bool(
+                options.get("allow_untrained_initialization", False)
             ),
         )
     if result["evaluator"] == "vae_profile_ddim":

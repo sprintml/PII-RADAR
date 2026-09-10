@@ -112,12 +112,34 @@ def records_schema() -> pa.Schema:
     )
 
 
+# Directory names that identify a *snapshot within* a run rather than the run.
+# Every recipe writes its final checkpoint to `<run>/model.pth`, so only the
+# in-run snapshots need the run name prepended to stay distinguishable.
+SNAPSHOT_DIRNAMES = ("best_validation",)
+SNAPSHOT_DIRNAME_PREFIXES = ("checkpoint-",)
+
+
+def _is_snapshot_dirname(name: str) -> bool:
+    return name in SNAPSHOT_DIRNAMES or name.startswith(SNAPSHOT_DIRNAME_PREFIXES)
+
+
 def run_name(model_name: str, checkpoint_path: str | None) -> str:
-    """Name the directory for one checkpoint's evaluations."""
-    if checkpoint_path:
-        checkpoint = Path(checkpoint_path)
-        return checkpoint.parent.name or checkpoint.stem
-    return model_name
+    """Name the directory for one checkpoint's evaluations.
+
+    Two runs' ``best_validation/model.pth`` would otherwise both be named
+    ``best_validation`` and write into one directory, so a snapshot directory
+    is qualified by the run it belongs to.
+    """
+    if not checkpoint_path:
+        return model_name
+    checkpoint = Path(checkpoint_path)
+    name = checkpoint.parent.name
+    if not name:
+        return checkpoint.stem
+    if _is_snapshot_dirname(name):
+        parent = checkpoint.parent.parent.name
+        return f"{parent}__{name}" if parent else name
+    return name
 
 
 def evaluation_name(dataset_task: str | None) -> str:
@@ -207,6 +229,7 @@ __all__ = [
     "read_records",
     "records_path",
     "records_schema",
+    "SNAPSHOT_DIRNAMES",
     "run_name",
     "write_csv",
     "write_json",

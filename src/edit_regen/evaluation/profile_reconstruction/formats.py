@@ -7,9 +7,8 @@ hand-written regex per field would score the corpus itself as invalid.  Instead
 every value is reduced to a run-length character-class template and the set of
 templates a field actually takes is read off the training rows.
 
-Nothing here imports the Privasis validators in ``evaluation.generation``:
-those are keyed to a different, 20-field vocabulary and reject spellings that
-are genuinely present in this pool.
+Nothing here imports ``evaluation.generation``: its per-field rules are loose
+sanity checks, whereas these templates are read off the corpus itself.
 """
 
 from __future__ import annotations

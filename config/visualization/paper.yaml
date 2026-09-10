@@ -16,11 +16,13 @@ vae:
     1M-profile subset (500k per source), so epochs count passes, not equal amounts of data.
     Both VAE stages warm-start from the preceding checkpoint with a linear KL warm-up:
     beta 0.001 planned over ten epochs and stopped after three, then beta 0.01 reached at
-    epoch five of ten.
+    epoch five of ten. The final stage returns to the full 10.67M-profile pool for one
+    epoch at beta 0.01, so epoch 38 is again a full-pool pass.
   stages:
-    - {label: ae10m_ep3, epoch: 3, phase: "AE · 10M pool", directory: ae10m_ep3, checkpoint_prefix: 012c4605c0eada2a, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep3v2_{subset}"}
-    - {label: ae10m_ep4, epoch: 4, phase: "AE · 10M pool", directory: ae10m_ep4, checkpoint_prefix: 6686d6b65e3c6ecb, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep4_{subset}"}
-    - {label: ae1m_ep10, epoch: 14, phase: "AE · 1M subset", directory: ae1m_ep10, checkpoint_prefix: 00f9b105f73105c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit/reconstruction_eval_ep10_{subset}"}
-    - {label: ae1m_ep20, epoch: 24, phase: "AE · 1M subset", directory: ae1m_ep20, checkpoint_prefix: 5b9d8d32b38743c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit_20ep/reconstruction_eval_ep20_{subset}"}
-    - {label: vae_lowbeta_ep3, epoch: 27, phase: "VAE · β=0.001", directory: vae_lowbeta_ep3, checkpoint_prefix: 26e1de7cd5c2c4f6, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae/reconstruction_eval_lowbeta_{subset}"}
-    - {label: vae_incbeta_ep10, epoch: 37, phase: "VAE · β=0.01", directory: vae_incbeta_ep10, checkpoint_prefix: 5d2104c6a5a27435, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/reconstruction_eval_incbeta_{subset}"}
+    - {label: ae10m_ep3, epoch: 3, phase: "AE · 10M pool", tag: "AE 10M", directory: ae10m_ep3, checkpoint_prefix: 012c4605c0eada2a, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep3v2_{subset}"}
+    - {label: ae10m_ep4, epoch: 4, phase: "AE · 10M pool", tag: "AE 10M", directory: ae10m_ep4, checkpoint_prefix: 6686d6b65e3c6ecb, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256/reconstruction_eval_ep4_{subset}"}
+    - {label: ae1m_ep10, epoch: 14, phase: "AE · 1M subset", tag: "AE 1M", directory: ae1m_ep10, checkpoint_prefix: 00f9b105f73105c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit/reconstruction_eval_ep10_{subset}"}
+    - {label: ae1m_ep20, epoch: 24, phase: "AE · 1M subset", tag: "AE 1M", directory: ae1m_ep20, checkpoint_prefix: 5b9d8d32b38743c0, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_overfit_20ep/reconstruction_eval_ep20_{subset}"}
+    - {label: vae_lowbeta_ep3, epoch: 27, phase: "VAE · β=0.001", tag: "1e-3", directory: vae_lowbeta_ep3, checkpoint_prefix: 26e1de7cd5c2c4f6, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae/reconstruction_eval_lowbeta_{subset}"}
+    - {label: vae_incbeta_ep10, epoch: 37, phase: "VAE · β=0.01", tag: "1e-2", directory: vae_incbeta_ep10, checkpoint_prefix: 5d2104c6a5a27435, source: "outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/reconstruction_eval_incbeta_{subset}"}
+    - {label: vae_fin_ep1, epoch: 38, phase: "VAE · β=0.01 · 10M pool", tag: "fin 10M", directory: vae_fin_ep1, checkpoint_prefix: 4a5c0ca6c374b1f3, source: "outputs/profile_reconstruction/10M_vae_fin/reconstruction_eval_ep1_{subset}"}

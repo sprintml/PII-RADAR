@@ -1,13 +1,14 @@
 # Visualization: full reports and fast paper iterations
 
 CPU-only figures and LaTeX tables from frozen evaluation artifacts. Nothing here
-loads a checkpoint, tokenizer, training cache, GPU or W&B session. Three workflows:
+loads a checkpoint, tokenizer, training cache, GPU or W&B session. Four workflows:
 
 | Workflow | Command | Reads | Writes |
 | --- | --- | --- | --- |
 | Report | `report` (alias `render`), `collect`, `validate`, `compile`, `check-output` | the verified `plot_data` snapshot | the complete suite under `plots_out/{vae,dm,regen}` |
 | VAE paper visual | `paper --visual NAME` | selected snapshot slices, verified against `bundle.json` | one plot/table under `plots_out/paper/vae` |
 | MIA paper visual | `paper --visual mia_NAME` | live symlinks under `plot_data/mia` | one plot/table under `plots_out/paper/mia` |
+| DDIM paper visual | `paper --visual ddim_NAME` | live symlinks under `plot_data/ddim` | one plot/table under `plots_out/paper/ddim` |
 
 ```bash
 uv sync --frozen --extra plots
@@ -17,7 +18,8 @@ python -m src.edit_regen.visualization compile --tex-engine .cache/paper_tools/t
 python -m src.edit_regen.visualization paper --list-visuals
 python -m src.edit_regen.visualization paper --visual global_format --watch
 python -m src.edit_regen.visualization paper --visual mia_scrubbers --kind both --formats png pdf svg
-python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.py tests/test_mia_visualization.py
+python -m src.edit_regen.visualization paper --visual ddim_fields --watch
+python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.py tests/test_mia_visualization.py tests/test_ddim_visualization.py
 ```
 
 ## Module map
@@ -29,9 +31,10 @@ python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.p
 | `export.py` | `Writer`: figures, tables, captions, review books, manifests for the report |
 | `vae.py`, `tables.py`, `downstream.py` | report figures and tables (one training lineage; historical DM/ReGen PoC mockups) |
 | `audit.py`, `quality.py` | independent check of the narrative report's numbers; optional PyMuPDF output QA |
-| `paper.py` | single-visual framework: `PaperStyle`, `PaperTable`, `PaperPlot`, `LiveFiles` cache, recipes, `render_one`, watch loop |
+| `paper.py` | single-visual framework: `PaperStyle`, `PaperTable`, `PaperPlot`, `LiveFiles` cache, `dot_rows`/`series_legend`, recipes, `render_one`, watch loop |
 | `paper_vae.py` | `PaperData` and the five VAE visuals |
 | `mia_data.py`, `mia.py` | `MIAData` readers for prepared pickles/RMIA CSVs, and the MIA visuals |
+| `paper_ddim.py` | `DDIMData` reader for run histories, summaries and held-out evaluations, and the DDIM visuals |
 
 Add a report figure with `Writer.figure` and a table with `Writer.table` so
 captions, hashes, review books and indexes stay synchronized. Add a paper visual
@@ -48,7 +51,7 @@ input/output hashes); table mode writes `NAME.tex`, a fast `NAME.table.png`
 layout sketch (not a LaTeX rendering), the same CSV/caption and `NAME.table.json`.
 Only requested formats are updated, so re-export PDF/SVG once parameters settle.
 
-Recipes live in `config/visualization/vae_paper.yaml` and `mia_paper.yaml`
+Recipes live in `config/visualization/vae_paper.yaml`, `mia_paper.yaml` and `ddim_paper.yaml`
 (`shared` defaults, then one entry per visual; `kind`, `formats`, `digits` and
 `style` are recognized everywhere). CLI `--kind`, `--formats`, `--dpi`, `--recipe`,
 `--config`, `--data-root` and `--output` override them; `--output` is the exact
@@ -144,22 +147,70 @@ is absent. Correlations are descriptive; none of these plots supports a causal
 reading, and the random-replacement treatment has no measured removal rate of
 its own.
 
+### DDIM visuals
+
+Held-out generation audits (`python -m src.edit_regen.evaluate` for a `vae_profile_ddim`
+checkpoint writes `heldout_profile_ddim_metrics.json`) and the trainer's per-step
+`ddim_training_history.jsonl`, read live. `ddim.yaml` names each run once with its
+`history`, `summary` and `evaluation` paths (all optional, at least one of history or
+evaluation) and a `label`; every recipe takes `runs: all` (the runs that have the input the
+visual needs) or an explicit list, and an explicit run lacking that input is an error.
+Series are runs, colored in catalog order (override with `style.colors` keyed by run name),
+reference marks are the held-out cohort, and a value the artifact does not define is N/A,
+never zero. Setup on a new machine:
+
+```bash
+mkdir -p plot_data/ddim
+ln -s ../../outputs/profile_ddim plot_data/ddim/outputs
+ln -s ../../evaluation_outputs plot_data/ddim/evaluation
+```
+
+| Visual | Input and view |
+| --- | --- |
+| `ddim_summary` | evaluation: headline scalars (`metrics` from the scalar registry: latent fit, diversity, validity flags, layout adherence, schema-signature distance, collisions); `percent: true` draws rate metrics as rows of one panel, otherwise one panel per metric |
+| `ddim_validity` | a second recipe of `ddim_summary`: the structural validity ladder |
+| `ddim_fields` | evaluation: fields × `metrics` panels (presence with the reference cohort's presence as the mark; format, range, uniqueness, mode, entropy; value TV/JS/unseen mass by field type; string shape distances and length; numeric SMD and std ratio) |
+| `ddim_field_distributions` | a second recipe of `ddim_fields` selecting the distance metrics |
+| `ddim_dependencies` | evaluation: normalized mutual information of field pairs against the reference, and the joint total variation |
+| `ddim_curves` | history: any keys (`metrics`) against `x: step|epoch`, one line per run, `smooth` rolling mean over the faint exact curve, `logy`, `percent`; the table summarizes and `.curves.csv` holds every point |
+| `ddim_validation_curves`, `ddim_monitor_curves` | recipes of `ddim_curves` for the trainer's `eval_*` validation and the `ddim_monitor/*` decoded rates |
+| `ddim_monitor_format` | history: per-field `ddim_monitor/format/{field}/{check}` rates at each run's latest monitor step as one heatmap per run; a history that predates the monitor shows "not recorded" |
+
+Conventions the reader enforces: an evaluation must come from the `vae_profile_ddim`
+evaluator with consistent profile denominators, and when the run also has a training
+summary the evaluation's checkpoint hash must equal the summary's final checkpoint. The
+trainer appends to one history file, so a resumed or restarted run rewrites overlapping
+steps; the later-written value per step and metric wins and the number of superseded rows
+is recorded in the table parameters and caption. A field metric the field's type does not
+define, a reference the evaluator did not record, and a monitor key a run never logged are
+N/A. `eval_sliced_wasserstein` (the trainer's small validation cohort) and the evaluation's
+`sliced_wasserstein_128` (10,000 held-out rows) are different measurements and are never
+drawn on one axis. A history line appended while it is being read raises "Input changed
+while reading"; the watch loop simply retries.
+
 ## Report
 
 The catalog (`config/visualization/paper.yaml`; `smaller_beta.yaml` keeps the
 superseded 10M one-slot lineage) lists one continued-training lineage in stage
-order. Each stage has a `label`, its cumulative `epoch`, a `phase` (consecutive
-stages with the same phase are shaded and named together on the x axis; a
-` · ` in the name breaks the axis label into two lines), a snapshot `directory`,
-a `checkpoint_prefix` and the evaluation `source` with a `{subset}` placeholder.
+order. Each stage has a `label`, its cumulative `epoch`, a `phase` and its short `tag`
+(consecutive stages sharing a phase get one tag in a row under the x ticks, with a
+dotted rule at each change of phase, so grouping never costs space inside the axes),
+a snapshot `directory`, a `checkpoint_prefix` and the evaluation `source` with a
+`{subset}` placeholder.
 `vae.title`, `vae.note` and `vae.epoch_label` feed the README, captions and axis
 label. Whether a stage is variational comes from its manifest: autoencoder
 evaluations have two routes and no posterior tables, and loading maps their
 `deterministic`/`shuffled_deterministic` routes onto the posterior-mean and
 shuffled routes (`data.ROUTE_ALIASES`), so mixed AE-to-VAE lineages are one
 series; posterior views cover the variational stages only. Figures plot stages at
-equal spacing labelled with cumulative epochs (`Bundle.x`). The `dm`/`regen`
-mockup sections render only when the catalog lists their sources.
+equal spacing labelled with cumulative epochs (`Bundle.x`), and a panel that only
+applies to part of the lineage restricts its axis to those stages rather than
+leaving blank space (`epoch_axis(positions=...)`). Two main figures carry the
+result — `main/lineage` (value-token accuracy, canonical parse rate, aggregate
+latent variance against the prior) and `main/identifiers` (per-field shape and
+exact recovery at the final checkpoint) — with controls, per-field matrices,
+posterior geometry and diversity in the appendix. The `dm`/`regen` mockup sections
+render only when the catalog lists their sources.
 
 `collect` copies only the catalog's listed evaluations (the metric CSVs and the
 manifest per evaluation, optional downstream JSON files, context sources) and
@@ -174,9 +225,10 @@ plot_data/
   vae/<stage directory>/{ours,mockaroo}/{manifest.json,metrics/*.csv}
   smaller_beta/                    # the superseded lineage's snapshot (smaller_beta.yaml)
   mia/{onion_w_benign,onion_pretrain,privasis,privasis_random,scrub_txt} -> ../multimodal_memorization/out/...
+  ddim/{outputs,evaluation} -> ../../{outputs/profile_ddim,evaluation_outputs}
 plots_out/
   README.md                        # start here
-  paper/{vae,mia}/                 # independent previews and exports
+  paper/{vae,mia,ddim}/            # independent previews and exports
   vae/                             # README, main/, appendix/, tables/, figures.{pdf,tex}, tables.tex, manifest.json
   smaller_beta/{vae,dm,regen}/     # the superseded lineage's report
 ```
@@ -217,3 +269,7 @@ wrapper uses DejaVu fonts via `fontspec`.
   retrieval probe holds 32 equal-length profiles.
 - The DM and ReGen PoCs use different, earlier checkpoints and datasets. Their
   protocol tables say "Not evaluated"; no synthetic results are inserted.
+- DDIM samples are conditioned on each held-out row's field layout and length, so
+  decoded-structure rates favor the sampler and are not unconditional sample quality;
+  uniqueness is not novelty against training data (no collision index was run), and
+  marginal latent fit does not establish joint or layout-conditional fit.

@@ -13,14 +13,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from matplotlib.lines import Line2D
-from matplotlib.ticker import LogLocator, NullFormatter
 
 from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS, TEN_M_PROFILE_KEYS
 
 from .data import DEFAULT_CONFIG, MEAN, DataError, load_config
-from .paper import LiveFiles, PaperPlot, PaperStyle, PaperTable, grid, rc
-from .style import BLUE, GRAY, SHADING_ALPHA, SUBSET_LABELS, SUBSET_MARKERS, paper_style, pretty
+from .paper import LiveFiles, PaperPlot, PaperStyle, PaperTable, dot_rows, grid, rc, series_legend
+from .style import BLUE, GRAY, SUBSET_LABELS, SUBSET_MARKERS, paper_style, pretty
 
 # Every default field must be one the schema still scores: a stale name fails at
 # import rather than reaching `reindex`, which would draw the row as a silent gap.
@@ -190,105 +188,13 @@ def _format_table(name, data=None, *, fields=None, subsets=None, epoch=None, rou
     )
 
 
-def _legend(fig, style, subsets, *, show_target=True, location="outside upper center"):
-    if not style.legend:
-        return
-    handles = [
-        Line2D(
-            [],
-            [],
-            color=style.colors[s],
-            marker=SUBSET_MARKERS[s],
-            linestyle="none",
-            markersize=style.marker_size,
-            label=SUBSET_LABELS[s],
-        )
-        for s in subsets
-    ]
-    if show_target:
-        handles.append(
-            Line2D(
-                [],
-                [],
-                color=GRAY,
-                marker="|",
-                linestyle="none",
-                markersize=style.marker_size + 2,
-                label="Target",
-            )
-        )
-    fig.legend(handles=handles, loc=location, ncol=len(handles))
+def _series(style, subsets):
+    """Subset name -> (color, marker), in the order the recipe lists the subsets."""
+    return {s: (style.colors[s], SUBSET_MARKERS[s]) for s in subsets}
 
 
-def _paired_dots(
-    ax, frame, predicted, target, style, *, rows, subsets, key="field", log=False, show_target=True
-):
-    """One row per field/template: subset markers against gray target ticks."""
-    for index, subset in enumerate(subsets):
-        selected = frame.loc[frame.subset.eq(subset)].set_index(key).loc[rows]
-        y = np.arange(len(rows)) + (index - (len(subsets) - 1) / 2) * 0.28
-        x, reference = selected[predicted].to_numpy(), selected[target].to_numpy()
-        good = np.isfinite(x) & np.isfinite(reference)
-        valid_x, valid_target = np.isfinite(x), np.isfinite(reference)
-        if log and (np.any(x[good] <= 0) or np.any(reference[good] <= 0)):
-            raise DataError("A log concentration axis requires positive mode shares")
-        if show_target:
-            ax.hlines(
-                y[good],
-                x[good],
-                reference[good],
-                color=style.colors[subset],
-                linewidth=style.linewidth,
-                alpha=SHADING_ALPHA,
-            )
-            # Zero format coverage is unavailable and has no target tick; for
-            # truncated template listings one side can be known independently.
-            if "available" in selected:
-                valid_target &= selected.available.to_numpy(bool)
-            ax.plot(
-                reference[valid_target],
-                y[valid_target],
-                "|",
-                color=GRAY,
-                markersize=style.marker_size + 2,
-                markeredgewidth=1,
-            )
-        ax.plot(
-            x[valid_x],
-            y[valid_x],
-            linestyle="none",
-            marker=SUBSET_MARKERS[subset],
-            color=style.colors[subset],
-            markersize=style.marker_size,
-        )
-        for missing_y in y[~valid_x]:
-            ax.text(
-                0.03,
-                missing_y,
-                "N/A",
-                transform=ax.get_yaxis_transform(),
-                fontsize=style.font_size - 2,
-                color=GRAY,
-            )
-        if style.annotate:
-            for x_value, y_value in zip(x[good], y[good]):
-                ax.annotate(
-                    f"{x_value:.1f}",
-                    (x_value, y_value),
-                    xytext=(3, 2),
-                    textcoords="offset points",
-                    fontsize=style.font_size - 2,
-                )
-    # Template rows are literal shape strings (D/a/A runs), never prettified.
-    ax.set_yticks(range(len(rows)), [style.labels.get(r, pretty(r) if key == "field" else r) for r in rows])
-    ax.set_ylim(len(rows) - 0.55, -0.55)
-    ax.grid(axis="x")
-    ax.set_axisbelow(True)
-    ax.tick_params(axis="y", length=0)
-    if log:
-        ax.set_xscale("log")
-        ax.xaxis.set_major_locator(LogLocator(base=10, numticks=4))
-        ax.xaxis.set_minor_formatter(NullFormatter())
+def _legend_entries(style, subsets):
+    return {SUBSET_LABELS[s]: markers for s, markers in _series(style, subsets).items()}
 
 
 def _format_plot(name, data=None, *, style=None, show_target=True, **selection):
@@ -298,20 +204,22 @@ def _format_plot(name, data=None, *, style=None, show_target=True, **selection):
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, height=0.9 + 0.31 * len(fields))
         ax = axes[0, 0]
-        _paired_dots(
+        dot_rows(
             ax,
             table.data,
             "reconstruction_pct",
             "target_pct",
             style,
             rows=fields,
-            subsets=subsets,
-            show_target=show_target,
+            series=_series(style, subsets),
+            show_reference=show_target,
         )
         ax.set_xticks([0, 25, 50, 75, 100])
         ax.set_xlim(style.xlim or (0, 103))
         ax.set_xlabel(FORMAT_METRICS[name][1] + " (%)")
-        _legend(fig, style, subsets, show_target=show_target)
+        series_legend(
+            fig, style, _legend_entries(style, subsets), reference_label="Target" if show_target else None
+        )
     table.parameters["show_target"] = show_target
     return PaperPlot(fig, axes, table, style)
 
@@ -390,16 +298,16 @@ def plot_mode_concentration(
             (axes[0, 0], "mode_pct", "target_mode_pct", True, "Most common value (%)"),
             (axes[0, 1], "distinct_pct", "target_distinct_pct", False, "Distinct / observed values (%)"),
         ]:
-            _paired_dots(
+            dot_rows(
                 ax,
                 table.data,
                 predicted,
                 target,
                 style,
                 rows=fields,
-                subsets=subsets,
+                series=_series(style, subsets),
                 log=log,
-                show_target=show_target,
+                show_reference=show_target,
             )
             ax.set_xlabel(label)
         axes[0, 1].set_yticklabels([])
@@ -407,11 +315,11 @@ def plot_mode_concentration(
         axes[0, 1].set_xlim(distinct_xlim)
         if mode_xlim or style.xlim:
             axes[0, 0].set_xlim(mode_xlim or style.xlim)
-        _legend(
+        series_legend(
             fig,
             style,
-            subsets,
-            show_target=show_target,
+            _legend_entries(style, subsets),
+            reference_label="Target" if show_target else None,
             location="outside lower center" if style.title else "outside upper center",
         )
     table.parameters.update(show_target=show_target, mode_xlim=mode_xlim, distinct_xlim=distinct_xlim)
@@ -545,17 +453,17 @@ def plot_field_templates(data=None, *, style=None, **options):
         if view == "templates":
             templates = parameters["templates"]
             fig, axes = grid(style, height=1 + 0.4 * len(templates))
-            _paired_dots(
+            dot_rows(
                 axes[0, 0],
                 table.data,
                 "reconstruction_pct",
                 "target_pct",
                 style,
                 rows=templates,
-                subsets=subsets,
+                series=_series(style, subsets),
                 key="template",
             )
-            _legend(fig, style, subsets)
+            series_legend(fig, style, _legend_entries(style, subsets), reference_label="Target")
             axes[0, 0].set_xlabel("Listed template share (%)")
         else:
             fig, axes = grid(style, height=1.05 + 0.48 * len(subsets))

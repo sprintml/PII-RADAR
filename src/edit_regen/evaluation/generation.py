@@ -1,4 +1,11 @@
-"""Privacy-safe profile parsing and aggregate generation metrics."""
+"""Privacy-safe profile parsing and aggregate generation metrics.
+
+Field knowledge is stated once for the 10M-pool (``ten_m``) vocabulary — which
+fields are numeric or categorical, which are identifiers, which pairs to check
+for dependence, which format rules apply — and filtered by the caller's
+``profile_keys``. Every parse and aggregate states its vocabulary; nothing is
+implied by a missing one, and every persisted state records it.
+"""
 
 from __future__ import annotations
 
@@ -9,65 +16,53 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import numpy as np
 
 from src.edit_regen.data.contracts import (
-    PROFILE_KEYS,
     PROFILE_SERIALIZATION,
     PROFILE_TOKEN_ROLE_VALUE,
+    TEN_M_IDENTIFIER_FIELDS,
     ProfileGrammar,
     grammar_for_keys,
     validate_profile_keys,
 )
+from src.edit_regen.format_verification.semantics import (
+    SEMANTIC_FIELDS,
+    date_layout,
+    semantic_valid,
+)
 
 
-GENERATION_METRICS_VERSION = 3
+GENERATION_METRICS_VERSION = 4
 DEFAULT_NEAR_COLLISION_THRESHOLD = 16
 
+# Fields the aggregates treat other than as free strings.
 FIELD_TYPES = {
-    **{name: "string" for name in PROFILE_KEYS},
     "age": "numeric",
-    "blood_type": "categorical",
-    "citizenship": "categorical",
-    "ethnicity": "categorical",
-    "income_class": "categorical",
-    "native_language": "categorical",
     "sex": "categorical",
-    "id_type": "categorical",
-    "marital_status": "categorical",
-    "morality_level": "categorical",
+    "region": "categorical",
+    "state": "categorical",
+    "country": "categorical",
 }
+DATE_FIELDS = ("date_of_birth",)
+NUMERIC_BOUNDS = {"age": (0.0, 130.0)}
+DATE_YEAR_BOUNDS = (1900, 2100)
 
-IDENTIFIER_FIELDS = (
-    "email",
-    "phone_number",
-    "user_handle",
-    "passport_number",
-    "id_number",
-    "url",
-)
-
-# These summaries are descriptive, not hard-coded validity rules.  Reference
-# calibration supplies the comparison distribution for every pair.
+# Descriptive dependence summaries, each calibrated against the reference cohort;
+# only pairs whose fields are both in the caller's vocabulary are evaluated.
+# Identifiers enter by character-class shape, dates by decade, age by decade.
 DEPENDENCY_PAIRS = (
-    ("age", "income_class"),
-    ("age", "marital_status"),
-    ("citizenship", "ethnicity"),
-    ("citizenship", "native_language"),
-    ("citizenship", "id_type"),
-    ("sex", "marital_status"),
-    ("id_type", "id_number"),
+    ("region", "state"),
+    ("state", "city"),
+    ("country", "region"),
+    ("region", "phone_number"),
+    ("region", "postcode"),
+    ("region", "national_id"),
+    ("sex", "given_name"),
+    ("age", "date_of_birth"),
 )
-
-_KEY_TO_INDEX = {name: index for index, name in enumerate(PROFILE_KEYS)}
-_EMAIL = re.compile(r"^[^\s@;]+@[^\s@;]+\.[^\s@;]+$")
-_BLOOD_TYPE = re.compile(r"^(?:A|B|AB|O)[+-]?$", re.IGNORECASE)
-_HANDLE = re.compile(r"^@?[A-Za-z0-9_.-]{1,64}$")
-_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/+-]{2,127}$")
 
 _VALIDITY_FLAGS = (
     "decode_valid",
@@ -113,10 +108,9 @@ class ParsedProfile:
     trailing_separator: bool
     text_round_trip: bool
     token_round_trip: bool | None
+    # The field vocabulary this profile was validated against.
+    profile_keys: tuple[str, ...]
     text: str = ""
-    # The field vocabulary this profile was validated against. Defaults to the
-    # Privasis schema so every existing caller keeps its current meaning.
-    profile_keys: tuple[str, ...] = PROFILE_KEYS
 
     @property
     def schema_valid(self) -> bool:
@@ -227,6 +221,7 @@ def _canonical_text(
 def parse_profile_text(
     text: str,
     *,
+    profile_keys: Sequence[str],
     payload_token_ids: Sequence[int] = (),
     truncated_token_ids: Sequence[int] = (),
     decode_valid: bool = True,
@@ -235,23 +230,18 @@ def parse_profile_text(
     trailing_token_count: int = 0,
     nonpadding_trailing_token_count: int = 0,
     encode_text: Callable[[str], Sequence[int]] | None = None,
-    profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ParsedProfile:
     """Parse the exact, unescaped ``key<pair>value<field>...`` grammar.
 
     The delimiters come from the grammar of the schema that owns
-    ``profile_keys``, so a caller that states its vocabulary parses generations
-    with the same grammar the cache was rendered under.
+    ``profile_keys``, so generations are parsed with the grammar the cache was
+    rendered under.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     profile_keys = tuple(str(key) for key in profile_keys)
     grammar = grammar_for_keys(profile_keys)
-    key_to_index = (
-        _KEY_TO_INDEX
-        if profile_keys == tuple(PROFILE_KEYS)
-        else {name: index for index, name in enumerate(profile_keys)}
-    )
+    key_to_index = {name: index for index, name in enumerate(profile_keys)}
     trailing_separator = text.endswith(grammar.field) or text.endswith(
         grammar.field.rstrip()
     )
@@ -300,8 +290,8 @@ def parse_profile_text(
         trailing_separator=trailing_separator,
         text_round_trip=text_round_trip,
         token_round_trip=token_round_trip,
-        text=text,
         profile_keys=profile_keys,
+        text=text,
     )
 
 
@@ -310,9 +300,9 @@ def parse_eos_truncated_profile(
     *,
     eos_token_id: int,
     decode_tokens: Callable[[Sequence[int]], str],
+    profile_keys: Sequence[str],
     pad_token_id: int | None = None,
     encode_text: Callable[[str], Sequence[int]] | None = None,
-    profile_keys: Sequence[str] = PROFILE_KEYS,
 ) -> ParsedProfile:
     """Truncate at the first EOS, flag post-EOS output, and parse exactly."""
     tokens = tuple(int(value) for value in token_ids)
@@ -345,6 +335,7 @@ def parse_eos_truncated_profile(
         decode_valid = False
     return parse_profile_text(
         text,
+        profile_keys=profile_keys,
         payload_token_ids=payload,
         truncated_token_ids=truncated,
         decode_valid=decode_valid,
@@ -353,7 +344,6 @@ def parse_eos_truncated_profile(
         trailing_token_count=len(trailing),
         nonpadding_trailing_token_count=nonpadding_trailing,
         encode_text=encode_text,
-        profile_keys=profile_keys,
     )
 
 
@@ -473,8 +463,15 @@ def distribution_distances(
     }
 
 
+# --- field rules ------------------------------------------------------------------------
+
+
+def _field_type(field: str) -> str:
+    return FIELD_TYPES.get(field, "string")
+
+
 def _numeric_value(field: str, value: str) -> float | None:
-    if field != "age" or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+    if _field_type(field) != "numeric" or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
         return None
     try:
         result = float(value)
@@ -483,45 +480,36 @@ def _numeric_value(field: str, value: str) -> float | None:
     return result if math.isfinite(result) else None
 
 
-def _parse_date(value: str) -> datetime | None:
-    for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%m/%d/%Y"):
-        try:
-            return datetime.strptime(value, pattern)
-        except ValueError:
-            continue
-    return None
+def _date_year(value: str) -> int | None:
+    """Four-digit year of a date in any spelling the corpus uses, else None."""
+    layout = date_layout(value)
+    if layout is None:
+        return None
+    year = value[slice(*layout.year)]
+    return int(year) if len(year) == 4 else None
 
 
 def _format_valid(field: str, value: str) -> bool:
+    """Shape and arithmetic validity of one stated value.
+
+    Fields with a corpus-aware semantic rule (card Luhn, calendar date, expiry
+    month, CVV digits, IP address, email structure) use exactly that rule, and a
+    value whose layout the rule cannot check is invalid. The remaining rules are
+    deliberately loose sanity checks, not the mined-template scoring of the
+    reconstruction evaluation.
+    """
     if not value or len(value) > 512 or any(ord(character) < 32 for character in value):
         return False
-    if field == "age":
+    if field in SEMANTIC_FIELDS:
+        return semantic_valid(field, value) is True
+    if _field_type(field) == "numeric":
         return bool(re.fullmatch(r"\d{1,3}", value))
-    if field == "blood_type":
-        return bool(_BLOOD_TYPE.fullmatch(value))
-    if field == "email":
-        return bool(_EMAIL.fullmatch(value))
     if field == "phone_number":
         digits = sum(character.isdigit() for character in value)
         return 7 <= digits <= 15 and all(
             character.isdigit() or character in "+-(). /" for character in value
         )
-    if field == "url":
-        try:
-            parsed = urlparse(value)
-        except ValueError:
-            # ``urllib`` rejects malformed Unicode netlocs whose NFKC form
-            # changes delimiter semantics. Generated garbage is simply an
-            # invalid URL; it must not abort a streaming generation audit.
-            return False
-        return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
-    if field == "user_handle":
-        return bool(_HANDLE.fullmatch(value))
-    if field in {"passport_number", "id_number"}:
-        return bool(_IDENTIFIER.fullmatch(value))
-    if field in {"date", "date_of_birth"}:
-        return _parse_date(value) is not None
-    if field in {"first_name", "last_name"}:
+    if field in {"given_name", "last_name"}:
         return len(value) <= 128 and all(
             character.isalpha() or character in " '-." for character in value
         )
@@ -529,12 +517,13 @@ def _format_valid(field: str, value: str) -> bool:
 
 
 def _intrinsic_range_valid(field: str, value: str) -> bool:
-    if field == "age":
+    if field in NUMERIC_BOUNDS:
         numeric = _numeric_value(field, value)
-        return numeric is not None and 0 <= numeric <= 130
-    if field in {"date", "date_of_birth"}:
-        parsed = _parse_date(value)
-        return parsed is not None and 1900 <= parsed.year <= 2100
+        low, high = NUMERIC_BOUNDS[field]
+        return numeric is not None and low <= numeric <= high
+    if field in DATE_FIELDS:
+        year = _date_year(value)
+        return year is not None and DATE_YEAR_BOUNDS[0] <= year <= DATE_YEAR_BOUNDS[1]
     return True
 
 
@@ -575,23 +564,25 @@ def _string_shape(value: str) -> str:
 
 
 def _distribution_value(field: str, value: str) -> str:
-    if FIELD_TYPES.get(field, "string") == "categorical":
+    if _field_type(field) == "categorical":
         return value.strip().casefold()
-    if FIELD_TYPES.get(field, "string") == "numeric":
+    if _field_type(field) == "numeric":
         numeric = _numeric_value(field, value)
         return "invalid" if numeric is None else format(numeric, ".17g")
     return value
 
 
 def _dependency_value(field: str, value: str) -> str:
-    if field == "age":
+    """Coarse value a dependence summary conditions on: decades and shapes, not identities."""
+    if _field_type(field) == "numeric":
         numeric = _numeric_value(field, value)
-        if numeric is None:
-            return "invalid"
-        return f"{int(numeric) // 10 * 10:03d}s"
-    if field in IDENTIFIER_FIELDS:
-        # Dependency calibration should capture identifier form, not punish a
-        # novel identifier merely because its exact value is unseen.
+        return "invalid" if numeric is None else f"{int(numeric) // 10 * 10:03d}s"
+    if field in DATE_FIELDS:
+        year = _date_year(value)
+        return "invalid" if year is None else f"{year // 10 * 10}s"
+    if field in TEN_M_IDENTIFIER_FIELDS:
+        # Dependence should capture identifier form, not punish a novel
+        # identifier merely because its exact value is unseen.
         return _string_shape(value)
     return _distribution_value(field, value)
 
@@ -612,34 +603,10 @@ def _empty_dependency_state() -> dict[str, Any]:
     return {"count": 0, "left": {}, "right": {}, "joint": {}}
 
 
-def _empty_semantic_consistency_state() -> dict[str, Any]:
-    return {
-        "date_not_before_date_of_birth": {
-            "applicable": 0,
-            "parseable": 0,
-            "consistent": 0,
-        },
-        "age_matches_elapsed_years": {
-            "applicable": 0,
-            "parseable": 0,
-            "exact": 0,
-            "within_one_year": 0,
-            "signed_error_years": _empty_moments(),
-            "absolute_error_years": _empty_moments(),
-        },
-    }
-
-
 def _schema_signature(fields: Mapping[str, str], profile_keys: Sequence[str]) -> str:
     """Return a public, value-free canonical key-presence signature."""
     present = tuple(name for name in profile_keys if name in fields)
     return "|".join(present) if present else "<empty>"
-
-
-def _profile_schema_metadata(profile_keys: tuple[str, ...]) -> dict[str, Any]:
-    # Keep legacy states, including their reference-calibration hashes, stable.
-    # A missing vocabulary always means Privasis, never an inferred field order.
-    return {} if profile_keys == PROFILE_KEYS else {"profile_keys": list(profile_keys)}
 
 
 def _dependency_pairs(profile_keys: Sequence[str]) -> tuple[tuple[str, str], ...]:
@@ -648,125 +615,22 @@ def _dependency_pairs(profile_keys: Sequence[str]) -> tuple[tuple[str, str], ...
     )
 
 
+def _identifier_fields(profile_keys: Sequence[str]) -> tuple[str, ...]:
+    return tuple(name for name in TEN_M_IDENTIFIER_FIELDS if name in profile_keys)
+
+
+def _state_profile_keys(state: Mapping[str, Any]) -> tuple[str, ...]:
+    keys = state.get("profile_keys")
+    if not isinstance(keys, list) or not keys:
+        raise ValueError("Shard identity mismatch for profile_keys: vocabulary not recorded")
+    return tuple(str(key) for key in keys)
+
+
 def _validate_state_profile_keys(
     state: Mapping[str, Any], profile_keys: tuple[str, ...]
 ) -> None:
-    if (
-        tuple(state.get("profile_keys", PROFILE_KEYS)) != profile_keys
-        or set(state["fields"]) != set(profile_keys)
-    ):
+    if _state_profile_keys(state) != profile_keys or set(state["fields"]) != set(profile_keys):
         raise ValueError("Shard identity mismatch for profile_keys")
-
-
-def _elapsed_whole_years(start: datetime, stop: datetime) -> int:
-    return stop.year - start.year - (
-        (stop.month, stop.day) < (start.month, start.day)
-    )
-
-
-def _update_semantic_consistency(
-    state: dict[str, Any], fields: Mapping[str, str]
-) -> None:
-    date_value = fields.get("date")
-    birth_value = fields.get("date_of_birth")
-    age_value = fields.get("age")
-    parsed_date = _parse_date(date_value) if date_value is not None else None
-    parsed_birth = _parse_date(birth_value) if birth_value is not None else None
-
-    ordering = state["date_not_before_date_of_birth"]
-    if date_value is not None and birth_value is not None:
-        ordering["applicable"] += 1
-        if parsed_date is not None and parsed_birth is not None:
-            ordering["parseable"] += 1
-            ordering["consistent"] += int(parsed_date >= parsed_birth)
-
-    agreement = state["age_matches_elapsed_years"]
-    if age_value is not None and date_value is not None and birth_value is not None:
-        agreement["applicable"] += 1
-        age = _numeric_value("age", age_value)
-        if age is not None and parsed_date is not None and parsed_birth is not None:
-            agreement["parseable"] += 1
-            elapsed = _elapsed_whole_years(parsed_birth, parsed_date)
-            error = float(age) - float(elapsed)
-            agreement["exact"] += int(abs(error) < 1e-9)
-            agreement["within_one_year"] += int(abs(error) <= 1.0)
-            _update_moments(agreement["signed_error_years"], error)
-            _update_moments(agreement["absolute_error_years"], abs(error))
-
-
-def _merge_semantic_consistency(
-    destination: dict[str, Any], source: Mapping[str, Any]
-) -> None:
-    destination_ordering = destination["date_not_before_date_of_birth"]
-    source_ordering = source["date_not_before_date_of_birth"]
-    for name in ("applicable", "parseable", "consistent"):
-        destination_ordering[name] += int(source_ordering[name])
-    destination_agreement = destination["age_matches_elapsed_years"]
-    source_agreement = source["age_matches_elapsed_years"]
-    for name in ("applicable", "parseable", "exact", "within_one_year"):
-        destination_agreement[name] += int(source_agreement[name])
-    for name in ("signed_error_years", "absolute_error_years"):
-        _merge_moments(destination_agreement[name], source_agreement[name])
-
-
-def _finalize_semantic_consistency(
-    state: Mapping[str, Any], *, profiles: int
-) -> dict[str, Any]:
-    ordering = state["date_not_before_date_of_birth"]
-    ordering_applicable = int(ordering["applicable"])
-    ordering_parseable = int(ordering["parseable"])
-    agreement = state["age_matches_elapsed_years"]
-    agreement_applicable = int(agreement["applicable"])
-    agreement_parseable = int(agreement["parseable"])
-    return {
-        "date_not_before_date_of_birth": {
-            "applicable": ordering_applicable,
-            "coverage_rate": ordering_applicable / profiles if profiles else 0.0,
-            "parseable": ordering_parseable,
-            "parseable_rate": (
-                ordering_parseable / ordering_applicable
-                if ordering_applicable
-                else 0.0
-            ),
-            "consistent": int(ordering["consistent"]),
-            "consistency_rate": (
-                int(ordering["consistent"]) / ordering_parseable
-                if ordering_parseable
-                else 0.0
-            ),
-        },
-        "age_matches_elapsed_years": {
-            "definition": (
-                "age equals completed calendar years from date_of_birth to date"
-            ),
-            "applicable": agreement_applicable,
-            "coverage_rate": agreement_applicable / profiles if profiles else 0.0,
-            "parseable": agreement_parseable,
-            "parseable_rate": (
-                agreement_parseable / agreement_applicable
-                if agreement_applicable
-                else 0.0
-            ),
-            "exact": int(agreement["exact"]),
-            "exact_rate": (
-                int(agreement["exact"]) / agreement_parseable
-                if agreement_parseable
-                else 0.0
-            ),
-            "within_one_year": int(agreement["within_one_year"]),
-            "within_one_year_rate": (
-                int(agreement["within_one_year"]) / agreement_parseable
-                if agreement_parseable
-                else 0.0
-            ),
-            "signed_error_years": _finalize_moments(
-                agreement["signed_error_years"]
-            ),
-            "absolute_error_years": _finalize_moments(
-                agreement["absolute_error_years"]
-            ),
-        },
-    }
 
 
 def _dependency_name(pair: tuple[str, str]) -> str:
@@ -832,12 +696,46 @@ def _dependency_statistics(state: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _update_field_state(
+    state: dict[str, Any], field: str, value: str, hasher: _KeyedHasher, *, range_valid: bool
+) -> None:
+    state["presence"] += 1
+    state["format_valid"] += int(_format_valid(field, value))
+    state["range_valid"] += int(range_valid)
+    _increment(
+        state["value_counts"],
+        hasher.digest(f"field:{field}", _distribution_value(field, value)),
+    )
+    _update_moments(state["length"], len(value))
+    numeric = _numeric_value(field, value)
+    if numeric is not None:
+        _update_moments(state["numeric"], numeric)
+    _increment(state["shape_counts"], _string_shape(value))
+
+
+def _merge_field_state(destination: dict[str, Any], source: Mapping[str, Any]) -> None:
+    for name in ("presence", "format_valid", "range_valid"):
+        destination[name] += int(source[name])
+    _merge_counter(destination["value_counts"], source["value_counts"])
+    _merge_counter(destination["shape_counts"], source["shape_counts"])
+    _merge_moments(destination["length"], source["length"])
+    _merge_moments(destination["numeric"], source["numeric"])
+
+
+def _merge_dependency_states(
+    destination: Mapping[str, dict[str, Any]], source: Mapping[str, Mapping[str, Any]]
+) -> None:
+    for name, state in destination.items():
+        shard = source[name]
+        state["count"] += int(shard["count"])
+        for counter in ("left", "right", "joint"):
+            _merge_counter(state[counter], shard[counter])
+
+
 class ReferenceCalibration:
     """Streaming reference aggregate for one ordered profile field vocabulary."""
 
-    def __init__(
-        self, *, hash_key: bytes | str, profile_keys: Sequence[str] = PROFILE_KEYS
-    ) -> None:
+    def __init__(self, *, hash_key: bytes | str, profile_keys: Sequence[str]) -> None:
         self.profile_keys = validate_profile_keys(profile_keys)
         self._dependency_pairs = _dependency_pairs(self.profile_keys)
         self._hasher = _KeyedHasher(hash_key)
@@ -846,7 +744,7 @@ class ReferenceCalibration:
             "version": GENERATION_METRICS_VERSION,
             "kind": "reference_calibration",
             "profile_serialization": PROFILE_SERIALIZATION,
-            **_profile_schema_metadata(self.profile_keys),
+            "profile_keys": list(self.profile_keys),
             "hash_key_id": self._hasher.key_id,
             "profiles": 0,
             "schema_signatures": {},
@@ -855,7 +753,6 @@ class ReferenceCalibration:
                 _dependency_name(pair): _empty_dependency_state()
                 for pair in self._dependency_pairs
             },
-            "semantic_consistency": _empty_semantic_consistency_state(),
         }
 
     @property
@@ -898,19 +795,13 @@ class ReferenceCalibration:
             _schema_signature(normalized, self.profile_keys),
         )
         for field, value in normalized.items():
-            state = self._state["fields"][field]
-            state["presence"] += 1
-            state["format_valid"] += int(_format_valid(field, value))
-            state["range_valid"] += int(_intrinsic_range_valid(field, value))
-            value_hash = self._hasher.digest(
-                f"field:{field}", _distribution_value(field, value)
+            _update_field_state(
+                self._state["fields"][field],
+                field,
+                value,
+                self._hasher,
+                range_valid=_intrinsic_range_valid(field, value),
             )
-            _increment(state["value_counts"], value_hash)
-            _update_moments(state["length"], len(value))
-            numeric = _numeric_value(field, value)
-            if numeric is not None:
-                _update_moments(state["numeric"], numeric)
-            _increment(state["shape_counts"], _string_shape(value))
         for pair in self._dependency_pairs:
             _update_dependency(
                 self._state["dependencies"][_dependency_name(pair)],
@@ -918,18 +809,17 @@ class ReferenceCalibration:
                 normalized,
                 self._hasher,
             )
-        _update_semantic_consistency(self._state["semantic_consistency"], normalized)
 
     def range_valid(self, field: str, value: str) -> bool:
         if not _intrinsic_range_valid(field, value):
             return False
         reference = self._state["fields"][field]
-        if FIELD_TYPES.get(field, "string") == "categorical":
+        if _field_type(field) == "categorical":
             value_hash = self._hasher.digest(
                 f"field:{field}", _distribution_value(field, value)
             )
             return value_hash in reference["value_counts"]
-        if FIELD_TYPES.get(field, "string") == "numeric":
+        if _field_type(field) == "numeric":
             numeric = _numeric_value(field, value)
             bounds = reference["numeric"]
             return bool(
@@ -959,10 +849,9 @@ class ReferenceCalibration:
         *,
         hash_key: bytes | str,
     ) -> "ReferenceCalibration":
-        profile_keys = (
-            states[0].get("profile_keys", PROFILE_KEYS) if states else PROFILE_KEYS
-        )
-        result = cls(hash_key=hash_key, profile_keys=profile_keys)
+        if not states:
+            raise ValueError("At least one reference shard is required")
+        result = cls(hash_key=hash_key, profile_keys=_state_profile_keys(states[0]))
         for state in states:
             result._merge_state(state)
         return result
@@ -984,23 +873,8 @@ class ReferenceCalibration:
             self._state["schema_signatures"], state["schema_signatures"]
         )
         for field in self.profile_keys:
-            destination = self._state["fields"][field]
-            source = state["fields"][field]
-            for name in ("presence", "format_valid", "range_valid"):
-                destination[name] += int(source[name])
-            _merge_counter(destination["value_counts"], source["value_counts"])
-            _merge_counter(destination["shape_counts"], source["shape_counts"])
-            _merge_moments(destination["length"], source["length"])
-            _merge_moments(destination["numeric"], source["numeric"])
-        for name in self._state["dependencies"]:
-            destination = self._state["dependencies"][name]
-            source = state["dependencies"][name]
-            destination["count"] += int(source["count"])
-            for counter in ("left", "right", "joint"):
-                _merge_counter(destination[counter], source[counter])
-        _merge_semantic_consistency(
-            self._state["semantic_consistency"], state["semantic_consistency"]
-        )
+            _merge_field_state(self._state["fields"][field], state["fields"][field])
+        _merge_dependency_states(self._state["dependencies"], state["dependencies"])
 
     def finalize(self) -> dict[str, Any]:
         profiles = self.profiles
@@ -1009,7 +883,7 @@ class ReferenceCalibration:
             state = self._state["fields"][field]
             presence = int(state["presence"])
             fields[field] = {
-                "type": FIELD_TYPES.get(field, "string"),
+                "type": _field_type(field),
                 "presence": presence,
                 "presence_rate": presence / profiles if profiles else 0.0,
                 "format_valid_rate": state["format_valid"] / presence if presence else 0.0,
@@ -1024,7 +898,7 @@ class ReferenceCalibration:
         return {
             "version": GENERATION_METRICS_VERSION,
             "profile_serialization": PROFILE_SERIALIZATION,
-            **_profile_schema_metadata(self.profile_keys),
+            "profile_keys": list(self.profile_keys),
             "profiles": profiles,
             "schema": {
                 "signature_support": len(self._state["schema_signatures"]),
@@ -1041,9 +915,6 @@ class ReferenceCalibration:
                 name: _dependency_statistics(state)
                 for name, state in self._state["dependencies"].items()
             },
-            "semantic_consistency": _finalize_semantic_consistency(
-                self._state["semantic_consistency"], profiles=profiles
-            ),
         }
 
 
@@ -1053,6 +924,7 @@ def _field_tokens(
     field_ids: Sequence[int],
     *,
     eos_token_id: int,
+    field_count: int,
 ) -> tuple[tuple[int, ...], dict[int, tuple[tuple[int, ...], ...]]]:
     if not (len(token_ids) == len(token_roles) == len(field_ids)):
         raise ValueError("tokens, roles, and field IDs must have equal lengths")
@@ -1076,7 +948,7 @@ def _field_tokens(
 
     for token, role, field_id in zip(tokens, token_roles, field_ids, strict=True):
         field_id = int(field_id)
-        if int(role) == PROFILE_TOKEN_ROLE_VALUE and 0 <= field_id < len(PROFILE_KEYS):
+        if int(role) == PROFILE_TOKEN_ROLE_VALUE and 0 <= field_id < field_count:
             if current_field != field_id:
                 flush()
                 current_field = field_id
@@ -1098,19 +970,22 @@ class CollisionIndex:
         self,
         *,
         hash_key: bytes | str,
+        profile_keys: Sequence[str],
         near_collision_threshold: int = DEFAULT_NEAR_COLLISION_THRESHOLD,
     ) -> None:
-        if not 1 <= int(near_collision_threshold) <= len(PROFILE_KEYS):
+        self.profile_keys = validate_profile_keys(profile_keys)
+        if not 1 <= int(near_collision_threshold) <= len(self.profile_keys):
             raise ValueError("near_collision_threshold is outside the field count")
         self._hasher = _KeyedHasher(hash_key)
+        self._identifier_fields = frozenset(_identifier_fields(self.profile_keys))
         self.near_collision_threshold = int(near_collision_threshold)
         self.reference_profiles = 0
         self._full_profiles: set[str] = set()
         self._field_postings: list[dict[str, list[int]]] = [
-            {} for _ in PROFILE_KEYS
+            {} for _ in self.profile_keys
         ]
         self._posting_array_cache: list[dict[str, np.ndarray]] = [
-            {} for _ in PROFILE_KEYS
+            {} for _ in self.profile_keys
         ]
 
     def _posting_array(
@@ -1126,6 +1001,15 @@ class CollisionIndex:
             self._posting_array_cache[field_id][digest] = cached
         return cached
 
+    def _field_tokens(self, token_ids, token_roles, field_ids, *, eos_token_id):
+        return _field_tokens(
+            token_ids,
+            token_roles,
+            field_ids,
+            eos_token_id=eos_token_id,
+            field_count=len(self.profile_keys),
+        )
+
     def add_reference(
         self,
         token_ids: Sequence[int],
@@ -1134,11 +1018,8 @@ class CollisionIndex:
         *,
         eos_token_id: int,
     ) -> None:
-        truncated, values = _field_tokens(
-            token_ids,
-            token_roles,
-            field_ids,
-            eos_token_id=eos_token_id,
+        truncated, values = self._field_tokens(
+            token_ids, token_roles, field_ids, eos_token_id=eos_token_id
         )
         reference_index = self.reference_profiles
         self.reference_profiles += 1
@@ -1163,11 +1044,8 @@ class CollisionIndex:
         *,
         eos_token_id: int,
     ) -> CollisionResult:
-        truncated, values = _field_tokens(
-            token_ids,
-            token_roles,
-            field_ids,
-            eos_token_id=eos_token_id,
+        truncated, values = self._field_tokens(
+            token_ids, token_roles, field_ids, eos_token_id=eos_token_id
         )
         exact_full = self._hasher.tokens("collision:full", truncated) in self._full_profiles
         overlap_counts: np.ndarray | None = None
@@ -1185,9 +1063,9 @@ class CollisionIndex:
                         self._posting_array(field_id, value_hash, postings)
                     )
             if matched_postings:
-                field = PROFILE_KEYS[field_id]
+                field = self.profile_keys[field_id]
                 exact_fields.append(field)
-                if field in IDENTIFIER_FIELDS:
+                if field in self._identifier_fields:
                     identifier_matches.append(field)
                 if len(matched_postings) == 1:
                     matched_references = matched_postings[0]
@@ -1219,12 +1097,13 @@ class CollisionIndex:
             "version": GENERATION_METRICS_VERSION,
             "kind": "collision_index",
             "profile_serialization": PROFILE_SERIALIZATION,
+            "profile_keys": list(self.profile_keys),
             "hash_key_id": self._hasher.key_id,
             "near_collision_threshold": self.near_collision_threshold,
             "reference_profiles": self.reference_profiles,
             "full_profile_hashes": sorted(self._full_profiles),
             "field_postings": {
-                PROFILE_KEYS[field_id]: {
+                self.profile_keys[field_id]: {
                     digest: list(postings)
                     for digest, postings in sorted(index.items())
                 }
@@ -1244,6 +1123,7 @@ class CollisionIndex:
             raise ValueError("At least one collision-index shard is required")
         result = cls(
             hash_key=hash_key,
+            profile_keys=_state_profile_keys(states[0]),
             near_collision_threshold=int(states[0]["near_collision_threshold"]),
         )
         for state in states:
@@ -1251,6 +1131,8 @@ class CollisionIndex:
         return result
 
     def _merge_state(self, state: Mapping[str, Any]) -> None:
+        if _state_profile_keys(state) != self.profile_keys:
+            raise ValueError("Collision-index shard identity mismatch for profile_keys")
         expected = {
             "version": GENERATION_METRICS_VERSION,
             "kind": "collision_index",
@@ -1267,9 +1149,9 @@ class CollisionIndex:
         offset = self.reference_profiles
         self._full_profiles.update(str(value) for value in state["full_profile_hashes"])
         source_fields = state["field_postings"]
-        if set(source_fields) != set(PROFILE_KEYS):
+        if set(source_fields) != set(self.profile_keys):
             raise ValueError("Collision-index shard field topology mismatch")
-        for field_id, field in enumerate(PROFILE_KEYS):
+        for field_id, field in enumerate(self.profile_keys):
             destination = self._field_postings[field_id]
             for digest, postings in source_fields[field].items():
                 source_indices = [int(index) for index in postings]
@@ -1285,11 +1167,12 @@ class CollisionIndex:
         return {
             "version": GENERATION_METRICS_VERSION,
             "profile_serialization": PROFILE_SERIALIZATION,
+            "profile_keys": list(self.profile_keys),
             "reference_profiles": self.reference_profiles,
             "unique_full_profiles": len(self._full_profiles),
             "near_collision_threshold": self.near_collision_threshold,
             "fields": {
-                PROFILE_KEYS[field_id]: {
+                self.profile_keys[field_id]: {
                     "unique_values": len(index),
                     "indexed_profiles": sum(len(postings) for postings in index.values()),
                 }
@@ -1309,7 +1192,7 @@ def _empty_generation_state(
         "version": GENERATION_METRICS_VERSION,
         "kind": "generation_metrics",
         "profile_serialization": PROFILE_SERIALIZATION,
-        **_profile_schema_metadata(profile_keys),
+        "profile_keys": list(profile_keys),
         "hash_key_id": hasher.key_id,
         "reference_key_id": reference_key_id,
         "reference_calibration_id": reference_calibration_id,
@@ -1323,15 +1206,12 @@ def _empty_generation_state(
             _dependency_name(pair): _empty_dependency_state()
             for pair in _dependency_pairs(profile_keys)
         },
-        "semantic_consistency": _empty_semantic_consistency_state(),
         "collision": {
             "evaluated": 0,
             "exact_full": 0,
             "near": 0,
             "any_identifier": 0,
-            "identifier_fields": {
-                name: 0 for name in IDENTIFIER_FIELDS if name in profile_keys
-            },
+            "identifier_fields": {name: 0 for name in _identifier_fields(profile_keys)},
             "maximum_overlap_histogram": {},
         },
     }
@@ -1344,9 +1224,9 @@ class GenerationMetrics:
         self,
         *,
         hash_key: bytes | str,
+        profile_keys: Sequence[str],
         reference: ReferenceCalibration | None = None,
         near_collision_threshold: int = DEFAULT_NEAR_COLLISION_THRESHOLD,
-        profile_keys: Sequence[str] = PROFILE_KEYS,
     ) -> None:
         self.profile_keys = validate_profile_keys(profile_keys)
         self._dependency_pairs = _dependency_pairs(self.profile_keys)
@@ -1400,23 +1280,14 @@ class GenerationMetrics:
                 reference_schema_valid and parsed.strict_generation_valid
             )
         for field, value in fields.items():
-            state = self._state["fields"][field]
-            state["presence"] += 1
-            state["format_valid"] += int(_format_valid(field, value))
-            if self.reference is None:
-                range_valid = _intrinsic_range_valid(field, value)
-            else:
-                range_valid = self.reference.range_valid(field, value)
-            state["range_valid"] += int(range_valid)
-            value_hash = self._hasher.digest(
-                f"field:{field}", _distribution_value(field, value)
+            range_valid = (
+                _intrinsic_range_valid(field, value)
+                if self.reference is None
+                else self.reference.range_valid(field, value)
             )
-            _increment(state["value_counts"], value_hash)
-            _update_moments(state["length"], len(value))
-            numeric = _numeric_value(field, value)
-            if numeric is not None:
-                _update_moments(state["numeric"], numeric)
-            _increment(state["shape_counts"], _string_shape(value))
+            _update_field_state(
+                self._state["fields"][field], field, value, self._hasher, range_valid=range_valid
+            )
         for pair in self._dependency_pairs:
             _update_dependency(
                 self._state["dependencies"][_dependency_name(pair)],
@@ -1424,7 +1295,6 @@ class GenerationMetrics:
                 fields,
                 self._hasher,
             )
-        _update_semantic_consistency(self._state["semantic_consistency"], fields)
         if collision is not None:
             self._update_collision(collision)
 
@@ -1459,12 +1329,11 @@ class GenerationMetrics:
     ) -> "GenerationMetrics":
         if not states:
             raise ValueError("At least one generation shard is required")
-        threshold = int(states[0]["near_collision_threshold"])
         result = cls(
             hash_key=hash_key,
+            profile_keys=_state_profile_keys(states[0]),
             reference=reference,
-            near_collision_threshold=threshold,
-            profile_keys=states[0].get("profile_keys", PROFILE_KEYS),
+            near_collision_threshold=int(states[0]["near_collision_threshold"]),
         )
         for state in states:
             result._merge_state(state)
@@ -1489,23 +1358,8 @@ class GenerationMetrics:
         _merge_counter(self._state["schema_signatures"], state["schema_signatures"])
         _merge_counter(self._state["modes"], state["modes"])
         for field in self.profile_keys:
-            destination = self._state["fields"][field]
-            source = state["fields"][field]
-            for name in ("presence", "format_valid", "range_valid"):
-                destination[name] += int(source[name])
-            _merge_counter(destination["value_counts"], source["value_counts"])
-            _merge_counter(destination["shape_counts"], source["shape_counts"])
-            _merge_moments(destination["length"], source["length"])
-            _merge_moments(destination["numeric"], source["numeric"])
-        for name in self._state["dependencies"]:
-            destination = self._state["dependencies"][name]
-            source = state["dependencies"][name]
-            destination["count"] += int(source["count"])
-            for counter in ("left", "right", "joint"):
-                _merge_counter(destination[counter], source[counter])
-        _merge_semantic_consistency(
-            self._state["semantic_consistency"], state["semantic_consistency"]
-        )
+            _merge_field_state(self._state["fields"][field], state["fields"][field])
+        _merge_dependency_states(self._state["dependencies"], state["dependencies"])
         destination_collision = self._state["collision"]
         source_collision = state["collision"]
         for name in ("evaluated", "exact_full", "near", "any_identifier"):
@@ -1525,7 +1379,7 @@ class GenerationMetrics:
         counts = state["value_counts"]
         largest_mode = max(counts.values(), default=0)
         result: dict[str, Any] = {
-            "type": FIELD_TYPES.get(field, "string"),
+            "type": _field_type(field),
             "presence": presence,
             "presence_rate": presence / profiles if profiles else 0.0,
             "format_valid_rate": state["format_valid"] / presence if presence else 0.0,
@@ -1538,7 +1392,7 @@ class GenerationMetrics:
         reference_state = (
             self.reference.field_state(field) if self.reference is not None else None
         )
-        if FIELD_TYPES.get(field, "string") == "categorical":
+        if _field_type(field) == "categorical":
             distribution = {
                 "support": len(counts),
                 "effective_support": math.exp(counter_entropy(counts)),
@@ -1553,7 +1407,7 @@ class GenerationMetrics:
                     }
                 )
             result["categorical_distribution"] = distribution
-        elif FIELD_TYPES.get(field, "string") == "numeric":
+        elif _field_type(field) == "numeric":
             numeric = _finalize_moments(state["numeric"])
             if reference_state is not None:
                 reference_numeric = _finalize_moments(reference_state["numeric"])
@@ -1615,35 +1469,6 @@ class GenerationMetrics:
             dependencies[name] = summary
         collision = self._state["collision"]
         evaluated = int(collision["evaluated"])
-        semantic_consistency = _finalize_semantic_consistency(
-            self._state["semantic_consistency"], profiles=profiles
-        )
-        if self.reference is not None:
-            reference_semantic = _finalize_semantic_consistency(
-                self.reference._state["semantic_consistency"],
-                profiles=self.reference.profiles,
-            )
-            semantic_consistency["reference"] = reference_semantic
-            generated_agreement = semantic_consistency["age_matches_elapsed_years"]
-            reference_agreement = reference_semantic["age_matches_elapsed_years"]
-            generated_ordering = semantic_consistency[
-                "date_not_before_date_of_birth"
-            ]
-            reference_ordering = reference_semantic["date_not_before_date_of_birth"]
-            semantic_consistency["rate_differences"] = {
-                "date_order_consistency_absolute": abs(
-                    float(generated_ordering["consistency_rate"])
-                    - float(reference_ordering["consistency_rate"])
-                ),
-                "age_exact_absolute": abs(
-                    float(generated_agreement["exact_rate"])
-                    - float(reference_agreement["exact_rate"])
-                ),
-                "age_within_one_year_absolute": abs(
-                    float(generated_agreement["within_one_year_rate"])
-                    - float(reference_agreement["within_one_year_rate"])
-                ),
-            }
         schema_counts = self._state["schema_signatures"]
         schema: dict[str, Any] = {
             "signature_support": len(schema_counts),
@@ -1733,7 +1558,7 @@ class GenerationMetrics:
         return {
             "version": GENERATION_METRICS_VERSION,
             "profile_serialization": PROFILE_SERIALIZATION,
-            **_profile_schema_metadata(self.profile_keys),
+            "profile_keys": list(self.profile_keys),
             "profiles": profiles,
             "validity": flags,
             "schema": schema,
@@ -1749,7 +1574,6 @@ class GenerationMetrics:
                 for field in self.profile_keys
             },
             "dependencies": dependencies,
-            "semantic_consistency": semantic_consistency,
             "collisions": {
                 "evaluated": evaluated,
                 "near_collision_threshold": self._state[
@@ -1779,15 +1603,17 @@ class GenerationMetrics:
 
 __all__ = [
     "DEFAULT_NEAR_COLLISION_THRESHOLD",
+    "DATE_FIELDS",
     "DEPENDENCY_PAIRS",
     "FIELD_TYPES",
     "GENERATION_METRICS_VERSION",
-    "IDENTIFIER_FIELDS",
     "CollisionIndex",
     "CollisionResult",
     "GenerationMetrics",
     "ParsedProfile",
     "ReferenceCalibration",
+    "counter_entropy",
+    "distribution_distances",
     "parse_eos_truncated_profile",
     "parse_profile_text",
 ]

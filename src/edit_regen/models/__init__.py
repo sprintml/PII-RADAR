@@ -58,6 +58,7 @@ from .profile_encoder import (
 from .profile_encoder_decoder import ProfileDecodeOutput, ProfileEncoderDecoder
 from .profile_conditioned_regen import (
     ProfileConditionedQwen3RegenLM,
+    ReplacementRegenOutput,
     TARGET_PROFILE_FIELDS,
     TARGET_PROFILE_SERIALIZATION,
 )
@@ -79,6 +80,14 @@ from .vae_profile_ddim import (
     run_diffusion_loss,
 )
 from .deterministic_profile_ddim import DeterministicProfileDDIM
+from .replacement_canvas import (
+    collapse_ctc,
+    contiguous_spans,
+    decode_span,
+    make_canvas,
+    pad_rows,
+    regenerate,
+)
 from .regen import (
     COPY_TOKEN,
     Qwen3RegenLM,
@@ -104,6 +113,7 @@ __all__ = [
     "ProfileEncoder",
     "ProfileEncoderDecoder",
     "ProfileConditionedQwen3RegenLM",
+    "ReplacementRegenOutput",
     "ProfileProjector",
     "ProfileQFormer",
     "VariationalProfileEncoderDecoder",
@@ -127,6 +137,12 @@ __all__ = [
     "RegenLMGenerationOutput",
     "RegenLMOutput",
     "RegenTokenizer",
+    "collapse_ctc",
+    "contiguous_spans",
+    "decode_span",
+    "make_canvas",
+    "pad_rows",
+    "regenerate",
     "STANDARD_LLM_NAMES",
     "AutoModel",
     "load_model_checkpoint",

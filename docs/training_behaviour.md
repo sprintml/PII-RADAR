@@ -254,6 +254,45 @@ reports the normal copy/edit rates together with replacement-token accuracy,
 reconstructed-story token accuracy, story exact match, and per-PII-type gate
 and replacement accuracy.
 
+## Variable-length replacement
+
+`preset=profile_conditioned_regen_natural` supervises replacements that have
+their own token length, which the aligned copy/edit CE cannot express. The
+cached row carries detection labels in source coordinates and the true
+replacement separately, in `edit_spans`; the collator passes that ragged list
+through as a model input rather than folding it into the labels.
+
+`ProfileConditionedQwen3RegenLM.forward` dispatches on
+`model.architecture.replacement_objective`. With `null` it is the unchanged
+aligned forward returning `RegenLMOutput`. With `ce` or `ctc` it encodes the
+profile once, scores the gate on the original document, then runs a second
+bidirectional pass over a canvas that keeps each source span and appends
+`replacement_canvas_slots` PAD tokens after it. Only those slots are
+supervised: `ce` scores the target prefix followed by PAD as a stop label and
+ignores later slots; `ctc` scores the whole slot run with `F.ctc_loss` in
+float32 using PAD as the blank. Each span's loss is wrapped in
+`torch.utils.checkpoint`, so the `[slots, 152k]` float32 projection is
+recomputed in backward instead of held per entity — the recorded 500k runs
+peaked at 20.2 GB with that in place. The per-span losses are summed and
+divided by the supervised token count, which includes CE's stop label. A row
+with no editable span contributes a graph-connected zero, so every rank
+reaches the same backward collective.
+
+Insufficient canvas capacity raises. The cache manifest records
+`max_ctc_required_slots`, and `data/conditioned=natural_500k` is rejected at
+startup when the configured slot count cannot hold its widest replacement
+(plus one for CE's stop label). No row is ever dropped or truncated to fit;
+unequal source/target lengths are the property the 500k data audit certifies.
+The length-grouped sampler bins on `length + canvas_slots * span_count`, the
+real second-pass length, rather than on the source length the cache stores.
+
+At inference `regenerate` detects spans with the gate, decodes each slot run
+independently — `ctc` collapses repeats then removes blanks, `ce` takes the
+prefix up to the first PAD — and splices the results back into source-token
+coordinates, preserving every copied source ID exactly. Gate labels stay in
+source coordinates and never enter the model.
+
+
 ## Training reporting and memory
 
 `preset=profile_reconstruction/vae_format_verify` uses the existing decoder

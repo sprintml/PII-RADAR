@@ -430,6 +430,15 @@ def load_model_and_tokenizer(
             qwen_revision=model_args.revision,
             tokenizer_fingerprint=profile_tokenizer_fingerprint,
             encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
+            replacement_objective=model_args.replacement_objective,
+            replacement_canvas_slots=model_args.replacement_canvas_slots,
+            # PAD is both the CE stop token and the CTC blank, so the objective
+            # introduces no vocabulary of its own.
+            replacement_slot_token_id=(
+                None
+                if model_args.replacement_objective is None
+                else tokenizer.pad_token_id
+            ),
         )
         if model_args.pretrained_ckpt_path is None:
             initialized = model.load_reconstruction_initialization(

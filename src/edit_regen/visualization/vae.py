@@ -74,108 +74,136 @@ def wilson(rate, count, z=1.959963984540054):
     return (0 if rate == 0 else max(0, center - half)), (1 if rate == 1 else min(1, center + half))
 
 
-def main_reconstruction(b: Bundle, w: Writer):
-    fig, axes = figure(cols=3, height=2.75, title="Reconstruction and code use along the lineage")
-    definitions = [
-        ("Value-token accuracy", "route_summary", "value_accuracy", {"route": MEAN}),
-        ("Serialization validity", "validity", "rate", {"route": MEAN, "flag": "parse_valid"}),
-        ("Cross-loss retrieval", "retrieval", "mean_margin", {}),
-    ]
-    for i, (title, table, metric, filters) in enumerate(definitions):
+def main_lineage(b: Bundle, w: Writer):
+    """The whole story in one figure: what a code recovers, whether it parses, how it sits against the prior."""
+    variational = [b.epochs.index(e) for e in b.variational_epochs]
+    mixed = len(variational) < len(b.stages)
+    fig, axes = figure(
+        cols=3 if variational else 2,
+        height=2.5,
+        title="Reconstruction and latent geometry along the lineage",
+        # The rate panels carry every stage, so they need the room; (c) holds two bars.
+        gridspec_kw={"width_ratios": [1.2, 1.2, 0.8]} if variational else None,
+    )
+    records = []
+    for i, (title, table, metric, ylabel, filters) in enumerate(
+        [
+            ("Value-token accuracy", "route_summary", "value_accuracy", "Accuracy (%)", {"route": MEAN}),
+            ("Canonical parse rate", "validity", "rate", "Profiles (%)", {"route": MEAN, "flag": "parse_valid"}),
+        ]
+    ):
         ax = axes[0, i]
         panel(ax, "abc"[i], title)
+        lowest = 100.0
         for subset in b.subsets:
-            scale = 1 if table == "retrieval" else 100
-            subset_line(ax, b.x, scale * series(b, table, metric, subset, **filters), subset)
-            if i == 0:
-                ax.plot(
-                    b.x,
-                    100 * series(b, table, metric, subset, route=SHUFFLED),
-                    color=SUBSET_COLORS[subset],
-                    linestyle="--",
-                    linewidth=1,
-                )
-            if i == 1:
-                ax.plot(
-                    b.x,
-                    100 * series(b, table, metric, subset, route=MEAN, flag="schema_valid"),
-                    color=SUBSET_COLORS[subset],
-                    linestyle=":",
-                    linewidth=1,
-                )
-        ax.set_ylabel("Accuracy (%)" if i == 0 else "Profiles (%)" if i == 1 else "Mean margin (nats/token)")
+            values = 100 * series(b, table, metric, subset, **filters)
+            subset_line(ax, b.x, values, subset)
+            lowest = min(lowest, float(np.nanmin(values)))
+            records += [
+                {"panel": "abc"[i], "metric": metric, "subset": subset, "epoch": epoch, "value": value}
+                for epoch, value in zip(b.epochs, values)
+            ]
+        ax.set_ylabel(ylabel)
         if i == 0:
-            ax.legend(loc="center left")
-            ax.text(0.05, 0.3, "Dashed: shuffled control", transform=ax.transAxes, fontsize=6.5, color=GRAY)
-        if i == 1:
-            ax.text(
-                0.05, 0.06, "Dotted: schema valid; solid: canonical parse", transform=ax.transAxes, fontsize=6.3, color=GRAY
+            ax.legend(loc="upper left")
+        # Rates never approach zero here, so the window starts just below the lowest
+        # stage instead of at zero, which would flatten every curve into one line.
+        epoch_axis(ax, b, percent=True, floor=int(max(0, 5 * np.floor((lowest - 1) / 5))))
+    if variational:
+        ax = axes[0, 2]
+        panel(ax, "c", "Latent vs. prior")
+        width = 0.32
+        for s, subset in enumerate(b.subsets):
+            values = series(b, "posterior_summary", "aggregate_variance_mean", subset)[variational]
+            ax.bar(
+                [b.x[p] + (s - 0.5) * width for p in variational],
+                values,
+                width,
+                color=SUBSET_COLORS[subset],
+                linewidth=0,
+                label=SUBSET_LABELS[subset],
             )
-        if i == 2:
-            retrieval = b.tables["retrieval"]
-            cohort = int(retrieval.cohort_size.iloc[0])
-            if retrieval.retrieval_accuracy.eq(1).all():
-                ax.text(0.04, 0.06, f"{cohort}/{cohort} retrieval at every stage", transform=ax.transAxes, fontsize=6.3)
-            ax.set_ylim(0, None)
-        epoch_axis(ax, b, percent=i < 2)
+            records += [
+                {"panel": "c", "metric": "aggregate_variance_mean", "subset": subset, "epoch": b.epochs[p], "value": v}
+                for p, v in zip(variational, values)
+            ]
+        ax.axhline(1, color=GRAY, linestyle="--", linewidth=0.9)
+        ax.set_ylabel("Aggregate variance")
+        ax.set_ylim(0, 1.32)
+        ax.set_yticks([0, 0.5, 1.0])
+        ax.text(variational[0] - 0.55, 1.03, "Standard-normal prior", fontsize=6.3, color=GRAY, va="bottom")
+        # Only the endpoints are annotated, in thousands: a long variational phase
+        # would otherwise print more KL labels than the panel is wide.
+        for p in dict.fromkeys([variational[0], variational[-1]]):
+            kl = np.mean([series(b, "posterior_summary", "kl_per_profile_mean", s)[p] for s in b.subsets])
+            ax.text(b.x[p], 1.19, f"KL {kl / 1000:.1f}k", ha="center", fontsize=6.3, color=INK)
+        epoch_axis(ax, b, positions=variational, label=False)
+    controls = 100 * b.select("route_summary", route=SHUFFLED).value_accuracy
+    schema = 100 * b.select("validity", route=MEAN, flag="schema_valid").rate
+    retrieval = b.tables["retrieval"]
+    cohort = int(retrieval.cohort_size.iloc[0])
+    accuracy = retrieval.retrieval_accuracy
+    latent = (
+        " In (c) aggregate variance is Var(mu) + E[sigma squared] averaged over coordinates, a marginal diagnostic"
+        " that does not establish joint Gaussianity or sampleability; KL is per profile in nats, averaged over"
+        " subsets." + (" Autoencoder stages have no posterior and are absent from (c)." if mixed else "")
+        if variational
+        else ""
+    )
+    deterministic = f" {ROUTE_NOTE} " if mixed else " "
+    retrieved = (
+        f" Cross-loss retrieval is {cohort}/{cohort} at every stage."
+        if accuracy.eq(1).all()
+        else f" Cross-loss retrieval accuracy over the {cohort}-profile equal-length cohort is"
+        f" {100 * accuracy.min():.0f}–{100 * accuracy.max():.0f}%."
+    )
     w.figure(
         "main",
-        "reconstruction_and_latent_use",
+        "lineage",
         fig,
         PROTOCOL
-        + " Dashed lines are mismatched-code controls. In (b) solid lines are canonical validity (exact text/token round trips, not equality to the input profile) and dotted lines schema validity. Retrieval is restricted to the equal-length cohort; it does not establish exact identifier recovery. "
-        + ROUTE_NOTE
-        + " "
+        + f" Mismatched-code controls stay at {controls.min():.1f}–{controls.max():.1f}% value-token accuracy, and"
+        f" {schema.min():.1f}–{schema.max():.1f}% of outputs are schema valid, at every stage; (b) is the stricter"
+        " canonical criterion (exact text and token round trips, not equality to the input profile)."
+        + retrieved
+        + latent
+        + deterministic
         + lineage_note(b),
-        data=b.tables["route_summary"],
+        data=pd.DataFrame(records),
     )
 
 
 def main_identifiers(b: Bundle, w: Writer):
-    fields = sorted(
-        b.identifiers,
-        key=lambda f: (
-            b.row("field_diversity", subset=b.subsets[0], epoch=b.final, field=f, route=MEAN).effective_support
-            / b.row("field_diversity", subset=b.subsets[0], epoch=b.final, field=f, route="target").effective_support
-        ),
+    def rank(field: str):
+        row = b.row("field_format", subset=b.subsets[0], epoch=b.final, field=field, route=MEAN)
+        return -row.exact_value_match_rate, -row.template_match_rate
+
+    fields = sorted(b.identifiers, key=rank)
+    # Single column: twelve fields against two 0-100 axes need height, not width.
+    fig, axes = plt.subplots(
+        1, 2, figsize=(ONECOL, max(2.6, 0.2 * len(fields) + 0.9)), sharey=True, squeeze=False
     )
-    fig, axes = figure(
-        cols=3,
-        height=max(3.2, 0.3 * len(fields) + 1.2),
-        title="Identifier shape, diversity and exact recovery at the final checkpoint",
-        sharey=True,
-        gridspec_kw={"width_ratios": [1.2, 1.05, 1.05]},
-    )
+    fig.suptitle("Identifier fidelity at the final checkpoint", fontsize=9, fontweight="bold")
     specs = [
-        ("Shape", "field_format", "template_match_rate", 100),
-        ("Diversity", "field_diversity", "effective_support", 1),
-        ("Exact recovery", "field_format", "exact_value_match_rate", 100),
+        ("Shape", "template_match_rate", "Template match (%)"),
+        ("Exact recovery", "exact_value_match_rate", "Whole value (%)"),
     ]
     records = []
     uncovered = []
     y = np.arange(len(fields))
-    for i, (title, table, metric, scale) in enumerate(specs):
+    for i, (title, metric, xlabel) in enumerate(specs):
         ax = axes[0, i]
-        panel(ax, "abc"[i], title)
+        panel(ax, "ab"[i], title)
+        ax.title.set_fontsize(7.5)
         for s, subset in enumerate(b.subsets):
-            target = (
-                b.select(table, subset=subset, epoch=b.final, route="target")
-                .set_index("field")
-                .reindex(fields)[metric]
-                .to_numpy(float)
-            )
-            predicted = (
-                b.select(table, subset=subset, epoch=b.final, route=MEAN)
-                .set_index("field")
-                .reindex(fields)[metric]
-                .to_numpy(float)
-            )
+            rows = b.select("field_format", subset=subset, epoch=b.final).set_index("field")
+            target = rows.loc[rows.route == "target", metric].reindex(fields).to_numpy(float)
+            predicted = rows.loc[rows.route == MEAN, metric].reindex(fields).to_numpy(float)
             if i == 0:
                 uncovered += [f"{SUBSET_LABELS[subset]} {pretty(f)}" for f, t in zip(fields, target) if t == 0]
                 predicted = np.where(target > 0, predicted, np.nan)
-                target = np.where(target > 0, target, np.nan)
                 ax.scatter(
-                    target * scale,
+                    np.where(target > 0, target, np.nan) * 100,
                     y + (s - 0.5) * 0.23,
                     marker="|",
                     color=SUBSET_COLORS[subset],
@@ -183,10 +211,8 @@ def main_identifiers(b: Bundle, w: Writer):
                     s=28,
                     zorder=3,
                 )
-            elif i == 1:
-                predicted = predicted / target
             ax.scatter(
-                predicted * scale,
+                predicted * 100,
                 y + (s - 0.5) * 0.23,
                 color=SUBSET_COLORS[subset],
                 marker=SUBSET_MARKERS[subset],
@@ -194,33 +220,34 @@ def main_identifiers(b: Bundle, w: Writer):
                 label=SUBSET_LABELS[subset],
                 zorder=4,
             )
-            for field, value, reference in zip(fields, predicted, target):
-                records.append(
-                    {"subset": subset, "field": field, "metric": metric, "plotted_value": value * scale, "target": reference}
-                )
+            records += [
+                {"subset": subset, "field": f, "metric": metric, "predicted_percent": v * 100, "target": t}
+                for f, v, t in zip(fields, predicted, target)
+            ]
         ax.set_yticks(y, [pretty(f) for f in fields])
         ax.grid(axis="both", linewidth=0.25)
         ax.set_ylim(len(fields) - 0.5, -0.8)
-        ax.set_xlim((-0.04, 1.10) if i == 1 else (-3, 104))
-        ax.set_xlabel(["Template match (%)", "Support / target support", "Whole-value match (%)"][i])
+        ax.set_xlim(-6, 106)
+        ax.set_xticks([0, 50, 100])
+        ax.set_xlabel(xlabel)
+        ax.tick_params(labelsize=6.5)
         if i == 1:
-            ax.axvline(1, color=GRAY, linestyle="--", linewidth=0.8)
-            ax.set_xticks([0, 0.5, 1])
-            ax.legend(loc="lower left", bbox_to_anchor=(0.03, 0.25), facecolor="white", frameon=True, edgecolor="none")
-        else:
-            ax.set_xticks([0, 50, 100])
+            ax.legend(loc="lower right", fontsize=6, facecolor="white", frameon=True, edgecolor="none")
     omitted = f" ({', '.join(uncovered)})" if uncovered else ""
     w.figure(
         "main",
-        "identifier_diversity_and_fidelity",
+        "identifiers",
         fig,
-        f"Epoch {b.final}, posterior mean; all {len(fields)} identifier fields, sorted by the {SUBSET_LABELS[b.subsets[0]]} support ratio. Short vertical marks in (a) are the target inventory coverage; unavailable coverage is omitted{omitted}. Effective support is exp(entropy); the line at one is the target ratio. Exact recovery is whole-string equality. "
-        + IDENTIFIER_NOTE,
+        f"Epoch {b.final}, posterior mean; all {len(fields)} identifier fields, sorted by"
+        f" {SUBSET_LABELS[b.subsets[0]]} exact recovery. Short vertical marks in (a) are the target inventory's own"
+        f" coverage; unavailable coverage is omitted{omitted}. Exact recovery is whole-string equality, so it is"
+        " bounded by how much identifier entropy a fixed-size code can carry. Output diversity per field is in the"
+        " appendix. " + IDENTIFIER_NOTE,
         data=pd.DataFrame(records),
     )
 
 
-def main_posterior(b: Bundle, w: Writer):
+def posterior_geometry(b: Bundle, w: Writer):
     if not b.variational_epochs:
         return
     positions = [b.epochs.index(e) for e in b.variational_epochs]
@@ -235,58 +262,25 @@ def main_posterior(b: Bundle, w: Writer):
         ax = axes[0, i]
         panel(ax, "abc"[i], title)
         for subset in b.subsets:
-            values = series(b, "posterior_summary", metric, subset)[positions]
-            subset_line(ax, positions, values, subset)
+            subset_line(ax, [b.x[p] for p in positions], series(b, "posterior_summary", metric, subset)[positions], subset)
         ax.set_ylabel(ylabel)
+        ax.set_ylim(0, None)
         if i:
-            ax.set_yscale("log")
             ax.axhline(1, color=GRAY, linestyle="--", linewidth=0.8)
-            ax.text(0.05, 0.06, "Dashed: standard normal", transform=ax.transAxes, fontsize=6.5, color=GRAY)
+            ax.set_ylim(0, 1.15)
         else:
-            ax.set_ylim(0, None)
-            ax.legend(loc="lower right")
-        epoch_axis(ax, b)
+            ax.legend(loc="lower left")
+        epoch_axis(ax, b, positions=positions)
     w.figure(
-        "main",
+        "appendix",
         "posterior_geometry",
         fig,
         PROTOCOL
-        + " Only variational stages have a posterior; autoencoder stages are left blank. Aggregate variance is Var(mu) + E[sigma squared], a marginal diagnostic that does not determine joint Gaussianity or sampleability; the dashed line is the standard-normal prior scale. "
+        + " Only variational stages have a posterior. The dashed line is the standard-normal prior scale."
+        " Aggregate variance is Var(mu) + E[sigma squared], a marginal diagnostic that does not determine joint"
+        " Gaussianity or sampleability. "
         + lineage_note(b),
         data=b.tables["posterior_summary"],
-    )
-
-
-def main_diversity_compact(b: Bundle, w: Writer):
-    fig, axes = plt.subplots(2, 1, figsize=(ONECOL, 3.6), sharex=True, sharey=True)
-    fig.suptitle("Identifier diversity relative to the target", fontsize=9, fontweight="bold")
-    records = []
-    for i, subset in enumerate(b.subsets):
-        ax = axes[i]
-        for field, color, marker in [("passport", BLUE, "o"), ("card_expiry", INK, "s"), ("cvv", RED, "d")]:
-            values = b.field_matrix("field_diversity", "effective_support", subset, fields=[field], relative=True)[0]
-            ax.plot(b.x, values, color=color, marker=marker, markersize=3, label=pretty(field))
-            records.extend(
-                {"subset": subset, "field": field, "epoch": epoch, "effective_support_ratio": value}
-                for epoch, value in zip(b.epochs, values)
-            )
-        ax.axhline(1, color=GRAY, linewidth=0.7, linestyle="--")
-        ax.set_ylim(0, None)
-        epoch_axis(ax, b)
-        ax.set_ylabel("Support / target")
-        panel(ax, "ab"[i], SUBSET_LABELS[subset])
-        if i == 0:
-            ax.set_xlabel("")
-            ax.legend(loc="center left", fontsize=6, ncol=3)
-    w.figure(
-        "main",
-        "diversity_compact",
-        fig,
-        "Single-column view of three contrasting identifier fields (passport, card expiry, CVV). The appendix includes all identifier fields. One is the target effective support; it is not a validity or full-distribution score. "
-        + IDENTIFIER_NOTE
-        + " "
-        + lineage_note(b),
-        data=pd.DataFrame(records),
     )
 
 
@@ -762,10 +756,9 @@ def templates(b: Bundle, w: Writer):
 
 
 def render(b: Bundle, w: Writer):
-    main_reconstruction(b, w)
+    main_lineage(b, w)
     main_identifiers(b, w)
-    main_posterior(b, w)
-    main_diversity_compact(b, w)
+    posterior_geometry(b, w)
     field_heatmaps(b, w)
     serialization(b, w)
     checksums(b, w)

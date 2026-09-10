@@ -4,6 +4,11 @@ defaults:
   - preset: regen
 
 evaluation:
+  # regen      the aligned copy/edit (or DDIM) evaluation every recipe uses
+  # gate       source-coordinate detection metrics over a threshold grid
+  # paired     gate metrics plus variable-length regeneration on a paired cache
+  # detection  fixed-threshold detection across the transfer benchmarks
+  phase: regen
   dataset_task: null
   output_dir: evaluation_outputs
   target_ckpt_path: ${trainer.output_dir}/model.pth
@@ -18,6 +23,23 @@ evaluation:
   matched_shuffled_seed: 21337
   cache_path: null
   source_cache_path: null
+
+  # Detection phases. A threshold grid is only meaningful on the validation
+  # task; the frozen holdout runs at 0.5, or at a threshold selected on
+  # validation and frozen into selection_json.
+  thresholds: [0.5]
+  selection_json: null
+  tasks: null
+  # Variable-length regeneration on the natural paired cache (phase=paired).
+  paired_cache: null
+  paired_num_samples: 256
+  replacement_objective: null
+  canvas_slots: 64
+
+  # A null target_ckpt_path would evaluate the untrained initialization
+  # adapter, which is occasionally what you want and never what you want by
+  # accident.
+  allow_untrained_initialization: false
 
   # Per-run artifact directory: per-record Arrow counters, a provenance
   # manifest, the report's CSV tables, and REPORT_INSTRUCTIONS.md. Reports are

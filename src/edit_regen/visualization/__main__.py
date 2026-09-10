@@ -17,8 +17,9 @@ LABELS = {
     "regen": "ReGen: historical PoC mockups and architecture",
 }
 VAE_INTRO = (
-    "Start with the reconstruction/code-use figure and the identifier diversity/fidelity figure; the posterior "
-    "figures cover the variational stages only. Every number comes from the isolated plot_data snapshot. Format "
+    "Two main figures carry the result: the lineage figure (reconstruction, canonical validity, latent scale) and "
+    "the identifier figure at the final checkpoint. Posterior views cover the variational stages only. "
+    "Every number comes from the isolated plot_data snapshot. Format "
     "coverage, exact recovery, output diversity and posterior geometry are separate diagnostics. This suite does "
     "not claim unconditional sample quality, privacy, or a matched LM/Faker comparison."
 )
@@ -37,7 +38,9 @@ def parser():
         "command", choices=["collect", "validate", "report", "render", "paper", "compile", "check-output"]
     )
     p.add_argument(
-        "--config", type=Path, help="Input catalog; defaults to paper.yaml, or mia.yaml for MIA visuals"
+        "--config",
+        type=Path,
+        help="Input catalog; defaults to paper.yaml, mia.yaml for MIA visuals, ddim.yaml for DDIM visuals",
     )
     p.add_argument("--data-root", type=Path, help="Override the isolated data bundle directory")
     p.add_argument("--output", type=Path, help="Report root, or exact paper-mode destination directory")

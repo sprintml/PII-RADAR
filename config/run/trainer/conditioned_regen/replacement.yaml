@@ -1,0 +1,20 @@
+# @package trainer
+
+# The variable-length replacement recipe: the fixed conditioned-ReGen schedule
+# plus in-loop detection validation that selects the saved checkpoint.
+defaults:
+  - base
+  - _self_
+
+# Parent reporting decodes aligned token targets, which this objective does not
+# have. The replacement strategy reports the component losses and gate rates
+# instead, so the prediction tables stay off.
+prediction_logging_steps: null
+
+# A transient gate or all-empty-replacement collapse early in the epoch is not
+# a reason to truncate it; the recorded 500k runs recovered from warnings at
+# steps 200 and 300. Loss coefficients stay fixed so ce and ctc get the same
+# training budget.
+stop_on_collapse: false
+replacement_eval_steps: 100
+replacement_eval_samples: 512

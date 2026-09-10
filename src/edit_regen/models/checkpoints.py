@@ -180,6 +180,12 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
         state_dict = payload.get("state_dict")
         if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
             raise TypeError(f"Adapter checkpoint {path} has an invalid envelope")
+        prepare = getattr(model, "prepare_checkpoint_load", None)
+        if callable(prepare):
+            if metadata.get("checkpoint_type") == "profile_conditioned_regen" and metadata.get("format_version") == 3:
+                if metadata.get("state_dict_sha256") != state_dict_sha256(state_dict):
+                    raise ValueError("Conditioned ReGen checkpoint hash is invalid")
+            prepare(metadata)
         current_metadata = getattr(model, "checkpoint_metadata", None)
         current_state = getattr(model, "checkpoint_state_dict", None)
         if not callable(current_metadata) or not callable(current_state):
@@ -244,7 +250,7 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     for key in expected_metadata
                     if key not in {"state_dict_sha256", "source_checkpoint"}
                 )
-            elif checkpoint_type == "profile_conditioned_regen" and version in {1, 2}:
+            elif checkpoint_type == "profile_conditioned_regen" and version in {1, 2, 3}:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
                     raise ValueError("Conditioned ReGen checkpoint hash is invalid")

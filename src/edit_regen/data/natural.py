@@ -165,6 +165,8 @@ def natural_arrow_schema() -> pa.Schema:
 
 class CachedNaturalProfileDataset(Dataset):
     """Memory-mapped natural documents with source-side gates and variable edits."""
+    requires_variable_length_objective = True
+
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
                  encoder_tokenizer=None, split="train", num_samples=None, **kwargs):
         del args
@@ -187,6 +189,54 @@ class CachedNaturalProfileDataset(Dataset):
 
     def _fail(self, message):
         raise RuntimeError(f"Natural profile cache at {self.cache_path}: {message}")
+
+    def required_canvas_slots(self, objective: str) -> int:
+        """Return the widest canvas any cached row needs under ``objective``.
+
+        CTC capacity bounds the target length; CE additionally supervises one
+        stop label per span. The bound is a property of the cache, recorded by
+        the data audit, so it is read rather than recomputed.
+        """
+        if objective not in {"ce", "ctc"}:
+            raise ValueError(f"Unknown replacement objective: {objective}")
+        required = int(self.manifest["max_ctc_required_slots"])
+        return required + 1 if objective == "ce" else required
+
+    def validate_canvas_capacity(self, canvas_slots: int, objective: str) -> None:
+        """Reject a canvas too narrow for this cache. Never drop or truncate.
+
+        Unequal source/target lengths are the point of this dataset, so a
+        capacity shortfall is a configuration error, not a filter criterion.
+        """
+        required = self.required_canvas_slots(objective)
+        if required > int(canvas_slots):
+            self._fail(
+                f"needs up to {required} {objective} slots; configured "
+                f"{int(canvas_slots)}. Increase the canvas capacity; do not "
+                "drop unequal-length examples"
+            )
+
+    def edit_span_counts(self) -> tuple[int, ...]:
+        """Return each sampled row's edit-span count, in dataset order."""
+        return self._index.repeat(
+            self._rows.list_lengths("edit_spans", self._index.base_length)
+        )
+
+    def expanded_sequence_lengths(self, canvas_slots: int) -> tuple[int, ...]:
+        """Return each row's second-pass length, for the length-grouped sampler.
+
+        The canvas appends ``canvas_slots`` output slots per edit span, so the
+        replacement pass is longer than the source the cache records. Grouping
+        on the source length alone would mis-bin the batch that actually runs.
+        """
+        if int(canvas_slots) <= 0:
+            raise ValueError("canvas_slots must be positive")
+        return tuple(
+            length + int(canvas_slots) * spans
+            for length, spans in zip(
+                self.sequence_lengths, self.edit_span_counts(), strict=True
+            )
+        )
 
     def __len__(self):
         return len(self._index)

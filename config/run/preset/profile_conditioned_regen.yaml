@@ -1,5 +1,10 @@
 # @package _global_
 
+# preset=profile_conditioned_regen_natural extends this same fixed
+# model/trainer recipe with the natural-document data group and the two-pass
+# span objective. This preset keeps the aligned copy/edit CE
+# (model.architecture.replacement_objective: null).
+
 defaults:
   - /model/architecture: profile_conditioned_regen_qwen3
   - /model/backbone: qwen3_0_6b

@@ -774,6 +774,87 @@ class ReGenReportingStrategy:
         self._prediction_tables.flush(trainer)
 
 
+class ReplacementReGenReportingStrategy:
+    """Report component losses and gate rates for the span-replacement objective.
+
+    The parent ReGen reporter decodes story-aligned prediction tables from a
+    ``[tokens, vocab]`` logits tensor. This objective has no such tensor: it
+    supervises output slots on a second canvas pass, so the gate confusion is
+    counted in the model's forward instead, at the fixed 0.5 threshold the
+    checkpoint-selection metrics use.
+    """
+
+    def __init__(self) -> None:
+        self._component_stats = _DistributedTensorAccumulator()
+        self._gate_counts = _DistributedTensorAccumulator()
+
+    def should_capture(self, *, trainer, model) -> bool:
+        # Unlike the aligned reporter this does not check `report_to`: these
+        # four scalars and four counters are the only training-time view of a
+        # run whose loss is otherwise uninterpretable, and they are cheap
+        # enough to keep in `trainer_state.json` with no W&B destination.
+        del trainer
+        return bool(model.training)
+
+    def capture(self, *, trainer, model, batch: ReGenReportBatch) -> None:
+        """Accumulate one replacement microbatch for the next log event."""
+        if not self.should_capture(trainer=trainer, model=model):
+            return
+        token_loss = (
+            batch.token_loss
+            if batch.token_loss is not None
+            else _output_value(batch.outputs, "token_loss")
+        )
+        component_losses = torch.stack(
+            (
+                _output_value(batch.outputs, "copy_loss").detach().mean(),
+                _output_value(batch.outputs, "edit_loss").detach().mean(),
+                token_loss.detach().mean(),
+            )
+        ).float()
+        self._component_stats.add(
+            torch.cat((component_losses, component_losses.new_ones(1)))
+        )
+        # [true edit, false edit, missed edit, true copy] at threshold 0.5.
+        self._gate_counts.add(_output_value(batch.outputs, "counts").float())
+
+    def flush(self, *, trainer, logs: dict[str, float]) -> None:
+        """Reduce pending replacement values into one training log event."""
+        if "loss" not in logs:
+            return
+
+        component_stats = self._component_stats.reduce_and_reset(trainer)
+        if component_stats is None:
+            return
+        objective = getattr(
+            trainer.accelerator.unwrap_model(trainer.model),
+            "replacement_objective",
+            None,
+        )
+        if objective is None:
+            raise ValueError(
+                "Replacement reporting requires a configured replacement objective"
+            )
+        component_means = component_stats[:3] / component_stats[3]
+        logs.update({
+            "copy_loss": component_means[0].item(),
+            "edit_loss": component_means[1].item(),
+            # Named for the objective, so ce and ctc runs stay distinguishable
+            # in one W&B project.
+            f"{objective}_loss": component_means[2].item(),
+        })
+
+        gate_counts = self._gate_counts.reduce_and_reset(trainer)
+        if gate_counts is None:
+            return
+        true_edit, false_edit, missed_edit, true_copy = gate_counts.tolist()
+        logs.update({
+            "gate_precision": true_edit / max(true_edit + false_edit, 1.0),
+            "gate_recall": true_edit / max(true_edit + missed_edit, 1.0),
+            "gate_fpr": false_edit / max(false_edit + true_copy, 1.0),
+        })
+
+
 class ProfileReportingStrategy:
     """Report overall, key, value, and exact-match metrics for profiles."""
 
