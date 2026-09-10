@@ -10,7 +10,6 @@ from torch.utils.data import ConcatDataset, Subset
 from src.edit_regen.data import DataMode, build_data_bundle
 
 from .callbacks import DatasetEpochCallback, use_compact_console_logging
-from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_encoding import ProfileEncodingTrainer
 from .vae_profile_encoding import VAEProfileEncodingTrainer
 from .vae_profile_ddim import VAEProfileDDIMTrainer
@@ -201,13 +200,6 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
             data_args,
             training_args,
         )
-    if training_args.trainer_class == "FixedNoiseProfileEncodingTrainer":
-        return get_fixed_noise_profile_encoding_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
     if training_args.trainer_class == "ProfileConditionedReGenTrainer":
         return get_profile_conditioned_regen_trainer(
             model,
@@ -228,8 +220,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
         "'VAEProfileEncodingTrainer', "
         "'VAEProfileDDIMTrainer', "
-        "'DeterministicProfileDDIMTrainer', "
-        "'FixedNoiseProfileEncodingTrainer', or "
+        "'DeterministicProfileDDIMTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
 
@@ -258,22 +249,6 @@ def get_profile_encoding_trainer(
 ) -> ProfileEncodingTrainer:
     return _get_trainer(
         ProfileEncodingTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.PROFILE_RECONSTRUCTION,
-    )
-
-
-def get_fixed_noise_profile_encoding_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> FixedNoiseProfileEncodingTrainer:
-    return _get_trainer(
-        FixedNoiseProfileEncodingTrainer,
         model,
         tokenizer,
         data_args,

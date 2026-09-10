@@ -8,14 +8,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import torch
 from omegaconf import DictConfig
 from torch import Tensor
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 from tqdm.auto import tqdm
 
 from src.edit_regen.data import DataMode, build_data_bundle
 from src.edit_regen.data.contracts import PROFILE_KEYS, resolve_profile_keys
+from src.edit_regen.evaluation.artifact_io import ShardWriter
 from src.edit_regen.evaluation.generation import (
     GenerationMetrics,
     ReferenceCalibration,
@@ -26,6 +28,72 @@ from src.edit_regen.models.checkpoints import resolve_model_checkpoint, sha256_f
 
 
 _HASH_KEY = b"edit-regen-profile-ddim-evaluation-v1"
+
+# One row per decoded generation, for the runs that want the corpus and not
+# only the aggregate. `keys`/`values` are the parse as it came out, so a row
+# that failed to parse still lands here with whatever was recovered.
+GENERATED_PROFILE_SCHEMA = pa.schema(
+    [
+        pa.field("evaluation_index", pa.int32()),
+        pa.field("source_index", pa.int32()),
+        pa.field("requested_fields", pa.list_(pa.string())),
+        pa.field("keys", pa.list_(pa.string())),
+        pa.field("values", pa.list_(pa.string())),
+        pa.field("text", pa.string()),
+        pa.field("parse_valid", pa.bool_()),
+        pa.field("schema_valid", pa.bool_()),
+        pa.field("exact_ordered_layout_match", pa.bool_()),
+    ]
+)
+_SAMPLE_FLUSH_ROWS = 2048
+
+
+def shard_suffix(shard_index: int, shard_count: int) -> str:
+    """Name one shard's artifacts; an unsharded run keeps its plain names."""
+    if int(shard_count) <= 1:
+        return ""
+    return f".shard-{int(shard_index):02d}of{int(shard_count):02d}"
+
+
+def shard_path(path: Path, shard_index: int, shard_count: int) -> Path:
+    suffix = shard_suffix(shard_index, shard_count)
+    return path if not suffix else path.with_name(
+        f"{path.stem}{suffix}{path.suffix}"
+    )
+
+
+class _GeneratedProfileSink:
+    """Stream decoded generations into one Arrow IPC shard.
+
+    The shard is staged as `*.partial` and promoted only by :meth:`close`, so a
+    job killed mid-cohort leaves nothing a reader would mistake for a complete
+    corpus.
+    """
+
+    def __init__(self, path: Path, *, flush_rows: int = _SAMPLE_FLUSH_ROWS) -> None:
+        self._writer = ShardWriter(Path(path), GENERATED_PROFILE_SCHEMA)
+        self._flush_rows = int(flush_rows)
+        self._buffer: dict[str, list[Any]] = {
+            name: [] for name in GENERATED_PROFILE_SCHEMA.names
+        }
+
+    def add(self, row: Mapping[str, Any]) -> None:
+        for name, column in self._buffer.items():
+            column.append(row[name])
+        if len(self._buffer["text"]) >= self._flush_rows:
+            self._flush()
+
+    def _flush(self) -> None:
+        if not self._buffer["text"]:
+            return
+        self._writer.write(self._buffer)
+        for column in self._buffer.values():
+            column.clear()
+
+    def close(self) -> int:
+        self._flush()
+        self._writer.close()
+        return self._writer.rows
 
 
 def _to_device(batch: Mapping[str, Any], device: torch.device) -> dict[str, Any]:
@@ -130,9 +198,28 @@ def evaluate_configured_profile_ddim(
     num_samples: int | None = None,
     sampling_steps: int | None = None,
     example_count: int = 6,
+    samples_path: str | Path | None = None,
+    shard_index: int = 0,
+    shard_count: int = 1,
     show_progress: bool = True,
 ) -> dict[str, Any]:
-    """Generate DDIM latents for held-out layouts, decode, and audit them."""
+    """Generate DDIM latents for held-out layouts, decode, and audit them.
+
+    ``samples_path`` persists every decoded generation to one Arrow IPC shard
+    (:data:`GENERATED_PROFILE_SCHEMA`) instead of keeping only the
+    ``example_count`` examples the metrics document carries. With
+    ``num_samples`` left at ``None`` the cohort is one generation per held-out
+    layout, so the shard is the generated counterpart of the held-out split.
+
+    ``shard_index``/``shard_count`` generate one contiguous slice of that
+    cohort, so N single-GPU jobs cover it in 1/N of the wall clock and every
+    artifact carries a ``.shard-IIofNN`` name. Sampling noise is keyed by the
+    row's stable ``source_index``, so a slice generates exactly the profiles
+    the unsharded run would have generated for those rows. Each shard still
+    calibrates against the *whole* reference cohort, which is CPU-only, so its
+    reference-relative metrics — and the shared calibration identity the
+    metric merge checks — match the unsharded run.
+    """
     from src.edit_regen import models
     from src.edit_regen.config import (
         args_from_config,
@@ -155,6 +242,8 @@ def evaluate_configured_profile_ddim(
         raise ValueError("num_samples must be positive")
     if int(batch_size) <= 0:
         raise ValueError("batch_size must be positive")
+    if int(shard_count) < 1 or not 0 <= int(shard_index) < int(shard_count):
+        raise ValueError("shard_index must lie inside [0, shard_count)")
 
     # Evaluation always consumes the configured held-out profile-pair task.
     data_args.tasks = data_args.eval_tasks
@@ -182,8 +271,17 @@ def evaluate_configured_profile_ddim(
             f"model.ddim.layout_fields={model.ddim_config.layout_fields} does not "
             f"match the {len(profile_keys)}-field vocabulary of the evaluation dataset"
         )
+    base, remainder = divmod(len(records), int(shard_count))
+    start = int(shard_index) * base + min(int(shard_index), remainder)
+    stop = start + base + int(int(shard_index) < remainder)
+    if start == stop:
+        raise ValueError(
+            f"shard {shard_index} of {shard_count} is empty: the cohort holds "
+            f"{len(records)} rows"
+        )
+    cohort = Subset(records, range(start, stop))
     loader = DataLoader(
-        records,
+        cohort,
         batch_size=int(batch_size),
         shuffle=False,
         num_workers=int(dataloader_num_workers),
@@ -215,12 +313,19 @@ def evaluate_configured_profile_ddim(
         hash_key=_HASH_KEY, reference=reference_calibration, profile_keys=profile_keys
     )
 
+    sink = (
+        _GeneratedProfileSink(
+            shard_path(Path(samples_path), shard_index, shard_count)
+        )
+        if samples_path
+        else None
+    )
     reference_latents: list[Tensor] = []
     generated_latents: list[Tensor] = []
     examples: list[dict[str, Any]] = []
     exact_layout = field_set_match = 0
     sample_seconds = decode_seconds = 0.0
-    offset = 0
+    offset = start
     iterator = tqdm(loader, desc="DDIM held-out generation", disable=not show_progress)
     for raw_batch in iterator:
         batch = _to_device(raw_batch, device)
@@ -278,6 +383,20 @@ def evaluate_configured_profile_ddim(
             present = tuple(key for key, _ in parsed.entries)
             exact_layout += int(present == requested)
             field_set_match += int(set(present) == set(requested))
+            if sink is not None:
+                sink.add(
+                    {
+                        "evaluation_index": offset + row,
+                        "source_index": int(rows[row]),
+                        "requested_fields": list(requested),
+                        "keys": [key for key, _ in parsed.entries],
+                        "values": [value for _, value in parsed.entries],
+                        "text": parsed.text,
+                        "parse_valid": bool(parsed.parse_valid),
+                        "schema_valid": bool(parsed.schema_valid),
+                        "exact_ordered_layout_match": bool(present == requested),
+                    }
+                )
             if len(examples) < int(example_count):
                 examples.append(
                     {
@@ -291,12 +410,13 @@ def evaluate_configured_profile_ddim(
                 )
         offset += batch_count
 
+    written_rows = sink.close() if sink is not None else None
     reference_tensor = torch.cat(reference_latents).to(device)
     generated_tensor = torch.cat(generated_latents).to(device)
     representation = _representation_metrics(
         reference_tensor, generated_tensor, seed=int(seed)
     )
-    count = len(records)
+    count = stop - start
     result = {
         "evaluator": "vae_profile_ddim",
         "experiment_name": experiment_name(config),
@@ -309,6 +429,11 @@ def evaluate_configured_profile_ddim(
             "profile_keys": list(profile_keys),
             "seed": int(seed),
             "samples": count,
+            "cohort": len(records),
+            "shard_index": int(shard_index),
+            "shard_count": int(shard_count),
+            "shard_start": start,
+            "shard_stop": stop,
             "batch_size": int(batch_size),
             "sampling_steps": int(
                 sampling_steps or model.ddim_config.ddim_sampling_steps
@@ -337,4 +462,12 @@ def evaluate_configured_profile_ddim(
             "total_seconds": time.perf_counter() - started,
         },
     }
+    if sink is not None:
+        result["generated_profiles"] = {
+            "path": str(
+                shard_path(Path(samples_path), shard_index, shard_count).resolve()
+            ),
+            "rows": written_rows,
+            "columns": list(GENERATED_PROFILE_SCHEMA.names),
+        }
     return result

@@ -18,10 +18,6 @@ from src.edit_regen.config import (
 )
 
 from .lora import LoRAInventory, inject_qwen_attention_lora
-from .fixed_noise import (
-    apply_fixed_empirical_noise,
-    load_fixed_noise_statistics,
-)
 from .profile_encoder import (
     ModernBertProfileEncoder,
     ProfileEncoder,
@@ -237,15 +233,6 @@ class ProfileEncoderDecoder(nn.Module):
             canvas.normal_(mean=embedding_mean, std=embedding_std)
 
         self.canvas_embedding = nn.Parameter(canvas)
-        self._fixed_noise_enabled = False
-        self._fixed_noise_target_scale = 0.0
-        self._fixed_noise_active_scale = 0.0
-        self._fixed_noise_ramp_steps = 0
-        self._fixed_noise_stats_path: str | None = None
-        self._fixed_noise_stats_sha256: str | None = None
-        self._fixed_noise_source_artifact_sha256: str | None = None
-        self._fixed_noise_profile_count = 0
-        self._fixed_noise_checkpoint_era_lora = False
 
     @property
     def embedding_dim(self) -> int:
@@ -293,102 +280,6 @@ class ProfileEncoderDecoder(nn.Module):
     @property
     def output_slots(self) -> int:
         return int(self.encoder.output_slots)
-
-    @property
-    def fixed_noise_enabled(self) -> bool:
-        return bool(self._fixed_noise_enabled)
-
-    @property
-    def fixed_noise_target_scale(self) -> float:
-        return float(self._fixed_noise_target_scale)
-
-    @property
-    def fixed_noise_active_scale(self) -> float:
-        return float(self._fixed_noise_active_scale)
-
-    @property
-    def fixed_noise_ramp_steps(self) -> int:
-        return int(self._fixed_noise_ramp_steps)
-
-    def configure_fixed_noise(
-        self,
-        statistics_path: str,
-        *,
-        target_scale: float,
-        ramp_steps: int,
-        checkpoint_era_lora: bool = True,
-    ) -> None:
-        """Enable fixed-noise continuation after restoring the baseline adapter."""
-        if self._fixed_noise_enabled:
-            raise RuntimeError("Fixed-noise continuation is already configured")
-        target_scale = float(target_scale)
-        if not torch.isfinite(torch.tensor(target_scale)) or target_scale < 0:
-            raise ValueError("target_scale must be finite and non-negative")
-        if isinstance(ramp_steps, bool) or int(ramp_steps) < 2:
-            raise ValueError("ramp_steps must be an integer of at least two")
-        if not isinstance(checkpoint_era_lora, bool):
-            raise TypeError("checkpoint_era_lora must be a boolean")
-        statistics = load_fixed_noise_statistics(
-            statistics_path,
-            expected_dimension=int(self.encoder.output_dim),
-        )
-        self.register_buffer(
-            "fixed_noise_coordinate_mean",
-            statistics.coordinate_mean.clone(),
-            persistent=True,
-        )
-        self.register_buffer(
-            "fixed_noise_coordinate_std",
-            statistics.coordinate_std.clone(),
-            persistent=True,
-        )
-        self._fixed_noise_enabled = True
-        self._fixed_noise_target_scale = target_scale
-        self._fixed_noise_active_scale = 0.0
-        self._fixed_noise_ramp_steps = int(ramp_steps)
-        self._fixed_noise_stats_path = str(statistics.path)
-        self._fixed_noise_stats_sha256 = statistics.sha256
-        self._fixed_noise_source_artifact_sha256 = (
-            statistics.source_artifact_sha256
-        )
-        self._fixed_noise_profile_count = statistics.profile_count
-        self._fixed_noise_checkpoint_era_lora = checkpoint_era_lora
-        self.canvas_embedding.requires_grad_(False)
-        if checkpoint_era_lora:
-            from .lora import LoRALinear
-
-            adapters = [
-                module for module in self.decoder.modules()
-                if isinstance(module, LoRALinear)
-            ]
-            if not adapters:
-                raise ValueError(
-                    "Checkpoint-era arithmetic requires decoder LoRA adapters"
-                )
-            for adapter in adapters:
-                adapter.use_checkpoint_era_arithmetic(True)
-
-    def set_fixed_noise_scale(self, scale: float) -> None:
-        if not self._fixed_noise_enabled:
-            raise RuntimeError("Fixed-noise continuation is not configured")
-        scale = float(scale)
-        if (
-            not torch.isfinite(torch.tensor(scale))
-            or scale < 0
-            or scale > self._fixed_noise_target_scale + 1e-12
-        ):
-            raise ValueError("active scale must be within [0, target_scale]")
-        self._fixed_noise_active_scale = scale
-
-    def _apply_training_fixed_noise(self, encoded: Tensor) -> Tensor:
-        if not self._fixed_noise_enabled or not self.training:
-            return encoded
-        with torch.autocast(device_type=encoded.device.type, enabled=False):
-            return apply_fixed_empirical_noise(
-                encoded,
-                self.fixed_noise_coordinate_std,
-                scale=self._fixed_noise_active_scale,
-            )
 
     def _dense_logits(self, hidden_states: Tensor) -> Tensor:
         output_layer = self.get_output_embeddings()
@@ -504,7 +395,6 @@ class ProfileEncoderDecoder(nn.Module):
                 else torch.ones_like(encoder_input_ids, dtype=torch.bool)
             )
         encoded = self.encode(encoder_input_ids, encoder_attention_mask)
-        encoded = self._apply_training_fixed_noise(encoded)
         projected = self.project(encoded)
         decoded = self.decode(projected, lengths)
 
@@ -609,24 +499,6 @@ class ProfileEncoderDecoder(nn.Module):
             },
             "initialization_ancestry": dict(self.initialization_ancestry),
         }
-        if self._fixed_noise_enabled:
-            metadata["fixed_noise"] = {
-                "kind": "empirical_coordinate_gaussian",
-                "latent_dimension": int(self.encoder.output_dim),
-                "target_scale": self._fixed_noise_target_scale,
-                "ramp_steps": self._fixed_noise_ramp_steps,
-                "statistics_sha256": self._fixed_noise_stats_sha256,
-                "source_artifact_sha256": (
-                    self._fixed_noise_source_artifact_sha256
-                ),
-                "statistics_profiles": self._fixed_noise_profile_count,
-                "checkpoint_era_lora_arithmetic": (
-                    self._fixed_noise_checkpoint_era_lora
-                ),
-                "kl_weight": 0.0,
-                "variance_learnable": False,
-                "canvas_trainable": False,
-            }
         return metadata
 
     def checkpoint_state_dict(self) -> dict[str, Tensor]:
@@ -642,11 +514,4 @@ class ProfileEncoderDecoder(nn.Module):
             for name in sorted(trainable_names)
             if name in complete_state
         }
-        if self._fixed_noise_enabled:
-            selected["fixed_noise_coordinate_mean"] = complete_state[
-                "fixed_noise_coordinate_mean"
-            ]
-            selected["fixed_noise_coordinate_std"] = complete_state[
-                "fixed_noise_coordinate_std"
-            ]
         return selected

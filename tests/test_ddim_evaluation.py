@@ -1,16 +1,19 @@
 import json
 from types import SimpleNamespace
 
+import pyarrow.ipc as ipc
 import pytest
 import torch
 
 from src.edit_regen.data import DataBundle
 from src.edit_regen.data.collator import VAEProfileDDIMDataCollator
-from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
+from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS, TEN_M_PROFILE_KEYS
 from src.edit_regen.data.profiles.serialization import annotate_offsets, render_profile
 from src.edit_regen.evaluation.ddim import (
+    GENERATED_PROFILE_SCHEMA,
     _representation_metrics,
     evaluate_configured_profile_ddim,
+    shard_path,
 )
 from src.edit_regen.trainer.vae_profile_ddim import VAEProfileDDIMTrainer
 
@@ -176,6 +179,75 @@ def test_standalone_ddim_evaluates_full_and_sparse_ten_m_profiles(ddim_evaluatio
     json.dumps(result, allow_nan=False)
 
 
+def test_standalone_writes_every_generation_to_an_arrow_shard(ddim_evaluation, tmp_path):
+    shard = tmp_path / "generated_profiles.arrow"
+    result = evaluate_configured_profile_ddim(
+        config={}, batch_size=1, dataloader_num_workers=0, show_progress=False,
+        samples_path=shard,
+    )
+    assert result["generated_profiles"] == {
+        "path": str(shard.resolve()),
+        "rows": 2,
+        "columns": list(GENERATED_PROFILE_SCHEMA.names),
+    }
+    assert not shard.with_suffix(".arrow.partial").exists()
+    table = ipc.open_file(shard).read_all().to_pylist()
+    assert [row["evaluation_index"] for row in table] == [0, 1]
+    assert table[0]["requested_fields"] == list(TEN_M_PROFILE_KEYS)
+    assert table[1]["requested_fields"] == list(ddim_evaluation.sparse)
+    # The corpus carries the same parse the aggregate counted.
+    for row, example in zip(table, result["examples"], strict=True):
+        assert row["text"] == example["text"]
+        assert row["parse_valid"] == example["parse_valid"]
+        assert row["keys"] == row["requested_fields"]
+        assert all(value for value in row["values"])
+        assert row["exact_ordered_layout_match"] is True
+
+
+def test_shards_partition_the_cohort_and_reproduce_the_unsharded_corpus(
+    ddim_evaluation, tmp_path
+):
+    whole = evaluate_configured_profile_ddim(
+        config={}, batch_size=1, dataloader_num_workers=0, show_progress=False,
+        samples_path=tmp_path / "whole.arrow",
+    )
+    rows = []
+    for index in range(2):
+        result = evaluate_configured_profile_ddim(
+            config={}, batch_size=1, dataloader_num_workers=0, show_progress=False,
+            samples_path=tmp_path / "part.arrow",
+            shard_index=index, shard_count=2,
+        )
+        protocol = result["protocol"]
+        assert (protocol["shard_start"], protocol["shard_stop"]) == (index, index + 1)
+        assert protocol["samples"] == 1 and protocol["cohort"] == 2
+        shard = shard_path(tmp_path / "part.arrow", index, 2)
+        assert shard.name == f"part.shard-{index:02d}of02.arrow"
+        rows.extend(ipc.open_file(shard).read_all().to_pylist())
+
+    # A row is generated from noise keyed by its own source_index, so slicing
+    # the cohort changes nothing about what each row generates.
+    assert rows == ipc.open_file(tmp_path / "whole.arrow").read_all().to_pylist()
+    assert [row["evaluation_index"] for row in rows] == [0, 1]
+
+
+@pytest.mark.parametrize("index,count", [(0, 0), (2, 2), (-1, 2)])
+def test_rejects_shard_coordinates_outside_the_split(ddim_evaluation, index, count):
+    with pytest.raises(ValueError, match=r"shard_index must lie inside"):
+        evaluate_configured_profile_ddim(
+            config={}, dataloader_num_workers=0, show_progress=False,
+            shard_index=index, shard_count=count,
+        )
+
+
+def test_standalone_omits_the_shard_when_no_path_is_given(ddim_evaluation, tmp_path):
+    result = evaluate_configured_profile_ddim(
+        config={}, dataloader_num_workers=0, show_progress=False
+    )
+    assert "generated_profiles" not in result
+    assert not list(tmp_path.glob("*.arrow*"))
+
+
 def test_standalone_rejects_layout_mismatch_before_loading_decoder(ddim_evaluation):
     ddim_evaluation.model.ddim_config.layout_fields = 20
     with pytest.raises(ValueError, match="21-field vocabulary"):
@@ -223,7 +295,11 @@ def test_wandb_monitor_logs_ten_m_layouts_and_invalid_generations(
         wandb, "run", SimpleNamespace(log=lambda data, **kw: logs.append((data, kw)))
     )
     trainer = object.__new__(VAEProfileDDIMTrainer)
-    trainer.args = SimpleNamespace(device=torch.device("cpu"))
+    trainer.args = SimpleNamespace(
+        device=torch.device("cpu"),
+        ddim_decode_samples=len(texts),
+        ddim_format_samples=len(texts),
+    )
     trainer.state = SimpleNamespace(global_step=100)
     trainer.model_wrapped = fixture.model
     trainer._adapter_model = lambda model: model
@@ -235,6 +311,10 @@ def test_wandb_monitor_logs_ten_m_layouts_and_invalid_generations(
     trainer._monitor_table = None
     trainer._monitor_records = records
     trainer._monitor_initial_noise = torch.zeros(len(records), 1, 4)
+    trainer._format_fields = tuple(
+        field for field in TEN_M_IDENTIFIER_FIELDS if field in TEN_M_PROFILE_KEYS
+    )
+    trainer._format_scorer = None
     trainer.data_collator = fixture.collator
     trainer._record_rank_zero_monitor_metrics = metrics.append
 
@@ -244,6 +324,7 @@ def test_wandb_monitor_logs_ten_m_layouts_and_invalid_generations(
         "optimizer_step", "monitor_index", "source_index", "requested_field_layout",
         "qwen_total_length", "decoded_profile_text", "parse_valid", "schema_valid",
         "eos_valid", "field_presence_match", "exact_requested_layout_match",
+        "field_format",
     ]
     assert [row["decoded_profile_text"] for row in table.data] == texts
     for index, row in enumerate(table.data):

@@ -49,7 +49,7 @@ from .artifacts import (
 )
 
 
-CONFIG_NAME = "evaluate_profile_reconstruction"
+CONFIG_NAME = "evaluate"
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,8 @@ class DecodeOptions:
         shard_count: int,
         batch_size: int | None = None,
     ) -> "DecodeOptions":
-        options = config["reconstruction_eval"]
+        evaluation = config["evaluation"]
+        options = evaluation["reconstruction"]
         num_profiles = options.get("num_profiles")
         cohort = options.get("conditioning_cohort_size")
         if shard_count < 1 or not 0 <= shard_rank < shard_count:
@@ -90,13 +91,13 @@ class DecodeOptions:
             # which would silently turn the control into a second real route.
             raise ValueError(
                 "The shuffled control needs batch_size of at least 2; raise "
-                "reconstruction_eval.batch_size or set shuffled_control=false"
+                "evaluation.reconstruction.batch_size or set shuffled_control=false"
             )
         if num_profiles is not None and int(num_profiles) <= 0:
             raise ValueError("num_profiles must be positive when provided")
         return cls(
             run_dir=Path(str(options["output_dir"])),
-            target_ckpt_path=Path(str(options["target_ckpt_path"])),
+            target_ckpt_path=Path(str(evaluation["target_ckpt_path"])),
             num_profiles=None if num_profiles is None else int(num_profiles),
             batch_size=resolved_batch_size,
             dataloader_num_workers=int(options["dataloader_num_workers"]),

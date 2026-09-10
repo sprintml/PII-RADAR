@@ -31,6 +31,15 @@ sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=ddim/vae
 
 # JURECA keeps W&B files under ./wandb for login-node synchronization.
 
+# Generate the held-out profile corpus from a DDIM checkpoint, one shard per
+# allocated GPU. Leaving evaluation.num_samples null covers the whole held-out
+# split (50k per eval task), and each shard writes its own `.shard-IIofNN`
+# Arrow corpus and metrics document.
+sbatch --nodes=1 --time=01:00:00 bash_scripts/jureca_run.bash \
+  bash_scripts/ddim_generate_multigpu.bash preset=ddim/vae \
+  trainer.output_dir=outputs/profile_ddim/<run> \
+  evaluation.ddim_samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+
 # Evaluate a ReGen checkpoint's copy/edit decisions on a benchmark task.
 python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.dataset_task=privasis_zero_vanilla_validation
@@ -61,6 +70,25 @@ behaviour.
 
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 `runtime`, and `trainer`; the root command modules only orchestrate those APIs.
+
+## Hub release
+
+`src/edit_regen/hub/modeling_regen.py` is the standalone inference model published as
+[`SprintML/ReGen`](https://huggingface.co/SprintML/ReGen); it depends only on `torch` and
+`transformers` and is copied into the Hub repo by the exporter together with the weights and
+both tokenizers.
+
+```bash
+# Re-serialize a ReGen run + DDIM prior into hub/ReGen (gitignored clone of the Hub repo),
+# fit the layout prior on the 10M pool, and verify parity with the training code on a GPU.
+python -m src.edit_regen.hub.export --output hub/ReGen --device cuda:0
+
+# Then publish.
+cd hub/ReGen && git add -A && git commit -m "..." && git push
+```
+
+`python -m src.edit_regen.hub.export --help` lists the checkpoint paths; a DDIM trained on a
+different VAE than the ReGen warm start needs `--allow-vae-mismatch`.
 
 ## Paper figures and tables
 

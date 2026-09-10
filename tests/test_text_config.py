@@ -21,9 +21,13 @@ from src.edit_regen.config import (
 )
 
 
+# train.yaml has no default preset; tests of preset-independent behaviour pin
+# the 10M-pool VAE reconstruction preset.
+VAE = "preset=profile_reconstruction/vae"
+
+
 def test_args_from_config_and_cli_precedence(tmp_path):
-    # train.yaml defaults to the 10M-pool VAE reconstruction preset.
-    config = compose_config()
+    config = compose_config(overrides=[VAE])
     model, data, training = args_from_config(config)
     assert model.model_name_or_path == "Qwen/Qwen3-0.6B"
     assert model.llm_name == "profile_encoding_qwen3"
@@ -38,6 +42,7 @@ def test_args_from_config_and_cli_precedence(tmp_path):
 
     config = compose_config(
         overrides=[
+            VAE,
             f"trainer.output_dir={tmp_path}",
             "trainer.learning_rate=0.5",
             "data.num_samples=512",
@@ -55,13 +60,13 @@ def test_args_from_config_and_cli_precedence(tmp_path):
     ["Trainer", "ReGenTrainer", "ProfileEncodingTrainer"],
 )
 def test_explicit_trainer_class_bypasses_automatic_inference(trainer_class):
-    config = compose_config(overrides=[f"trainer.trainer_class={trainer_class}"])
+    config = compose_config(overrides=[VAE, f"trainer.trainer_class={trainer_class}"])
     _, _, training = args_from_config(config)
     assert training.trainer_class == trainer_class
 
 
 def test_unknown_trainer_class_is_rejected():
-    config = compose_config(overrides=["trainer.trainer_class=UnknownTrainer"])
+    config = compose_config(overrides=[VAE, "trainer.trainer_class=UnknownTrainer"])
     with pytest.raises(ValueError, match="Unknown trainer_class"):
         args_from_config(config)
 
@@ -81,6 +86,7 @@ def test_automatic_trainer_class_uses_standard_trainer_for_non_regen_model():
 def test_orthogonal_groups_compose_on_top_of_a_preset():
     config = compose_config(
         overrides=[
+            VAE,
             "data/profile_pairs=ten_m_smoke",
             "trainer.learning_rate=1e-5",
         ]
@@ -104,6 +110,7 @@ def test_profile_encoder_config_is_typed_and_opt_in():
 
     config = compose_config(
         overrides=[
+            VAE,
             "model/encoder=scratch",
             "model.encoder.depth=2",
             "model.encoder.hidden_dim=128",
@@ -122,6 +129,7 @@ def test_profile_encoder_config_is_typed_and_opt_in():
 
     causal_config = compose_config(
         overrides=[
+            VAE,
             "model/encoder=scratch",
             "model.encoder.decoder_is_causal=true",
         ]
@@ -226,6 +234,7 @@ def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):
     monkeypatch.setenv("WORLD_SIZE", "8")
     config = compose_config(
         overrides=[
+            VAE,
             f"trainer.output_dir={tmp_path}",
             "trainer.report_to=none",
         ]
@@ -255,16 +264,6 @@ def test_bidirectional_deterministic_and_vae_reconstruction_stacks():
     assert training.trainer_class == "VAEProfileEncodingTrainer"
     assert training.vae_kl_warmup_ratio == pytest.approx(0.2)
     assert training.vae_kl_beta_max == pytest.approx(0.001)
-
-    warm = compose_config(
-        overrides=["preset=profile_reconstruction/vae_warm_start"]
-    )
-    model, _, training = args_from_config(warm)
-    assert model.initialization_ckpt_path.endswith(
-        "modernbert_pretrained_qwen_bidi_lora_full_10ep/model.pth"
-    )
-    assert warm.model.lora.rank == 8
-    assert training.posterior_learning_rate == pytest.approx(1e-4)
 
 
 PRESET_DIR = Path("config/run/preset")

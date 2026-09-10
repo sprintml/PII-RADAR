@@ -13,11 +13,12 @@ pack_conversations: false
 
 # Held-out split for reconstruction evaluation. The decode phase takes a
 # deterministic *prefix* of the concatenated cohort, so evaluating both tasks at
-# once with the default reconstruction_eval.num_profiles=10000 would only ever
+# once with the default evaluation.reconstruction.num_profiles=10000 would only
+# ever
 # reach `ours`. Run the decode phase once per subset instead, which is also what
 # yields the per-subset comparison:
 #
-#   sbatch slurm/profile_reconstruction_eval.sbatch \
+#   python -m src.edit_regen.evaluation.profile_reconstruction decode \
 #       preset=profile_reconstruction/vae \
 #       'data.eval_tasks=[ten_m_profiles_ours_validation]'
 eval_tasks:

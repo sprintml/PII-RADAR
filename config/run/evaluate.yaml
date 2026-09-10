@@ -1,11 +1,29 @@
+# Root config for every evaluator. Compose the preset of the run being
+# evaluated, so the model topology is read from the same place training read
+# it, and pass the same experiment_name= if a script injected one: the
+# checkpoint and every output directory derive from ${trainer.output_dir}.
+#
+#   python -m src.edit_regen.evaluate preset=regen/ctc evaluation.phase=gate ...
+#   python -m src.edit_regen.evaluate preset=ddim/vae evaluation.dataset_task=...
+#   python -m src.edit_regen.evaluation.profile_reconstruction decode \
+#       preset=profile_reconstruction/vae
+
 defaults:
   - _self_
   - _hydra
-  # The preset of the run being evaluated; its composed objective drives
+  # The composed architecture selects the evaluator, and its objective drives
   # paired decoding, so there is no default.
   - preset: ???
 
 evaluation:
+  # Every evaluator restores this checkpoint of the composed run.
+  target_ckpt_path: ${trainer.output_dir}/model.pth
+  # A null target_ckpt_path would evaluate the untrained initialization
+  # adapter, which is occasionally what you want and never what you want by
+  # accident.
+  allow_untrained_initialization: false
+
+  # ReGen and the profile DDIM (python -m src.edit_regen.evaluate).
   # regen      the aligned copy/edit (or DDIM) evaluation every recipe uses
   # gate       source-coordinate detection metrics over a threshold grid
   # paired     gate metrics plus variable-length regeneration on a paired cache
@@ -14,7 +32,6 @@ evaluation:
   # A task from config/tasks/regen_eval.yaml; required for phase=regen.
   dataset_task: null
   output_dir: evaluation_outputs
-  target_ckpt_path: ${trainer.output_dir}/model.pth
   seed: 42
   batch_size: 16
   dataloader_num_workers: 1
@@ -22,6 +39,22 @@ evaluation:
   num_samples: null
   ddim_sampling_steps: null
   example_count: 6
+  # Profile DDIM only: write every decoded generation to this Arrow IPC shard
+  # instead of keeping only example_count of them in the metrics document.
+  # Null disables it. With evaluation.num_samples left null the cohort is one
+  # generation per held-out layout, so the ten_m eval tasks yield 100k
+  # profiles (50k held out from each subset):
+  #
+  #   python -m src.edit_regen.evaluate preset=ddim/vae \
+  #       evaluation.ddim_samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+  ddim_samples_path: null
+  # Generate one contiguous slice of the cohort, for N independent single-GPU
+  # jobs over one node. Every artifact this shard writes gains a
+  # `.shard-IIofNN` name; the metrics stay per shard, since only the corpus is
+  # split. Sampling noise is keyed by the row, so the union of the shards is
+  # the profile-for-profile equal of the unsharded run.
+  ddim_shard_index: 0
+  ddim_shard_count: 1
   matched_shuffled_conditioning: false
   matched_shuffled_seed: 21337
 
@@ -37,11 +70,6 @@ evaluation:
   replacement_objective: null
   canvas_slots: 64
 
-  # A null target_ckpt_path would evaluate the untrained initialization
-  # adapter, which is occasionally what you want and never what you want by
-  # accident.
-  allow_untrained_initialization: false
-
   # Per-run artifact directory: per-record Arrow counters, a provenance
   # manifest, the report's CSV tables, and REPORT_INSTRUCTIONS.md. Reports are
   # written from these rather than from Slurm logs. Set to null to disable; the
@@ -49,3 +77,25 @@ evaluation:
   artifact_dir: ${evaluation.output_dir}/artifacts
   # Hashing a multi-GB checkpoint costs ~10-30s per task; false for smoke runs.
   artifact_checkpoint_sha256: true
+
+  # Profile reconstruction, for the profile_reconstruction/* presets
+  # (python -m src.edit_regen.evaluation.profile_reconstruction). Two phases:
+  # the Slurm GPU decode writes Arrow shards under output_dir, inside the run
+  # directory, and the CPU metrics phase reduces them there.
+  reconstruction:
+    output_dir: ${trainer.output_dir}/reconstruction_eval
+    # Held-out cohort size. The validation split was shuffled when the paired
+    # cache was built, so a deterministic prefix is an unbiased subsample.
+    # Set to null to evaluate the complete validation split.
+    num_profiles: 10000
+    batch_size: 32
+    dataloader_num_workers: 4
+    # Base seed for row-keyed posterior draws. Draws are invariant to shard
+    # layout and batch size, so re-sharding reproduces identical latents.
+    seed: 91731
+    posterior_draws: 4
+    # Decode each profile from another profile's latent, to show the decoder
+    # is actually conditioned on its input.
+    shuffled_control: true
+    # Cross-loss retrieval probe over an equal-length cohort; null disables it.
+    conditioning_cohort_size: 32

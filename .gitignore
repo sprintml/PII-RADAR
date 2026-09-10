@@ -31,3 +31,5 @@ reports/
 /plots_out/
 /sources/
 /experiments/
+# Hugging Face Hub release clone (SprintML/ReGen), written by src.edit_regen.hub.export
+/hub/

@@ -14,7 +14,7 @@
         --rows 1000000 --out data/format_inventory/ten_m_ours_1m.json
 
 Trailing ``key=value`` arguments to ``decode`` are Hydra overrides applied to
-the ``evaluate_profile_reconstruction`` root config.
+the shared ``evaluate`` root config, read from ``evaluation.reconstruction``.
 
 Every rank derives the same ``decode/<decode_spec_id>/`` directory from its own
 config, so shards of one evaluation collect themselves without a coordinator and
@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--batch-size",
         type=int,
         default=None,
-        help="override reconstruction_eval.batch_size",
+        help="override evaluation.reconstruction.batch_size",
     )
     decode.add_argument(
         "overrides",

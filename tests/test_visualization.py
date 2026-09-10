@@ -211,7 +211,7 @@ def tiny_bundle(tmp_path):
 def test_epoch_mapping_and_paths_do_not_depend_on_cwd(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     config = load_config()
-    assert [s["epoch"] for s in config["vae"]["stages"]] == [3, 4, 14, 24, 27, 37]
+    assert [s["epoch"] for s in config["vae"]["stages"]] == [3, 4, 14, 24, 27, 37, 38]
     assert [s["phase"] for s in config["vae"]["stages"]][:2] == ["AE · 10M pool", "AE · 10M pool"]
     assert config["data_root"].name == "plot_data"
     assert config["data_root"].parent != tmp_path

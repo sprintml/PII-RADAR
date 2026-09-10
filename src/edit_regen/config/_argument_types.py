@@ -422,10 +422,6 @@ class TextTrainingArguments(HFTrainingArguments):
     copy_gate_weight_decay: float = 0.0
     full_decoder_learning_rate: float | None = None
     full_decoder_weight_decay: float = 0.01
-    fixed_noise_stats_path: str | None = None
-    fixed_noise_scale: float | None = None
-    fixed_noise_ramp_steps: int = 284
-    fixed_noise_checkpoint_era_lora: bool = True
     posterior_learning_rate: float = 1.0e-4
     posterior_weight_decay: float = 0.01
     vae_kl_warmup_ratio: float = 0.1
@@ -490,7 +486,6 @@ class TextTrainingArguments(HFTrainingArguments):
             "ReGenTrainer",
             "ProfileEncodingTrainer",
             "VAEProfileEncodingTrainer",
-            "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
             "VAEProfileDDIMTrainer",
             "DeterministicProfileDDIMTrainer",
@@ -562,27 +557,6 @@ class TextTrainingArguments(HFTrainingArguments):
                     "ddim_format_inventories must be a list of non-empty paths"
                 )
             self.ddim_format_inventories = [str(path) for path in paths]
-        if self.trainer_class == "FixedNoiseProfileEncodingTrainer":
-            if not self.fixed_noise_stats_path:
-                raise ValueError(
-                    "FixedNoiseProfileEncodingTrainer requires "
-                    "fixed_noise_stats_path"
-                )
-            if self.fixed_noise_scale is None:
-                raise ValueError(
-                    "FixedNoiseProfileEncodingTrainer requires fixed_noise_scale"
-                )
-            self.fixed_noise_scale = float(self.fixed_noise_scale)
-            if not math.isfinite(self.fixed_noise_scale) or self.fixed_noise_scale < 0:
-                raise ValueError("fixed_noise_scale must be finite and non-negative")
-            if (
-                isinstance(self.fixed_noise_ramp_steps, bool)
-                or int(self.fixed_noise_ramp_steps) < 2
-            ):
-                raise ValueError("fixed_noise_ramp_steps must be at least two")
-            self.fixed_noise_ramp_steps = int(self.fixed_noise_ramp_steps)
-            if not isinstance(self.fixed_noise_checkpoint_era_lora, bool):
-                raise ValueError("fixed_noise_checkpoint_era_lora must be boolean")
         for name in (
             "encoder_learning_rate",
             "projector_learning_rate",

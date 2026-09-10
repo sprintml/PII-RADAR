@@ -9,7 +9,10 @@ import hydra
 from omegaconf import DictConfig
 
 from src.edit_regen.config import experiment_name
-from src.edit_regen.evaluation.ddim import evaluate_configured_profile_ddim
+from src.edit_regen.evaluation.ddim import (
+    evaluate_configured_profile_ddim,
+    shard_path,
+)
 from src.edit_regen.evaluation.regen import (
     _output_path,
     _print_results,
@@ -119,6 +122,13 @@ def evaluate(config: DictConfig) -> Path:
                 else None
             ),
             example_count=int(options.get("example_count", 6)),
+            samples_path=(
+                str(options.ddim_samples_path)
+                if options.get("ddim_samples_path") is not None
+                else None
+            ),
+            shard_index=int(options.get("ddim_shard_index", 0)),
+            shard_count=int(options.get("ddim_shard_count", 1)),
         )
     else:
         if dataset_task is None:
@@ -164,10 +174,12 @@ def evaluate(config: DictConfig) -> Path:
                 )
             )
         )
-        output_path = (
+        output_path = shard_path(
             Path(str(options.output_dir))
             / Path(result["checkpoint_path"]).parent.name
-            / "heldout_profile_ddim_metrics.json"
+            / "heldout_profile_ddim_metrics.json",
+            int(result["protocol"]["shard_index"]),
+            int(result["protocol"]["shard_count"]),
         )
     else:
         _print_results(result)

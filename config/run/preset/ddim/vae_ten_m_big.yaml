@@ -1,0 +1,16 @@
+# @package _global_
+
+defaults:
+  - /preset/ddim/vae
+  - override /model/ddim: ten_m_big
+  - _self_
+
+experiment_name: ddim_10M_big
+
+model:
+  architecture:
+    vae_checkpoint_path: outputs/profile_reconstruction/10M_vae_fin/model.pth
+
+trainer:
+  lr_scheduler_type: constant
+  num_train_epochs: 5

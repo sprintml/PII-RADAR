@@ -281,6 +281,18 @@ coordinates, preserving every copied source ID exactly. Gate labels stay in
 source coordinates and never enter the model.
 
 
+## Standalone Hub model
+
+`src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package:
+encoder → posterior mean → projector → bidirectional Qwen3 + LoRA → copy gate → canvas pass, with
+`copy_thr` (default 0.5, edit iff P(copy) < threshold) and two conditioning modes — one profile
+string per document, or latents sampled from the DDIM prior. Because the DDIM is layout
+conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized categorical over the
+layout vector on the 10M pool and ships it as buffers; DDIM samples bypass the posterior (they
+already are posterior means). Outputs are right-padded `input_ids`/`output_ids`, a copy mask
+(True = copied), and per-document `(original_span, replacement)` edits. The exporter verifies
+token-exact parity with `replacement_canvas.regenerate` and the DDIM sampler before publishing.
+
 ## Training reporting and memory
 
 The base ReGen recipe reduces and reports scalar metrics every 25 optimizer

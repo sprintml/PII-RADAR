@@ -229,8 +229,7 @@ validation and passed as `evaluation.selection_json`, over all 10,000 records.
 config/
 ├── run/                        # Hydra's configuration root
 │   ├── train.yaml              # training command
-│   ├── evaluate.yaml           # ReGen/DDIM evaluation command and its options
-│   ├── evaluate_profile_reconstruction.yaml   # (V)AE reconstruction evaluation
+│   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen/{base,ce,ctc}.yaml
@@ -314,11 +313,12 @@ usually sets a literal `experiment_name` instead. Each completed training run
 writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
 `model.pth` there.
 
-`evaluate.yaml` has no default preset and derives `evaluation.target_ckpt_path`
-from `${trainer.output_dir}`, so evaluating a run means composing it with the
-same `preset=` (and the same `experiment_name=` if a script injected one).
-`evaluate_profile_reconstruction.yaml` derives
-`reconstruction_eval.target_ckpt_path` and `reconstruction_eval.output_dir` the
+`evaluate.yaml` is the one root config every evaluator composes. It has no
+default preset and derives `evaluation.target_ckpt_path` from
+`${trainer.output_dir}`, so evaluating a run means composing it with the same
+`preset=` (and the same `experiment_name=` if a script injected one). ReGen and
+DDIM options live directly under `evaluation`; the profile-reconstruction
+evaluator reads `evaluation.reconstruction`, whose `output_dir` is derived the
 same way.
 
 ## Evaluating a profile-reconstruction run
@@ -329,9 +329,10 @@ two-phase command, because the GPU decode and the CPU analysis are worth running
 independently:
 
 ```bash
-# 1. GPU decode, under Slurm. Hydra overrides pass straight through.
-RECON_EVAL_WORLD_SIZE=4 sbatch --array=0-3 \
-  slurm/profile_reconstruction_eval.sbatch \
+# 1. GPU decode, one single-GPU Slurm job per shard. Hydra overrides pass
+#    straight through.
+python -m src.edit_regen.evaluation.profile_reconstruction decode \
+  --shard-rank 0 --shard-count 4 \
   preset=profile_reconstruction/vae \
   experiment_name=<the trained run's experiment_name>
 
@@ -343,13 +344,13 @@ python -m src.edit_regen.evaluation.profile_reconstruction metrics \
 Phase one writes Arrow shards of decoded token ids, per-profile cross-entropy,
 and raw posterior parameters; phase two turns those into the CSV tables under
 `reconstruction_eval/metrics/` and installs a `REPORT_INSTRUCTIONS.md` next to
-them describing how to write the report. `reconstruction_eval.num_profiles`
+them describing how to write the report. `evaluation.reconstruction.num_profiles`
 defaults to 10,000 of the 129,362-row validation split; set it to `null` for the
 complete split.
 
 The decode phase deliberately fails closed outside a one-GPU Slurm allocation,
 and it ignores the preset's `initialization_ckpt_path`/`pretrained_ckpt_path`
-because it restores `reconstruction_eval.target_ckpt_path` explicitly.
+because it restores `evaluation.target_ckpt_path` explicitly.
 
 ## Four-window ModernBERT pooling
 

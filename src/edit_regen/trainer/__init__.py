@@ -7,7 +7,6 @@ from .callbacks import (
 )
 from .factory import (
     get_deterministic_profile_ddim_trainer,
-    get_fixed_noise_profile_encoding_trainer,
     get_profile_conditioned_regen_trainer,
     get_profile_encoding_trainer,
     get_vae_profile_encoding_trainer,
@@ -15,7 +14,6 @@ from .factory import (
     get_regen_trainer,
     get_trainer,
 )
-from .fixed_noise_profile_encoding import FixedNoiseProfileEncodingTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .profile_encoding import ProfileEncodingTrainer
 from .vae_profile_encoding import VAEProfileEncodingTrainer
@@ -27,7 +25,6 @@ __all__ = [
     "CompactPrinterCallback",
     "CompactProgressCallback",
     "DatasetEpochCallback",
-    "FixedNoiseProfileEncodingTrainer",
     "ProfileEncodingTrainer",
     "VAEProfileEncodingTrainer",
     "VAEProfileDDIMTrainer",
@@ -38,7 +35,6 @@ __all__ = [
     "get_vae_profile_encoding_trainer",
     "get_vae_profile_ddim_trainer",
     "get_deterministic_profile_ddim_trainer",
-    "get_fixed_noise_profile_encoding_trainer",
     "get_profile_conditioned_regen_trainer",
     "get_regen_trainer",
     "get_trainer",

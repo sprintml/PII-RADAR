@@ -58,14 +58,6 @@ def checkpoint_component_hashes(
             if name.startswith("decoder.")
             and (name.endswith(".lora_A") or name.endswith(".lora_B"))
         },
-        "fixed_noise_statistics": {
-            name: value
-            for name, value in state_dict.items()
-            if name in {
-                "fixed_noise_coordinate_mean",
-                "fixed_noise_coordinate_std",
-            }
-        },
     }
     return {
         name: state_dict_sha256(values)

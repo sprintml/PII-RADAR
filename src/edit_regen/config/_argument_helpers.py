@@ -52,7 +52,7 @@ OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
 
 # Sections a command reads directly off the DictConfig, with no dataclass of
 # their own. Their keys are therefore not checked against a schema.
-UNSCHEMED_SECTIONS = frozenset({"evaluation", "reconstruction_eval"})
+UNSCHEMED_SECTIONS = frozenset({"evaluation"})
 
 # Only the first segment of a section path can appear at the config root.
 ROOT_KEYS = frozenset(

@@ -1,0 +1,11 @@
+# @package model.ddim
+
+defaults:
+  - base
+  - ten_m
+  - _self_
+
+name: ten_m_big
+latent_slots: 4
+latent_dim: 1024
+depth: 24

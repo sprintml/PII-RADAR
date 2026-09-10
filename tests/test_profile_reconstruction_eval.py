@@ -367,7 +367,6 @@ def test_batch_spans_never_end_with_a_singleton():
 def _decode_config(**overrides):
     base = {
         "output_dir": "outputs/unit_test/reconstruction_eval",
-        "target_ckpt_path": "outputs/unit_test/model.pth",
         "num_profiles": 10,
         "batch_size": 4,
         "dataloader_num_workers": 0,
@@ -375,9 +374,13 @@ def _decode_config(**overrides):
         "posterior_draws": 2,
         "shuffled_control": True,
         "conditioning_cohort_size": 32,
-        "example_count": 4,
     }
-    return {"reconstruction_eval": {**base, **overrides}}
+    return {
+        "evaluation": {
+            "target_ckpt_path": "outputs/unit_test/model.pth",
+            "reconstruction": {**base, **overrides},
+        }
+    }
 
 
 def test_decode_options_reject_a_degenerate_shuffled_control():
