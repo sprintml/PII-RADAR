@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 
 CACHE_MANIFEST_FILENAME = "manifest.json"
@@ -46,6 +47,17 @@ class ArrowRows:
         if stop is not None:
             column = column.slice(0, int(stop))
         return column.to_pylist()
+
+    def list_lengths(self, name: str, stop: int | None = None) -> list[int]:
+        """Return each row's element count for a list column.
+
+        Reads only the offsets, so a caller that needs how *many* elements a
+        row has never materializes the elements themselves.
+        """
+        column = self._table[name]
+        if stop is not None:
+            column = column.slice(0, int(stop))
+        return pc.list_value_length(column).to_pylist()
 
 
 @dataclass(frozen=True)

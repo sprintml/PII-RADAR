@@ -118,6 +118,10 @@ Did you mean 'trainer.num_train_epochs'?
 | decoder LoRA rank | `model.lora.rank` |
 | posterior width | `model.vae.intermediate_dim` |
 | trainable parts | `model.trainable.components` |
+| variable-length replacement objective | `model.architecture.replacement_objective` |
+| replacement output slots per span | `model.architecture.replacement_canvas_slots` |
+| replacement validation cadence | `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
+| stop a collapsed replacement run | `trainer.stop_on_collapse` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
@@ -199,6 +203,71 @@ not implemented for this variant yet — a rank-zero monitor step raises
 `report_to` that omits it. Representation-space validation metrics (loss,
 mean/std drift, sliced Wasserstein distance) still run normally.
 
+## The natural-document replacement recipe
+
+`preset=profile_conditioned_regen_natural` trains the same fixed
+profile-conditioned recipe on real DCLM documents with independently sampled
+10M profiles (`data/conditioned=natural_500k`). Its replacements have their own
+token length, so source and target documents do not align and the aligned
+copy/edit CE cannot supervise them. Pick the objective per run:
+
+```bash
+bash bash_scripts/train.bash preset=profile_conditioned_regen_natural \
+  model.architecture.replacement_objective=ce \
+  experiment_name=dclm_normal_500k
+```
+
+The gate still sees the original document. A second bidirectional pass keeps
+each source span and appends `model.architecture.replacement_canvas_slots`
+existing PAD tokens as output slots; only those slots receive replacement loss.
+PAD is both the CE stop label and the CTC blank, so neither objective adds a
+parameter, an embedding row, or an output head, and the checkpoint ABI is the
+same as the aligned recipe's. The slot count is derived from source coordinates
+only — it never reveals a target length — and a cache whose widest replacement
+needs more slots than are configured is rejected at startup rather than
+filtered or truncated.
+
+Because there are no aligned token targets, the Hugging Face evaluation loop
+cannot score this recipe. `trainer/conditioned_regen=replacement` instead runs
+source-coordinate detection on AI4Privacy English validation every
+`trainer.replacement_eval_steps` steps and writes the best eligible checkpoint
+to `<output_dir>/best_validation` with a `replacement_objective.json` sidecar
+recording the objective and decoder. A threshold whose FPR is at least 0.98 or
+whose recall is at most 0.005 is a failed detector and is never eligible, even
+when its F1 is high on a PII-dense benchmark. `trainer.stop_on_collapse`
+defaults to false, so a transient collapse does not truncate the epoch; each
+one is appended to `<output_dir>/quality_warnings.jsonl`. Training logs
+`copy_loss`, `edit_loss`, `{ce,ctc}_loss`, `gate_precision`, `gate_recall` and
+`gate_fpr`, with no decoded prediction tables.
+
+Evaluate a trained checkpoint with `evaluation.phase`:
+
+```bash
+# Detection over a threshold grid, on the validation task only.
+python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+  evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
+  'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
+
+# Detection plus end-to-end variable-length regeneration.
+python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+  evaluation.phase=paired \
+  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
+  evaluation.paired_cache=data/profile_conditioned_500k/dclm_500k_v4
+
+# Fixed-threshold detection across the transfer benchmarks.
+python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+  evaluation.phase=detection \
+  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
+```
+
+`phase=paired` reads the checkpoint's `replacement_objective.json` and refuses
+to decode with a different objective or canvas width than the one it was
+trained under. A threshold grid is rejected on any task but English
+validation; the frozen 10k holdout runs at 0.5, or at a threshold selected on
+validation and passed as `evaluation.selection_json`, over all 10,000 records.
+
+
 ## Layout
 
 ```text
@@ -211,6 +280,7 @@ config/
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen.yaml  profile_encoding.yaml
 │   │   ├── profile_conditioned_regen.yaml
+│   │   ├── profile_conditioned_regen_natural.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
 │   │       modernbert_sample_canvas,modernbert_qformer_sample_canvas,
@@ -231,13 +301,13 @@ config/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   ├── regen/{base,low_lr}.yaml
 │   │   ├── profile/{base,campaign_modernbert,overfit,vae,vae_format_verify,fixed_noise_10ep}.yaml
-│   │   ├── conditioned_regen/base.yaml
+│   │   ├── conditioned_regen/{base,replacement}.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── synthetic/{full,smoke,precompute}.yaml
 │       ├── profiles/{full,smoke,precompute}.yaml
 │       ├── profile_pairs/{full,ddim,sampled_canvas,ten_m,ten_m_ddim,ten_m_smoke}.yaml
-│       └── conditioned/{full,precompute}.yaml
+│       └── conditioned/{full,natural_500k,precompute}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── privasis.yaml  privasis_profiles.yaml
     ├── privasis_profile_pairs.yaml  regen_eval.yaml

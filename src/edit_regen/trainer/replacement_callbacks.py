@@ -1,0 +1,261 @@
+"""In-loop detection validation and checkpoint selection for span replacement.
+
+The span objective has no aligned token targets, so the Hugging Face
+evaluation loop cannot score it. This callback runs the detection benchmark on
+rank zero at a fixed cadence, selects the saved checkpoint on it, and records
+the replacement diagnostic beside it.
+
+Rank zero does the work inside :func:`main_process_call`, so peers wait there
+rather than entering the next backward pass, and a reporting failure reaches
+every rank instead of stranding them at a later collective.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from transformers import TrainerCallback
+
+from src.edit_regen.evaluation.regen.gate import (
+    VALIDATION_TASK,
+    evaluate_gate_model,
+    load_gate_dataset,
+)
+from src.edit_regen.evaluation.regen.replacement import (
+    evaluate_gold_span_replacement,
+)
+from src.edit_regen.models.checkpoints import save_model_checkpoint
+from src.edit_regen.runtime.distributed import main_process_call
+
+# An all-edit classifier can score well on a PII-dense benchmark. It is still a
+# failed detector and must never replace a useful checkpoint.
+DEGENERATE_FPR = 0.98
+DEGENERATE_RECALL = 0.005
+EMPTY_REPLACEMENT_FRACTION = 0.98
+# Grace periods: a transient collapse in the first few hundred steps of a
+# one-epoch run is not a reason to truncate the epoch.
+GATE_GRACE_STEPS = 100
+REPLACEMENT_GRACE_STEPS = 200
+CONSECUTIVE_BAD_VALIDATIONS = 2
+MONITOR_THRESHOLDS = (0.25, 0.35, 0.5, 0.65, 0.75)
+
+_BROADCAST_STATE = (
+    "best_f1",
+    "bad_gate_count",
+    "bad_replacement_count",
+    "collapse",
+    "last_health",
+    "quality_warnings",
+)
+
+
+def replacement_metadata(model) -> dict[str, Any]:
+    """Describe the objective a checkpoint was trained under.
+
+    These key names are the on-disk sidecar contract and are recorded in
+    already-trained checkpoints, so they stay as they are even though the
+    model attributes they read were renamed.
+    """
+    objective = model.replacement_objective
+    if objective is None:
+        raise ValueError("Only a span-replacement run has objective metadata")
+    return {
+        "replacement_objective": objective,
+        "objective": f"two-pass-span-{objective}-v1",
+        "canvas_slots": int(model.replacement_canvas_slots),
+        "blank_token_id": int(model.replacement_slot_token_id),
+        "decoder": (
+            "prefix-until-pad-stop" if objective == "ce" else "greedy-ctc-collapse"
+        ),
+    }
+
+
+def _compact(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in row.items() if key != "pii_type_metrics"}
+
+
+class ReplacementValidationCallback(TrainerCallback):
+    """Validate detection, select the checkpoint, and warn on collapse."""
+
+    def __init__(
+        self,
+        data_args,
+        *,
+        paired_dataset,
+        every: int,
+        samples: int,
+        stop_on_collapse: bool = False,
+        diagnostic_samples: int = 32,
+    ) -> None:
+        if not isinstance(stop_on_collapse, bool):
+            raise TypeError("stop_on_collapse must be a boolean")
+        if int(every) <= 0 or int(samples) <= 0:
+            raise ValueError("Validation cadence and sample count must be positive")
+        self.data_args = data_args
+        self.every = int(every)
+        self.samples = int(samples)
+        self.diagnostic_samples = int(diagnostic_samples)
+        self.stop_on_collapse = stop_on_collapse
+        self.paired_dataset = paired_dataset
+        self.trainer = None
+        self.best_f1 = -1.0
+        self.bad_gate_count = 0
+        self.bad_replacement_count = 0
+        self.collapse: dict[str, Any] | None = None
+        self.last_health: dict[str, Any] | None = None
+        self.quality_warnings: list[dict[str, Any]] = []
+        self._last_step: int | None = None
+        self._force_validation = False
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step == self._last_step:
+            return control
+        due = state.global_step == 1 or state.global_step % self.every == 0
+        if not self._force_validation and not due:
+            return control
+        self._last_step = state.global_step
+        values = main_process_call(
+            lambda: self._validate(args, state), device=args.device
+        )
+        for key, value in values.items():
+            setattr(self, key, value)
+        if self.collapse is not None:
+            control.should_training_stop = True
+        return control
+
+    def on_train_end(self, args, state, control, **kwargs):
+        self._force_validation = True
+        return self.on_step_end(args, state, control, **kwargs)
+
+    def _validate(self, args, state) -> dict[str, Any]:
+        trainer = self.trainer
+        if trainer is None:
+            raise RuntimeError("ReplacementValidationCallback needs its trainer")
+        model = trainer.accelerator.unwrap_model(trainer.model)
+        if not hasattr(self, "dataset"):
+            self.dataset, self.collator = load_gate_dataset(
+                self.data_args,
+                trainer.processing_class,
+                model.encoder_tokenizer,
+                task=VALIDATION_TASK,
+                num_samples=self.samples,
+            )
+        result = evaluate_gate_model(
+            model=model, dataset=self.dataset, collator=self.collator,
+            device=args.device, batch_size=args.per_device_train_batch_size,
+            thresholds=MONITOR_THRESHOLDS, show_progress=False,
+        )
+        diagnostic = evaluate_gold_span_replacement(
+            model=model, dataset=self.paired_dataset,
+            collator=trainer.data_collator, device=args.device,
+            num_samples=self.diagnostic_samples,
+            batch_size=args.per_device_train_batch_size,
+        )
+        objective = model.replacement_objective
+        diagnostic_key = f"{objective}_diagnostic"
+        result[diagnostic_key] = diagnostic
+        result["replacement_objective"] = objective
+        result.update(
+            {"step": state.global_step, "epoch": state.epoch, "split": "validation"}
+        )
+
+        root = Path(args.output_dir)
+        best = max(result["thresholds"], key=lambda row: row["f1"])
+        fixed = next(
+            row for row in result["thresholds"] if row["copy_threshold"] == 0.5
+        )
+        gate_collapsed = (
+            fixed["fpr"] >= DEGENERATE_FPR or fixed["recall"] <= DEGENERATE_RECALL
+        )
+        empty_replacements = (
+            diagnostic["empty_span_fraction"] >= EMPTY_REPLACEMENT_FRACTION
+        )
+        self.last_health = {
+            "step": state.global_step,
+            "gate_degenerate_at_fixed_threshold": gate_collapsed,
+            "replacement_all_empty": empty_replacements,
+            "ctc_all_blank": objective == "ctc" and empty_replacements,
+        }
+        eligible = [
+            row for row in result["thresholds"]
+            if row["fpr"] < DEGENERATE_FPR and row["recall"] > DEGENERATE_RECALL
+        ]
+        result["health"] = self.last_health
+        result["eligible_for_detection_selection"] = bool(eligible)
+        with (root / "validation.jsonl").open("a") as handle:
+            handle.write(json.dumps(result) + "\n")
+        print(
+            "VALIDATION "
+            + json.dumps({
+                "step": state.global_step,
+                "fixed": _compact(fixed),
+                "best": _compact(best),
+            }),
+            flush=True,
+        )
+        print(
+            f"{objective.upper()}_DIAGNOSTIC "
+            + json.dumps({"step": state.global_step, **diagnostic}),
+            flush=True,
+        )
+
+        selected = max(eligible, key=lambda row: row["f1"]) if eligible else None
+        if selected is not None and selected["f1"] > self.best_f1:
+            self.best_f1 = selected["f1"]
+            snapshot = root / "best_validation"
+            save_model_checkpoint(model, snapshot)
+            (snapshot / "replacement_objective.json").write_text(
+                json.dumps(replacement_metadata(model), indent=2)
+            )
+            (snapshot / "selection.json").write_text(
+                json.dumps(
+                    {**result, "selected_threshold": selected["copy_threshold"]},
+                    indent=2,
+                )
+            )
+
+        self.bad_gate_count = (
+            self.bad_gate_count + 1
+            if gate_collapsed and state.global_step >= GATE_GRACE_STEPS
+            else 0
+        )
+        self.bad_replacement_count = (
+            self.bad_replacement_count + 1
+            if empty_replacements and state.global_step >= REPLACEMENT_GRACE_STEPS
+            else 0
+        )
+        if (
+            self.bad_gate_count >= CONSECUTIVE_BAD_VALIDATIONS
+            or self.bad_replacement_count >= CONSECUTIVE_BAD_VALIDATIONS
+        ):
+            warning = {
+                "step": state.global_step,
+                "epoch": state.epoch,
+                "reason": "persistent gate or empty replacement collapse",
+                "action": "stop" if self.stop_on_collapse else "continue_full_epoch",
+                "metrics": _compact(fixed),
+                "empty_span_fraction": diagnostic["empty_span_fraction"],
+            }
+            self.quality_warnings.append(warning)
+            with (root / "quality_warnings.jsonl").open("a") as handle:
+                handle.write(json.dumps(warning) + "\n")
+            print("QUALITY_WARNING " + json.dumps(warning), flush=True)
+            if self.stop_on_collapse:
+                self.collapse = {**warning, diagnostic_key: diagnostic}
+                (root / "collapse.json").write_text(
+                    json.dumps(self.collapse, indent=2)
+                )
+        return {key: getattr(self, key) for key in _BROADCAST_STATE}
+
+
+__all__ = [
+    "CONSECUTIVE_BAD_VALIDATIONS",
+    "DEGENERATE_FPR",
+    "DEGENERATE_RECALL",
+    "EMPTY_REPLACEMENT_FRACTION",
+    "MONITOR_THRESHOLDS",
+    "ReplacementValidationCallback",
+    "replacement_metadata",
+]

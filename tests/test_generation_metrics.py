@@ -1,17 +1,17 @@
-"""Schema-aware generation metrics and persisted calibration compatibility."""
+"""Schema-aware generation metrics over the ten_m vocabulary and their persisted states."""
 
-import hashlib
 import json
 
 import pytest
 
 from src.edit_regen.data.contracts import (
-    PROFILE_KEYS,
+    PROFILE_TOKEN_ROLE_VALUE,
     TEN_M_PROFILE_KEYS,
     grammar_for_keys,
 )
 from src.edit_regen.evaluation.generation import (
     DEPENDENCY_PAIRS,
+    CollisionIndex,
     GenerationMetrics,
     ReferenceCalibration,
     parse_profile_text,
@@ -19,52 +19,52 @@ from src.edit_regen.evaluation.generation import (
 
 
 HASH_KEY = b"generation-schema-test-key"
-# Rendered through the schema's own grammar rather than written out, so these
-# fixtures state the field vocabulary they exercise and not the delimiters.
-# Privasis texts below stay literal: that schema still renders `key: value`.
-TEN_M_GRAMMAR = grammar_for_keys(TEN_M_PROFILE_KEYS)
-# A phone number holding colons: the parser splits a segment at its first one,
-# so a value may contain more.
-TEN_M_TEXT = TEN_M_GRAMMAR.render(
-    (
-        ("region", "DE"),
-        ("sex", "female"),
-        ("age", "32"),
-        ("national_id", "ABC123"),
-        ("phone_number", "+49:30:1234567"),
-    )
-)
+KEYS = TEN_M_PROFILE_KEYS
+GRAMMAR = grammar_for_keys(KEYS)
+# A vocabulary of its own for mismatch tests; it shares field names, not identity.
+SUBSET = ("region", "sex", "age")
+# Two canonical rows. The second states an invalid Luhn digit, expiry month,
+# CVV and IP address, and an obfuscated but structurally valid email.
+ROWS = (
+    {
+        "region": "BR", "sex": "female", "given_name": "Ana", "email": "ana@example.com",
+        "date_of_birth": "1990-04-12", "age": "35", "city": "Recife", "state": "Pernambuco",
+        "postcode": "50000-000", "country": "Brazil", "national_id": "123.456.789-09",
+        "credit_card_number": "4895370032792142", "card_expiry": "05/29", "cvv": "123",
+        "phone_number": "+55 81 9999-0000", "ip_address": "10.0.0.1",
+    },
+    {
+        "region": "BR", "sex": "male", "given_name": "Bruno", "email": "bruno(at)example[dot]com",
+        "date_of_birth": "02/11/1985", "age": "40", "city": "Salvador", "state": "Bahia",
+        "postcode": "40000-000", "country": "Brazil", "national_id": "987.654.321-00",
+        "credit_card_number": "4895-3700-3279-2143", "card_expiry": "13/29", "cvv": "12a",
+        "phone_number": "+55 71 8888-0000", "ip_address": "999.0.0.1",
+    },
+)  # fmt: skip
 
 
-def _parsed(text=TEN_M_TEXT, keys=TEN_M_PROFILE_KEYS):
-    return parse_profile_text(
-        text, profile_keys=keys, eos_present=True, eos_terminal=True
-    )
+def _render(values, keys=KEYS):
+    return grammar_for_keys(keys).render(tuple((key, values[key]) for key in keys if key in values))
 
 
-@pytest.mark.parametrize("keys", [PROFILE_KEYS, TEN_M_PROFILE_KEYS])
-def test_calibration_and_generation_shards_round_trip_and_merge(keys):
-    texts = (
-        ["age: 32; sex: female", "age: 41; sex: male"]
-        if keys == PROFILE_KEYS
-        else [
-            TEN_M_TEXT,
-            TEN_M_GRAMMAR.render(
-                (
-                    ("region", "BR"),
-                    ("sex", "male"),
-                    ("age", "41"),
-                    ("phone_number", "+55:11:987654"),
-                )
-            ),
-        ]
-    )
-    profiles = [_parsed(text, keys) for text in texts]
-    reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=keys)
+def _parsed(text, keys=KEYS):
+    return parse_profile_text(text, profile_keys=keys, eos_present=True, eos_terminal=True)
+
+
+def _calibrated(rows=ROWS):
+    reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=KEYS)
+    for row in rows:
+        reference.update(_parsed(_render(row)))
+    return reference
+
+
+def test_reference_and_generation_shards_round_trip_and_merge():
+    profiles = [_parsed(_render(row)) for row in ROWS]
+    reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=KEYS)
     reference_shards = []
     for profile in profiles:
         reference.update(profile)
-        shard = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=keys)
+        shard = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=KEYS)
         shard.update(profile)
         reference_shards.append(shard.to_state())
     merged_reference = ReferenceCalibration.merge_states(
@@ -74,115 +74,115 @@ def test_calibration_and_generation_shards_round_trip_and_merge(keys):
     assert merged_reference.finalize() == reference.finalize()
     assert merged_reference.identity_hash == reference.identity_hash
 
-    generation = GenerationMetrics(
-        hash_key=HASH_KEY, reference=reference, profile_keys=keys
-    )
+    generation = GenerationMetrics(hash_key=HASH_KEY, reference=reference, profile_keys=KEYS)
     generation_shards = []
     for profile in profiles:
         generation.update(profile)
-        shard = GenerationMetrics(
-            hash_key=HASH_KEY, reference=merged_reference, profile_keys=keys
-        )
+        shard = GenerationMetrics(hash_key=HASH_KEY, reference=merged_reference, profile_keys=KEYS)
         shard.update(profile)
         generation_shards.append(shard.to_state())
     merged_generation = GenerationMetrics.merge_states(
-        json.loads(json.dumps(generation_shards)),
-        hash_key=HASH_KEY,
-        reference=merged_reference,
+        json.loads(json.dumps(generation_shards)), hash_key=HASH_KEY, reference=merged_reference
     )
     assert merged_generation.to_state() == generation.to_state()
     assert merged_generation.finalize() == generation.finalize()
+
     result = generation.finalize()
-    assert list(result["fields"]) == list(keys)
+    assert result["version"] == 4 and result["profile_keys"] == list(KEYS)
+    assert list(result["fields"]) == list(KEYS)
     assert result["validity"]["parse_valid"]["rate"] == 1.0
+    assert result["validity"]["complete_schema"]["count"] == 0  # no address, tax_id, passport, driver_license
     assert result["schema"]["maximum_key_presence_absolute_difference"] == 0.0
-    assert result["schema"]["maximum_signature_absolute_difference"] == 0.0
-    assert result["fields"]["age"]["type"] == "numeric"
-    assert result["fields"]["sex"]["type"] == "categorical"
-    if keys == TEN_M_PROFILE_KEYS:
-        assert result["profile_keys"] == list(keys)
-        assert result["fields"]["national_id"]["presence"] == 1
-        assert result["fields"]["phone_number"]["presence"] == 2
-        assert result["fields"]["phone_number"]["type"] == "string"
-        assert result["fields"]["phone_number"]["range_valid_rate"] == 1.0
-        assert result["schema"]["signature_counts"] == {
-            "region|sex|age|national_id|phone_number": 1,
-            "region|sex|age|phone_number": 1,
-        }
-        assert result["dependencies"] == {}
-    else:
-        assert len(result["dependencies"]) == len(DEPENDENCY_PAIRS)
+    assert {name: result["fields"][name]["type"] for name in ("age", "sex", "region", "state", "country", "phone_number")} == {
+        "age": "numeric", "sex": "categorical", "region": "categorical", "state": "categorical",
+        "country": "categorical", "phone_number": "string",
+    }  # fmt: skip
+    fields = result["fields"]
+    assert fields["credit_card_number"]["format_valid_rate"] == 0.5  # Luhn
+    assert fields["card_expiry"]["format_valid_rate"] == 0.5  # month 13
+    assert fields["cvv"]["format_valid_rate"] == 0.5  # a letter
+    assert fields["ip_address"]["format_valid_rate"] == 0.5  # octet 999
+    assert fields["email"]["format_valid_rate"] == 1.0  # (at)/[dot] spellings are corpus conventions
+    assert fields["date_of_birth"]["format_valid_rate"] == 1.0  # two date spellings
+    assert fields["age"]["range_valid_rate"] == 1.0 and fields["age"]["numeric_distribution"]["std_ratio"] == 1.0
+    assert fields["national_id"]["string_distribution"]["shape_distance"]["total_variation"] == 0.0
+    assert set(result["dependencies"]) == {f"{left}|{right}" for left, right in DEPENDENCY_PAIRS}
+    assert "semantic_consistency" not in result
 
 
-def test_legacy_states_keep_reference_identity_without_schema_metadata():
-    reference = ReferenceCalibration(hash_key=HASH_KEY)
-    profile = _parsed("age: 32; sex: female", PROFILE_KEYS)
-    reference.update(profile)
-    legacy_state = reference.to_state()
-    assert "profile_keys" not in legacy_state
-    legacy_hash = hashlib.sha256(
-        json.dumps(
-            legacy_state, allow_nan=False, separators=(",", ":"), sort_keys=True
-        ).encode()
-    ).hexdigest()
-    merged = ReferenceCalibration.merge_states([legacy_state], hash_key=HASH_KEY)
-    assert merged.profile_keys == PROFILE_KEYS
-    assert merged.identity_hash == legacy_hash
+def test_dependencies_condition_on_decades_and_identifier_shapes():
+    reference = _calibrated()
+    generation = GenerationMetrics(hash_key=HASH_KEY, reference=reference, profile_keys=KEYS)
+    # Same decades as the reference: age 30s with a 1990s birth, 40s with a 1980s birth.
+    generation.update(_parsed(_render({**ROWS[0], "age": "31", "date_of_birth": "17 May 1999"})))
+    generation.update(_parsed(_render({**ROWS[1], "age": "49", "date_of_birth": "1980/01/01"})))
+    # A third profile whose phone keeps the reference shape but a novel value.
+    generation.update(_parsed(_render({**ROWS[0], "phone_number": "+55 11 1234-5678"})))
+    result = generation.finalize()["dependencies"]
+    age_birth = result["age|date_of_birth"]
+    assert age_birth["count"] == 3 and age_birth["coverage_rate"] == 1.0
+    assert age_birth["normalized_mutual_information"] == pytest.approx(1.0)
+    assert age_birth["reference"]["normalized_mutual_information"] == pytest.approx(1.0)
+    assert age_birth["joint_distance"]["unseen_mass"] == 0.0  # 30s/1990s and 40s/1980s are both reference cells
+    region_phone = result["region|phone_number"]
+    assert region_phone["joint_distance"]["unseen_mass"] == 0.0  # shape, not identity
+    assert region_phone["normalized_mutual_information"] == 0.0  # one region, one shape
+    # An unparseable date lands in one explicit bucket rather than being dropped.
+    broken = GenerationMetrics(hash_key=HASH_KEY, reference=reference, profile_keys=KEYS)
+    broken.update(_parsed(_render({**ROWS[0], "date_of_birth": "someday"})))
+    summary = broken.finalize()
+    assert summary["dependencies"]["age|date_of_birth"]["count"] == 1
+    assert summary["dependencies"]["age|date_of_birth"]["joint_distance"]["unseen_mass"] == 1.0
+    assert summary["fields"]["date_of_birth"]["format_valid_rate"] == 0.0
+    assert summary["fields"]["date_of_birth"]["range_valid_rate"] == 0.0
 
-    generation = GenerationMetrics(hash_key=HASH_KEY, reference=reference)
-    generation.update(profile)
-    state = generation.to_state()
-    assert "profile_keys" not in state
-    assert state["reference_calibration_id"] == legacy_hash
-    restored = GenerationMetrics.merge_states(
-        [state], hash_key=HASH_KEY, reference=merged
+
+def test_only_pairs_inside_the_vocabulary_are_evaluated():
+    metrics = GenerationMetrics(hash_key=HASH_KEY, profile_keys=SUBSET, near_collision_threshold=1)
+    assert metrics.finalize()["dependencies"] == {}
+    metrics = GenerationMetrics(
+        hash_key=HASH_KEY, profile_keys=("region", "state", "city"), near_collision_threshold=1
     )
-    assert restored.finalize() == generation.finalize()
+    assert set(metrics.finalize()["dependencies"]) == {"region|state", "state|city"}
 
 
 @pytest.mark.parametrize("aggregate", [ReferenceCalibration, GenerationMetrics])
-@pytest.mark.parametrize("other_keys", [PROFILE_KEYS, tuple(reversed(TEN_M_PROFILE_KEYS))])
-def test_merging_rejects_different_field_vocabularies_and_orders(aggregate, other_keys):
-    first = aggregate(hash_key=HASH_KEY, profile_keys=TEN_M_PROFILE_KEYS)
-    second = aggregate(hash_key=HASH_KEY, profile_keys=other_keys)
+def test_states_record_their_vocabulary_and_reject_missing_or_foreign_ones(aggregate):
+    state = aggregate(hash_key=HASH_KEY, profile_keys=KEYS).to_state()
+    assert state["profile_keys"] == list(KEYS)
+    assert aggregate.merge_states([state], hash_key=HASH_KEY).profile_keys == KEYS
+    anonymous = dict(state)
+    anonymous.pop("profile_keys")
     with pytest.raises(ValueError, match="profile_keys"):
-        aggregate.merge_states([first.to_state(), second.to_state()], hash_key=HASH_KEY)
-
-
-@pytest.mark.parametrize("aggregate", [ReferenceCalibration, GenerationMetrics])
-def test_ten_m_state_cannot_masquerade_as_legacy_without_metadata(aggregate):
-    state = aggregate(hash_key=HASH_KEY, profile_keys=TEN_M_PROFILE_KEYS).to_state()
-    state.pop("profile_keys")
-    with pytest.raises(ValueError, match="profile_keys"):
-        aggregate.merge_states([state], hash_key=HASH_KEY)
+        aggregate.merge_states([anonymous], hash_key=HASH_KEY)
+    for other_keys in (tuple(reversed(KEYS)), SUBSET):
+        other = aggregate(hash_key=HASH_KEY, profile_keys=other_keys, **(
+            {"near_collision_threshold": 1} if aggregate is GenerationMetrics else {}
+        )).to_state()
+        with pytest.raises(ValueError, match="profile_keys"):
+            aggregate.merge_states([state, other], hash_key=HASH_KEY)
 
 
 @pytest.mark.parametrize("aggregate", [ReferenceCalibration, GenerationMetrics])
 def test_wrong_parsed_schema_is_rejected_before_updating_counts(aggregate):
-    metrics = aggregate(hash_key=HASH_KEY, profile_keys=TEN_M_PROFILE_KEYS)
+    metrics = aggregate(hash_key=HASH_KEY, profile_keys=KEYS)
     before = metrics.to_state()
     with pytest.raises(ValueError, match="field vocabulary"):
-        metrics.update(_parsed("age: 32", PROFILE_KEYS))
+        metrics.update(_parsed(_render({"region": "BR", "age": "32"}, SUBSET), SUBSET))
     assert metrics.to_state() == before
 
 
 def test_generation_rejects_reference_with_different_schema():
-    reference = ReferenceCalibration(hash_key=HASH_KEY)
+    reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=SUBSET)
     with pytest.raises(ValueError, match="field vocabulary"):
-        GenerationMetrics(
-            hash_key=HASH_KEY, reference=reference, profile_keys=TEN_M_PROFILE_KEYS
-        )
+        GenerationMetrics(hash_key=HASH_KEY, reference=reference, profile_keys=KEYS)
 
 
 def test_invalid_generations_are_counted_without_accepting_unknown_fields():
-    reference = ReferenceCalibration(hash_key=HASH_KEY, profile_keys=TEN_M_PROFILE_KEYS)
-    reference.update(_parsed())
-    generation = GenerationMetrics(
-        hash_key=HASH_KEY, reference=reference, profile_keys=TEN_M_PROFILE_KEYS
-    )
-    unknown_key = TEN_M_GRAMMAR.render((("region", "DE"), ("first_name", "Ada")))
-    misordered = TEN_M_GRAMMAR.render((("national_id", "X"), ("region", "DE")))
-    for text in (TEN_M_TEXT, unknown_key, misordered):
+    generation = GenerationMetrics(hash_key=HASH_KEY, reference=_calibrated(), profile_keys=KEYS)
+    unknown_key = GRAMMAR.render((("region", "DE"), ("first_name", "Ada")))
+    misordered = GRAMMAR.render((("national_id", "X"), ("region", "DE")))
+    for text in (_render(ROWS[0]), unknown_key, misordered):
         generation.update(_parsed(text))
     result = generation.finalize()
     assert result["profiles"] == 3
@@ -191,3 +191,27 @@ def test_invalid_generations_are_counted_without_accepting_unknown_fields():
     assert result["validity"]["ordered_keys"]["count"] == 1
     assert result["fields"]["region"]["presence"] == 3
     assert "first_name" not in result["fields"]
+    # An unseen categorical value fails the reference range check, not the format check.
+    assert result["fields"]["region"]["format_valid_rate"] == 1.0
+    assert result["fields"]["region"]["range_valid_rate"] == pytest.approx(1 / 3)
+
+
+def test_collision_index_uses_the_stated_vocabulary():
+    keys = ("region", "email")
+    index = CollisionIndex(hash_key=HASH_KEY, profile_keys=keys, near_collision_threshold=2)
+    reference = ([10, 11, 20, 99], [PROFILE_TOKEN_ROLE_VALUE] * 3 + [0], [0, 0, 1, -1])
+    index.add_reference(*reference, eos_token_id=99)
+    hit = index.query(*reference, eos_token_id=99)
+    assert hit.exact_full_profile and hit.near_collision
+    assert hit.exact_field_matches == keys and hit.identifier_matches == ("email",)
+    miss = index.query([10, 11, 21, 99], reference[1], reference[2], eos_token_id=99)
+    assert not miss.exact_full_profile and not miss.near_collision
+    assert miss.exact_field_matches == ("region",) and miss.identifier_matches == ()
+    merged = CollisionIndex.merge_states([index.to_state(), index.to_state()], hash_key=HASH_KEY)
+    assert merged.profile_keys == keys and merged.reference_profiles == 2
+    assert merged.finalize()["fields"]["email"]["indexed_profiles"] == 2
+    metrics = GenerationMetrics(hash_key=HASH_KEY, profile_keys=keys, near_collision_threshold=2)
+    metrics.update(_parsed(_render({"region": "BR", "email": "a@b.co"}, keys), keys), collision=hit)
+    collisions = metrics.finalize()["collisions"]
+    assert collisions["evaluated"] == 1 and collisions["identifier_field_match_counts"] == {"email": 1}
+    assert collisions["near_collision_rate"] == 1.0

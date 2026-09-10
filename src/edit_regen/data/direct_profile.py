@@ -399,6 +399,7 @@ def parse_canonical_row(tokenizer, token_ids: Sequence[int]) -> ParsedProfile:
         pad_token_id=tokenizer.pad_token_id,
         decode_tokens=lambda values: _decode_tokens(tokenizer, values),
         encode_text=lambda text: _encode_text(tokenizer, text),
+        profile_keys=PROFILE_KEYS,
     )
 
 
@@ -431,6 +432,7 @@ def canonical_audit_tokens(
             pad_token_id=tokenizer.pad_token_id,
             decode_tokens=lambda values: _decode_tokens(tokenizer, values),
             encode_text=lambda value: _encode_text(tokenizer, value),
+            profile_keys=PROFILE_KEYS,
         )
         return parsed, None, None
 
@@ -448,6 +450,7 @@ def canonical_audit_tokens(
         pad_token_id=tokenizer.pad_token_id,
         decode_tokens=lambda token_values: _decode_tokens(tokenizer, token_values),
         encode_text=lambda value: _encode_text(tokenizer, value),
+        profile_keys=PROFILE_KEYS,
     )
     lengths = value_lengths_from_annotations(canonical_roles, canonical_fields)
     return parsed, values, lengths

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
 from torch import Tensor, nn
+from torch.utils.checkpoint import checkpoint
 
 from src.edit_regen.config import (
     DecoderLoRAConfig,
@@ -31,13 +33,42 @@ from .lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
+from .losses import masked_gate_loss, span_ce_loss, span_ctc_loss
 from .profile_encoder import GaussianProfileLatent, ModernBERTwQFormer, ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
 from .regen import Qwen3RegenLM
+from .replacement_canvas import make_canvas, pad_rows
+
+
+@dataclass(frozen=True)
+class ReplacementRegenOutput:
+    """Gate losses plus the two-pass span replacement loss and its counters.
+
+    Shaped for :meth:`ReGenTrainer.compute_loss`, which reads ``copy_loss``,
+    ``edit_loss`` and ``token_loss`` by attribute and applies the configured
+    coefficients. There is no ``logits`` field: this objective supervises
+    output slots on a second canvas pass, not source positions, so no
+    story-aligned vocabulary distribution exists.
+    """
+
+    copy_logits: Tensor
+    copy_loss: Tensor
+    edit_loss: Tensor
+    token_loss: Tensor
+    counts: Tensor
+    target_tokens: int
+    supervised_tokens: int
 
 
 class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
     """ReGen whose story states attend to projected target-profile slots."""
+
+    # Set by attach_profile_conditioning. ``None`` is the aligned copy/edit CE
+    # that every other recipe trains, so a model built without the replacement
+    # settings behaves exactly as it did before they existed.
+    replacement_objective: str | None = None
+    replacement_canvas_slots: int = 64
+    replacement_slot_token_id: int | None = None
 
     def attach_profile_conditioning(
         self,
@@ -52,6 +83,9 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         qwen_revision: str | None,
         tokenizer_fingerprint: str,
         encoder_tokenizer_fingerprint: str,
+        replacement_objective: str | None = None,
+        replacement_canvas_slots: int = 64,
+        replacement_slot_token_id: int | None = None,
     ) -> None:
         """Attach the profile stack before importing its trained initialization."""
         if hasattr(self, "encoder"):
@@ -101,6 +135,39 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         self.trainable_components = tuple(trainable_config.components)
         self.lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
+        self._attach_replacement_objective(
+            replacement_objective,
+            replacement_canvas_slots,
+            replacement_slot_token_id,
+        )
+
+    def _attach_replacement_objective(
+        self,
+        objective: str | None,
+        canvas_slots: int,
+        slot_token_id: int | None,
+    ) -> None:
+        """Record the span-replacement contract, or keep the aligned CE path."""
+        if objective is not None and objective not in {"ce", "ctc"}:
+            raise ValueError(f"Unknown replacement objective: {objective}")
+        if int(canvas_slots) <= 0:
+            raise ValueError("replacement_canvas_slots must be positive")
+        if objective is not None:
+            if slot_token_id is None:
+                raise ValueError(
+                    "The replacement objective needs a slot token; PAD serves as "
+                    "both the CE stop token and the CTC blank"
+                )
+            if not 0 <= int(slot_token_id) < self.get_output_embeddings().out_features:
+                raise ValueError(
+                    "The replacement slot token must be an existing "
+                    "output-vocabulary token"
+                )
+        self.replacement_objective = objective
+        self.replacement_canvas_slots = int(canvas_slots)
+        self.replacement_slot_token_id = (
+            None if slot_token_id is None else int(slot_token_id)
+        )
 
     def _attach_reconstruction_posterior(self, metadata: Mapping) -> None:
         """Restore the VAE conditioning topology without introducing trainables."""
@@ -313,6 +380,156 @@ class ProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         encoder_method = getattr(encoder_model, "gradient_checkpointing_disable", None)
         if callable(encoder_method):
             encoder_method()
+
+    def forward(self, *args, edit_spans=None, **kwargs):
+        """Dispatch to the aligned CE forward, or to the span-replacement one."""
+        if self.replacement_objective is None:
+            if edit_spans is not None:
+                raise ValueError(
+                    "edit_spans require model.architecture.replacement_objective "
+                    "to be 'ce' or 'ctc'"
+                )
+            return super().forward(*args, **kwargs)
+        return self._forward_replacement(*args, edit_spans=edit_spans, **kwargs)
+
+    def _forward_replacement(
+        self,
+        input_ids,
+        attention_mask,
+        encoder_input_ids=None,
+        encoder_attention_mask=None,
+        labels=None,
+        edit_spans=None,
+        profile_code=None,
+        **kwargs,
+    ) -> ReplacementRegenOutput | dict[str, Tensor]:
+        """Score detection on the source, then replacements on a slot canvas.
+
+        The profile is encoded once and reused for the canvas pass, so the two
+        passes cannot disagree and the encoder cost is not doubled.
+        """
+        del kwargs
+        if profile_code is None:
+            # Both frozen profile components retain their original
+            # deterministic behavior.
+            profile_code = self.encoder(encoder_input_ids, encoder_attention_mask)
+        hidden = self.forward_backbone(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            profile_code=profile_code,
+        )
+        copy_logits = self.copy_gate(hidden).squeeze(-1)
+        valid = attention_mask.bool()
+        if labels is None or edit_spans is None:
+            return {"copy_logits": copy_logits}
+
+        gold_edit = labels.ne(int(self.copy_token_id)) & labels.ne(-100) & valid
+        gold_copy = ~gold_edit & valid
+        # Share the native gate reduction and AMP behavior with aligned CE.
+        copy_loss = masked_gate_loss(copy_logits, gold_copy, 1.0)
+        edit_loss = masked_gate_loss(copy_logits, gold_edit, 0.0)
+
+        token_loss, target_tokens, supervised_tokens = self.forward_replacement_canvas(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            profile_code=profile_code,
+            edit_spans=edit_spans,
+            # A row with no editable span still needs a graph-connected zero,
+            # so every rank reaches the same backward collective.
+            zero=copy_logits.sum() * 0.0,
+        )
+        prediction = copy_logits.sigmoid().lt(0.5) & valid
+        counts = torch.stack((
+            (prediction & gold_edit).sum(),
+            (prediction & gold_copy).sum(),
+            (~prediction & gold_edit).sum(),
+            (~prediction & gold_copy).sum(),
+        ))
+        return ReplacementRegenOutput(
+            copy_logits=copy_logits,
+            copy_loss=copy_loss,
+            edit_loss=edit_loss,
+            token_loss=token_loss,
+            counts=counts.detach(),
+            target_tokens=target_tokens,
+            supervised_tokens=supervised_tokens,
+        )
+
+    def forward_replacement_canvas(
+        self,
+        *,
+        input_ids: Tensor,
+        attention_mask: Tensor,
+        profile_code: Tensor,
+        edit_spans: Sequence[Sequence[Mapping[str, object]]],
+        zero: Tensor | None = None,
+    ) -> tuple[Tensor, int, int]:
+        """Return the per-span replacement loss and its token counters.
+
+        No gate logic: the caller owns detection. The canvas is built from
+        source coordinates alone, so the slot count never reveals a target
+        length; targets are read only to supervise the slots afterwards.
+        """
+        if self.replacement_objective is None:
+            raise ValueError(
+                "forward_replacement_canvas requires a replacement objective"
+            )
+        if zero is None:
+            zero = profile_code.sum() * 0.0
+        valid = attention_mask.bool()
+        canvas_rows, all_intervals, active_rows = [], [], []
+        for row, spans in enumerate(edit_spans):
+            if not spans:
+                continue
+            source = input_ids[row][valid[row]].tolist()
+            canvas, intervals = make_canvas(
+                source,
+                spans,
+                canvas_slots=self.replacement_canvas_slots,
+                slot_token_id=self.replacement_slot_token_id,
+            )
+            canvas_rows.append(canvas)
+            all_intervals.append(intervals)
+            active_rows.append(row)
+        if not active_rows:
+            return zero, 0, 0
+
+        objective = self.replacement_objective
+        loss_function = span_ce_loss if objective == "ce" else span_ctc_loss
+        canvas_ids, canvas_mask = pad_rows(
+            canvas_rows, self.replacement_slot_token_id, input_ids.device
+        )
+        canvas_hidden = self.forward_backbone(
+            input_ids=canvas_ids,
+            attention_mask=canvas_mask,
+            profile_code=profile_code[active_rows],
+        )
+        total = zero
+        target_tokens = 0
+        supervised_tokens = 0
+        for row, original_row in enumerate(active_rows):
+            spans = edit_spans[original_row]
+            for (start, end), span in zip(all_intervals[row], spans, strict=True):
+                target = list(span["target_ids"])
+
+                # Recompute the large vocabulary projection in backward, rather
+                # than keeping one [slots, vocab] float32 tensor per entity.
+                def loss_fn(states, target=target):
+                    return loss_function(
+                        states,
+                        target,
+                        self.get_output_embeddings(),
+                        self.replacement_slot_token_id,
+                    )
+
+                total = total + checkpoint(
+                    loss_fn,
+                    canvas_hidden[row, start:end],
+                    use_reentrant=False,
+                )
+                target_tokens += len(target)
+                supervised_tokens += len(target) + (objective == "ce")
+        return total / supervised_tokens, target_tokens, supervised_tokens
 
     def forward_backbone(
         self,

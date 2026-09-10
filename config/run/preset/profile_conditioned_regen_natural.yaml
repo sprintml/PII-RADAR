@@ -1,0 +1,22 @@
+# @package _global_
+
+# Independently sampled 10M profiles rendered into fresh, filtered DCLM
+# documents. Source and target token lengths need not agree, so this preset
+# selects the two-pass span objective; pick the flavour per run with
+# model.architecture.replacement_objective=ce|ctc.
+
+defaults:
+  - /preset/profile_conditioned_regen
+  - override /data/conditioned: natural_500k
+  - override /trainer/conditioned_regen: replacement
+  - _self_
+
+model:
+  architecture:
+    replacement_objective: ctc
+    # The posterior-carrying VAE reconstruction adapter these runs warm
+    # start from; its windowed-mean pooling is selected below to match.
+    initialization_ckpt_path: outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/model.pth
+  encoder:
+    # The reconstruction checkpoint these runs import pools four windows.
+    pooling: windowed_mean

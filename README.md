@@ -38,6 +38,16 @@ sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=ddim/vae
 # Evaluate a checkpoint's copy/edit decisions.
 python -m src.edit_regen.evaluate \
   evaluation.dataset_task=privasis_zero_vanilla_validation
+
+# Train the two-pass span objective on natural documents, where a replacement
+# may have any token length.
+bash bash_scripts/train.bash preset=profile_conditioned_regen_natural \
+  model.architecture.replacement_objective=ctc
+
+# Its detection/regeneration evaluation phases.
+python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+  evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
 ```
 
 Training uses one root config that selects a complete `preset`. Every setting

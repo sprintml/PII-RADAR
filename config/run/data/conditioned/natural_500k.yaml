@@ -1,7 +1,8 @@
 # @package data
 
 # Independently sampled 10M profiles in fresh, filtered DCLM documents.
-# Use experiments.profile_conditioned_500k.train for the variable-length loss.
+# Source and target token lengths need not agree, so this group requires
+# model.architecture.replacement_objective=ce|ctc.
 name: natural_profile_conditioned_500k
 tasks:
   - natural_profile_conditioned_500k_train

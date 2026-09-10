@@ -308,6 +308,13 @@ class TextModelArguments:
     deterministic_checkpoint_path: str | None = None
     trust_remote_code: bool = False
     attn_implementation: str = "sdpa"
+    # Two-pass span replacement. ``None`` keeps the aligned copy/edit CE that
+    # every other recipe uses; "ce" or "ctc" selects the variable-length
+    # objective, which supervises PAD-filled output slots instead of source
+    # positions. PAD is both the CE stop token and the CTC blank, so neither
+    # setting adds a parameter, an embedding row, or an output head.
+    replacement_objective: str | None = None
+    replacement_canvas_slots: int = 64
 
     def validate(self) -> None:
         if not self.model_name_or_path:
@@ -316,6 +323,27 @@ class TextModelArguments:
             raise ValueError("llm_name must be configured")
         if self.attn_implementation != "sdpa":
             raise ValueError("Standalone Edit ReGen requires native SDPA")
+        self.validate_replacement_objective()
+
+    def validate_replacement_objective(self) -> None:
+        """Validate the optional variable-length replacement settings."""
+        if self.replacement_objective is not None:
+            if self.replacement_objective not in {"ce", "ctc"}:
+                raise ValueError(
+                    "replacement_objective must be null, 'ce' or 'ctc'; got "
+                    f"{self.replacement_objective!r}"
+                )
+            if not str(self.llm_name).startswith("profile_conditioned_regen_"):
+                raise ValueError(
+                    "replacement_objective requires a profile-conditioned ReGen "
+                    f"architecture; got llm_name={self.llm_name!r}"
+                )
+        if (
+            isinstance(self.replacement_canvas_slots, bool)
+            or int(self.replacement_canvas_slots) <= 0
+        ):
+            raise ValueError("replacement_canvas_slots must be a positive integer")
+        self.replacement_canvas_slots = int(self.replacement_canvas_slots)
 
 
 @dataclass
@@ -407,6 +435,13 @@ class TextTrainingArguments(HFTrainingArguments):
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
     field_balanced_replacement_loss: bool = False
+    # Variable-length replacement recipe: stop when the gate or the replacement
+    # decoder has collapsed for two consecutive validations, and the cadence of
+    # that in-loop validation. ``false`` is the setting the recorded 500k runs
+    # used, so a transient collapse does not truncate the epoch.
+    stop_on_collapse: bool = False
+    replacement_eval_steps: int = 100
+    replacement_eval_samples: int = 512
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
@@ -500,6 +535,13 @@ class TextTrainingArguments(HFTrainingArguments):
         self.validate_prediction_logging()
         if not isinstance(self.field_balanced_replacement_loss, bool):
             raise ValueError("field_balanced_replacement_loss must be a boolean")
+        if not isinstance(self.stop_on_collapse, bool):
+            raise ValueError("stop_on_collapse must be a boolean")
+        for name in ("replacement_eval_steps", "replacement_eval_samples"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or int(value) <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+            setattr(self, name, int(value))
         self.resolve_gradient_accumulation()
         for name in (
             "encoder_weight_decay",

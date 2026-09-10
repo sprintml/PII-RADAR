@@ -113,10 +113,6 @@ def _evaluation(sha=SHA):
             },
             "dependencies": {"age|blood_type": pair, "blood_type|email": {**pair, "count": 80}},
             "collisions": {"evaluated": 0, "any_identifier_match_rate": 0.0, "near_collision_rate": 0.0},
-            "semantic_consistency": {
-                "age_matches_elapsed_years": {"applicable": 0, "exact_rate": 0.0},
-                "date_not_before_date_of_birth": {"applicable": 0, "consistency_rate": 0.0},
-            },
         },
         "conditioning_adherence": {
             "profiles": 100,
@@ -255,9 +251,9 @@ def test_runs_all_resolves_to_the_runs_that_have_the_input(ddim_inputs):
         table_ddim_summary(data, runs=["b"])
     with pytest.raises(ValueError, match="unique runs"):
         table_ddim_curves(data, runs=["a", "zzz"])
-    summary = table_ddim_summary(data, metrics=["identifier_collision", "age_consistent", "coordinate_std"]).data
+    summary = table_ddim_summary(data, metrics=["identifier_collision", "near_collision", "coordinate_std"]).data
     assert summary.set_index("metric").value.isna().to_dict() == {
-        "identifier_collision": True, "age_consistent": True, "coordinate_std": False,
+        "identifier_collision": True, "near_collision": True, "coordinate_std": False,
     }  # fmt: skip
     assert summary.set_index("metric").reference["coordinate_std"] == pytest.approx(0.288)
 
@@ -279,6 +275,11 @@ def test_field_metrics_undefined_for_a_type_stay_na(ddim_inputs):
     with pytest.raises(ValueError, match="fields"):
         table_ddim_fields(data, fields=["age", "nope"])
     assert list(table_ddim_dependencies(data).data.pair) == ["age|blood_type", "blood_type|email"]
+    document = _evaluation()
+    document["generation"]["dependencies"] = {}
+    (data.root / "evaluation/b/metrics.json").write_text(json.dumps(document))
+    with pytest.raises(DataError, match="no field-pair dependencies"):
+        table_ddim_dependencies(data, runs=["b"])
 
 
 def test_restarted_history_keeps_the_later_segment(ddim_inputs):

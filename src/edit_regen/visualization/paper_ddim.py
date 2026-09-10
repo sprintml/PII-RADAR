@@ -294,7 +294,6 @@ def _scalar(label, unit, path, reference=None, gate=None):
     return label, unit, path, reference, gate
 
 
-_SEMANTIC = "generation.semantic_consistency"
 SCALARS = {
     "sliced_wasserstein": _scalar("Sliced Wasserstein (128 proj.)", "scalar", "representations.sliced_wasserstein_128"),
     "mean_drift": _scalar("Normalized mean drift", "scalar", "representations.normalized_mean_drift"),
@@ -333,20 +332,6 @@ SCALARS = {
     ),
     "near_collision": _scalar(
         "Near collision", "rate", "generation.collisions.near_collision_rate", gate="generation.collisions.evaluated"
-    ),
-    "age_consistent": _scalar(
-        "Age matches dates",
-        "rate",
-        f"{_SEMANTIC}.age_matches_elapsed_years.exact_rate",
-        f"{_SEMANTIC}.reference.age_matches_elapsed_years.exact_rate",
-        f"{_SEMANTIC}.age_matches_elapsed_years.applicable",
-    ),
-    "date_order": _scalar(
-        "Date after birth date",
-        "rate",
-        f"{_SEMANTIC}.date_not_before_date_of_birth.consistency_rate",
-        f"{_SEMANTIC}.reference.date_not_before_date_of_birth.consistency_rate",
-        f"{_SEMANTIC}.date_not_before_date_of_birth.applicable",
     ),
 }
 SCALAR_LABELS = {name: entry[0] for name, entry in SCALARS.items()}
@@ -389,7 +374,7 @@ def table_ddim_summary(data=None, *, runs="all", metrics=None):
         "statistics in the evaluator's units. Reference marks are the held-out cohort where the evaluator "
         "records one. Validity flags are separate diagnostics with a shared denominator, not a funnel; "
         "complete schema is structurally near zero because date and date of birth are alternatives. "
-        "Collision and semantic rates are N/A when the evaluator had nothing to check. Uniqueness is not "
+        "Collision rates are N/A when no reference corpus was indexed. Uniqueness is not "
         "novelty against training data, and the sliced Wasserstein distance is a marginal, not a joint, "
         "fit. " + CONDITIONING,
         {"runs": runs, "metrics": metrics},
@@ -613,6 +598,8 @@ def table_ddim_dependencies(data=None, *, runs="all", pairs="all"):
         chosen = available if pairs == "all" else list(pairs)
         if pairs != "all" and (not chosen or len(chosen) != len(set(chosen)) or set(chosen) - set(available)):
             raise ValueError(f"Select unique pairs from {available}")
+        if not chosen:
+            raise DataError(f"{run}: the evaluation recorded no field-pair dependencies")
         if selected is None:
             selected = chosen
         elif chosen != selected:

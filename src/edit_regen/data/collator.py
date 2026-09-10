@@ -157,6 +157,10 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
     """Collate left-padded ReGen stories and right-padded target profiles."""
 
     _ENCODER_FIELDS = ("encoder_input_ids", "encoder_attention_mask")
+    # Aligned replacement supervision maps each story position to a field, for
+    # the optional field-balanced loss. A variable-length objective supervises
+    # output slots instead, so its subclass turns this off.
+    _derive_replacement_field_ids = True
 
     def __init__(self, *args, encoder_tokenizer=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -240,13 +244,51 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
         )
         batch["encoder_input_ids"] = encoder_ids_batch
         batch["encoder_attention_mask"] = encoder_mask_batch
-        if all("pii_positions" in feature for feature in features):
+        if self._derive_replacement_field_ids and all(
+            "pii_positions" in feature for feature in features
+        ):
             batch.setdefault("other_fields", {})[
                 "replacement_field_ids"
             ] = self._replacement_field_ids(
                 features,
                 batch["labels"].shape[1],
             )
+        return batch
+
+
+class ReplacementRegenDataCollator(ProfileConditionedRegenDataCollator):
+    """Collate stories whose replacement targets are separate from the labels.
+
+    ``edit_spans`` is ragged — one variable-length target sequence per detected
+    entity — so it stays a plain Python list beside the padded tensors, and it
+    is a *model* input: the second canvas pass consumes it directly.
+    """
+
+    _derive_replacement_field_ids = False
+    _SPAN_FIELD = "edit_spans"
+
+    def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        spans = []
+        without_spans = []
+        for row, feature in enumerate(features):
+            if not isinstance(feature, Mapping):
+                raise TypeError("Replacement ReGen features must be mappings")
+            try:
+                row_spans = feature[self._SPAN_FIELD]
+            except KeyError as error:
+                raise ValueError(
+                    f"Replacement row {row} is missing {self._SPAN_FIELD}"
+                ) from error
+            spans.append(list(row_spans))
+            without_spans.append(
+                {
+                    key: value
+                    for key, value in feature.items()
+                    if key != self._SPAN_FIELD
+                }
+            )
+        batch = super().__call__(without_spans)
+        batch[self._SPAN_FIELD] = spans
         return batch
 
 

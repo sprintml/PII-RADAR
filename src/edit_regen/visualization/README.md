@@ -167,7 +167,7 @@ ln -s ../../evaluation_outputs plot_data/ddim/evaluation
 
 | Visual | Input and view |
 | --- | --- |
-| `ddim_summary` | evaluation: headline scalars (`metrics` from the scalar registry: latent fit, diversity, validity flags, layout adherence, schema-signature distance, collisions, semantic consistency); `percent: true` draws rate metrics as rows of one panel, otherwise one panel per metric |
+| `ddim_summary` | evaluation: headline scalars (`metrics` from the scalar registry: latent fit, diversity, validity flags, layout adherence, schema-signature distance, collisions); `percent: true` draws rate metrics as rows of one panel, otherwise one panel per metric |
 | `ddim_validity` | a second recipe of `ddim_summary`: the structural validity ladder |
 | `ddim_fields` | evaluation: fields × `metrics` panels (presence with the reference cohort's presence as the mark; format, range, uniqueness, mode, entropy; value TV/JS/unseen mass by field type; string shape distances and length; numeric SMD and std ratio) |
 | `ddim_field_distributions` | a second recipe of `ddim_fields` selecting the distance metrics |

@@ -6,9 +6,12 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
 from src.edit_regen.data.collator import (
+    ProfileConditionedRegenDataCollator,
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
+    ReplacementRegenDataCollator,
     SampledCanvasProfileTextDocumentDataCollator,
+    _pad_aligned_sequences,
 )
 from src.edit_regen.models.losses import (
     field_balanced_replacement_loss,
@@ -271,3 +274,108 @@ def test_sampled_canvas_profile_collator_sometimes_uses_full_canvas(monkeypatch)
     assert batch["input_ids"].shape == (1, 48)
     assert batch["encoder_input_ids"].shape == (1, 2)
     assert batch["attention_mask"].sum().item() == 48
+
+
+def _replacement_rows():
+    return [
+        {
+            "input_ids": [2, 3, 2],
+            "labels": [9, 3, 9],
+            "encoder_input_ids": [2, 3, 3],
+            "pii_positions": {"name": [1]},
+            "target_input_ids": [2, 3, 3, 3, 2],
+            "edit_spans": [
+                {
+                    "source_start": 1,
+                    "source_end": 2,
+                    "target_ids": [3, 3, 3],
+                    "pii_type": "name",
+                }
+            ],
+        },
+        {
+            "input_ids": [3],
+            "labels": [9],
+            "encoder_input_ids": [2],
+            "pii_positions": {},
+            "target_input_ids": [3],
+            "edit_spans": [],
+        },
+    ]
+
+
+def test_replacement_collator_keeps_ragged_spans_as_a_model_input():
+    collator = ReplacementRegenDataCollator(
+        tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
+    )
+    rows = _replacement_rows()
+    batch = collator(rows)
+
+    # edit_spans is a *model* input: the canvas pass consumes it directly, so
+    # it must not be swept into other_fields with the bookkeeping columns.
+    assert batch["edit_spans"] == [rows[0]["edit_spans"], []]
+    assert batch["input_ids"].shape == batch["labels"].shape == (2, 3)
+    assert batch["labels"][1].tolist() == [9, -100, -100]
+    # Aligned field IDs are meaningless when the targets are not aligned.
+    assert "replacement_field_ids" not in batch["other_fields"]
+    assert batch["other_fields"]["target_input_ids"] == [
+        rows[0]["target_input_ids"],
+        rows[1]["target_input_ids"],
+    ]
+
+
+def test_replacement_collator_matches_independent_padding():
+    """Pin the tensors against a direct pad, so the native chain cannot drift."""
+    tokenizer = _tokenizer()
+    collator = ReplacementRegenDataCollator(
+        tokenizer=tokenizer, encoder_tokenizer=tokenizer, mlm=False
+    )
+    rows = _replacement_rows()
+    batch = collator(rows)
+
+    ids, mask = _pad_aligned_sequences(
+        [row["input_ids"] for row in rows],
+        pad_token_id=tokenizer.pad_token_id,
+        padding_side=tokenizer.padding_side,
+    )
+    labels, _ = _pad_aligned_sequences(
+        [row["labels"] for row in rows],
+        pad_token_id=-100,
+        padding_side=tokenizer.padding_side,
+    )
+    encoder, encoder_mask = _pad_aligned_sequences(
+        [row["encoder_input_ids"] for row in rows],
+        pad_token_id=tokenizer.pad_token_id,
+        padding_side=tokenizer.padding_side,
+    )
+    assert torch.equal(batch["input_ids"], ids)
+    assert torch.equal(batch["attention_mask"], mask)
+    assert torch.equal(batch["labels"], labels)
+    assert torch.equal(batch["encoder_input_ids"], encoder)
+    assert torch.equal(batch["encoder_attention_mask"], encoder_mask)
+
+
+def test_replacement_collator_requires_edit_spans():
+    collator = ReplacementRegenDataCollator(
+        tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
+    )
+    with pytest.raises(ValueError, match="missing edit_spans"):
+        collator([{"input_ids": [2], "labels": [9], "encoder_input_ids": [2]}])
+
+
+def test_aligned_conditioned_collator_still_derives_field_ids():
+    """The replacement subclass must not change its parent's contract."""
+    collator = ProfileConditionedRegenDataCollator(
+        tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
+    )
+    batch = collator(
+        [
+            {
+                "input_ids": [2, 3],
+                "labels": [9, 3],
+                "pii_positions": {"name": [1]},
+                "encoder_input_ids": [2, 3],
+            }
+        ]
+    )
+    assert batch["other_fields"]["replacement_field_ids"] == [[-1, 0]]

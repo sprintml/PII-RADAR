@@ -1,9 +1,9 @@
 # @package _global_
 
-# The natural-document 500k extension composes this same fixed model/trainer
-# recipe with data/conditioned=natural_500k. Its variable-length CTC procedure
-# lives in experiments.profile_conditioned_500k.train; the experiment Slurm
-# launcher selects that data group and the requested reconstruction checkpoint.
+# preset=profile_conditioned_regen_natural extends this same fixed
+# model/trainer recipe with the natural-document data group and the two-pass
+# span objective. This preset keeps the aligned copy/edit CE
+# (model.architecture.replacement_objective: null).
 
 defaults:
   - /model/architecture: profile_conditioned_regen_qwen3

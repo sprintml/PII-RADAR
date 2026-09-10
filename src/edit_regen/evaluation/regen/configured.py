@@ -59,6 +59,67 @@ def _resolve_synthetic_task(
     )
 
 
+def load_evaluation_model(
+    config,
+    *,
+    model_args,
+    training_args,
+    target_ckpt_path: str | None,
+    seed: int,
+    allow_untrained_initialization: bool = False,
+):
+    """Load the checkpoint under evaluation, in eval mode, on the eval device.
+
+    ``pretrained_ckpt_path`` wins over the preset's warm-start import, so a
+    null ``target_ckpt_path`` would silently evaluate the *untrained*
+    initialization adapter. That mode is occasionally wanted — an untrained
+    copy-gate calibration — so it is available, but only when asked for by
+    name.
+    """
+    from src.edit_regen.config import (
+        decoder_lora_config_from_config,
+        profile_encoder_config_from_config,
+        profile_projector_config_from_config,
+        trainable_components_config_from_config,
+    )
+    from src.edit_regen import models
+    from src.edit_regen.runtime import model_device, set_seed
+
+    if target_ckpt_path is not None:
+        model_args.pretrained_ckpt_path = target_ckpt_path
+    elif not allow_untrained_initialization:
+        raise ValueError(
+            "evaluation.target_ckpt_path is null, which would evaluate the "
+            "untrained initialization adapter. Set a checkpoint, or set "
+            "evaluation.allow_untrained_initialization=true to mean it."
+        )
+
+    conditioned = str(model_args.llm_name).startswith("profile_conditioned_regen_")
+    set_seed(int(seed))
+    model_kwargs = {}
+    if conditioned:
+        model_kwargs = {
+            "profile_encoder_config": profile_encoder_config_from_config(config),
+            "profile_projector_config": profile_projector_config_from_config(config),
+            "decoder_lora_config": decoder_lora_config_from_config(config),
+            "trainable_components_config": trainable_components_config_from_config(
+                config
+            ),
+        }
+    model, tokenizer = models.load_model_and_tokenizer(
+        model_args, training_args, **model_kwargs
+    )
+    device = model_device()
+    model = model.to(device)
+    try:
+        model.gradient_checkpointing_disable()
+    except Exception:
+        pass
+    model.eval()
+    model.config.use_cache = True
+    return model, tokenizer, device
+
+
 def evaluate_configured_regen(
     *,
     config: Mapping[str, Any],
@@ -76,6 +137,7 @@ def evaluate_configured_regen(
     matched_shuffled_seed: int = 21_337,
     artifact_dir: str | Path | None = None,
     artifact_checkpoint_sha256: bool = True,
+    allow_untrained_initialization: bool = False,
 ) -> dict[str, Any]:
     """Load a configured ReGen checkpoint and evaluate one dataset task.
 
@@ -118,31 +180,14 @@ def evaluate_configured_regen(
         task_config = TASKS.get(dataset_task)
         if not isinstance(task_config, Mapping):
             raise KeyError(f"Dataset task {dataset_task!r} was not found")
-    if target_ckpt_path is not None:
-        model_args.pretrained_ckpt_path = target_ckpt_path
-
-    set_seed(seed)
-    model_kwargs = {}
-    if conditioned:
-        model_kwargs = {
-            "profile_encoder_config": profile_encoder_config_from_config(config),
-            "profile_projector_config": profile_projector_config_from_config(config),
-            "decoder_lora_config": decoder_lora_config_from_config(config),
-            "trainable_components_config": trainable_components_config_from_config(
-                config
-            ),
-        }
-    model, tokenizer = models.load_model_and_tokenizer(
-        model_args, training_args, **model_kwargs
+    model, tokenizer, device = load_evaluation_model(
+        config,
+        model_args=model_args,
+        training_args=training_args,
+        target_ckpt_path=target_ckpt_path,
+        seed=seed,
+        allow_untrained_initialization=allow_untrained_initialization,
     )
-    device = model_device()
-    model = model.to(device)
-    try:
-        model.gradient_checkpointing_disable()
-    except Exception:
-        pass
-    model.eval()
-    model.config.use_cache = True
     if task_config is None:
         if conditioned:
             if (cache_path is None) != (source_cache_path is None):

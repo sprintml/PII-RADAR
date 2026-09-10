@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 from torch.nn.utils.rnn import pad_sequence
+
+from src.edit_regen.data.natural import ctc_minimum_length
 
 LABEL_IGNORE_INDEX = -100
 
@@ -151,6 +154,55 @@ def masked_gate_loss(
     selected_logits = copy_logits.squeeze(-1)[mask]
     targets = selected_logits.new_full(selected_logits.shape, target)
     return F.binary_cross_entropy_with_logits(selected_logits, targets)
+
+
+def span_ce_loss(
+    hidden: Tensor,
+    target: Sequence[int],
+    unembedding,
+    stop_token_id: int,
+) -> Tensor:
+    """Ordinary token CE on target + stop; unsupervised later slots ignored."""
+    if not target or len(target) + 1 > hidden.shape[0]:
+        raise ValueError(
+            f"CE target plus stop needs {len(target) + 1} slots, got {hidden.shape[0]}"
+        )
+    if stop_token_id in target:
+        raise ValueError("The CE stop token must not occur in a replacement target")
+    labels = torch.tensor(
+        [*target, int(stop_token_id)], dtype=torch.long, device=hidden.device
+    )
+    logits = unembedding(hidden[: len(labels)]).float()
+    return F.cross_entropy(logits, labels, reduction="sum")
+
+
+def span_ctc_loss(
+    hidden: Tensor,
+    target: Sequence[int],
+    unembedding,
+    blank_token_id: int,
+) -> Tensor:
+    """Float32 CTC, with explicit capacity errors instead of zeroed examples."""
+    if not target or ctc_minimum_length(target) > hidden.shape[0]:
+        raise ValueError(
+            f"CTC target needs {ctc_minimum_length(target)} slots, "
+            f"got {hidden.shape[0]}"
+        )
+    if blank_token_id in target:
+        raise ValueError("The CTC blank must not occur in a replacement target")
+    logits = unembedding(hidden).float()
+    targets = torch.tensor(target, dtype=torch.long, device=hidden.device)
+    log_probs = logits.log_softmax(-1).unsqueeze(1)
+    # Native implementation supports the existing (nonzero) vocabulary blank.
+    return F.ctc_loss(
+        log_probs,
+        targets,
+        [hidden.shape[0]],
+        [len(target)],
+        blank=int(blank_token_id),
+        reduction="sum",
+        zero_infinity=False,
+    )
 
 
 def token_cross_entropy(logits: Tensor, labels: Tensor | None) -> Tensor:

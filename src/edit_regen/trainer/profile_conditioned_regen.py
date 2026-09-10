@@ -15,6 +15,7 @@ from src.edit_regen.models.checkpoints import (
 from src.edit_regen.models.losses import field_balanced_replacement_loss
 
 from .regen import ReGenTrainer
+from .reporting import ReplacementReGenReportingStrategy
 
 
 _REPLACEMENT_FIELD_NAMES = (
@@ -91,6 +92,41 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
         if not isinstance(field_balanced_replacement_loss, bool):
             raise TypeError("field_balanced_replacement_loss must be a boolean")
         self.field_balanced_replacement_loss = field_balanced_replacement_loss
+        self.replacement_objective = getattr(
+            self.model, "replacement_objective", None
+        )
+        if self.replacement_objective is not None:
+            if field_balanced_replacement_loss:
+                raise ValueError(
+                    "field_balanced_replacement_loss needs story-aligned "
+                    "replacement labels, which the span objective does not have"
+                )
+            # The parent reporter decodes aligned prediction tables from story
+            # logits this objective never produces.
+            self._reporting_strategy = ReplacementReGenReportingStrategy()
+
+    def compute_loss(
+        self,
+        model,
+        inputs,
+        return_outputs=False,
+        num_items_in_batch=None,
+    ):
+        result = super().compute_loss(
+            model,
+            inputs,
+            return_outputs=return_outputs,
+            num_items_in_batch=num_items_in_batch,
+        )
+        if self.replacement_objective is not None:
+            loss = result[0] if isinstance(result, tuple) else result
+            # A CTC alignment can go infinite on a capacity edge, and a silent
+            # NaN would poison every remaining step of a one-epoch run.
+            if not torch.isfinite(loss).all():
+                raise FloatingPointError(
+                    "Nonfinite replacement loss; stop this run and investigate"
+                )
+        return result
 
     def _token_loss(
         self,

@@ -35,6 +35,7 @@ visuals:
     digits: 2
     style: {width_pt: 230, height_in: 3.6}
 
+  # Runs with different schemas cannot share field rows: select runs of one schema.
   ddim_fields:
     fields: all              # evaluation order (protocol.profile_keys when recorded)
     metrics: [presence, format, range, tv]
@@ -47,7 +48,7 @@ visuals:
     digits: 3
     style: {width_pt: 640, height_in: 5.0}
 
-  ddim_dependencies:
+  ddim_dependencies:         # renders once the evaluator records field pairs for the ten_m schema
     pairs: all
     style: {height_in: 2.6}
 
