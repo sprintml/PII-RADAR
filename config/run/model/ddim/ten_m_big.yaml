@@ -7,6 +7,5 @@ defaults:
 
 name: ten_m_big
 latent_slots: 4
-latent_dim: 1024
 model_width: 1536
 depth: 24
