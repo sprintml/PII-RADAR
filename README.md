@@ -87,8 +87,9 @@ python -m src.edit_regen.hub.export --output hub/ReGen --device cuda:0
 cd hub/ReGen && git add -A && git commit -m "..." && git push
 ```
 
-`python -m src.edit_regen.hub.export --help` lists the checkpoint paths; a DDIM trained on a
-different VAE than the ReGen warm start needs `--allow-vae-mismatch`.
+`python -m src.edit_regen.hub.export --help` lists the checkpoint paths. The encoder and posterior
+are exported from the DDIM's source VAE; when that differs from the VAE the ReGen run was
+warm-started from, pass `--allow-vae-mismatch`.
 
 ## Paper figures and tables
 

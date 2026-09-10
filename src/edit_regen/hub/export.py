@@ -92,15 +92,8 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
     return metadata, state, sidecar
 
 
-def load_ddim(
-    path: str | Path, regen_metadata: dict[str, Any], *, allow_vae_mismatch: bool = False
-) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
-    """Return the DDIM metadata and state dict, checking it shares ReGen's VAE lineage.
-
-    The DDIM samples posterior means of *its* source VAE; ReGen's projector was
-    trained on latents of the VAE it warm-started from.  A mismatch is refused
-    unless explicitly allowed, and is then recorded in the exported config.
-    """
+def load_ddim(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+    """Return the DDIM metadata and state dict after structural checks."""
     metadata, state = load_envelope(path)
     _expect(metadata, checkpoint_type="vae_profile_ddim", latent_slots=4, latent_dim=768)
     if int(metadata["topology"]["layout_fields"]) != len(TEN_M_PROFILE_KEYS):
@@ -109,17 +102,49 @@ def load_ddim(
         raise ValueError("DDIM must be a cosine-schedule v-prediction model")
     if float(metadata["diffusion"]["eta"]) != 0.0:
         raise ValueError("DDIM eta must be 0")
+    return metadata, state
+
+
+def load_vae(
+    path: str | Path,
+    *,
+    ddim_metadata: dict[str, Any],
+    regen_metadata: dict[str, Any],
+    allow_vae_mismatch: bool = False,
+) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+    """Return the VAE metadata and its ``encoder.*``/``posterior.*`` tensors.
+
+    The exported encoder and posterior are taken from the VAE the DDIM was trained
+    on, so both conditioning modes share one latent space.  ReGen's projector and
+    LoRAs were trained on latents of the VAE ReGen warm-started from; when that is
+    a different VAE the export is refused unless explicitly allowed, and the
+    mismatch is recorded in the exported config.
+    """
+    metadata, state = load_envelope(path)
+    _expect(
+        metadata,
+        checkpoint_type="variational_profile_encoder_decoder_adapter",
+        encoder_pooling="windowed_mean",
+        encoder_repository=regen_metadata["encoder_repository"],
+        encoder_revision=regen_metadata["encoder_revision"],
+    )
+    if int(metadata["encoder_topology"]["output_slots"]) != 4:
+        raise ValueError("VAE encoder must pool four windowed-mean slots")
+    if metadata["posterior_topology"] != regen_metadata["posterior_topology"]:
+        raise ValueError("VAE posterior topology differs from the ReGen checkpoint's")
+    digest = sha256_file(path)
+    if digest != ddim_metadata["source_vae_sha256"]:
+        raise ValueError(f"{path} is not the VAE the DDIM was trained on ({ddim_metadata['source_vae_sha256']})")
     ancestry = regen_metadata.get("initialization_ancestry") or {}
-    if metadata.get("source_vae_sha256") != ancestry.get("source_sha256"):
+    if digest != ancestry.get("source_sha256"):
         message = (
-            "DDIM and ReGen come from different VAEs: "
-            f"ddim.source_vae_sha256={metadata.get('source_vae_sha256')} vs "
-            f"regen.initialization_ancestry.source_sha256={ancestry.get('source_sha256')}"
+            f"the exported encoder/posterior come from {path} (sha256 {digest}), but ReGen's projector "
+            f"and LoRAs were warm-started from a different VAE (sha256 {ancestry.get('source_sha256')})"
         )
         if not allow_vae_mismatch:
             raise ValueError(message + " (pass --allow-vae-mismatch to export anyway)")
         print("WARNING: " + message, file=sys.stderr)
-    return metadata, state
+    return metadata, {name: value for name, value in state.items() if name.startswith(("encoder.", "posterior."))}
 
 
 def local_vae_path(ddim_metadata: dict[str, Any]) -> Path:
@@ -317,15 +342,32 @@ def export(
     ddim_path: str | Path = DEFAULT_DDIM,
     pool_cache: str | Path = DEFAULT_POOL,
     output: str | Path = DEFAULT_OUTPUT,
+    vae_path: str | Path | None = None,
     layout_rows: int | None = None,
     allow_vae_mismatch: bool = False,
 ) -> Path:
-    """Write the standalone model directory and return its path."""
+    """Write the standalone model directory and return its path.
+
+    ``vae_path`` defaults to the DDIM's source VAE located under
+    ``outputs/profile_reconstruction``; its encoder and posterior replace the
+    copies stored in the ReGen checkpoint.
+    """
     if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
         raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
     output = Path(output)
     regen_metadata, regen_state, sidecar = load_regen(regen_path)
-    ddim_metadata, ddim_state = load_ddim(ddim_path, regen_metadata, allow_vae_mismatch=allow_vae_mismatch)
+    ddim_metadata, ddim_state = load_ddim(ddim_path)
+    vae_path = Path(vae_path) if vae_path is not None else local_vae_path(ddim_metadata)
+    vae_metadata, vae_state = load_vae(
+        vae_path, ddim_metadata=ddim_metadata, regen_metadata=regen_metadata, allow_vae_mismatch=allow_vae_mismatch
+    )
+    replaced = {name for name in regen_state if name.startswith(("encoder.", "posterior."))}
+    if replaced != set(vae_state):
+        raise ValueError("VAE encoder/posterior keys do not match the ReGen checkpoint's")
+    for name, value in vae_state.items():
+        if tuple(value.shape) != tuple(regen_state[name].shape):
+            raise ValueError(f"shape mismatch for {name} between the VAE and ReGen checkpoints")
+        regen_state[name] = value
     print(f"fitting layout prior from {pool_cache} ...", flush=True)
     layout = fit_layout_prior(pool_cache, layout_rows)
     print(
@@ -353,9 +395,10 @@ def export(
         "regen_objective": sidecar,
         "ddim_checkpoint": str(Path(ddim_path).resolve()),
         "ddim_sha256": sha256_file(ddim_path),
+        "vae_checkpoint": str(vae_path.resolve()),
+        "vae_sha256": ddim_metadata["source_vae_sha256"],
+        "encoder_source": "vae",
         "regen_vae_sha256": regen_metadata["initialization_ancestry"]["source_sha256"],
-        "ddim_vae_sha256": ddim_metadata["source_vae_sha256"],
-        "ddim_source_vae_checkpoint": str(ddim_metadata["source_vae_checkpoint"]),
         "vae_lineage_matched": ddim_metadata["source_vae_sha256"]
         == regen_metadata["initialization_ancestry"]["source_sha256"],
         "qwen": {"repository": qwen_repo, "revision": qwen_revision},
@@ -471,12 +514,17 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     valid = attention_mask.bool()
     report: dict[str, Any] = {"objective": objective}
     with torch.no_grad():
-        latents = exported.encode_profiles(profile_ids, profile_mask)
         reference_code = reference.encoder(profile_ids, profile_mask)
         reference_latents = reference.posterior(reference_code, sample=False).mean
-        report["latent_max_abs_diff"] = float((latents - reference_latents).abs().max())
-        if not torch.allclose(latents, reference_latents, atol=1e-4, rtol=1e-4):
-            raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff']}")
+        # The exported encoder may come from a different VAE than the ReGen checkpoint's copy;
+        # the decoder-side parity below therefore feeds the reference latents to both models.
+        latents = exported.encode_profiles(profile_ids, profile_mask)
+        report["latent_max_abs_diff_vs_regen_encoder"] = float((latents - reference_latents).abs().max())
+        if exported.config.source_checkpoints.get("vae_lineage_matched", True) and not torch.allclose(
+            latents, reference_latents, atol=1e-4, rtol=1e-4
+        ):
+            raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff_vs_regen_encoder']}")
+        latents = reference_latents
 
         hidden = exported._backbone(input_ids, attention_mask, exported.projector(latents))
         probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
@@ -522,13 +570,9 @@ def verify_ddim(
     from src.edit_regen.config import args_from_config, compose_config, profile_ddim_config_from_config
 
     provenance = exported.config.source_checkpoints
-    if vae_path is None:
-        vae_path = local_vae_path(
-            {"source_vae_checkpoint": provenance["ddim_source_vae_checkpoint"],
-             "source_vae_sha256": provenance["ddim_vae_sha256"]}
-        )
-    elif sha256_file(vae_path) != provenance["ddim_vae_sha256"]:
-        raise ValueError(f"{vae_path} is not the VAE the DDIM was trained on")
+    vae_path = Path(vae_path) if vae_path is not None else Path(provenance["vae_checkpoint"])
+    if sha256_file(vae_path) != provenance["vae_sha256"]:
+        raise ValueError(f"{vae_path} is not the VAE the exported encoder and DDIM come from")
     config = compose_config(
         "train",
         [
@@ -550,12 +594,17 @@ def verify_ddim(
     noise = torch.randn(6, exported.config.latent_slots, exported.config.latent_dim, generator=generator).to(device)
     report: dict[str, Any] = {}
     with torch.no_grad():
+        input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
+        latents = exported.encode_profiles(profile_ids, profile_mask)
+        reference_latents = reference.encode_target(profile_ids, profile_mask)
+        report["latent_max_abs_diff_vs_vae"] = float((latents - reference_latents).abs().max())
+        if not torch.allclose(latents, reference_latents, atol=1e-4, rtol=1e-4):
+            raise AssertionError(f"encoder/posterior latents differ from the VAE: {report['latent_max_abs_diff_vs_vae']}")
         sampled = exported.sample_profiles(6, layout_counts=counts, total_lengths=totals, initial_noise=noise)
         reference_sampled = reference.sample(counts.to(device), totals.to(device), initial_noise=noise)
         report["ddim_max_abs_diff"] = float((sampled - reference_sampled).abs().max())
         if not torch.allclose(sampled, reference_sampled, atol=1e-3, rtol=1e-3):
             raise AssertionError(f"DDIM samples differ: {report['ddim_max_abs_diff']}")
-        input_ids, attention_mask, _, _ = _verify_batch(exported, device)
         result = exported(input_ids, attention_mask, sampled[: input_ids.shape[0]])
         report["sampled_mode_edits"] = [len(edits) for edits in result.edits]
     del reference
@@ -584,15 +633,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--regen", default=DEFAULT_REGEN, help="ReGen model.pth (profile_conditioned_regen)")
     parser.add_argument("--ddim", default=DEFAULT_DDIM, help="vae_profile_ddim model.pth (4 slots, 21 fields)")
-    parser.add_argument("--vae", default=None, help="the DDIM's source VAE model.pth for --verify (default: locate it by name and sha256)")
-    parser.add_argument("--allow-vae-mismatch", action="store_true", help="export a DDIM trained on a different VAE than the ReGen warm start")
+    parser.add_argument("--vae", default=None, help="VAE model.pth whose encoder/posterior are exported; must be the DDIM's source VAE (default: locate it by run name and sha256)")
+    parser.add_argument("--allow-vae-mismatch", action="store_true", help="allow a VAE other than the one ReGen's projector and LoRAs were warm-started from")
     parser.add_argument("--pool-cache", default=DEFAULT_POOL, help="10M pool cache root for the layout prior")
     parser.add_argument("--layout-rows", type=int, default=None, help="cap on pool rows used for the layout prior")
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-verify", action="store_true", help="skip the parity check against the training code")
     args = parser.parse_args(argv)
-    for path in (args.regen, args.ddim):
+    for path in (args.regen, args.ddim, *([args.vae] if args.vae else [])):
         if not Path(path).is_file():
             print(f"missing checkpoint: {path}", file=sys.stderr)
             return 2
@@ -601,6 +650,7 @@ def main(argv: list[str] | None = None) -> int:
         ddim_path=args.ddim,
         pool_cache=args.pool_cache,
         output=args.output,
+        vae_path=args.vae,
         layout_rows=args.layout_rows,
         allow_vae_mismatch=args.allow_vae_mismatch,
     )
