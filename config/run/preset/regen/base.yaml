@@ -10,8 +10,8 @@
 defaults:
   - /model/architecture: profile_conditioned_regen_qwen3
   - /model/backbone: qwen3_0_6b
-  - /data/conditioned: natural_500k
-  - /trainer/regen: replacement
+  - /data/conditioned: templates
+  - /trainer/regen: variable_replacement
   - /model/encoder: modernbert_pretrained
   - /model/projector: base
   - /model/lora: rank64
@@ -20,12 +20,7 @@ defaults:
 
 model:
   architecture:
-    # The posterior-carrying VAE reconstruction adapter these runs warm start
-    # from; its windowed-mean pooling is selected below to match.
-    initialization_ckpt_path: outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/model.pth
+    initialization_ckpt_path: outputs/profile_reconstruction/10M_vae_fin/model.pth
   encoder:
-    # ReGen is bidirectional; this also documents the attention mode required
-    # from the reconstruction initialization checkpoint.
     decoder_is_causal: false
-    # The reconstruction checkpoint these runs import pools four windows.
     pooling: windowed_mean

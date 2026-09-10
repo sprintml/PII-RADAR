@@ -12,7 +12,9 @@ from ..profiles.pool import (
     DEFAULT_VALIDATION_SIZE,
 )
 from ..templates import (
+    CANVAS_SLOTS_REFERENCE,
     DEFAULT_CHUNK_SIZE,
+    DEFAULT_MAX_CANVAS_TOKENS,
     DEFAULT_LANGUAGE,
     DEFAULT_PROFILE_CACHE,
     DEFAULT_SEED,
@@ -63,6 +65,11 @@ def main() -> None:
     )
     parser.add_argument("--batch-size", type=int, default=DEFAULT_CHUNK_SIZE)
     parser.add_argument(
+        "--max-canvas-tokens", type=int, default=DEFAULT_MAX_CANVAS_TOKENS,
+        help=f"Drop documents whose source tokens plus {CANVAS_SLOTS_REFERENCE} output slots "
+             "per edit span exceed this; 0 keeps every document (default: %(default)s).",
+    )
+    parser.add_argument(
         "--limit-per-source", type=int, default=None,
         help="Cap matching templates per source; for smoke builds.",
     )
@@ -78,7 +85,8 @@ def main() -> None:
     print(
         f"Building {args.output}\n  templates={list(sources)} language={args.language} "
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
-        f"validation_percent={args.validation_percent}",
+        f"validation_percent={args.validation_percent} "
+        f"max_canvas_tokens={args.max_canvas_tokens or 'unbounded'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
@@ -95,6 +103,7 @@ def main() -> None:
         seed=args.seed,
         workers=workers,
         chunk_size=args.batch_size,
+        max_canvas_tokens=args.max_canvas_tokens,
         limit_per_source=args.limit_per_source,
         force=args.force,
     )
@@ -103,6 +112,7 @@ def main() -> None:
             f"  {split}: {statistics.get('documents', 0):,} rows, "
             f"{statistics.get('edit_spans', 0):,} edit spans, "
             f"max {statistics.get('max_source_tokens', 0):,} source tokens, "
+            f"max {statistics.get(f'max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots', 0):,} canvas, "
             f"{statistics.get('copy_only_documents', 0):,} copy-only"
         )
     if manifest["skipped"]:

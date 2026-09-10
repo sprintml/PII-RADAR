@@ -9,8 +9,10 @@ placeholder -- third-party personas, and the types the 10M schema has no field
 for -- takes its original template value in both documents, which is copy
 supervision: PII that is not the subject's stays.
 
-Templates are rendered whole. No excerpting, windowing or length cap is
-applied; the manifest records the token-length distribution instead.
+Templates are rendered whole: no excerpting, windowing or text-length cap.
+The one exception is a safety bound on the *decoder canvas* -- source tokens
+plus output slots per edit span -- which drops the few thousand-edit listings
+that do not fit Qwen3's 40,960 positions (see CANVAS_SLOTS_REFERENCE).
 
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`); only the manifest algorithm differs.
@@ -86,6 +88,16 @@ DEFAULT_LANGUAGE = "en"
 DEFAULT_VALIDATION_PERCENT = 1
 DEFAULT_SEED = 20260910
 DEFAULT_CHUNK_SIZE = 256
+# The decoder canvas is the whole source document plus `canvas_slots` output
+# slots per edit span, so a listing with a thousand edits is an order of
+# magnitude longer than its own text. Rows whose canvas exceeds
+# DEFAULT_MAX_CANVAS_TOKENS at CANVAS_SLOTS_REFERENCE slots are dropped: Qwen3
+# has 40,960 positions, and those few documents would otherwise abort a run or
+# dominate its memory. The reference is deliberately above any sane
+# `model.architecture.replacement_canvas_slots`, so the bound holds for every
+# setting up to it. 0 disables the cap.
+CANVAS_SLOTS_REFERENCE = 128
+DEFAULT_MAX_CANVAS_TOKENS = 16384
 DEFAULT_PROFILE_CACHE = (
     "data/10M_profiles/cache/"
     "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -361,7 +373,8 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         split_seed=int(config["split_seed"]),
     )
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
-                   seed=int(config["seed"]), validation_percent=int(config["validation_percent"]))
+                   seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
+                   max_canvas_tokens=int(config["max_canvas_tokens"]))
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -421,6 +434,10 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts["skipped_token_alignment"] += 1
             continue
         edits = pair["edit_spans"]
+        canvas = len(pair["input_ids"]) + CANVAS_SLOTS_REFERENCE * len(edits)
+        if _WORKER["max_canvas_tokens"] and canvas > _WORKER["max_canvas_tokens"]:
+            counts["skipped_canvas_too_long"] += 1
+            continue
         records[split].append({
             "source_index": int(row["_source_index"]), "document_id": document_id,
             "input_profile_id": source_identity_, "label_profile_id": target_identity,
@@ -450,7 +467,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         bump(split, "max_edit_spans", len(edits))
         bump(split, "max_source_tokens", len(pair["input_ids"]))
         bump(split, "max_target_tokens", len(pair["target_input_ids"]))
-        bump(split, "max_source_plus_64slots_per_edit", len(pair["input_ids"]) + 64 * len(edits))
+        bump(split, f"max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots", canvas)
     return chunk_index, records, counts, maxima
 
 
@@ -541,6 +558,7 @@ def build_template_profile_cache(
     seed: int = DEFAULT_SEED,
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    max_canvas_tokens: int = DEFAULT_MAX_CANVAS_TOKENS,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -554,6 +572,8 @@ def build_template_profile_cache(
         raise ValueError("validation_percent must be in [0, 100)")
     if int(chunk_size) <= 0:
         raise ValueError("chunk_size must be positive")
+    if int(max_canvas_tokens) < 0:
+        raise ValueError("max_canvas_tokens must be non-negative (0 disables the cap)")
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
@@ -582,6 +602,7 @@ def build_template_profile_cache(
             "keys": list(schema.keys), "validation_size": int(validation_size),
             "split_seed": int(split_seed), "seed": int(seed),
             "validation_percent": int(validation_percent),
+            "max_canvas_tokens": int(max_canvas_tokens),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -688,6 +709,14 @@ def build_template_profile_cache(
                 "document's split, conditioned only on the required fields being stated; "
                 "distinct identities; no length filtering"
             ),
+            "canvas": {
+                "slots_reference": CANVAS_SLOTS_REFERENCE,
+                "max_canvas_tokens": int(max_canvas_tokens) or None,
+                "policy": (
+                    "documents whose source tokens plus slots_reference output slots per edit "
+                    "span would exceed max_canvas_tokens are dropped (skipped.canvas_too_long)"
+                ),
+            },
             "document_split": f"sha256(document_id) modulo 100 < {int(validation_percent)} validation",
             "document_id": "<source>:<row_idx>:<source_id>",
             "source_index": "row ordinal over the concatenated source shards before filtering",

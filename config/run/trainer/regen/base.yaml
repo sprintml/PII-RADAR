@@ -11,7 +11,7 @@ output_dir: outputs/regen/${experiment_name}
 trainer_class: auto
 
 num_train_epochs: 1
-warmup_steps: 0.03
+lr_scheduler_type: constant
 
 # Effective batch across all ranks and accumulation steps; Python derives
 # gradient_accumulation_steps from WORLD_SIZE. Conditioned training keeps
@@ -22,6 +22,7 @@ per_device_train_batch_size: 8
 
 bf16: true
 lambda_copy: 0.1
+lambda_edit: 0.1
 
 # Scalar reductions happen at this cadence; decoded W&B tables are independent
 # and emitted several times per epoch. The reporting strategy additionally

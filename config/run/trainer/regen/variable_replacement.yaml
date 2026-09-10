@@ -1,0 +1,12 @@
+# @package trainer
+
+# The variable-length replacement recipe: the fixed ReGen schedule plus
+# in-loop detection validation that selects the saved checkpoint.
+defaults:
+  - base
+  - _self_
+
+name: variable_replacement
+
+replacement_eval_steps: 100
+replacement_eval_samples: 512

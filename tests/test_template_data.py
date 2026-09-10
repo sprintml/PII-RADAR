@@ -13,12 +13,13 @@ import pytest
 
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
+    CANVAS_SLOTS_REFERENCE,
+    CachedTemplateProfileDataset,
     Slot,
     build_template_profile_cache,
     plan_template,
     required_fields,
     slot_value,
-    CachedTemplateProfileDataset,
 )
 
 
@@ -243,6 +244,29 @@ def test_build_and_load_miniature_cache(tmp_path):
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
         assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v1"
+
+
+def test_canvas_cap_drops_documents_whose_output_slots_will_not_fit(tmp_path):
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    # The long document is ~2.7k source tokens with two edits; the eight-edit
+    # form is short. A 2k canvas keeps the form and drops the long one.
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2, max_canvas_tokens=2000,
+    )
+    assert manifest["split_counts"] == {"train": 2, "validation": 0}
+    assert manifest["skipped"] == {"canvas_too_long": 1, "no_mapped_pii": 1}
+    assert manifest["canvas"] == {
+        "slots_reference": CANVAS_SLOTS_REFERENCE,
+        "max_canvas_tokens": 2000,
+        "policy": manifest["canvas"]["policy"],
+    }
+    assert manifest["statistics"]["train"][f"max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots"] <= 2000
 
 
 def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
