@@ -1,8 +1,9 @@
 """Single-visual paper workflow: editable figures, matching tables, recipes, watch loop.
 
 A visual is a ``plot_NAME``/``table_NAME`` pair in a family module: ``paper_vae``
-reads the verified VAE snapshot, ``mia`` reads live MIA outputs. Builders return
-objects without writing anything; ``.save(...)`` writes only what was requested.
+reads the verified VAE snapshot, ``mia`` reads live MIA outputs and ``paper_ddim``
+reads live DDIM runs. Builders return objects without writing anything;
+``.save(...)`` writes only what was requested.
 """
 
 from __future__ import annotations
@@ -90,11 +91,23 @@ FAMILIES = {
         "Processed input schemas, reference/resample identities and selected live-file hashes; no inference or checkpoint audit.",
         ("paper.py", "mia.py", "mia_data.py", "style.py"),
     ),
+    "ddim": Family(
+        "ddim",
+        "ddim_",
+        "paper_ddim",
+        "DDIMData",
+        CONFIG_DIR / "ddim.yaml",
+        CONFIG_DIR / "ddim_paper.yaml",
+        "Live-file hashes and the evaluation-to-summary checkpoint binding of the selected runs; no inference or bundle audit.",
+        ("paper.py", "paper_ddim.py", "style.py"),
+        frozenset({"columns", "logy", "percent"}),
+    ),
 }
 
 
 def family_of(name: str) -> Family:
-    return FAMILIES["mia"] if name.startswith(FAMILIES["mia"].prefix) else FAMILIES["vae"]
+    """The family whose visual-name prefix matches; unprefixed names are VAE visuals."""
+    return next((f for f in FAMILIES.values() if f.prefix and name.startswith(f.prefix)), FAMILIES["vae"])
 
 
 def list_visuals() -> list[str]:
@@ -564,7 +577,7 @@ def read_recipe(path, name, *, kind=None, formats=None, dpi=None):
 
 def render_one(name, data, recipe=None, *, output=None, kind=None, formats=None, dpi=None):
     """Render one visual from its recipe; returns elapsed time, cache reads and paths."""
-    started, reads_before = time.perf_counter(), data.csv_reads
+    started, reads_before = time.perf_counter(), (data.csv_reads, sum(data.reads.values()))
     family = family_of(name)
     module = family.load()
     if name not in module.PLOTS:
@@ -594,7 +607,8 @@ def render_one(name, data, recipe=None, *, output=None, kind=None, formats=None,
         "visual": name,
         "kind": kind,
         "seconds": round(time.perf_counter() - started, 4),
-        "csv_reads": data.csv_reads - reads_before,
+        "csv_reads": data.csv_reads - reads_before[0],
+        "reads": sum(data.reads.values()) - reads_before[1],
         "paths": [str(path) for path in paths],
     }
 

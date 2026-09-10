@@ -1,0 +1,84 @@
+# Run: python -m src.edit_regen.visualization paper --visual ddim_fields --watch
+# Runs are named in ddim.yaml. Shared keys reach every visual, so only `runs` lives here;
+# per-visual selections sit under the visual's own entry.
+version: 1
+shared:
+  runs: all                 # or an explicit list of catalog run names
+  kind: plot                # plot | table | both
+  formats: [png]
+  digits: 4                 # SWD and drift need four decimals; CSVs keep full precision
+  style:
+    width_pt: 480
+    font_size: 9             # plot_utils main text; labels 8, ticks 7
+    dpi: 120
+    marker_size: 5
+    linewidth: 1.25
+    legend: true
+    annotate: false
+    colors: {}               # run name -> color; catalog order assigns the palette otherwise
+    labels: {}               # run name or metric key -> display label
+
+visuals:
+  # Held-out evaluation (heldout_profile_ddim_metrics.json) ------------------------
+  ddim_summary:
+    metrics: [sliced_wasserstein, mean_drift, std_error, coordinate_std, uniqueness, largest_mode,
+              exact_layout, signature_support, signature_tv, signature_unseen, max_presence_gap]
+    percent: false           # one panel per metric; true needs rate metrics only
+    columns: 4
+    style: {height_in: 2.6}
+
+  ddim_validity:             # same builder as ddim_summary: the structural validity ladder
+    metrics: [decode_valid, eos_valid, syntax_valid, allowed_keys, ordered_keys, schema_valid,
+              reference_schema_valid, parse_valid, strict_generation_valid,
+              reference_strict_generation_valid, exact_layout, field_set_match, complete_schema]
+    percent: true
+    digits: 2
+    style: {width_pt: 230, height_in: 3.6}
+
+  ddim_fields:
+    fields: all              # evaluation order (protocol.profile_keys when recorded)
+    metrics: [presence, format, range, tv]
+    digits: 2
+    style: {height_in: 5.0}
+
+  ddim_field_distributions:  # same builder as ddim_fields: distances to the reference marginals
+    fields: all
+    metrics: [tv, js, unseen, shape_tv, smd, std_ratio, length]
+    digits: 3
+    style: {width_pt: 640, height_in: 5.0}
+
+  ddim_dependencies:
+    pairs: all
+    style: {height_in: 2.6}
+
+  # Training history (ddim_training_history.jsonl) ----------------------------------
+  ddim_curves:
+    metrics: [ddim/diffusion_loss, ddim/snr_low_loss, ddim/snr_mid_loss, ddim/snr_high_loss]
+    x: step                  # or epoch
+    smooth: 25               # centered rolling mean over logged points; exact values stay in the CSV
+    columns: 4
+    logy: []
+    style: {height_in: 2.0}
+
+  ddim_validation_curves:    # the trainer's periodic 512-row validation, not the held-out evaluation
+    metrics: [eval_ddim_loss, eval_sliced_wasserstein, eval_normalized_mean_drift, eval_diagonal_std_error]
+    x: step
+    smooth: 1
+    columns: 4
+    style: {height_in: 2.0}
+
+  ddim_monitor_curves:       # decoded fixed-noise monitor cohort
+    metrics: [ddim_monitor/parse_valid_rate, ddim_monitor/schema_valid_rate, ddim_monitor/eos_valid_rate,
+              ddim_monitor/exact_requested_layout_match_rate, ddim_monitor/field_presence_match_rate]
+    x: step
+    smooth: 1
+    percent: true
+    columns: 5
+    style: {width_pt: 640, height_in: 2.0}
+
+  ddim_monitor_format:
+    fields: all              # pooled row first, then every field any selected run recorded
+    checks: [template_rate, relaxed_template_rate, region_template_rate, semantic_rate]
+    columns: 2
+    digits: 1
+    style: {height_in: 3.2}

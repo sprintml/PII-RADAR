@@ -38,7 +38,9 @@ def parser():
         "command", choices=["collect", "validate", "report", "render", "paper", "compile", "check-output"]
     )
     p.add_argument(
-        "--config", type=Path, help="Input catalog; defaults to paper.yaml, or mia.yaml for MIA visuals"
+        "--config",
+        type=Path,
+        help="Input catalog; defaults to paper.yaml, mia.yaml for MIA visuals, ddim.yaml for DDIM visuals",
     )
     p.add_argument("--data-root", type=Path, help="Override the isolated data bundle directory")
     p.add_argument("--output", type=Path, help="Report root, or exact paper-mode destination directory")
