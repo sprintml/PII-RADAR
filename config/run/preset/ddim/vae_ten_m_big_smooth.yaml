@@ -1,0 +1,17 @@
+# @package _global_
+
+defaults:
+  - /preset/ddim/vae_ten_m_big
+  - _self_
+
+experiment_name: ddim_10M_big_smooth
+
+model:
+  architecture:
+    vae_checkpoint_path: outputs/profile_reconstruction/10M_vae_fin/model.pth
+    pretrained_ckpt_path: outputs/profile_ddim/ddim_10M_big/model.pth
+
+trainer:
+  lr_scheduler_type: cosine
+  num_train_epochs: 1
+  warmup_steps: 0.0001
