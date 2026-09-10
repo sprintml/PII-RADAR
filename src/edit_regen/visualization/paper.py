@@ -19,10 +19,23 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
+from matplotlib.lines import Line2D
+from matplotlib.ticker import LogLocator, NullFormatter
 
 from .data import REPO, DataError, sha256, write_json
 from .export import tex_escape
-from .style import BLUE, FONT_SIZE_MAIN_PT, GRAY, INK, LINE_WIDTH_PT, MARKER_SIZE_PT, font_sizes, paper_style
+from .style import (
+    BLUE,
+    FONT_SIZE_MAIN_PT,
+    GRAY,
+    INK,
+    LINE_WIDTH_PT,
+    MARKER_SIZE_PT,
+    SHADING_ALPHA,
+    font_sizes,
+    paper_style,
+    pretty,
+)
 
 CONFIG_DIR = REPO / "config/visualization"
 
@@ -227,6 +240,117 @@ def grid(style: PaperStyle, count=1, *, columns=1, height=2.5):
     if style.title:
         fig.suptitle(style.title)
     return fig, axes
+
+
+def series_legend(fig, style, entries, *, reference_label=None, location="outside upper center", lines=False):
+    """Figure legend of series markers (or lines), plus a gray tick for the reference when it is named."""
+    if not style.legend:
+        return
+    handles = [
+        Line2D(
+            [],
+            [],
+            color=color,
+            marker="" if lines else marker,
+            linestyle="-" if lines else "none",
+            markersize=style.marker_size,
+            label=label,
+        )
+        for label, (color, marker) in entries.items()
+    ]
+    if reference_label:
+        handles.append(
+            Line2D(
+                [],
+                [],
+                color=GRAY,
+                marker="|",
+                linestyle="none",
+                markersize=style.marker_size + 2,
+                label=reference_label,
+            )
+        )
+    fig.legend(handles=handles, loc=location, ncol=len(handles))
+
+
+def dot_rows(
+    ax,
+    frame,
+    value,
+    reference,
+    style,
+    *,
+    rows,
+    series,
+    key="field",
+    series_key="subset",
+    row_label=None,
+    log=False,
+    show_reference=True,
+    fmt=".1f",
+):
+    """One row per category: series markers against gray reference ticks.
+
+    ``series`` maps each series name, in legend order, to its (color, marker), and
+    ``frame`` holds one record per series and row (``series_key``/``key`` columns) with
+    the ``value`` and ``reference`` columns (``reference=None`` for a quantity with no
+    reference). A missing value is written as N/A rather than drawn, a missing
+    reference has no tick, and an optional boolean ``available``
+    column hides the tick where the reference is undefined (zero inventory coverage,
+    truncated listings). Rows named ``field`` are prettified; other keys (templates,
+    metric names) are literal unless ``row_label`` says otherwise.
+    """
+    if row_label is None:
+        row_label = pretty if key == "field" else str
+    for index, (name, (color, marker)) in enumerate(series.items()):
+        selected = frame.loc[frame[series_key].eq(name)].set_index(key).loc[rows]
+        y = np.arange(len(rows)) + (index - (len(series) - 1) / 2) * 0.28
+        x = selected[value].to_numpy(float)
+        target = selected[reference].to_numpy(float) if reference else np.full(len(rows), np.nan)
+        good = np.isfinite(x) & np.isfinite(target)
+        valid_x, valid_target = np.isfinite(x), np.isfinite(target)
+        if log and (np.any(x[valid_x] <= 0) or np.any(target[valid_target] <= 0)):
+            raise DataError("A log axis requires positive values")
+        if show_reference:
+            ax.hlines(y[good], x[good], target[good], color=color, linewidth=style.linewidth, alpha=SHADING_ALPHA)
+            if "available" in selected:
+                valid_target &= selected.available.to_numpy(bool)
+            ax.plot(
+                target[valid_target],
+                y[valid_target],
+                "|",
+                color=GRAY,
+                markersize=style.marker_size + 2,
+                markeredgewidth=1,
+            )
+        ax.plot(x[valid_x], y[valid_x], linestyle="none", marker=marker, color=color, markersize=style.marker_size)
+        for missing_y in y[~valid_x]:
+            ax.text(
+                0.03,
+                missing_y,
+                "N/A",
+                transform=ax.get_yaxis_transform(),
+                fontsize=style.font_size - 2,
+                color=GRAY,
+            )
+        if style.annotate:
+            for x_value, y_value in zip(x[valid_x], y[valid_x]):
+                ax.annotate(
+                    format(x_value, fmt),
+                    (x_value, y_value),
+                    xytext=(3, 2),
+                    textcoords="offset points",
+                    fontsize=style.font_size - 2,
+                )
+    ax.set_yticks(range(len(rows)), [style.labels.get(r, row_label(r)) for r in rows])
+    ax.set_ylim(len(rows) - 0.55, -0.55)
+    ax.grid(axis="x")
+    ax.set_axisbelow(True)
+    ax.tick_params(axis="y", length=0)
+    if log:
+        ax.set_xscale("log")
+        ax.xaxis.set_major_locator(LogLocator(base=10, numticks=4))
+        ax.xaxis.set_minor_formatter(NullFormatter())
 
 
 @dataclass
