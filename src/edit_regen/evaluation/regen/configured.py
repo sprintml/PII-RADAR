@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +13,6 @@ from src.edit_regen.data.collator import (
     ProfileConditionedRegenDataCollator,
     RegenTextDocumentDataCollator,
 )
-from src.edit_regen.data.synthetic.generator import SyntheticPIIEvaluationDataset
 
 from .artifacts import (
     ARTIFACT_SCHEMA_VERSION,
@@ -28,35 +25,6 @@ from .artifacts import (
 )
 from .loops import evaluate_profile_conditioned_regen, evaluate_regen_copy_gate
 from .writer import RecordWriter
-
-
-@dataclass(frozen=True)
-class _SyntheticTask:
-    name: str
-    stories_path: str
-    profiles_path: str
-    configured_seed: int
-
-
-def _resolve_synthetic_task(
-    data_args, dataset_configs: Mapping[str, Any]
-) -> _SyntheticTask:
-    from src.edit_regen.data.factory import resolve_single_task
-
-    resolved = resolve_single_task(
-        data_args,
-        required=("stories_path", "profiles_path"),
-        purpose="ReGen evaluation",
-        catalog=dataset_configs,
-    )
-    task_name = resolved.name
-    task_config = resolved.config
-    return _SyntheticTask(
-        name=task_name,
-        stories_path=str(task_config["stories_path"]),
-        profiles_path=str(task_config["profiles_path"]),
-        configured_seed=int(task_config.get("seed", 123)),
-    )
 
 
 def load_evaluation_model(
@@ -123,10 +91,8 @@ def load_evaluation_model(
 def evaluate_configured_regen(
     *,
     config: Mapping[str, Any],
-    dataset_task: str | None = None,
+    dataset_task: str,
     target_ckpt_path: str | None = None,
-    cache_path: str | None = None,
-    source_cache_path: str | None = None,
     seed: int = 42,
     batch_size: int = 16,
     dataloader_num_workers: int = 1,
@@ -139,7 +105,7 @@ def evaluate_configured_regen(
     artifact_checkpoint_sha256: bool = True,
     allow_untrained_initialization: bool = False,
 ) -> dict[str, Any]:
-    """Load a configured ReGen checkpoint and evaluate one dataset task.
+    """Load a configured ReGen checkpoint and evaluate one catalog task.
 
     When ``artifact_dir`` is set, per-record counters and a provenance manifest
     are written under
@@ -167,19 +133,14 @@ def evaluate_configured_regen(
         )
     configured_experiment = experiment_name(config)
     seed = int(seed)
-    task = None
-    task_config = None
-    if dataset_task is None:
-        task = _resolve_synthetic_task(data_args, TASKS)
-        if seed == task.configured_seed:
-            raise ValueError(
-                f"Evaluation seed {seed} matches the configured cache seed; choose "
-                "a different seed to rematch story templates and profiles."
-            )
-    else:
-        task_config = TASKS.get(dataset_task)
-        if not isinstance(task_config, Mapping):
-            raise KeyError(f"Dataset task {dataset_task!r} was not found")
+    if not dataset_task:
+        raise ValueError(
+            "ReGen evaluation needs evaluation.dataset_task naming a task from "
+            "config/tasks/regen_eval.yaml"
+        )
+    task_config = TASKS.get(dataset_task)
+    if not isinstance(task_config, Mapping):
+        raise KeyError(f"Dataset task {dataset_task!r} was not found")
     model, tokenizer, device = load_evaluation_model(
         config,
         model_args=model_args,
@@ -188,129 +149,55 @@ def evaluate_configured_regen(
         seed=seed,
         allow_untrained_initialization=allow_untrained_initialization,
     )
-    if task_config is None:
-        if conditioned:
-            if (cache_path is None) != (source_cache_path is None):
-                raise ValueError(
-                    "Conditioned evaluation cache_path and source_cache_path "
-                    "must be provided together"
-                )
-            if cache_path is not None:
-                from src.edit_regen.data.synthetic.cache import (
-                    CACHE_MANIFEST_FILENAME,
-                )
-                from src.edit_regen.data.synthetic.conditioned import (
-                    CachedProfileConditionedSyntheticDataset,
-                )
-
-                source_manifest_path = (
-                    Path(source_cache_path) / CACHE_MANIFEST_FILENAME
-                )
-                try:
-                    source_manifest = json.loads(
-                        source_manifest_path.read_text(encoding="utf-8")
-                    )
-                except (OSError, json.JSONDecodeError) as error:
-                    raise RuntimeError(
-                        f"Cannot read evaluation cache manifest: {error}"
-                    ) from error
-                if int(source_manifest.get("seed", -1)) != seed:
-                    raise ValueError(
-                        f"Evaluation cache seed {source_manifest.get('seed')} "
-                        f"does not match requested seed {seed}"
-                    )
-                dataset = CachedProfileConditionedSyntheticDataset(
-                    args=data_args,
-                    tokenizer=tokenizer,
-                    encoder_tokenizer=model.encoder_tokenizer,
-                    cache_path=cache_path,
-                    source_cache_path=source_cache_path,
-                    profiles_path=task.profiles_path,
-                    num_samples=num_samples,
-                )
-            else:
-                from src.edit_regen.data.synthetic.conditioned import (
-                    ProfileConditionedSyntheticEvaluationDataset,
-                )
-
-                dataset = ProfileConditionedSyntheticEvaluationDataset(
-                    args=data_args,
-                    tokenizer=tokenizer,
-                    encoder_tokenizer=model.encoder_tokenizer,
-                    stories_path=task.stories_path,
-                    profiles_path=task.profiles_path,
-                    seed=seed,
-                    num_samples=num_samples,
-                )
-        else:
-            dataset = SyntheticPIIEvaluationDataset(
-                args=data_args,
-                tokenizer=tokenizer,
-                stories_path=task.stories_path,
-                profiles_path=task.profiles_path,
-                seed=seed,
-                num_samples=num_samples,
-            )
-        dataset_metadata = {
-            "task": task.name,
-            "stories_path": task.stories_path,
-            "profiles_path": task.profiles_path,
-            "configured_seed": task.configured_seed,
-            "cache_path": cache_path,
-            "source_cache_path": source_cache_path,
-        }
-    else:
-        dataset = instantiate_task(
-            dataset_task,
-            args=data_args,
-            tokenizer=tokenizer,
-            encoder_tokenizer=(
-                model.encoder_tokenizer if conditioned else None
-            ),
-            num_samples=num_samples,
+    dataset = instantiate_task(
+        dataset_task,
+        args=data_args,
+        tokenizer=tokenizer,
+        encoder_tokenizer=(model.encoder_tokenizer if conditioned else None),
+        num_samples=num_samples,
+    )
+    dataset_metadata = {
+        "task": dataset_task,
+        "dataset_name": task_config.get("dataset_name"),
+        "subset": task_config.get("subset"),
+        "split": task_config.get("split"),
+        "sample_count": len(dataset),
+        "skipped_record_count": getattr(dataset, "skipped_record_count", 0),
+    }
+    for metadata_key in (
+        "revision",
+        "language",
+        "languages",
+        "data_files",
+        "annotation_source",
+        "source_record_count",
+        "pii_types",
+        # SPY renders its values at load time, so the generator seed and
+        # library version are part of the dataset's identity.
+        "faker_seed",
+        "faker_version",
+    ):
+        metadata_value = getattr(dataset, metadata_key, None)
+        if metadata_value not in (None, [], ()):
+            dataset_metadata[metadata_key] = metadata_value
+    if conditioned:
+        from src.edit_regen.data.contracts import (
+            PROFILE_KEYS,
+            PROFILE_SERIALIZATION,
         )
-        dataset_metadata = {
-            "task": dataset_task,
-            "dataset_name": task_config.get("dataset_name"),
-            "subset": task_config.get("subset"),
-            "split": task_config.get("split"),
-            "sample_count": len(dataset),
-            "skipped_record_count": getattr(dataset, "skipped_record_count", 0),
-        }
-        for metadata_key in (
-            "revision",
-            "language",
-            "languages",
-            "data_files",
-            "annotation_source",
-            "source_record_count",
-            "pii_types",
-            # SPY renders its values at load time, so the generator seed and
-            # library version are part of the dataset's identity.
-            "faker_seed",
-            "faker_version",
-        ):
-            metadata_value = getattr(dataset, metadata_key, None)
-            if metadata_value not in (None, [], ()):
-                dataset_metadata[metadata_key] = metadata_value
-        if conditioned:
-            from src.edit_regen.data.contracts import (
-                PROFILE_KEYS,
-                PROFILE_SERIALIZATION,
-            )
 
-            dataset_metadata.update(
-                {
-                    "conditioning_profile_fields": list(
-                        getattr(dataset, "conditioning_profile_fields", PROFILE_KEYS)
-                    ),
-                    "conditioning_profile_serialization": getattr(
-                        dataset,
-                        "conditioning_profile_serialization",
-                        PROFILE_SERIALIZATION,
-                    ),
-                }
-            )
+        dataset_metadata.update(
+            {
+                "conditioning_profile_fields": list(
+                    getattr(dataset, "conditioning_profile_fields", PROFILE_KEYS)
+                ),
+                "conditioning_profile_serialization": getattr(
+                    dataset,
+                    "conditioning_profile_serialization",
+                    PROFILE_SERIALIZATION,
+                ),
+            }
+        )
     if conditioned:
         collator = ProfileConditionedRegenDataCollator(
             tokenizer=tokenizer,

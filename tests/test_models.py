@@ -1,5 +1,3 @@
-import inspect
-
 import pytest
 import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
@@ -13,7 +11,7 @@ from src.edit_regen.config import (
     TextTrainingArguments,
 )
 from src.edit_regen.data.contracts import PROFILE_SERIALIZATION
-from src.edit_regen.models.regen import Qwen3RegenLM, RegenLM
+from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
 
 
 class FakeTokenizer:
@@ -82,18 +80,21 @@ class FakeProfileModel:
         return model.to(dtype=dtype) if dtype is not None else model
 
 
-def test_regen_base_is_abstract_and_qwen3_is_registered():
-    assert inspect.isabstract(RegenLM)
-    assert not inspect.isabstract(Qwen3RegenLM)
-    assert issubclass(Qwen3RegenLM, RegenLM)
-    assert all(
-        models.model_to_llm_for_causal_cls[name] is Qwen3RegenLM
-        for name in models.REGEN_LLM_NAMES
+def test_only_the_profile_conditioned_regen_is_registered():
+    assert (
+        models.model_to_llm_for_causal_cls["profile_conditioned_regen_qwen3"]
+        is ProfileConditionedQwen3RegenLM
+    )
+    assert (
+        models.model_to_tokenizer["profile_conditioned_regen_qwen3"]
+        is models.RegenTokenizer
+    )
+    assert not any(
+        name.startswith("regen_") for name in models.model_to_llm_for_causal_cls
     )
 
 
 def test_public_auto_model_selection_and_v5_dtype(monkeypatch, tmp_path):
-    assert models.model_to_llm_for_causal_cls["regen_qwen3"] is models.Qwen3RegenLM
     for name in (
         "causal_lm",
         "default_olmo2",
@@ -172,12 +173,7 @@ def test_profile_model_factory_keeps_tokenizer_unchanged_and_builds_stack(
     )
 
 
-@pytest.mark.parametrize(
-    "trainer_class", ["VAEProfileEncodingTrainer", "VAEFormatVerifyTrainer"]
-)
-def test_profile_model_factory_builds_variational_stack(
-    monkeypatch, tmp_path, trainer_class
-):
+def test_profile_model_factory_builds_variational_stack(monkeypatch, tmp_path):
     monkeypatch.setitem(
         models.model_to_tokenizer,
         "profile_encoding_qwen3",
@@ -194,7 +190,7 @@ def test_profile_model_factory_builds_variational_stack(
     )
     training_args = TextTrainingArguments(
         output_dir=str(tmp_path),
-        trainer_class=trainer_class,
+        trainer_class="VAEProfileEncodingTrainer",
         bf16=True,
         report_to="none",
     )
@@ -257,10 +253,22 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
     )
     causal_model = Qwen3ForCausalLM(config).eval()
     causal_model.save_pretrained(tmp_path)
-    regen_model = Qwen3RegenLM.from_pretrained(
+    regen_model = ProfileConditionedQwen3RegenLM.from_pretrained(
         tmp_path,
         attn_implementation="sdpa",
     ).eval()
+
+    class FixedProfile(torch.nn.Module):
+        output_slots = 1
+        output_dim = 16
+
+        def forward(self, input_ids, attention_mask=None):
+            return torch.zeros(input_ids.shape[0], 1, 16)
+
+    regen_model.encoder = FixedProfile()
+    regen_model.projector = torch.nn.Identity()
+    regen_model.trainable_components = ("copy_gate",)
+    profile_code = torch.zeros(1, 1, 16)
 
     first_input = torch.tensor([[0, 1, 2, 3, 4]])
     changed_future = torch.tensor([[0, 1, 2, 3, 5]])
@@ -278,10 +286,12 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
         regen_first = regen_model.forward_backbone(
             input_ids=first_input,
             attention_mask=attention_mask,
+            profile_code=profile_code,
         )
         regen_changed = regen_model.forward_backbone(
             input_ids=changed_future,
             attention_mask=attention_mask,
+            profile_code=profile_code,
         )
 
     # Position 1 cannot see position 4 in causal Qwen, but it must in ReGen.

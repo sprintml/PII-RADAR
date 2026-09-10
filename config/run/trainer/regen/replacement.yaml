@@ -1,10 +1,12 @@
 # @package trainer
 
-# The variable-length replacement recipe: the fixed conditioned-ReGen schedule
-# plus in-loop detection validation that selects the saved checkpoint.
+# The variable-length replacement recipe: the fixed ReGen schedule plus
+# in-loop detection validation that selects the saved checkpoint.
 defaults:
   - base
   - _self_
+
+name: replacement
 
 # Parent reporting decodes aligned token targets, which this objective does not
 # have. The replacement strategy reports the component losses and gate rates

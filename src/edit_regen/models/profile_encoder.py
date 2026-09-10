@@ -8,13 +8,7 @@ from typing import NamedTuple
 import torch
 from torch import Tensor, nn
 
-from src.edit_regen.config import (
-    ProfileEncoderConfig,
-    ProfileQFormerConfig,
-    ProfileVAEConfig,
-)
-
-from .qformer import ProfileQFormer
+from src.edit_regen.config import ProfileEncoderConfig, ProfileVAEConfig
 
 
 class GaussianProfilePosterior(NamedTuple):
@@ -410,90 +404,9 @@ class ModernBertProfileEncoder(nn.Module):
             return pooled.unsqueeze(1)
 
 
-class ModernBERTwQFormer(nn.Module):
-    """Official ModernBERT followed by lightweight learned-query pooling."""
-
-    is_causal = False
-    kind = "modernbert_qformer"
-
-    def __init__(
-        self,
-        model: nn.Module,
-        config: ProfileEncoderConfig,
-        qformer_config: ProfileQFormerConfig,
-    ) -> None:
-        super().__init__()
-        if config.kind != "modernbert_qformer":
-            raise ValueError("ModernBERTwQFormer requires kind='modernbert_qformer'")
-        if not isinstance(qformer_config, ProfileQFormerConfig):
-            raise TypeError("qformer_config must be a ProfileQFormerConfig")
-        config.validate()
-        qformer_config.validate()
-        model_config = getattr(model, "config", None)
-        if model_config is None or getattr(model_config, "model_type", None) != "modernbert":
-            raise TypeError("model must be an official Transformers ModernBERT model")
-        if int(getattr(model_config, "hidden_size", -1)) != config.hidden_dim:
-            raise ValueError("ModernBERT hidden size does not match encoder config")
-        get_input_embeddings = getattr(model, "get_input_embeddings", None)
-        input_embeddings = (
-            get_input_embeddings() if callable(get_input_embeddings) else None
-        )
-        input_width = getattr(input_embeddings, "embedding_dim", None)
-        final_norm = getattr(model, "final_norm", None)
-        normalized_shape = getattr(final_norm, "normalized_shape", None)
-        output_width = (
-            int(normalized_shape[-1])
-            if normalized_shape is not None and len(normalized_shape) == 1
-            else None
-        )
-        if input_width != config.hidden_dim or output_width != config.hidden_dim:
-            raise ValueError(
-                "ModernBERT input/output widths do not match encoder config: "
-                f"input={input_width}, output={output_width}, "
-                f"expected={config.hidden_dim}"
-            )
-        self.model = model.float()
-        self.model.requires_grad_(True)
-        self.qformer = ProfileQFormer(config.hidden_dim, qformer_config)
-        self.config = config
-        self.qformer_config = qformer_config
-        self.output_dim = int(model_config.hidden_size)
-        self.output_slots = int(qformer_config.num_query_tokens)
-
-    def forward(
-        self,
-        input_ids: Tensor,
-        attention_mask: Tensor | None = None,
-    ) -> Tensor:
-        if input_ids.ndim != 2:
-            raise ValueError("encoder_input_ids must be shaped [batch, sequence]")
-        if attention_mask is None:
-            valid_mask = torch.ones_like(input_ids, dtype=torch.bool)
-        else:
-            if attention_mask.shape != input_ids.shape:
-                raise ValueError(
-                    "encoder_attention_mask and encoder_input_ids must match"
-                )
-            if attention_mask.dtype != torch.bool and not torch.all(
-                (attention_mask == 0) | (attention_mask == 1)
-            ):
-                raise ValueError("encoder_attention_mask values must be zero or one")
-            valid_mask = attention_mask.to(device=input_ids.device, dtype=torch.bool)
-        if not valid_mask.any(dim=1).all():
-            raise ValueError("each ModernBERT profile must contain a valid token")
-        with torch.autocast(device_type=input_ids.device.type, enabled=False):
-            hidden = self.model(
-                input_ids=input_ids,
-                attention_mask=valid_mask,
-                return_dict=True,
-            ).last_hidden_state.float()
-            return self.qformer(hidden, valid_mask)
-
-
 __all__ = [
     "GaussianProfileLatent",
     "GaussianProfilePosterior",
     "ModernBertProfileEncoder",
-    "ModernBERTwQFormer",
     "ProfileEncoder",
 ]

@@ -17,7 +17,6 @@ from src.edit_regen.trainer.profile_conditioned_regen import (
 from src.edit_regen.trainer.profile_encoding import ProfileEncodingTrainer
 from src.edit_regen.trainer.reporting import VAEProfileReportingStrategy
 from src.edit_regen.trainer.vae_profile_encoding import VAEProfileEncodingTrainer
-from src.edit_regen.trainer.vae_format_verify import VAEFormatVerifyTrainer
 from src.edit_regen.trainer.fixed_noise_profile_encoding import (
     FixedNoiseProfileEncodingTrainer,
 )
@@ -42,11 +41,6 @@ from src.edit_regen.trainer.regen import ReGenTrainer
         (
             "VAEProfileEncodingTrainer",
             VAEProfileEncodingTrainer,
-            DataMode.PROFILE_RECONSTRUCTION,
-        ),
-        (
-            "VAEFormatVerifyTrainer",
-            VAEFormatVerifyTrainer,
             DataMode.PROFILE_RECONSTRUCTION,
         ),
     ],

@@ -18,7 +18,6 @@ from src.edit_regen.config import (
     ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
-    ProfileQFormerConfig,
     ProfileVAEConfig,
 )
 
@@ -29,11 +28,7 @@ from .checkpoints import (
     validate_component_hashes,
 )
 from .lora import inject_qwen_attention_lora
-from .profile_encoder import (
-    GaussianProfileLatent,
-    ModernBERTwQFormer,
-    ModernBertProfileEncoder,
-)
+from .profile_encoder import GaussianProfileLatent, ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
 
 
@@ -232,7 +227,7 @@ def _source_payload(checkpoint_path: str | Path) -> tuple[Path, dict, dict]:
         "variational_profile_encoder_decoder_adapter"
     ) or metadata.get("format_version") not in {1, 2}:
         raise ValueError("Source checkpoint is not a supported trained profile VAE")
-    if metadata.get("encoder_kind") not in {"modernbert", "modernbert_qformer"}:
+    if metadata.get("encoder_kind") != "modernbert":
         raise ValueError("Profile DDIM requires a ModernBERT VAE encoder")
     return path, dict(metadata), state_dict
 
@@ -493,36 +488,14 @@ class VAEProfileDDIM(nn.Module):
         posterior_slots = int(posterior_topology.get("slots", 1))
         if posterior_slots != source_slots:
             raise ValueError("Source VAE encoder and posterior slot counts differ")
-        if metadata.get("encoder_kind") == "modernbert_qformer":
-            topology = metadata.get("qformer_topology")
-            if not isinstance(topology, Mapping):
-                raise ValueError("Source Q-Former VAE has no Q-Former topology")
-            qformer_config = ProfileQFormerConfig(
-                num_query_tokens=int(topology["num_query_tokens"]),
-                num_attention_heads=int(topology["num_attention_heads"]),
-                intermediate_dim=int(topology["intermediate_dim"]),
-                dropout=float(topology["dropout"]),
-                layer_norm_eps=float(topology["layer_norm_eps"]),
-            )
-            source_encoder_config = ProfileEncoderConfig(
-                **{
-                    **encoder_config.__dict__,
-                    "kind": "modernbert_qformer",
-                    "pooling": "qformer",
-                }
-            )
-            encoder = ModernBERTwQFormer(
-                encoder_model, source_encoder_config, qformer_config
-            )
-        else:
-            source_encoder_config = ProfileEncoderConfig(
-                **{
-                    **encoder_config.__dict__,
-                    "kind": "modernbert",
-                    "pooling": metadata.get("encoder_pooling", "mean"),
-                }
-            )
-            encoder = ModernBertProfileEncoder(encoder_model, source_encoder_config)
+        source_encoder_config = ProfileEncoderConfig(
+            **{
+                **encoder_config.__dict__,
+                "kind": "modernbert",
+                "pooling": metadata.get("encoder_pooling", "mean"),
+            }
+        )
+        encoder = ModernBertProfileEncoder(encoder_model, source_encoder_config)
         posterior = GaussianProfileLatent(ddim_config.latent_dim, vae_config)
         hashes = validate_component_hashes(
             metadata, source_state, ("encoder", "posterior")

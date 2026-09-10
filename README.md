@@ -15,13 +15,9 @@ Python 3.12, PyTorch 2.13.0 from the CUDA 12.6 wheel index, and Transformers
 The package has two main entry points:
 
 ```bash
-# Fine-tune a configured model.
+# Fine-tune a configured model; train.yaml defaults to the 10M-pool VAE preset.
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  trainer/regen=low_lr
-
-# Use the same training entry point for the full profile-encoding stack.
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_encoding
+  preset=profile_reconstruction/vae
 
 # Train the conditional DDIM over frozen VAE posterior means on CISPA Slurm.
 sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash preset=ddim/vae
@@ -35,17 +31,16 @@ sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=ddim/vae
 
 # JURECA keeps W&B files under ./wandb for login-node synchronization.
 
-# Evaluate a checkpoint's copy/edit decisions.
-python -m src.edit_regen.evaluate \
+# Evaluate a ReGen checkpoint's copy/edit decisions on a benchmark task.
+python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 
 # Train the two-pass span objective on natural documents, where a replacement
 # may have any token length.
-bash bash_scripts/train.bash preset=profile_conditioned_regen_natural \
-  model.architecture.replacement_objective=ctc
+bash bash_scripts/train.bash preset=regen/ctc
 
 # Its detection/regeneration evaluation phases.
-python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
 ```
@@ -55,7 +50,7 @@ lives under `model`, `trainer`, or `data`, and each group stays independently
 overridable on top of a preset. To find the exact path for a setting:
 
 ```bash
-python -m src.edit_regen.config.list_params preset=profile_encoding
+python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae
 python -m src.edit_regen.config.list_params --groups
 ```
 

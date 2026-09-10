@@ -66,7 +66,7 @@ def _output_path(
     output_dir: str,
     model_name: str,
     checkpoint_path: str | None,
-    dataset_task: str | None,
+    dataset_task: str,
     profile_conditioned: bool = False,
 ) -> Path:
     """Locate the frozen machine-readable metrics JSON for one evaluation.

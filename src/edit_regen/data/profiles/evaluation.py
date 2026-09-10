@@ -15,10 +15,16 @@ from src.edit_regen.config import DataArguments
 
 from ..contracts import PROFILE_KEYS, PROFILE_SERIALIZATION
 from ..external_pii import ExternalPIIEvalDataset, ResolvedRecord
-from .reconstruction import format_profile
+from .serialization import render_profile
 
 _DEFAULT_DATASET_NAME = "nvidia/Privasis-Zero"
 _PINNED_REVISION = "82b66bc75d0945ba1aec255fff857e83c2ed72ca"
+
+
+def format_profile(profile: str | Mapping[str, Any]) -> str:
+    """Render a Privasis profile's allowed fields in canonical order."""
+    text, _ = render_profile(profile, PROFILE_KEYS)
+    return text
 
 
 def _mapping_field(value: Any, *, field_name: str, record_id: str) -> Mapping:

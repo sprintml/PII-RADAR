@@ -17,7 +17,6 @@ from .factory import (
     PROFILE_CONDITIONED_REGEN_LLM_NAMES,
     VAE_PROFILE_DDIM_LLM_NAMES,
     DETERMINISTIC_PROFILE_DDIM_LLM_NAMES,
-    REGEN_LLM_NAMES,
     STANDARD_LLM_NAMES,
     AutoConfig,
     AutoModel,
@@ -37,33 +36,14 @@ from .lora import (
     lora_state_dict,
     merge_qwen_attention_lora,
 )
-from .direct_profile_generator import (
-    CHECKPOINT_FORMAT,
-    DirectProfileGenerator,
-    LORA_ALPHA,
-    LORA_TARGETS,
-    load_adapter_checkpoint,
-    load_tokenizer,
-    QWEN_TOKENIZER_FINGERPRINT,
-    resolve_pinned_qwen_snapshot,
-    save_adapter_checkpoint,
-)
 from .profile_encoder import (
     GaussianProfileLatent,
     GaussianProfilePosterior,
-    ModernBERTwQFormer,
     ModernBertProfileEncoder,
     ProfileEncoder,
 )
 from .profile_encoder_decoder import ProfileDecodeOutput, ProfileEncoderDecoder
-from .profile_conditioned_regen import (
-    ProfileConditionedQwen3RegenLM,
-    ReplacementRegenOutput,
-    TARGET_PROFILE_FIELDS,
-    TARGET_PROFILE_SERIALIZATION,
-)
 from .profile_projector import ProfileProjector
-from .qformer import ProfileQFormer
 from .variational_profile_encoder_decoder import (
     VariationalProfileEncoderDecoder,
     VariationalProfileEncoderDecoderOutput,
@@ -90,11 +70,13 @@ from .replacement_canvas import (
 )
 from .regen import (
     COPY_TOKEN,
-    Qwen3RegenLM,
-    RegenLM,
+    ProfileConditionedQwen3RegenLM,
     RegenLMGenerationOutput,
     RegenLMOutput,
     RegenTokenizer,
+    ReplacementRegenOutput,
+    TARGET_PROFILE_FIELDS,
+    TARGET_PROFILE_SERIALIZATION,
 )
 
 __all__ = [
@@ -107,7 +89,6 @@ __all__ = [
     "PROFILE_CONDITIONED_REGEN_LLM_NAMES",
     "ProfileDecodeOutput",
     "ModernBertProfileEncoder",
-    "ModernBERTwQFormer",
     "GaussianProfileLatent",
     "GaussianProfilePosterior",
     "ProfileEncoder",
@@ -115,7 +96,6 @@ __all__ = [
     "ProfileConditionedQwen3RegenLM",
     "ReplacementRegenOutput",
     "ProfileProjector",
-    "ProfileQFormer",
     "VariationalProfileEncoderDecoder",
     "VariationalProfileEncoderDecoderOutput",
     "ConditionalVelocityMLP",
@@ -131,9 +111,6 @@ __all__ = [
     "run_ddim_sample",
     "run_diffusion_loss",
     "validate_component_hashes",
-    "Qwen3RegenLM",
-    "REGEN_LLM_NAMES",
-    "RegenLM",
     "RegenLMGenerationOutput",
     "RegenLMOutput",
     "RegenTokenizer",
@@ -163,13 +140,4 @@ __all__ = [
     "merge_qwen_attention_lora",
     "TARGET_PROFILE_FIELDS",
     "TARGET_PROFILE_SERIALIZATION",
-    "CHECKPOINT_FORMAT",
-    "DirectProfileGenerator",
-    "LORA_ALPHA",
-    "LORA_TARGETS",
-    "load_adapter_checkpoint",
-    "load_tokenizer",
-    "QWEN_TOKENIZER_FINGERPRINT",
-    "resolve_pinned_qwen_snapshot",
-    "save_adapter_checkpoint",
 ]

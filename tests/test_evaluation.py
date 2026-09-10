@@ -192,8 +192,10 @@ def test_conditioned_evaluator_reports_per_type_replacement_accuracy():
 
 def test_each_evaluation_task_has_a_distinct_output_path(tmp_path):
     checkpoint = "models/smoke/run/model.pth"
-    fresh = _output_path(str(tmp_path), "model", checkpoint, None)
+    local = _output_path(str(tmp_path), "model", checkpoint, "local_task")
     remote = _output_path(str(tmp_path), "model", checkpoint, "remote_task")
-    assert fresh.name == "fresh_synthetic_copy_edit_metrics.json"
+    assert local.name == "local_task_copy_edit_metrics.json"
     assert remote.name == "remote_task_copy_edit_metrics.json"
-    assert fresh != remote
+    assert local != remote
+    with pytest.raises(ValueError, match="named by its dataset task"):
+        _output_path(str(tmp_path), "model", checkpoint, "")

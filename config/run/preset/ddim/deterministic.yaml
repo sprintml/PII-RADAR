@@ -1,11 +1,16 @@
 # @package _global_
 
+# Posterior-free conditional DDIM over a frozen deterministic reconstruction
+# encoder. Trains on the same 10.67M-profile pool as preset=ddim/vae, so the
+# source checkpoint named by model.architecture.deterministic_checkpoint_path
+# must be a profile_reconstruction/modernbert run over that pool.
+
 defaults:
   - /model/architecture: deterministic_profile_ddim
   - /model/backbone: modernbert_base
-  - /data/profile_pairs: ddim
+  - /data/profile_pairs: ten_m_ddim
   - /trainer/ddim: deterministic
-  - /model/ddim: base
+  - /model/ddim: ten_m
   - _self_
 
 experiment_name: deterministic_profile_ddim

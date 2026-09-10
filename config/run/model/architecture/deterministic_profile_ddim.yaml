@@ -5,7 +5,9 @@ name: deterministic_profile_ddim
 llm_name: deterministic_profile_ddim
 model_name_or_path: answerdotai/ModernBERT-base
 revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
-deterministic_checkpoint_path: outputs/profile_reconstruction/modernbert_pretrained_qwen_bidi_lora_full_10ep/model.pth
+# Set per run: a profile_reconstruction/modernbert checkpoint trained on the
+# 10.67M pool. The model factory refuses to build without one.
+deterministic_checkpoint_path: null
 pretrained_ckpt_path: null
 initialization_ckpt_path: null
 attn_implementation: sdpa

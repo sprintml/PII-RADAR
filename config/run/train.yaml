@@ -1,3 +1,3 @@
 defaults:
   - _hydra
-  - preset: regen
+  - preset: profile_reconstruction/vae

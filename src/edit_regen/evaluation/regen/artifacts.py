@@ -142,16 +142,18 @@ def run_name(model_name: str, checkpoint_path: str | None) -> str:
     return name
 
 
-def evaluation_name(dataset_task: str | None) -> str:
+def evaluation_name(dataset_task: str) -> str:
     """Name one evaluation within a run."""
-    return dataset_task or "fresh_synthetic"
+    if not dataset_task:
+        raise ValueError("an evaluation is named by its dataset task")
+    return dataset_task
 
 
 def artifact_run_directory(
     artifact_dir: str | Path,
     model_name: str,
     checkpoint_path: str | None,
-    dataset_task: str | None,
+    dataset_task: str,
 ) -> Path:
     """Locate one evaluation's artifact directory.
 

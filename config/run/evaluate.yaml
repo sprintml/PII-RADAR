@@ -1,7 +1,9 @@
 defaults:
   - _self_
   - _hydra
-  - preset: regen
+  # The preset of the run being evaluated; its composed objective drives
+  # paired decoding, so there is no default.
+  - preset: ???
 
 evaluation:
   # regen      the aligned copy/edit (or DDIM) evaluation every recipe uses
@@ -9,6 +11,7 @@ evaluation:
   # paired     gate metrics plus variable-length regeneration on a paired cache
   # detection  fixed-threshold detection across the transfer benchmarks
   phase: regen
+  # A task from config/tasks/regen_eval.yaml; required for phase=regen.
   dataset_task: null
   output_dir: evaluation_outputs
   target_ckpt_path: ${trainer.output_dir}/model.pth
@@ -21,8 +24,6 @@ evaluation:
   example_count: 6
   matched_shuffled_conditioning: false
   matched_shuffled_seed: 21337
-  cache_path: null
-  source_cache_path: null
 
   # Detection phases. A threshold grid is only meaningful on the validation
   # task; the frozen holdout runs at 0.5, or at a threshold selected on

@@ -459,6 +459,8 @@ FIELD_METRICS = {
         lambda r, s, f: (r.get("presence_rate"), s.get("reference_key_presence_rates", {}).get(f)),
     ),
     "format": _field_metric("Format valid", "rate", lambda r, s, f: (r.get("format_valid_rate"), None)),
+    # Only the fields with a corpus-aware rule (Luhn, calendar date, ...) report this.
+    "semantic": _field_metric("Rule valid", "rate", lambda r, s, f: (r.get("semantic_valid_rate"), None)),
     "range": _field_metric("Range valid", "rate", lambda r, s, f: (r.get("range_valid_rate"), None)),
     "uniqueness": _field_metric("Unique values", "rate", lambda r, s, f: (r.get("uniqueness_rate"), None)),
     "largest_mode": _field_metric("Largest mode", "rate", lambda r, s, f: (r.get("largest_mode_frequency"), None)),

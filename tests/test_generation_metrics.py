@@ -88,7 +88,7 @@ def test_reference_and_generation_shards_round_trip_and_merge():
     assert merged_generation.finalize() == generation.finalize()
 
     result = generation.finalize()
-    assert result["version"] == 4 and result["profile_keys"] == list(KEYS)
+    assert result["version"] == 5 and result["profile_keys"] == list(KEYS)
     assert list(result["fields"]) == list(KEYS)
     assert result["validity"]["parse_valid"]["rate"] == 1.0
     assert result["validity"]["complete_schema"]["count"] == 0  # no address, tax_id, passport, driver_license
@@ -98,12 +98,23 @@ def test_reference_and_generation_shards_round_trip_and_merge():
         "country": "categorical", "phone_number": "string",
     }  # fmt: skip
     fields = result["fields"]
-    assert fields["credit_card_number"]["format_valid_rate"] == 0.5  # Luhn
-    assert fields["card_expiry"]["format_valid_rate"] == 0.5  # month 13
-    assert fields["cvv"]["format_valid_rate"] == 0.5  # a letter
-    assert fields["ip_address"]["format_valid_rate"] == 0.5  # octet 999
+    # Shape and arithmetic are separate: each of these states one well formed
+    # value that the field's rule rejects, so the layout scores 1.0 and the
+    # rule 0.5. A checksum failure is not a malformed value.
+    for name, rule in (
+        ("credit_card_number", "luhn"),  # second card fails Luhn
+        ("card_expiry", "expiry_month"),  # month 13
+        ("cvv", "cvv_digits"),  # a letter
+        ("ip_address", "ip_address"),  # octet 999
+    ):
+        assert fields[name]["format_valid_rate"] == 1.0
+        assert fields[name]["semantic_valid_rate"] == 0.5
+        assert fields[name]["semantic_checked"] == 2
+        assert fields[name]["semantic_rule"] == rule
     assert fields["email"]["format_valid_rate"] == 1.0  # (at)/[dot] spellings are corpus conventions
     assert fields["date_of_birth"]["format_valid_rate"] == 1.0  # two date spellings
+    # A field with no semantic rule reports no semantic keys at all.
+    assert "semantic_valid_rate" not in fields["given_name"]
     assert fields["age"]["range_valid_rate"] == 1.0 and fields["age"]["numeric_distribution"]["std_ratio"] == 1.0
     assert fields["national_id"]["string_distribution"]["shape_distance"]["total_variation"] == 0.0
     assert set(result["dependencies"]) == {f"{left}|{right}" for left, right in DEPENDENCY_PAIRS}
@@ -133,8 +144,12 @@ def test_dependencies_condition_on_decades_and_identifier_shapes():
     summary = broken.finalize()
     assert summary["dependencies"]["age|date_of_birth"]["count"] == 1
     assert summary["dependencies"]["age|date_of_birth"]["joint_distance"]["unseen_mass"] == 1.0
+    # "someday" has no layout the calendar rule can read, so it is malformed
+    # rather than semantically wrong, and it is excluded from the rule's base.
     assert summary["fields"]["date_of_birth"]["format_valid_rate"] == 0.0
     assert summary["fields"]["date_of_birth"]["range_valid_rate"] == 0.0
+    assert summary["fields"]["date_of_birth"]["semantic_checked"] == 0
+    assert summary["fields"]["date_of_birth"]["semantic_valid_rate"] == 0.0
 
 
 def test_only_pairs_inside_the_vocabulary_are_evaluated():

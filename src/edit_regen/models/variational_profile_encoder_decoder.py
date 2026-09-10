@@ -14,7 +14,6 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
-    ProfileQFormerConfig,
     ProfileVAEConfig,
 )
 
@@ -57,7 +56,6 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
         vae_config: ProfileVAEConfig,
         *,
         encoder_model: nn.Module | None = None,
-        qformer_config: ProfileQFormerConfig | None = None,
         decoder_lora_config: DecoderLoRAConfig | None = None,
         base_model_name_or_path: str | None = None,
         qwen_revision: str | None = None,
@@ -75,7 +73,6 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
             encoder_config=encoder_config,
             projector_config=projector_config,
             encoder_model=encoder_model,
-            qformer_config=qformer_config,
             decoder_lora_config=decoder_lora_config,
             base_model_name_or_path=base_model_name_or_path,
             qwen_revision=qwen_revision,

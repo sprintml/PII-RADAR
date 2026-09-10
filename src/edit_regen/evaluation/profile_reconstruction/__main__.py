@@ -3,7 +3,7 @@
     # GPU: one single-GPU Slurm job per shard, launched independently
     python -m src.edit_regen.evaluation.profile_reconstruction decode \
         --shard-rank 0 --shard-count 4 \
-        preset=profile_reconstruction/vae_qformer_warm_start
+        preset=profile_reconstruction/vae
 
     # CPU, anywhere
     python -m src.edit_regen.evaluation.profile_reconstruction metrics \

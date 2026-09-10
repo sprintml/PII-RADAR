@@ -15,7 +15,6 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
-    ProfileQFormerConfig,
 )
 
 from .lora import LoRAInventory, inject_qwen_attention_lora
@@ -24,7 +23,6 @@ from .fixed_noise import (
     load_fixed_noise_statistics,
 )
 from .profile_encoder import (
-    ModernBERTwQFormer,
     ModernBertProfileEncoder,
     ProfileEncoder,
 )
@@ -111,7 +109,6 @@ class ProfileEncoderDecoder(nn.Module):
         projector_config: ProfileProjectorConfig,
         *,
         encoder_model: nn.Module | None = None,
-        qformer_config: ProfileQFormerConfig | None = None,
         decoder_lora_config: DecoderLoRAConfig | None = None,
         base_model_name_or_path: str | None = None,
         qwen_revision: str | None = None,
@@ -215,25 +212,13 @@ class ProfileEncoderDecoder(nn.Module):
             }
 
         if encoder_config.kind == "scratch":
-            if qformer_config is not None:
-                raise ValueError("scratch encoders cannot receive qformer_config")
             if encoder_model is not None:
                 raise ValueError("scratch profile encoders cannot receive encoder_model")
             self.encoder = ProfileEncoder(embedding_layer, encoder_config)
-        elif encoder_config.kind == "modernbert":
-            if qformer_config is not None:
-                raise ValueError("mean-pooled ModernBERT cannot receive qformer_config")
+        else:
             if encoder_model is None:
                 raise ValueError("ModernBERT profile encoders require encoder_model")
             self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
-        else:
-            if encoder_model is None or qformer_config is None:
-                raise ValueError(
-                    "ModernBERT Q-Former encoders require encoder_model and qformer_config"
-                )
-            self.encoder = ModernBERTwQFormer(
-                encoder_model, encoder_config, qformer_config
-            )
         self.projector = ProfileProjector(
             self.encoder.output_dim,
             embedding_layer,
@@ -577,17 +562,17 @@ class ProfileEncoderDecoder(nn.Module):
             "encoder_kind": self.encoder_kind,
             "encoder_repository": (
                 encoder_config.repository
-                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                if self.encoder_kind == "modernbert"
                 else None
             ),
             "encoder_revision": (
                 encoder_config.revision
-                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                if self.encoder_kind == "modernbert"
                 else None
             ),
             "encoder_pooling": (
                 encoder_config.pooling
-                if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                if self.encoder_kind == "modernbert"
                 else "masked_mean"
             ),
             "encoder_pretrained_initialization": bool(
@@ -604,7 +589,7 @@ class ProfileEncoderDecoder(nn.Module):
                         "config",
                         encoder_config,
                     ).num_hidden_layers
-                    if self.encoder_kind in {"modernbert", "modernbert_qformer"}
+                    if self.encoder_kind == "modernbert"
                     else encoder_config.depth
                 ),
             },
@@ -624,16 +609,6 @@ class ProfileEncoderDecoder(nn.Module):
             },
             "initialization_ancestry": dict(self.initialization_ancestry),
         }
-        if self.encoder_kind == "modernbert_qformer":
-            qformer = self.encoder.qformer_config
-            metadata["qformer_topology"] = {
-                "num_query_tokens": qformer.num_query_tokens,
-                "num_attention_heads": qformer.num_attention_heads,
-                "intermediate_dim": qformer.intermediate_dim,
-                "dropout": qformer.dropout,
-                "layer_norm_eps": qformer.layer_norm_eps,
-                "depth": 1,
-            }
         if self._fixed_noise_enabled:
             metadata["fixed_noise"] = {
                 "kind": "empirical_coordinate_gaussian",

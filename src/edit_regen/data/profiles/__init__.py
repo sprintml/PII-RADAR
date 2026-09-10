@@ -1,23 +1,21 @@
-"""Privasis evaluation and profile-reconstruction datasets."""
+"""Profile datasets: the 10.67M-pool paired cache and the Privasis-Zero benchmark."""
 
-from .evaluation import PrivasisEvalDataset
-from .paired import (
-    CachedPairedPrivasisProfileDataset,
-    build_paired_profile_cache,
+from .evaluation import PrivasisEvalDataset, format_profile
+from .pool import (
+    CachedPooledProfileDataset,
+    build_pooled_profile_cache,
     paired_arrow_schema,
+    verify_pool_sources,
 )
-from .reconstruction import (
-    CachedPrivasisProfileDataset,
-    build_privasis_profile_cache,
-    format_profile,
-)
+from .serialization import annotate_offsets, render_profile
 
 __all__ = [
-    "CachedPairedPrivasisProfileDataset",
-    "CachedPrivasisProfileDataset",
+    "CachedPooledProfileDataset",
     "PrivasisEvalDataset",
-    "build_paired_profile_cache",
-    "build_privasis_profile_cache",
+    "annotate_offsets",
+    "build_pooled_profile_cache",
     "format_profile",
     "paired_arrow_schema",
+    "render_profile",
+    "verify_pool_sources",
 ]

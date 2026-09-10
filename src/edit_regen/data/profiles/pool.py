@@ -1,17 +1,10 @@
-"""Single-stage paired cache over the 10.67M-profile scronion pool.
+"""Paired ModernBERT-input/Qwen-target cache over the 10.67M-profile pool.
 
-The Privasis paired cache is built in two stages because its Qwen cache existed
-first: :func:`..profiles.paired.build_paired_profile_cache` decodes those token
-ids back to text and re-tokenizes them with ModernBERT.  Here the source text is
-available directly from parquet, so both tokenizers run on the same rendered
-string in one pass.  That avoids a ~22 GB intermediate cache and a full decode
-round trip over ten million rows.
-
-The on-disk schema is deliberately identical to the paired Privasis cache
-(:func:`..profiles.paired.paired_arrow_schema`), so the collator, the
-length-grouped sampler, and the trainers need no changes at all.  ``source_id``
-carries the pool's ``profile_id``; ``source`` is not serialized and not stored,
-because it is constant within a subset and is implied by the subset directory.
+The source text is read directly from parquet, so both tokenizers run on the
+same rendered string in one pass: no intermediate cache and no decode round trip
+over ten million rows.  ``source_id`` carries the pool's ``profile_id``;
+``source`` is not serialized and not stored, because it is constant within a
+subset and is implied by the subset directory.
 """
 
 from __future__ import annotations
@@ -36,6 +29,8 @@ from transformers import AutoTokenizer, PreTrainedTokenizerBase
 from src.edit_regen.config.arguments import (
     MODERNBERT_REPOSITORY,
     MODERNBERT_REVISION,
+    QWEN_REPOSITORY,
+    QWEN_REVISION,
 )
 
 from ..cache_utils import (
@@ -56,7 +51,6 @@ from ..contracts import (
     PROFILE_TOKEN_ROLE_VALUE,
     TEN_M_PROFILE_SCHEMA,
 )
-from .paired import QWEN_REPOSITORY, QWEN_REVISION, paired_arrow_schema
 from .serialization import annotate_offsets, render_profile
 
 
@@ -75,6 +69,22 @@ UINT32_MAX = 2**32 - 1
 # The pool's profile_id column is the stable row identity; `source` is dropped
 # from both the rendered text and the cache (see the module docstring).
 IDENTITY_COLUMN = "profile_id"
+
+
+def paired_arrow_schema() -> pa.Schema:
+    """The on-disk row layout every paired-profile reader and writer shares."""
+    return pa.schema(
+        [
+            pa.field("source_index", pa.uint32(), nullable=False),
+            pa.field("source_id", pa.string(), nullable=False),
+            pa.field("qwen_length", pa.uint32(), nullable=False),
+            pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
+            pa.field("profile_token_roles", pa.list_(pa.uint8()), nullable=False),
+            pa.field("profile_field_ids", pa.list_(pa.int8()), nullable=False),
+            pa.field("encoder_length", pa.uint32(), nullable=False),
+            pa.field("encoder_input_ids", pa.list_(pa.uint32()), nullable=False),
+        ]
+    )
 
 
 # --------------------------------------------------------------------------
@@ -936,6 +946,7 @@ __all__ = [
     "ROW_NORMALIZERS",
     "CachedPooledProfileDataset",
     "build_pooled_profile_cache",
+    "paired_arrow_schema",
     "prune_profile_address",
     "row_normalizer_name",
     "require_source_columns",

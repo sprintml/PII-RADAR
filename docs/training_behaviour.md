@@ -6,22 +6,17 @@ config layout and the exact override paths, see
 
 ## Dataset preprocessing and evaluation
 
-Synthetic ReGen preprocessing emits multiple rows per story. It selects a
-seeded anchor profile, renders every exactly aligned compatible profile, then
-forms seeded disjoint source-target pairs and drops an unmatched odd profile.
-The manifest records both `story_count` and the expanded `record_count`.
-Rebuild the synthetic cache before rebuilding its profile-conditioned
-derivative so both datasets contain the same expanded rows.
+ReGen trains on `data/conditioned=natural_500k`: independently sampled 10M
+profiles rendered into filtered DCLM documents, with detection labels in source
+coordinates and variable-length replacement targets stored separately (see
+[Variable-length replacement](#variable-length-replacement)). Evaluation runs on
+the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
 `metrics.pii_type_metrics`, keyed by the dataset's original PII annotation
 names. Each type reports edit-token TP, FN, TPR, and FNR; profile-conditioned
 runs additionally report replacement-token accuracy per type. Copy-token rates
 remain aggregate because non-PII tokens do not have a PII type.
-
-Synthetic and profile-conditioned caches include these token annotations.
-Caches created with the earlier schemas must be regenerated with the same
-precompute commands before cached profile-conditioned evaluation.
 
 The AI4Privacy evaluation tasks use the pinned Hugging Face validation files.
 `ai4privacy_pii_masking_300k_english_validation` evaluates the English file;
@@ -105,21 +100,17 @@ represent a particular mask.
 
 ## Profile encoding configuration
 
-The bidirectional profile encoder and LLM-space projector are selected together
-by the profile preset, along with the full profile dataset and its
-architecture-specific base recipe:
+The ModernBERT profile encoder and LLM-space projector are selected together by
+the `profile_reconstruction` presets, along with the 10.67M-profile pool and the
+autoencoder recipe:
 
 ```bash
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_encoding
-```
+  preset=profile_reconstruction/modernbert
 
-The overfit canary inherits that preset and overrides only the dataset and
-profile-encoding recipe variants:
-
-```bash
+# A bounded slice of the pool for wiring checks.
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_encoding_overfit
+  preset=profile_reconstruction/modernbert data/profile_pairs=ten_m_smoke
 ```
 
 `ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
@@ -127,16 +118,15 @@ maps it through a two-layer SiLU MLP and RMSNorm into the LLM token-embedding
 space. The combined model places that vector before one shared trainable canvas
 vector per target token and reconstructs the profile with one frozen,
 Qwen pass. Profiles use ordinary text such as
-`age: 42; email: ada@example.com; first_name: Ada`; field names are not special
-tokens and every output logit uses the frozen pretrained unembedding. Profile
-checkpoints contain only the trainable adapter state plus backbone, tokenizer,
-and serialization identity; the frozen backbone is reloaded from
-`backbone.model_name_or_path`. Marker-based profile caches and checkpoints are
-incompatible with this serialization. Rebuild an existing cache atomically with:
+`given_name:Ada; email:ada@example.com; age:42` (the compact
+`plain-key-value-v2` grammar of `TEN_M_PROFILE_SCHEMA`); field names are not
+special tokens and every output logit uses the frozen pretrained unembedding.
+Profile checkpoints contain only the trainable adapter state plus backbone,
+tokenizer, and serialization identity; the frozen backbone is reloaded from
+`backbone.model_name_or_path`. Rebuild the cache atomically with:
 
 ```bash
-bash bash_scripts/regen/precompute_privasis_profiles.bash \
-  precompute_profiles.force=true
+bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64 --force
 ```
 
 Set `model.encoder.decoder_is_causal=false` to use bidirectional attention in
@@ -183,7 +173,7 @@ scored the way the reconstruction eval scores them: `ddim_monitor/format/
 mined-template validity against the union of `ddim_format_inventories` (the
 cohort mixes both held-out subsets, so both subsets' inventories are listed),
 with `region` taken from the profile's own `region` entry; `semantic_rate` is
-`format_verification.semantics.semantic_valid` over the values it can check
+`evaluation.semantics.semantic_valid` over the values it can check
 (`semantic_checked`), which exists only for `credit_card_number`,
 `date_of_birth`, `card_expiry`, `cvv`, `ip_address` and `email`. The
 denominator is the number of values the parsed samples actually state
@@ -222,12 +212,10 @@ intended batch.
 
 ## Profile-conditioned ReGen
 
-The profile-conditioned preset is an extension of ReGen; selecting it does not
-change the existing `regen_qwen3` architecture or datasets:
+The `regen/*` presets condition ReGen on an encoded target profile:
 
 ```bash
-bash bash_scripts/regen/precompute_profile_conditioned.bash
-bash bash_scripts/train.bash preset=profile_conditioned_regen
+bash bash_scripts/train.bash preset=regen/ctc
 ```
 
 It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
@@ -245,18 +233,18 @@ LM. For example:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=profile_conditioned_regen \
+  preset=regen/ctc \
   model/trainable=full_decoder_copy_gate
 ```
 
-The conditioned evaluator uses fresh aligned alternative-profile pairs and
-reports the normal copy/edit rates together with replacement-token accuracy,
-reconstructed-story token accuracy, story exact match, and per-PII-type gate
-and replacement accuracy.
+The conditioned evaluator runs on the benchmark tasks in
+`config/tasks/regen_eval.yaml` and reports the normal copy/edit rates together
+with replacement-token accuracy, reconstructed-story token accuracy, story
+exact match, and per-PII-type gate and replacement accuracy.
 
 ## Variable-length replacement
 
-`preset=profile_conditioned_regen_natural` supervises replacements that have
+`preset=regen/ce` and `preset=regen/ctc` supervise replacements that have
 their own token length, which the aligned copy/edit CE cannot express. The
 cached row carries detection labels in source coordinates and the true
 replacement separately, in `edit_spans`; the collator passes that ragged list
@@ -295,32 +283,6 @@ source coordinates and never enter the model.
 
 ## Training reporting and memory
 
-`preset=profile_reconstruction/vae_format_verify` uses the existing decoder
-forward pass for exact format margin losses. CUDA FP16/BF16/FP32 runs use fused
-Triton searches for token shapes and Luhn/IBAN checksums. Character masks and
-component tables are cached, and candidate scores are gathered in bulk. CPU,
-FP64, and installations without Triton retain the portable search. The objective,
-PII coverage, reconstruction loss, and per-field reporting cadence stay the same.
-
-Semantic searches are omitted when cached token-domain checks prove that no
-invalid candidate exists, as with digit-only CVVs and many ordinary email
-layouts. Those rules still report their eligible and no-invalid-candidate counts
-with zero semantic loss; shape supervision remains active. Nonredundant
-character checks are searched together across email, MAC, and IPv6 layouts.
-IPv4 octets, expiry months, and numeric date components likewise share batched
-searches. Other layouts retain the existing exact search.
-
-For the default map-style datasets, format annotations are prepared in the
-data-loader workers before the GPU forward pass. Accelerator batch splitting or
-dispatch uses forward-time preparation to keep annotations aligned. Reporting
-validations transfer their flags together while retaining the same immediate
-error checks and FP64 accumulation.
-
-These optimizations are automatic; no preset overrides are needed. Restart or
-resume training to load updated code. First use of a CUDA kernel configuration
-incurs Triton compilation; throughput comparisons should exclude these initial
-batches.
-
 The base ReGen recipe reduces and reports scalar metrics every 25 optimizer
 steps. Decoded prediction and edit tables use the independent
 `prediction_logging_steps` cadence (500 by default), because rendering them
@@ -349,8 +311,6 @@ from structural annotations stored alongside the cached token IDs.
 The per-field names come from the *dataset*, not from a fixed list: the trainer
 resolves the configured cache's field vocabulary at construction
 (`resolve_profile_keys` in `src/edit_regen/data/contracts.py`, which walks the
-`ConcatDataset` and requires every child to agree). A Privasis run reports its
-twenty fields; a run on the 10.67M pool (`data/profile_pairs=ten_m`) reports its
-twenty-one, so the same key names the field the cache was actually built with
-— `train/profile_value_token_accuracy/ip_address` rather than a Privasis field
-that the pool does not contain.
+`ConcatDataset` and requires every child to agree). A run on the 10.67M pool
+(`data/profile_pairs=ten_m`) reports its twenty-one fields, so the key names
+the field the cache was actually built with.

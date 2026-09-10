@@ -11,15 +11,11 @@ from src.edit_regen.config import (
     compose_config,
 )
 from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
-from src.edit_regen.data.synthetic.conditioned import format_target_profile
 from src.edit_regen.models.lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from src.edit_regen.models.profile_conditioned_regen import (
-    ProfileConditionedQwen3RegenLM,
-)
-from src.edit_regen.models.regen import Qwen3RegenLM
+from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
 
 
 def _tokenizer(padding_side):
@@ -51,28 +47,36 @@ def _qwen_config():
     )
 
 
-def test_conditioned_stack_composes_without_changing_default_regen():
-    conditioned = compose_config(overrides=["preset=profile_conditioned_regen"])
-    ordinary = compose_config(overrides=["preset=regen"])
-    assert conditioned.model.architecture.llm_name == "profile_conditioned_regen_qwen3"
-    assert conditioned.model.trainable.components == ["loras", "copy_gate"]
-    assert ordinary.model.architecture.llm_name == "regen_qwen3"
+def test_regen_presets_share_the_stack_and_differ_in_objective():
+    base = compose_config(overrides=["preset=regen/base"])
+    ce = compose_config(overrides=["preset=regen/ce"])
+    ctc = compose_config(overrides=["preset=regen/ctc"])
+    for config in (base, ce, ctc):
+        assert config.model.architecture.llm_name == "profile_conditioned_regen_qwen3"
+        assert config.model.trainable.components == ["loras", "copy_gate"]
+        assert config.model.encoder.pooling == "windowed_mean"
+        assert config.model.encoder.decoder_is_causal is False
+        assert config.trainer.name == "replacement"
+    assert base.model.architecture.replacement_objective is None
+    assert ce.model.architecture.replacement_objective == "ce"
+    assert ctc.model.architecture.replacement_objective == "ctc"
+    assert ce.experiment_name != ctc.experiment_name
 
 
 def test_conditioned_stack_materializes_training_arguments():
-    conditioned = compose_config(
-        config_name="evaluate", overrides=["preset=profile_conditioned_regen"]
-    )
+    conditioned = compose_config(config_name="evaluate", overrides=["preset=regen/ctc"])
     _, _, training = args_from_config(conditioned)
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.global_train_batch_size == 128
-    assert training.prediction_logging_steps == 50
+    assert training.per_device_train_batch_size == 8
+    assert training.prediction_logging_steps is None
+    assert training.replacement_eval_steps == 100
     assert training.field_balanced_replacement_loss is False
 
     enabled = compose_config(
         config_name="evaluate",
         overrides=[
-            "preset=profile_conditioned_regen",
+            "preset=regen/ctc",
             "trainer.field_balanced_replacement_loss=true",
         ],
     )
@@ -88,23 +92,6 @@ def test_lora_and_full_decoder_are_mutually_exclusive():
         assert "mutually exclusive" in str(error)
     else:
         raise AssertionError("Expected incompatible trainability to be rejected")
-
-
-def test_target_profile_serialization_contains_every_replacement_value():
-    text = format_target_profile(
-        {
-            "name": "Ada Lovelace",
-            "email": "ada@example.test",
-            "phone_number": "+1-555",
-            "public_ipv4": "192.0.2.1",
-            "credit_card": {"number": "1234"},
-            "sex": "female",
-        }
-    )
-    assert text == (
-        "name: Ada Lovelace; email: ada@example.test; phone_number: +1-555; "
-        "ip_address: 192.0.2.1; credit_card_number: 1234; sex: female"
-    )
 
 
 def test_conditioned_collator_pads_story_and_profile_independently():
@@ -218,15 +205,21 @@ def test_explicit_profile_code_is_mutually_exclusive_with_encoder_inputs():
 
 def test_merging_native_lora_preserves_qwen_outputs():
     torch.manual_seed(3)
-    model = Qwen3RegenLM(_qwen_config()).eval()
+    model = ProfileConditionedQwen3RegenLM(_qwen_config()).eval()
+    model.encoder = nn.Identity()
+    model.encoder.output_dim = 8
+    model.encoder.output_slots = 1
+    model.projector = nn.Identity()
+    model.trainable_components = ("copy_gate",)
     inject_qwen_attention_lora(model, rank=2, alpha=2, expected_layers=1)
     with torch.no_grad():
         for name, parameter in model.named_parameters():
             if name.endswith(".lora_B"):
                 parameter.normal_(std=0.01)
     inputs = torch.tensor([[2, 3, 4]])
-    before = model.forward_backbone(input_ids=inputs)
+    profile_code = torch.zeros(1, 1, 8)
+    before = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
     merge_qwen_attention_lora(model)
-    after = model.forward_backbone(input_ids=inputs)
+    after = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
     torch.testing.assert_close(before, after, rtol=2e-5, atol=2e-5)
     assert not any(name.endswith((".lora_A", ".lora_B")) for name, _ in model.named_parameters())

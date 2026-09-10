@@ -38,7 +38,8 @@ visuals:
   # Runs with different schemas cannot share field rows: select runs of one schema.
   ddim_fields:
     fields: all              # evaluation order (protocol.profile_keys when recorded)
-    metrics: [presence, format, range, tv]
+    # `format` is layout only; `semantic` is the rule (Luhn, calendar date, ...) where one exists.
+    metrics: [presence, format, semantic, range, tv]
     digits: 2
     style: {height_in: 5.0}
 
@@ -59,14 +60,26 @@ visuals:
     smooth: 25               # centered rolling mean over logged points; exact values stay in the CSV
     columns: 4
     logy: []
-    style: {height_in: 2.0}
+    style:
+      height_in: 2.0
+      labels:
+        ddim/diffusion_loss: Diffusion loss
+        ddim/snr_low_loss: SNR low
+        ddim/snr_mid_loss: SNR mid
+        ddim/snr_high_loss: SNR high
 
   ddim_validation_curves:    # the trainer's periodic 512-row validation, not the held-out evaluation
     metrics: [eval_ddim_loss, eval_sliced_wasserstein, eval_normalized_mean_drift, eval_diagonal_std_error]
     x: step
     smooth: 1
     columns: 4
-    style: {height_in: 2.0}
+    style:
+      height_in: 2.0
+      labels:
+        eval_ddim_loss: DDIM loss
+        eval_sliced_wasserstein: Sliced Wasserstein
+        eval_normalized_mean_drift: Mean drift
+        eval_diagonal_std_error: Diagonal std error
 
   ddim_monitor_curves:       # decoded fixed-noise monitor cohort
     metrics: [ddim_monitor/parse_valid_rate, ddim_monitor/schema_valid_rate, ddim_monitor/eos_valid_rate,
@@ -75,7 +88,15 @@ visuals:
     smooth: 1
     percent: true
     columns: 5
-    style: {width_pt: 640, height_in: 2.0}
+    style:
+      width_pt: 640
+      height_in: 2.0
+      labels:
+        ddim_monitor/parse_valid_rate: Canonical parse
+        ddim_monitor/schema_valid_rate: Schema valid
+        ddim_monitor/eos_valid_rate: EOS valid
+        ddim_monitor/exact_requested_layout_match_rate: Exact layout
+        ddim_monitor/field_presence_match_rate: Field presence
 
   ddim_monitor_format:
     fields: all              # pooled row first, then every field any selected run recorded

@@ -1,5 +1,7 @@
 # @package trainer
 
+# The fixed profile-conditioned ReGen recipe. Variants in this group override
+# individual settings and are selected as trainer/regen=<variant>.
 defaults:
   - /trainer/_common
   - _self_
@@ -11,14 +13,21 @@ trainer_class: auto
 num_train_epochs: 1
 warmup_steps: 0.03
 
-# Effective batch across all ranks and accumulation steps. Python derives
-# gradient_accumulation_steps from WORLD_SIZE.
+# Effective batch across all ranks and accumulation steps; Python derives
+# gradient_accumulation_steps from WORLD_SIZE. Conditioned training keeps
+# decoder activations for every LoRA layer, so an 8-example microbatch leaves
+# backward-pass headroom for the longest documents on a 48 GB L40.
 global_train_batch_size: 128
-per_device_train_batch_size: 32
+per_device_train_batch_size: 8
 
 bf16: true
 lambda_copy: 0.1
 
-# Scalar reductions happen at this cadence; decoded W&B tables are independent.
+# Scalar reductions happen at this cadence; decoded W&B tables are independent
+# and emitted several times per epoch. The reporting strategy additionally
+# captures the first optimizer step.
 logging_steps: 25
-prediction_logging_steps: 500
+prediction_logging_steps: 50
+
+# Opt in to equal weighting of replacement fields within each story.
+field_balanced_replacement_loss: false

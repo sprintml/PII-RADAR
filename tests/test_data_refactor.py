@@ -143,13 +143,10 @@ def test_data_core_modules_do_not_import_models():
         "collator",
         "contracts",
         "factory",
-        "profiles.reconstruction",
-        "profiles.paired",
-        "synthetic.conditioned",
+        "natural",
+        "profiles.pool",
+        "profiles.serialization",
         "registry",
-        "synthetic.generator",
-        "synthetic.cache",
-        "synthetic.profiles",
         "text_document",
     )
     for module in core_modules:

@@ -90,7 +90,7 @@ def test_overlapping_replacements_rejected():
 
 
 def test_source_target_lengths_unconstrained_with_real_qwen():
-    from src.edit_regen.data.profiles.paired import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
     from src.edit_regen.models.regen import RegenTokenizer
 
     tokenizer = RegenTokenizer.from_pretrained(

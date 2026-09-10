@@ -223,7 +223,7 @@ def test_ddim_checkpoint_round_trip_and_source_binding(tmp_path: Path):
 
 
 def test_from_deterministic_checkpoint_rejects_variational_source(tmp_path: Path):
-    source = _modern_vae_model(qformer=False)
+    source = _modern_vae_model()
     checkpoint = save_model_checkpoint(source, tmp_path)
     with pytest.raises(ValueError, match="not a supported deterministic"):
         DeterministicProfileDDIM.from_deterministic_checkpoint(

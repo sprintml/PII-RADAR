@@ -12,11 +12,7 @@ import pytest
 from src.edit_regen.data.contracts import PROFILE_KEYS, PROFILE_SERIALIZATION
 from src.edit_regen.data.external_pii import ExternalPIIEvalDataset
 from src.edit_regen.data.pii_masking import AI4PrivacyEvalDataset
-from src.edit_regen.data.pii_positions import (
-    PII_KEYS,
-    token_positions_for_pii_spans,
-    token_positions_for_spans,
-)
+from src.edit_regen.data.pii_positions import token_positions_for_spans
 from src.edit_regen.data.profiles.evaluation import PrivasisEvalDataset
 from src.edit_regen.data.spy import SPYEvalDataset
 
@@ -66,14 +62,9 @@ def test_privasis_keeps_unmatched_attributes_as_empty_position_lists():
     assert SPYEvalDataset.require_tokenized_pii is True
 
 
-def test_generic_span_alignment_matches_the_synthetic_helper():
+def test_span_alignment_keeps_the_annotation_vocabulary():
     offsets = [(0, 4), (4, 8), (8, 12), (12, 16)]
     spans = {"name": [(5, 9)], "email": [(0, 2)]}
-    generic = token_positions_for_spans(offsets, spans)
-    assert generic == {"name": [1, 2], "email": [0]}
+    assert token_positions_for_spans(offsets, spans) == {"name": [1, 2], "email": [0]}
     # A key with no span survives as an empty list rather than disappearing.
     assert token_positions_for_spans(offsets, {"name": []}) == {"name": []}
-    # The synthetic wrapper still projects onto the fixed PII_KEYS vocabulary.
-    projected = token_positions_for_pii_spans(offsets, spans)
-    assert set(projected) == set(PII_KEYS)
-    assert projected["name"] == [1, 2]

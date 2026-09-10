@@ -9,14 +9,14 @@ import torch
 from torch import Tensor, nn
 from transformers import PretrainedConfig
 
-from src.edit_regen.config import ProfileDDIMConfig, ProfileEncoderConfig, ProfileQFormerConfig
+from src.edit_regen.config import ProfileDDIMConfig, ProfileEncoderConfig
 
 from .checkpoints import (
     resolve_model_checkpoint,
     sha256_file,
     validate_component_hashes,
 )
-from .profile_encoder import ModernBERTwQFormer, ModernBertProfileEncoder
+from .profile_encoder import ModernBertProfileEncoder
 from .vae_profile_ddim import (
     ConditionalVelocityMLP,
     VAEProfileDDIMOutput,
@@ -43,7 +43,7 @@ def _deterministic_source_payload(checkpoint_path: str | Path) -> tuple[Path, di
             "Source checkpoint is not a supported deterministic profile "
             "reconstruction checkpoint"
         )
-    if metadata.get("encoder_kind") not in {"modernbert", "modernbert_qformer"}:
+    if metadata.get("encoder_kind") != "modernbert":
         raise ValueError("Deterministic profile DDIM requires a ModernBERT encoder")
     return path, dict(metadata), state_dict
 
@@ -116,36 +116,14 @@ class DeterministicProfileDDIM(nn.Module):
             raise ValueError(
                 "Source encoder slot count does not match DDIM latent_slots"
             )
-        if metadata.get("encoder_kind") == "modernbert_qformer":
-            topology = metadata.get("qformer_topology")
-            if not isinstance(topology, Mapping):
-                raise ValueError("Source Q-Former checkpoint has no Q-Former topology")
-            qformer_config = ProfileQFormerConfig(
-                num_query_tokens=int(topology["num_query_tokens"]),
-                num_attention_heads=int(topology["num_attention_heads"]),
-                intermediate_dim=int(topology["intermediate_dim"]),
-                dropout=float(topology["dropout"]),
-                layer_norm_eps=float(topology["layer_norm_eps"]),
-            )
-            source_encoder_config = ProfileEncoderConfig(
-                **{
-                    **encoder_config.__dict__,
-                    "kind": "modernbert_qformer",
-                    "pooling": "qformer",
-                }
-            )
-            encoder = ModernBERTwQFormer(
-                encoder_model, source_encoder_config, qformer_config
-            )
-        else:
-            source_encoder_config = ProfileEncoderConfig(
-                **{
-                    **encoder_config.__dict__,
-                    "kind": "modernbert",
-                    "pooling": metadata.get("encoder_pooling", "mean"),
-                }
-            )
-            encoder = ModernBertProfileEncoder(encoder_model, source_encoder_config)
+        source_encoder_config = ProfileEncoderConfig(
+            **{
+                **encoder_config.__dict__,
+                "kind": "modernbert",
+                "pooling": metadata.get("encoder_pooling", "mean"),
+            }
+        )
+        encoder = ModernBertProfileEncoder(encoder_model, source_encoder_config)
         hashes = validate_component_hashes(metadata, source_state, ("encoder",))
         model = cls(
             encoder,

@@ -4,7 +4,7 @@
 # from the same place training read it:
 #
 #   sbatch slurm/profile_reconstruction_eval.sbatch \
-#       preset=profile_reconstruction/vae_qformer_warm_start
+#       preset=profile_reconstruction/vae
 #
 # `experiment_name` must match the trained run, because both the checkpoint and
 # the artifact directory are derived from ${trainer.output_dir}.

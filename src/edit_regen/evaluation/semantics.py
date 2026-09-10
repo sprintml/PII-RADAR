@@ -1,4 +1,4 @@
-"""Pure, corpus-aware semantic checks shared by training and evaluation.
+"""Pure, corpus-aware semantic checks for identifier values.
 
 These checks validate syntax and arithmetic, not whether identifiers were issued.
 IBAN: ISO 7064 MOD 97-10 (SWIFT IBAN FAQ); IP: RFC 3986 section 3.2.2.
@@ -25,10 +25,6 @@ SEMANTIC_FIELDS = {
     "mac_address": "mac_hex",
     "email": "email_structure",
 }
-
-
-def rule_name(field: str) -> str | None:
-    return SEMANTIC_FIELDS.get(field)
 
 
 MONTHS = {name.lower(): index for index, name in enumerate(calendar.month_name) if name}
@@ -163,10 +159,6 @@ def _mac_valid(value: str) -> bool | None:
 
 _AT_MARKER = re.compile(r"@|\[at\]|\(at\)", re.IGNORECASE)
 _DOT_MARKER = re.compile(r"\[dot\]", re.IGNORECASE)
-
-
-def email_marker_spans(value: str) -> tuple[tuple[int, int], ...]:
-    return tuple(match.span() for pattern in (_AT_MARKER, _DOT_MARKER) for match in pattern.finditer(value))
 
 
 def _email_valid(value: str) -> bool | None:

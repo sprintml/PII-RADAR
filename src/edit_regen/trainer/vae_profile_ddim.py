@@ -26,7 +26,7 @@ from src.edit_regen.evaluation.profile_reconstruction.formats import (
     REGION_FIELD,
     InventoryScorer,
 )
-from src.edit_regen.format_verification.semantics import semantic_valid
+from src.edit_regen.evaluation.semantics import semantic_valid
 from src.edit_regen.models.checkpoints import sha256_file
 from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
 

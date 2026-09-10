@@ -48,6 +48,8 @@ _EXPORTS = {
     "ReferenceCalibration": ".generation",
     "parse_eos_truncated_profile": ".generation",
     "parse_profile_text": ".generation",
+    "SEMANTIC_FIELDS": ".semantics",
+    "semantic_valid": ".semantics",
 }
 
 __all__ = list(_EXPORTS)

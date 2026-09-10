@@ -33,7 +33,7 @@ def evaluate_regen_copy_gate(
     record_sink: RecordSink | None = None,
     route: str = ROUTE_MATCHED,
 ) -> CopyEditMetrics:
-    """Evaluate copy/edit decisions produced by ``RegenLM.generate``.
+    """Evaluate copy/edit decisions produced by ``ProfileConditionedQwen3RegenLM.generate``.
 
     When ``record_sink`` is supplied it receives one per-record counter row per
     evaluated record, for the artifact directory; the returned metrics are

@@ -15,7 +15,6 @@ from ._argument_types import (
     ProfileDDIMConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
-    ProfileQFormerConfig,
     ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
@@ -32,7 +31,6 @@ SECTION_SCHEMAS: dict[str, type] = {
     "data": TextDataArguments,
     "trainer": TextTrainingArguments,
     "model.encoder": ProfileEncoderConfig,
-    "model.qformer": ProfileQFormerConfig,
     "model.projector": ProfileProjectorConfig,
     "model.vae": ProfileVAEConfig,
     "model.ddim": ProfileDDIMConfig,
@@ -45,7 +43,6 @@ SECTION_SCHEMAS: dict[str, type] = {
 # "this component is not part of the selected model".
 OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
     "model.encoder": "profile_encoder_config",
-    "model.qformer": "profile_qformer_config",
     "model.projector": "profile_projector_config",
     "model.vae": "profile_vae_config",
     "model.ddim": "profile_ddim_config",
@@ -55,15 +52,7 @@ OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
 
 # Sections a command reads directly off the DictConfig, with no dataclass of
 # their own. Their keys are therefore not checked against a schema.
-UNSCHEMED_SECTIONS = frozenset(
-    {
-        "evaluation",
-        "reconstruction_eval",
-        "precompute",
-        "precompute_profiles",
-        "precompute_profile_conditioned",
-    }
-)
+UNSCHEMED_SECTIONS = frozenset({"evaluation", "reconstruction_eval"})
 
 # Only the first segment of a section path can appear at the config root.
 ROOT_KEYS = frozenset(
@@ -183,13 +172,6 @@ def profile_projector_config_from_config(
     return _component_from_payload(config_to_dict(config), "model.projector")
 
 
-def profile_qformer_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> ProfileQFormerConfig | None:
-    """Return the optional, strictly validated profile Q-Former config."""
-    return _component_from_payload(config_to_dict(config), "model.qformer")
-
-
 def profile_vae_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> ProfileVAEConfig | None:
@@ -232,8 +214,6 @@ def _validate_and_constrain(
             training_args.trainer_class = "VAEProfileDDIMTrainer"
         elif llm_name == "deterministic_profile_ddim":
             training_args.trainer_class = "DeterministicProfileDDIMTrainer"
-        elif llm_name.startswith("regen_"):
-            training_args.trainer_class = "ReGenTrainer"
         elif llm_name.startswith("profile_encoding_"):
             training_args.trainer_class = "ProfileEncodingTrainer"
         else:

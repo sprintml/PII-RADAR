@@ -12,11 +12,11 @@ import torch
 from transformers import Qwen3Config
 
 from src.edit_regen.models.losses import span_ce_loss, span_ctc_loss
-from src.edit_regen.models.profile_conditioned_regen import (
+from src.edit_regen.models.regen import (
     ProfileConditionedQwen3RegenLM,
+    RegenLMOutput,
     ReplacementRegenOutput,
 )
-from src.edit_regen.models.regen import RegenLMOutput
 from src.edit_regen.models.replacement_canvas import (
     collapse_ctc,
     contiguous_spans,

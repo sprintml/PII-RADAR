@@ -1,0 +1,31 @@
+# @package _global_
+
+# The profile-conditioned ReGen stack: bidirectional Qwen3 with copy/edit
+# heads, conditioned on a ModernBERT profile encoding imported from a
+# reconstruction adapter, trained on independently sampled 10M profiles
+# rendered into fresh, filtered DCLM documents. Source and target token lengths
+# need not agree there, so the two-pass span objective is required; the
+# sibling presets pick its flavour (regen/ce, regen/ctc).
+
+defaults:
+  - /model/architecture: profile_conditioned_regen_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/conditioned: natural_500k
+  - /trainer/regen: replacement
+  - /model/encoder: modernbert_pretrained
+  - /model/projector: base
+  - /model/lora: rank64
+  - /model/trainable: loras_copy_gate
+  - _self_
+
+model:
+  architecture:
+    # The posterior-carrying VAE reconstruction adapter these runs warm start
+    # from; its windowed-mean pooling is selected below to match.
+    initialization_ckpt_path: outputs/profile_reconstruction/10M_ae_4emb_lora64_bs256_1M_vae_inc_beta/model.pth
+  encoder:
+    # ReGen is bidirectional; this also documents the attention mode required
+    # from the reconstruction initialization checkpoint.
+    decoder_is_causal: false
+    # The reconstruction checkpoint these runs import pools four windows.
+    pooling: windowed_mean

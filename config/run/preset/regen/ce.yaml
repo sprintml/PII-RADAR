@@ -1,0 +1,13 @@
+# @package _global_
+
+# Replacement slots scored as the target prefix followed by PAD as the stop
+# label; later slots are ignored.
+defaults:
+  - /preset/regen/base
+  - _self_
+
+experiment_name: regen_ce
+
+model:
+  architecture:
+    replacement_objective: ce

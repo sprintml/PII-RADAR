@@ -9,34 +9,29 @@ Every setting lives under one of three names:
 | `data` | what it is trained on | `data.num_samples=1000` |
 
 A **preset** bundles one complete choice of all three, plus the adapters that
-choice needs. `train.yaml` defaults to `preset: regen`; picking a different
+choice needs. `train.yaml` defaults to `preset: profile_reconstruction/vae`;
+picking a different
 preset is normally the whole command:
 
 ```bash
-bash bash_scripts/train.bash preset=profile_reconstruction/vae_qformer
+bash bash_scripts/train.bash preset=profile_reconstruction/modernbert
 ```
 
-Every `profile_reconstruction` preset trains on the 10.67M-profile pool
-(`data/profile_pairs=ten_m`, 21 fields, both subsets concatenated, 50k held out
-from each) for three epochs, saving once per epoch. Build that cache first with
-`bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`. To train on
-Privasis-Zero instead, override the data group:
-
-```bash
-bash bash_scripts/train.bash \
-  preset=profile_reconstruction/vae_qformer \
-  data/profile_pairs=full \
-  trainer.num_train_epochs=10
-```
+Every `profile_reconstruction` and `ddim` preset trains on the 10.67M-profile
+pool (`data/profile_pairs=ten_m`, 21 fields, both subsets concatenated, 50k held
+out from each), saving once per epoch. Build that cache first with
+`bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`; the
+`ten_m_smoke` variant bounds it for wiring checks, `ten_m_sampled_canvas`
+collates onto one 448-token canvas, and `ten_m_ddim` caps the held-out split the
+way the DDIM trainer validates.
 
 Individual groups stay overridable on top of a preset, so a one-off variant
 never needs a new file:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=profile_reconstruction/vae_qformer \
-  trainer/profile=overfit \
-  data/profile_pairs=sampled_canvas \
+  preset=profile_reconstruction/vae \
+  data/profile_pairs=ten_m_sampled_canvas \
   model/encoder=modernbert_pretrained \
   trainer.learning_rate=3e-5 \
   experiment_name=lr_probe
@@ -51,8 +46,8 @@ another run's output directory.
 type, its resolved value, and whether it needs the `+` prefix (see below):
 
 ```bash
-python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae_qformer
-python -m src.edit_regen.config.list_params preset=regen --filter steps
+python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae
+python -m src.edit_regen.config.list_params preset=regen/ctc --filter steps
 python -m src.edit_regen.config.list_params --all          # + inherited HF fields
 python -m src.edit_regen.config.list_params --groups       # every group and its options
 ```
@@ -60,7 +55,7 @@ python -m src.edit_regen.config.list_params --groups       # every group and its
 To see the fully resolved config without loading data or a model:
 
 ```bash
-python -m src.edit_regen.finetune --cfg job --resolve preset=regen
+python -m src.edit_regen.finetune --cfg job --resolve preset=regen/ctc
 ```
 
 ### The `+` prefix
@@ -102,9 +97,8 @@ Did you mean 'trainer.num_train_epochs'?
 | effective batch across ranks | `trainer.global_train_batch_size` |
 | per-device microbatch | `trainer.per_device_train_batch_size` |
 | schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
-| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.qformer_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
+| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
 | KL warmup fraction and max beta | `trainer.vae_kl_warmup_ratio`, `trainer.vae_kl_beta_max` |
-| format margin and auxiliary weight | `trainer.format_margin`, `trainer.format_loss_weight` |
 | logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |
@@ -114,7 +108,6 @@ Did you mean 'trainer.num_train_epochs'?
 | encoder size | `model.encoder.hidden_dim`, `model.encoder.depth` |
 | encoder attention direction | `model.encoder.decoder_is_causal` |
 | ModernBERT mean pooling | `model.encoder.pooling` (`mean` or `windowed_mean`) |
-| Q-Former query count (k) | `model.qformer.num_query_tokens` |
 | decoder LoRA rank | `model.lora.rank` |
 | posterior width | `model.vae.intermediate_dim` |
 | trainable parts | `model.trainable.components` |
@@ -136,49 +129,13 @@ change the intended batch.
 `model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for
 `profile_conditioned_regen_*`, `VAEProfileDDIMTrainer` for `vae_profile_ddim`,
 `DeterministicProfileDDIMTrainer` for `deterministic_profile_ddim`,
-`ReGenTrainer` for `regen_*`, `ProfileEncodingTrainer` for `profile_encoding_*`,
-and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
+`ProfileEncodingTrainer` for `profile_encoding_*`, and the standard Hugging Face
+`Trainer` otherwise. Set it explicitly to bypass
 that inference.
 
-`preset=profile_reconstruction/vae_format_verify` adds exact best-valid versus
-best-invalid margin losses to the usual VAE reconstruction and KL objective.
-It uses target field annotations and target token-slot shapes for every
-identifier field in the reconstruction report (`TEN_M_IDENTIFIER_FIELDS`), with
-separate semantic rules for Luhn, dates, expiry months, CVV digits, email
-structure, and IP addresses.
-The shape constraint preserves the target spelling, separators, case and token
-lengths; it does not accept every format in the evaluation inventory. Invalid
-or unsupported semantic targets are skipped and counted. Per-field format
-losses and rule coverage are reported alongside the existing reconstruction
-metrics. Reconstruction CE remains active and decoding stays greedy.
-
-The auxiliary objective sums rule hinges within each profile, then averages
-over profiles (including profiles without eligible identifiers). W&B/Trainer
-logs expose `vae_format_loss`, `vae_weighted_format_loss`,
-`profile_format_loss/<field>`, and
-`profile_format_rule_loss/<field>/<rule>`. Field and rule means use their
-eligible counts; `profile_format_coverage/<field>/<rule>` and
-`profile_format_count/<field>/<rule>/<reason>` distinguish missing values,
-invalid targets, unsupported encodings/layouts, incomplete spans, and constraints
-whose candidate domain contains no invalid value. All format statistics use
-the full training logging window and global distributed sums/counts.
-
-Semantic checks have no current-date, issuer, bank-existence, deliverability,
-or address-allocation requirements. Numeric slash birth dates accept either
-day-first or month-first interpretation. Corpus email markers are preserved
-explicitly, including `[at]`, `(at)`, and `[dot]`. Raw greedy validity and
-diversity remain available through the reconstruction evaluator; its checksum
-table covers Luhn, the only arithmetic rule the schema still carries.
-
-The format margin defaults to `1.0` and its auxiliary weight to `0.1`. The
-default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
+The default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
 explicit beta overrides still take precedence and `negative_elbo` remains an
-unweighted diagnostic. For example:
-
-```bash
-bash bash_scripts/train.bash preset=profile_reconstruction/vae_format_verify \
-  trainer.format_loss_weight=0.1 trainer.format_margin=1.0
-```
+unweighted diagnostic.
 
 `preset=ddim/vae` trains on the same 10.67M-profile pool as the
 `profile_reconstruction` presets (`data/profile_pairs=ten_m_ddim`, which is
@@ -186,17 +143,15 @@ bash bash_scripts/train.bash preset=profile_reconstruction/vae_format_verify \
 representation-space validation and rank-zero decode cohort). Its frozen source
 VAE is `10M_vae_smaller_beta_16ep_verified/model.pth`, and `model/ddim=ten_m`
 widens the layout-conditioning vector to that corpus's 21 fields. Those three
-choices name one schema and only move together: training on Privasis-Zero means
-overriding all of `data/profile_pairs=ddim`, `model/ddim=base` and
-`model.architecture.vae_checkpoint_path` at once. A mismatch is rejected at
+choices name one schema and only move together; a mismatch is rejected at
 startup rather than silently truncating the layout.
 
 `preset=ddim/deterministic` trains the same posterior-space denoiser
-architecture as `preset=ddim/vae`, but against a frozen **deterministic**
-`profile_reconstruction/modernbert*`-style checkpoint (no VAE/posterior stage
-required) via `model.architecture.deterministic_checkpoint_path`. That
-checkpoint is Privasis-trained, so this preset keeps the `model.ddim` base
-topology and the `data/profile_pairs/ddim` dataset unchanged. The
+architecture as `preset=ddim/vae` over the same pool, but against a frozen
+**deterministic** `profile_reconstruction/modernbert` checkpoint (no
+VAE/posterior stage required). It ships with
+`model.architecture.deterministic_checkpoint_path: null`, so every run names
+its source checkpoint explicitly. The
 wandb text-decode monitor and CLI evaluation (`src.edit_regen.evaluate`) are
 not implemented for this variant yet — a rank-zero monitor step raises
 `NotImplementedError` if `trainer.report_to` includes `wandb`; run with a
@@ -205,14 +160,14 @@ mean/std drift, sliced Wasserstein distance) still run normally.
 
 ## The natural-document replacement recipe
 
-`preset=profile_conditioned_regen_natural` trains the same fixed
+`preset=regen/ctc` trains the same fixed
 profile-conditioned recipe on real DCLM documents with independently sampled
 10M profiles (`data/conditioned=natural_500k`). Its replacements have their own
 token length, so source and target documents do not align and the aligned
 copy/edit CE cannot supervise them. Pick the objective per run:
 
 ```bash
-bash bash_scripts/train.bash preset=profile_conditioned_regen_natural \
+bash bash_scripts/train.bash preset=regen/ctc \
   model.architecture.replacement_objective=ce \
   experiment_name=dclm_normal_500k
 ```
@@ -228,7 +183,7 @@ needs more slots than are configured is rejected at startup rather than
 filtered or truncated.
 
 Because there are no aligned token targets, the Hugging Face evaluation loop
-cannot score this recipe. `trainer/conditioned_regen=replacement` instead runs
+cannot score this recipe. `trainer/regen=replacement` instead runs
 source-coordinate detection on AI4Privacy English validation every
 `trainer.replacement_eval_steps` steps and writes the best eligible checkpoint
 to `<output_dir>/best_validation` with a `replacement_objective.json` sidecar
@@ -244,19 +199,19 @@ Evaluate a trained checkpoint with `evaluation.phase`:
 
 ```bash
 # Detection over a threshold grid, on the validation task only.
-python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
 
 # Detection plus end-to-end variable-length regeneration.
-python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.phase=paired \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
   evaluation.paired_cache=data/profile_conditioned_500k/dclm_500k_v4
 
 # Fixed-threshold detection across the transfer benchmarks.
-python -m src.edit_regen.evaluate preset=profile_conditioned_regen_natural \
+python -m src.edit_regen.evaluate preset=regen/ctc \
   evaluation.phase=detection \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
 ```
@@ -278,20 +233,13 @@ config/
 │   ├── evaluate_profile_reconstruction.yaml   # (V)AE reconstruction evaluation
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen.yaml  profile_encoding.yaml
-│   │   ├── profile_conditioned_regen.yaml
-│   │   ├── profile_conditioned_regen_natural.yaml
+│   │   ├── regen/{base,ce,ctc}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
-│   │   └── profile_reconstruction/{base,modernbert,modernbert_qformer,
-│   │       modernbert_sample_canvas,modernbert_qformer_sample_canvas,
-│   │       fixed_noise,vae,vae_format_verify,vae_warm_start,
-│   │       vae_qformer,vae_qformer_warm_start,
-│   │       vae_qformer_sample_canvas}.yaml
+│   │   └── profile_reconstruction/{base,modernbert,vae}.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
 │   │   ├── backbone/           # pinned pretrained checkpoint
 │   │   ├── encoder/            # profile encoder
-│   │   ├── qformer/            # learned-query pooling
 │   │   ├── projector/          # LLM-space projector
 │   │   ├── vae/                # Gaussian posterior
 │   │   ├── ddim/               # posterior-space diffusion
@@ -299,28 +247,27 @@ config/
 │   │   └── trainable/          # which parts get gradients
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
-│   │   ├── regen/{base,low_lr}.yaml
-│   │   ├── profile/{base,campaign_modernbert,overfit,vae,vae_format_verify,fixed_noise_10ep}.yaml
-│   │   ├── conditioned_regen/{base,replacement}.yaml
+│   │   ├── regen/{base,det_only,replacement}.yaml
+│   │   ├── profile/{base,autoencoder,vae}.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
-│       ├── synthetic/{full,smoke,precompute}.yaml
-│       ├── profiles/{full,smoke,precompute}.yaml
-│       ├── profile_pairs/{full,ddim,sampled_canvas,ten_m,ten_m_ddim,ten_m_smoke}.yaml
-│       └── conditioned/{full,natural_500k,precompute}.yaml
+│       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
+│       └── conditioned/natural_500k.yaml
 └── tasks/                      # low-level dataset task catalog
-    ├── privasis.yaml  privasis_profiles.yaml
-    ├── privasis_profile_pairs.yaml  regen_eval.yaml
-    ├── ten_m_profiles.yaml
+    ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
+    ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
+    ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
+    └── privasis.yaml           # membership-inference text corpora
 ```
 
 The distinction between neighbours: a `model/backbone` config identifies a
 pretrained checkpoint, `model/architecture` selects the Python implementation in
 `src/edit_regen/models/`, a `data/` config selects training data and sampling
 policy, and `tasks/` holds the paths and constructor settings for individually
-loadable tasks. Each precompute command lives beside the variants of the dataset
-it builds. Evaluation is a root command because it can select across data
-groups.
+loadable tasks. The pool cache is built by
+`bash_scripts/regen/precompute_10m_profiles.bash`; the natural-document cache is
+built outside this repository and read as-is. Evaluation is a root command
+because it can select across data groups.
 
 ## Adding a variant
 
@@ -348,8 +295,7 @@ before any `override` entries:
 # @package _global_
 defaults:
   - /preset/profile_reconstruction/vae   # absolute, for a nested sibling
-  - /model/qformer: base                 # additions first
-  - override /model/encoder: modernbert_pretrained_qformer
+  - override /data/profile_pairs: ten_m_sampled_canvas
   - _self_
 
 experiment_name: my_variant
@@ -360,7 +306,7 @@ experiment_name: my_variant
 The default name is derived from the four selected components:
 
 ```text
-regen__qwen3_0_6b__privasis__base
+profile_encoding__qwen3_0_6b__ten_m_profiles__autoencoder
 ```
 
 It controls both the Hugging Face run name and the output directory; a preset
@@ -368,9 +314,9 @@ usually sets a literal `experiment_name` instead. Each completed training run
 writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
 `model.pth` there.
 
-`evaluate.yaml` derives `evaluation.target_ckpt_path` from
-`${trainer.output_dir}`, so evaluating a run means composing it with the same
-preset (and the same `experiment_name=` if a script injected one).
+`evaluate.yaml` has no default preset and derives `evaluation.target_ckpt_path`
+from `${trainer.output_dir}`, so evaluating a run means composing it with the
+same `preset=` (and the same `experiment_name=` if a script injected one).
 `evaluate_profile_reconstruction.yaml` derives
 `reconstruction_eval.target_ckpt_path` and `reconstruction_eval.output_dir` the
 same way.
@@ -386,8 +332,8 @@ independently:
 # 1. GPU decode, under Slurm. Hydra overrides pass straight through.
 RECON_EVAL_WORLD_SIZE=4 sbatch --array=0-3 \
   slurm/profile_reconstruction_eval.sbatch \
-  preset=profile_reconstruction/vae_warm_start \
-  experiment_name=profile_reconstruction_vae_modernbert_warm_start_bidirectional_20ep
+  preset=profile_reconstruction/vae \
+  experiment_name=<the trained run's experiment_name>
 
 # 2. CPU metrics. Reads the decode manifest, so it needs no preset.
 python -m src.edit_regen.evaluation.profile_reconstruction metrics \
@@ -417,8 +363,7 @@ sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash \
   experiment_name=modernbert_windowed_mean
 ```
 
-The same override works with `preset=profile_reconstruction/vae`. The encoder
-kind stays `modernbert`, and no `model/qformer` component is needed. The default
+The same override works with `preset=profile_reconstruction/vae`. The default
 `mean` mode still produces one embedding.
 
 For `L` valid tokens, let `W = ceil(L/2)`. The four slots contain the means of
@@ -444,15 +389,13 @@ pooling metadata use `mean`.
 These are checked in Python, after the model starts loading, and are the ones
 worth knowing before launching a long job:
 
-- `model.encoder.kind == "modernbert_qformer"` requires `model/qformer` to be
-  selected, and vice versa (`src/edit_regen/models/factory.py`).
-- `VAEProfileEncodingTrainer` and `VAEFormatVerifyTrainer` require `model/vae`
-  to be selected, and `model/vae` requires one of those trainers.
+- `VAEProfileEncodingTrainer` requires `model/vae` to be selected, and
+  `model/vae` requires that trainer.
 - `model.ddim.latent_slots` must equal the source checkpoint's encoder slot
-  count: one for `mean`, four for `windowed_mean`, or the Q-Former
-  `num_query_tokens`. This applies to both VAE and deterministic DDIM sources.
+  count: one for `mean`, four for `windowed_mean`. This applies to both VAE and
+  deterministic DDIM sources.
 - `model.ddim.layout_fields` must equal the field count of the corpus selected
-  by `data/profile_pairs` (Privasis 20, 10M pool 21); the DDIM trainer rejects
+  by `data/profile_pairs` (21 for the 10M pool); the DDIM trainer rejects
   a mismatch at construction (`src/edit_regen/trainer/vae_profile_ddim.py`).
 - `model.encoder.freeze_embedding=false` is rejected outright, so no Qwen
   parameter can enter the optimizer.
@@ -462,27 +405,16 @@ worth knowing before launching a long job:
 Precomputation and evaluation take the same selections:
 
 ```bash
-bash bash_scripts/regen/precompute.bash \
-  data/synthetic=full \
-  precompute.workers=8
-
-bash bash_scripts/regen/precompute_privasis_profiles.bash \
-  precompute_profiles.workers=32
-
-# The 10.67M profile pool that profile_reconstruction trains on by default.
+# The 10.67M profile pool that profile_reconstruction and ddim train on.
 bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 python -m src.edit_regen.evaluate \
-  trainer/regen=low_lr \
+  preset=regen/ctc \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 
 python -m src.edit_regen.evaluate \
-  preset=profile_conditioned_regen \
+  preset=regen/ctc \
   evaluation.dataset_task=ai4privacy_pii_masking_300k_english_validation
-
-sbatch slurm/spy_eval.sbatch \
-  preset=profile_conditioned_regen \
-  trainer.output_dir=models/profile_conditioned_regen_fixed_noise_init
 ```
 
 Each ReGen evaluation writes both the machine-readable

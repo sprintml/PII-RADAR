@@ -1,0 +1,12 @@
+# @package _global_
+
+# The whole replacement slot run scored with CTC, PAD as the blank.
+defaults:
+  - /preset/regen/base
+  - _self_
+
+experiment_name: regen_ctc
+
+model:
+  architecture:
+    replacement_objective: ctc

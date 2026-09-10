@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from src.edit_regen.evaluation.semantics import semantic_valid
+
 
 # A card number shorter than this cannot be a real PAN, so its check digit is
 # not meaningful; ISO/IEC 7812 puts the floor at 12.
@@ -51,9 +53,7 @@ def luhn_valid(value: str) -> bool | None:
 
 
 def iban_valid(value: str) -> bool | None:
-    """Use the training rule's compact IBAN grammar and mod-97 checksum."""
-    from src.edit_regen.format_verification.semantics import semantic_valid
-
+    """Check the compact IBAN grammar and the ISO 7064 mod-97 remainder."""
     return semantic_valid("iban", value)
 
 

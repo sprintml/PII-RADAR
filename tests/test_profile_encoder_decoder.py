@@ -8,7 +8,6 @@ from src.edit_regen.config import (
     DecoderLoRAConfig,
     ProfileEncoderConfig,
     ProfileProjectorConfig,
-    ProfileQFormerConfig,
     ProfileVAEConfig,
 )
 from src.edit_regen.models import (
@@ -106,7 +105,7 @@ def _vae_model(*, decoder_is_causal=False):
     )
 
 
-def _modern_vae_model(*, qformer=False, pooling="mean"):
+def _modern_vae_model(*, pooling="mean"):
     decoder = Qwen3ForCausalLM(
         Qwen3Config(
             vocab_size=32,
@@ -137,11 +136,10 @@ def _modern_vae_model(*, qformer=False, pooling="mean"):
             sep_token_id=2,
         )
     )
-    kind = "modernbert_qformer" if qformer else "modernbert"
     return VariationalProfileEncoderDecoder(
         decoder=decoder,
         encoder_config=ProfileEncoderConfig(
-            kind=kind,
+            kind="modernbert",
             hidden_dim=768,
             depth=22,
             num_attention_heads=12,
@@ -149,16 +147,11 @@ def _modern_vae_model(*, qformer=False, pooling="mean"):
             dropout=0.0,
             max_position_embeddings=8192,
             pretrained=False,
-            pooling="qformer" if qformer else pooling,
+            pooling=pooling,
         ),
         projector_config=ProfileProjectorConfig(intermediate_dim=10),
         vae_config=ProfileVAEConfig(intermediate_dim=12),
         encoder_model=encoder_model,
-        qformer_config=(
-            ProfileQFormerConfig(num_query_tokens=4, intermediate_dim=768)
-            if qformer
-            else None
-        ),
         decoder_lora_config=DecoderLoRAConfig(),
         base_model_name_or_path="tiny-qwen",
         tokenizer_fingerprint="fingerprint",
@@ -664,32 +657,6 @@ def test_vae_checkpoint_and_deterministic_warm_start(tmp_path):
         )
 
 
-def test_qformer_vae_selectively_warm_starts_from_one_slot_vae(tmp_path):
-    torch.manual_seed(127)
-    source = _modern_vae_model(qformer=False)
-    checkpoint = save_model_checkpoint(source, tmp_path / "source")
-    destination = _modern_vae_model(qformer=True)
-    fresh_qformer = {
-        name: value.detach().clone()
-        for name, value in destination.encoder.qformer.state_dict().items()
-    }
-
-    ancestry = warm_start_variational_model_checkpoint(destination, checkpoint)
-
-    assert ancestry["operation"] == "variational_to_qformer_warm_start"
-    assert ancestry["qformer_initialized_fresh"] is True
-    assert destination.output_slots == 4
-    for name, value in fresh_qformer.items():
-        torch.testing.assert_close(destination.encoder.qformer.state_dict()[name], value)
-    source_state = source.state_dict()
-    destination_state = destination.state_dict()
-    for name in destination.checkpoint_state_dict():
-        if name.startswith("encoder.model.") or name.startswith(
-            ("posterior.", "projector.")
-        ) or name == "canvas_embedding":
-            torch.testing.assert_close(destination_state[name], source_state[name])
-
-
 def test_vae_optimizer_uses_a_dedicated_posterior_group():
     trainer = object.__new__(ProfileEncodingTrainer)
     trainer.model = _vae_model()
@@ -720,59 +687,3 @@ def test_vae_optimizer_uses_a_dedicated_posterior_group():
         1e-4,
         1e-3,
     ]
-
-
-def test_profile_optimizer_uses_a_dedicated_qformer_group():
-    trainer = object.__new__(ProfileEncodingTrainer)
-    trainer.model = _modern_vae_model(qformer=True)
-    trainer.optimizer = None
-    trainer.args = SimpleNamespace(
-        encoder_learning_rate=5e-5,
-        qformer_learning_rate=1e-3,
-        posterior_learning_rate=1e-4,
-        projector_learning_rate=1e-3,
-        decoder_lora_learning_rate=3e-4,
-        encoder_weight_decay=0.01,
-        qformer_weight_decay=0.02,
-        posterior_weight_decay=0.01,
-        decoder_lora_weight_decay=0.01,
-        learning_rate=1e-3,
-        adam_beta1=0.9,
-        adam_beta2=0.999,
-        adam_epsilon=1e-8,
-    )
-
-    optimizer = ProfileEncodingTrainer.create_optimizer(trainer)
-
-    assert [group["name"] for group in optimizer.param_groups] == [
-        "encoder",
-        "qformer",
-        "posterior",
-        "projector_canvas",
-    ]
-    assert [group["lr"] for group in optimizer.param_groups] == [
-        5e-5,
-        1e-3,
-        1e-4,
-        1e-3,
-    ]
-    assert [group["weight_decay"] for group in optimizer.param_groups] == [
-        0.01,
-        0.02,
-        0.01,
-        0.0,
-    ]
-
-    all_params = dict(trainer.model.named_parameters())
-    qformer_names = {
-        name for name in all_params if name.startswith("encoder.qformer.")
-    }
-    encoder_group = next(
-        group for group in optimizer.param_groups if group["name"] == "encoder"
-    )
-    qformer_group = next(
-        group for group in optimizer.param_groups if group["name"] == "qformer"
-    )
-    assert len(qformer_group["params"]) == len(qformer_names)
-    encoder_param_ids = {id(p) for p in encoder_group["params"]}
-    assert all(id(p) not in encoder_param_ids for p in qformer_group["params"])

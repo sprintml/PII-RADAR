@@ -7,7 +7,7 @@ from src.edit_regen.config import DecoderLoRAConfig, TrainableComponentsConfig
 from src.edit_regen.models import VariationalProfileEncoderDecoder
 from src.edit_regen.models.checkpoints import load_model_checkpoint, save_model_checkpoint
 from src.edit_regen.models.deterministic_profile_ddim import DeterministicProfileDDIM
-from src.edit_regen.models.profile_conditioned_regen import ProfileConditionedQwen3RegenLM
+from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
 from src.edit_regen.models.vae_profile_ddim import VAEProfileDDIM
 from tests.test_deterministic_profile_ddim import (
     _fresh_modernbert_encoder,

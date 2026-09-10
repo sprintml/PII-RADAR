@@ -11,8 +11,6 @@ global_train_batch_size: 256
 
 encoder_learning_rate: 5.0e-5
 encoder_weight_decay: 0.01
-qformer_learning_rate: 1.0e-3
-qformer_weight_decay: 0.01
 projector_learning_rate: 1.0e-3
 decoder_lora_learning_rate: 3.0e-4
 decoder_lora_weight_decay: 0.01

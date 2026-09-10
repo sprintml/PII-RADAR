@@ -24,8 +24,6 @@ from .sampling import PrecomputedLengthGroupedSamplerMixin
 class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     """Preserve standard Trainer loss behavior and report profile accuracy."""
 
-    _requires_loss_outputs = False
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._validate_trainable_parameter_dtypes()
@@ -81,7 +79,6 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             return super().create_optimizer()
         grouped: dict[str, list[torch.nn.Parameter]] = {
             "encoder": [],
-            "qformer": [],
             "posterior": [],
             "projector_canvas": [],
             "decoder_lora": [],
@@ -90,9 +87,7 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         for name, parameter in self.model.named_parameters():
             if not parameter.requires_grad:
                 continue
-            if name.startswith("encoder.qformer."):
-                grouped["qformer"].append(parameter)
-            elif name.startswith("encoder."):
+            if name.startswith("encoder."):
                 grouped["encoder"].append(parameter)
             elif name.startswith("posterior."):
                 grouped["posterior"].append(parameter)
@@ -129,20 +124,6 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
                 "weight_decay": float(self.args.encoder_weight_decay),
             },
         ]
-        if grouped["qformer"]:
-            qformer_lr = (
-                self.args.qformer_learning_rate
-                if self.args.qformer_learning_rate is not None
-                else self.args.learning_rate
-            )
-            parameter_groups.append(
-                {
-                    "name": "qformer",
-                    "params": grouped["qformer"],
-                    "lr": float(qformer_lr),
-                    "weight_decay": float(self.args.qformer_weight_decay),
-                }
-            )
         if grouped["posterior"]:
             parameter_groups.append(
                 {
@@ -313,9 +294,7 @@ class ProfileEncodingTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
             labels is not None
             and self._reporting_strategy.should_capture(trainer=self, model=model)
         )
-        needs_outputs = (
-            return_outputs or should_capture or self._requires_loss_outputs
-        )
+        needs_outputs = return_outputs or should_capture
 
         result = super().compute_loss(
             model,

@@ -6,10 +6,11 @@ version: 1
 data_root: plot_data/ddim
 output_root: plots_out
 runs:
-  # 21-field schema, 4 posterior slots; trained on the cluster, only the evaluation is local.
+  # 21-field schema, 4 posterior slots; trained on the cluster, evaluation and history copied here.
   ddim_new_vae_inc_beta:
     label: 10M VAE · inc β · 6 ep
     evaluation: evaluation/ddim_new_vae_inc_beta/heldout_profile_ddim_metrics.json
+    history: outputs/ddim_new_vae_inc_beta/ddim_training_history.jsonl
   10M_ddim:
     label: 10M DDIM
     history: outputs/10M_ddim/ddim_training_history.jsonl

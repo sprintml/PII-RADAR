@@ -28,14 +28,14 @@ from src.edit_regen.data.contracts import (
     grammar_for_keys,
     validate_profile_keys,
 )
-from src.edit_regen.format_verification.semantics import (
+from src.edit_regen.evaluation.semantics import (
     SEMANTIC_FIELDS,
     date_layout,
     semantic_valid,
 )
 
 
-GENERATION_METRICS_VERSION = 4
+GENERATION_METRICS_VERSION = 5
 DEFAULT_NEAR_COLLISION_THRESHOLD = 16
 
 # Fields the aggregates treat other than as free strings.
@@ -490,18 +490,20 @@ def _date_year(value: str) -> int | None:
 
 
 def _format_valid(field: str, value: str) -> bool:
-    """Shape and arithmetic validity of one stated value.
+    """Shape validity of one stated value, without its arithmetic.
 
     Fields with a corpus-aware semantic rule (card Luhn, calendar date, expiry
-    month, CVV digits, IP address, email structure) use exactly that rule, and a
-    value whose layout the rule cannot check is invalid. The remaining rules are
-    deliberately loose sanity checks, not the mined-template scoring of the
-    reconstruction evaluation.
+    month, CVV digits, IP address, email structure) count as well formed when
+    the rule recognizes their layout; whether the arithmetic holds is reported
+    separately as ``semantic_valid_rate``, so a checksum failure is not
+    conflated with a malformed value. The remaining rules are deliberately
+    loose sanity checks, not the mined-template scoring of the reconstruction
+    evaluation.
     """
     if not value or len(value) > 512 or any(ord(character) < 32 for character in value):
         return False
     if field in SEMANTIC_FIELDS:
-        return semantic_valid(field, value) is True
+        return semantic_valid(field, value) is not None
     if _field_type(field) == "numeric":
         return bool(re.fullmatch(r"\d{1,3}", value))
     if field == "phone_number":
@@ -587,11 +589,25 @@ def _dependency_value(field: str, value: str) -> str:
     return _distribution_value(field, value)
 
 
+def _semantic_summary(field: str, state: Mapping[str, Any]) -> dict[str, Any]:
+    """Arithmetic validity over the values whose layout the rule could check."""
+    if field not in SEMANTIC_FIELDS:
+        return {}
+    checked = int(state["semantic_checked"])
+    return {
+        "semantic_rule": SEMANTIC_FIELDS[field],
+        "semantic_checked": checked,
+        "semantic_valid_rate": state["semantic_valid"] / checked if checked else 0.0,
+    }
+
+
 def _empty_field_state() -> dict[str, Any]:
     return {
         "presence": 0,
         "format_valid": 0,
         "range_valid": 0,
+        "semantic_checked": 0,
+        "semantic_valid": 0,
         "value_counts": {},
         "length": _empty_moments(),
         "numeric": _empty_moments(),
@@ -702,6 +718,10 @@ def _update_field_state(
     state["presence"] += 1
     state["format_valid"] += int(_format_valid(field, value))
     state["range_valid"] += int(range_valid)
+    semantic = semantic_valid(field, value) if field in SEMANTIC_FIELDS else None
+    if semantic is not None:
+        state["semantic_checked"] += 1
+        state["semantic_valid"] += int(semantic)
     _increment(
         state["value_counts"],
         hasher.digest(f"field:{field}", _distribution_value(field, value)),
@@ -714,7 +734,13 @@ def _update_field_state(
 
 
 def _merge_field_state(destination: dict[str, Any], source: Mapping[str, Any]) -> None:
-    for name in ("presence", "format_valid", "range_valid"):
+    for name in (
+        "presence",
+        "format_valid",
+        "range_valid",
+        "semantic_checked",
+        "semantic_valid",
+    ):
         destination[name] += int(source[name])
     _merge_counter(destination["value_counts"], source["value_counts"])
     _merge_counter(destination["shape_counts"], source["shape_counts"])
@@ -888,6 +914,7 @@ class ReferenceCalibration:
                 "presence_rate": presence / profiles if profiles else 0.0,
                 "format_valid_rate": state["format_valid"] / presence if presence else 0.0,
                 "range_valid_rate": state["range_valid"] / presence if presence else 0.0,
+                **_semantic_summary(field, state),
                 "unique_values": len(state["value_counts"]),
                 "entropy_nats": counter_entropy(state["value_counts"]),
                 "length": _finalize_moments(state["length"]),
@@ -1384,6 +1411,7 @@ class GenerationMetrics:
             "presence_rate": presence / profiles if profiles else 0.0,
             "format_valid_rate": state["format_valid"] / presence if presence else 0.0,
             "range_valid_rate": state["range_valid"] / presence if presence else 0.0,
+            **_semantic_summary(field, state),
             "unique_values": len(counts),
             "uniqueness_rate": len(counts) / presence if presence else 0.0,
             "largest_mode_frequency": largest_mode / presence if presence else 0.0,

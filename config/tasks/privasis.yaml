@@ -70,23 +70,6 @@ privasis_scrubadub_non_members:
   metadata_paths:
     - onion_data/privasis_scrubadub/text_pretrain_non_members.json
 
-privasis_english_templates_on_the_fly:
-  _target_: src.edit_regen.data.synthetic.cache.CachedSyntheticPIITextDataset
-  stories_path: data/P4Ms/scrubbed/external/privasis_english.privasis_cleaner.json
-  profiles_path: data/P4Ms/scrubbed/profiles/privasis_english.json
-  cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_epoch0
-  precompute_command: bash bash_scripts/regen/precompute.bash
-  seed: 123
-
-privasis_english_profile_conditioned:
-  _target_: src.edit_regen.data.synthetic.conditioned.CachedProfileConditionedSyntheticDataset
-  cache_path: data/P4Ms/scrubbed/cache/profile_conditioned_regen_qwen3_0.6B/privasis_english_epoch0
-  source_cache_path: data/P4Ms/scrubbed/cache/regen_qwen3_0.6B/privasis_english_epoch0
-  stories_path: data/P4Ms/scrubbed/external/privasis_english.privasis_cleaner.json
-  profiles_path: data/P4Ms/scrubbed/profiles/privasis_english.json
-  seed: 123
-  precompute_command: bash bash_scripts/regen/precompute_profile_conditioned.bash
-
 dclm_100k:
   _target_: src.edit_regen.data.text_document.TextDocumentDataset
   num_samples: 100000

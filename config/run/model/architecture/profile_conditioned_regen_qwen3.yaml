@@ -1,9 +1,11 @@
-# Bidirectional ReGen conditioned on one projected target-profile token.
+# Bidirectional ReGen conditioned on projected target-profile slots.
 name: profile_conditioned_regen
 llm_name: profile_conditioned_regen_qwen3
 attn_implementation: sdpa
 pretrained_ckpt_path: null
-initialization_ckpt_path: outputs/profile_reconstruction/modernbert_pretrained_qwen_bidi_lora_full_10ep/model.pth
+# The reconstruction adapter to warm start from. A preset pins it together
+# with the encoder pooling that adapter was trained with.
+initialization_ckpt_path: null
 trust_remote_code: false
 
 # Two-pass span replacement. null keeps the aligned copy/edit CE; ce or ctc

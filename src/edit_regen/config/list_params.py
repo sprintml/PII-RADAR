@@ -1,6 +1,6 @@
 """List every overridable config path for a composed run.
 
-    python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae_qformer
+    python -m src.edit_regen.config.list_params preset=regen/ctc
 
 Prints one line per setting: the exact path to type on the command line, its
 type, its resolved value, and whether Hydra will accept a bare
@@ -16,6 +16,7 @@ whenever no selected YAML file writes the key).
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import fields
@@ -148,27 +149,41 @@ def rows(
     return listed, unselected
 
 
+_DEFAULTS_GROUP = re.compile(r"^\s*-\s*(?:override\s+)?/?(?P<group>[A-Za-z0-9_/]+):\s")
+
+
 def group_options(config_dir: Path = CONFIG_DIR) -> dict[str, list[str]]:
-    """Return every selectable Hydra group and its options, from the config tree."""
+    """Return every selectable Hydra group and its options, from the config tree.
+
+    A group is the shallowest directory below ``config_dir`` that either holds
+    option files itself or is selected by name in some defaults list. ``preset``
+    holds only nested families and is selected as ``preset=regen/ctc``, so its
+    options are nested paths; ``data/`` and ``model/`` hold only subdirectories
+    and are never selected, so their children are the groups (``data/conditioned``).
+    """
+    files = [
+        path
+        for path in sorted(config_dir.rglob("*.yaml"))
+        if not any(part.startswith("_") for part in path.relative_to(config_dir).parts)
+    ]
+    selected = set()
+    for path in config_dir.rglob("*.yaml"):
+        for line in path.read_text().splitlines():
+            match = _DEFAULTS_GROUP.match(line)
+            if match and (config_dir / match.group("group")).is_dir():
+                selected.add(match.group("group"))
     groups: dict[str, list[str]] = {}
-    for path in sorted(config_dir.rglob("*.yaml")):
+    for path in files:
         relative = path.relative_to(config_dir)
-        if len(relative.parts) < 2 or any(
-            part.startswith("_") for part in relative.parts
-        ):
+        if len(relative.parts) < 2:
             continue
-        # A directory whose parent holds options of its own (preset/regen.yaml
-        # beside preset/profile_reconstruction/) is a nested option of that
-        # parent group, selected as `preset=profile_reconstruction/vae`. A
-        # directory whose parent holds none (data/ holds only subdirectories) is
-        # itself part of the group name, as in `data/profiles=full`.
-        depth = len(relative.parts) - 1
-        while depth > 1 and any(
-            not item.name.startswith("_")
-            for item in (config_dir / Path(*relative.parts[: depth - 1])).glob("*.yaml")
-        ):
-            depth -= 1
-        group = "/".join(relative.parts[:depth])
+        for depth in range(1, len(relative.parts)):
+            group = "/".join(relative.parts[:depth])
+            if group in selected or any(
+                not item.name.startswith("_")
+                for item in (config_dir / group).glob("*.yaml")
+            ):
+                break
         groups.setdefault(group, []).append(
             str(Path(*relative.parts[depth:]).with_suffix(""))
         )

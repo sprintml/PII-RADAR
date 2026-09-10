@@ -1,8 +1,0 @@
-# @package data
-
-name: privasis_profiles
-tasks:
-  - privasis_zero_profiles_train
-num_samples: null
-is_test: false
-pack_conversations: false

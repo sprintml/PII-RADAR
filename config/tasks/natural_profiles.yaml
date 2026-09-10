@@ -1,6 +1,6 @@
 # Source-side detection labels and separate variable-length replacement targets.
 # These caches need model.architecture.replacement_objective=ce|ctc, not the
-# aligned copy/edit CE; preset=profile_conditioned_regen_natural selects it.
+# aligned copy/edit CE; preset=regen/{ce,ctc} selects it.
 natural_profile_conditioned_500k_train:
   _target_: src.edit_regen.data.natural.CachedNaturalProfileDataset
   cache_path: data/profile_conditioned_500k/dclm_500k_v4

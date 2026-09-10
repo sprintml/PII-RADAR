@@ -43,10 +43,8 @@ class ProfileEncoderConfig:
     pooling: str = "mean"
 
     def validate(self) -> None:
-        if self.kind not in {"scratch", "modernbert", "modernbert_qformer"}:
-            raise ValueError(
-                "kind must be 'scratch', 'modernbert', or 'modernbert_qformer'"
-            )
+        if self.kind not in {"scratch", "modernbert"}:
+            raise ValueError("kind must be 'scratch' or 'modernbert'")
         for name in (
             "hidden_dim",
             "depth",
@@ -82,7 +80,7 @@ class ProfileEncoderConfig:
             raise ValueError("decoder_is_causal must be a boolean")
         if not isinstance(self.pretrained, bool):
             raise ValueError("pretrained must be a boolean")
-        if self.kind in {"modernbert", "modernbert_qformer"}:
+        if self.kind == "modernbert":
             if self.hidden_dim != MODERNBERT_HIDDEN_SIZE:
                 raise ValueError(
                     "ModernBERT-base hidden_dim must be "
@@ -96,38 +94,10 @@ class ProfileEncoderConfig:
                 raise ValueError(
                     "ModernBERT revision must match the pinned immutable snapshot"
                 )
-            if self.kind == "modernbert_qformer":
-                if self.pooling != "qformer":
-                    raise ValueError("modernbert_qformer pooling must be 'qformer'")
-            elif self.pooling not in {"mean", "windowed_mean"}:
+            if self.pooling not in {"mean", "windowed_mean"}:
                 raise ValueError(
                     "modernbert pooling must be 'mean' or 'windowed_mean'"
                 )
-
-
-@dataclass
-class ProfileQFormerConfig:
-    """Lightweight learned-query pooling for ModernBERT profile states."""
-
-    num_query_tokens: int = 4
-    num_attention_heads: int = 1
-    intermediate_dim: int = 768
-    dropout: float = 0.0
-    layer_norm_eps: float = 1e-5
-
-    def validate(self) -> None:
-        for name in ("num_query_tokens", "num_attention_heads", "intermediate_dim"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
-        if self.num_attention_heads != 1:
-            raise ValueError("The lightweight profile Q-Former requires one head")
-        self.dropout = float(self.dropout)
-        if self.dropout != 0.0:
-            raise ValueError("The lightweight profile Q-Former requires zero dropout")
-        self.layer_norm_eps = float(self.layer_norm_eps)
-        if not math.isfinite(self.layer_norm_eps) or self.layer_norm_eps <= 0:
-            raise ValueError("layer_norm_eps must be finite and positive")
 
 
 @dataclass
@@ -445,8 +415,6 @@ class TextTrainingArguments(HFTrainingArguments):
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
-    qformer_learning_rate: float | None = None
-    qformer_weight_decay: float = 0.01
     projector_learning_rate: float | None = None
     decoder_lora_learning_rate: float = 3e-4
     decoder_lora_weight_decay: float = 0.01
@@ -462,8 +430,6 @@ class TextTrainingArguments(HFTrainingArguments):
     posterior_weight_decay: float = 0.01
     vae_kl_warmup_ratio: float = 0.1
     vae_kl_beta_max: float = 0.001
-    format_margin: float = 1.0
-    format_loss_weight: float = 0.1
     ddim_decode_logging_steps: int = 100
     ddim_decode_samples: int = 10
     ddim_format_samples: int = 100
@@ -524,7 +490,6 @@ class TextTrainingArguments(HFTrainingArguments):
             "ReGenTrainer",
             "ProfileEncodingTrainer",
             "VAEProfileEncodingTrainer",
-            "VAEFormatVerifyTrainer",
             "FixedNoiseProfileEncodingTrainer",
             "ProfileConditionedReGenTrainer",
             "VAEProfileDDIMTrainer",
@@ -545,7 +510,6 @@ class TextTrainingArguments(HFTrainingArguments):
         self.resolve_gradient_accumulation()
         for name in (
             "encoder_weight_decay",
-            "qformer_weight_decay",
             "decoder_lora_weight_decay",
             "copy_gate_weight_decay",
             "full_decoder_weight_decay",
@@ -564,12 +528,6 @@ class TextTrainingArguments(HFTrainingArguments):
         self.vae_kl_beta_max = float(self.vae_kl_beta_max)
         if not math.isfinite(self.vae_kl_beta_max) or self.vae_kl_beta_max < 0:
             raise ValueError("vae_kl_beta_max must be finite and non-negative")
-        self.format_margin = float(self.format_margin)
-        if not math.isfinite(self.format_margin) or self.format_margin <= 0:
-            raise ValueError("format_margin must be finite and positive")
-        self.format_loss_weight = float(self.format_loss_weight)
-        if not math.isfinite(self.format_loss_weight) or self.format_loss_weight < 0:
-            raise ValueError("format_loss_weight must be finite and non-negative")
         for name in (
             "ddim_decode_logging_steps",
             "ddim_decode_samples",
@@ -627,7 +585,6 @@ class TextTrainingArguments(HFTrainingArguments):
                 raise ValueError("fixed_noise_checkpoint_era_lora must be boolean")
         for name in (
             "encoder_learning_rate",
-            "qformer_learning_rate",
             "projector_learning_rate",
             "decoder_lora_learning_rate",
             "copy_gate_learning_rate",

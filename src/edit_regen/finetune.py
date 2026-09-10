@@ -14,17 +14,16 @@ from src.edit_regen.runtime import (
 )
 from src.edit_regen.trainer import get_trainer
 
-# The adapter stack the profile models take together. Any one of the first four
+# The adapter stack the profile models take together. Any one of the first three
 # being selected means the model is a profile model.
 _ADAPTER_ARGS = (
     "profile_encoder_config",
     "profile_projector_config",
-    "profile_qformer_config",
     "profile_vae_config",
     "decoder_lora_config",
     "trainable_components_config",
 )
-_ADAPTER_TRIGGERS = _ADAPTER_ARGS[:4]
+_ADAPTER_TRIGGERS = _ADAPTER_ARGS[:3]
 
 
 def train(config: DictConfig) -> None:

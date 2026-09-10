@@ -260,7 +260,6 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     )
                     comparison_metadata.setdefault("encoder_kind", "modernbert")
                     comparison_metadata.setdefault("encoder_output_slots", 1)
-                    comparison_metadata.setdefault("qformer_topology", None)
                 identity_keys = tuple(
                     key
                     for key in expected_metadata
@@ -462,7 +461,7 @@ def warm_start_variational_model_checkpoint(
     model,
     checkpoint_path: str | Path,
 ) -> dict[str, object]:
-    """Initialize a VAE from a compatible deterministic or one-slot VAE adapter."""
+    """Initialize a VAE from a compatible deterministic profile adapter."""
     path = resolve_model_checkpoint(checkpoint_path)
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict):
@@ -477,14 +476,9 @@ def warm_start_variational_model_checkpoint(
         source_type == "profile_encoder_decoder_adapter"
         and source_version in {4, 5}
     )
-    variational_source = (
-        source_type == "variational_profile_encoder_decoder_adapter"
-        and source_version in {1, 2}
-    )
-    if not deterministic_source and not variational_source:
+    if not deterministic_source:
         raise ValueError(
-            "Variational warm-start requires a deterministic v4/v5 or "
-            "variational v1/v2 profile adapter"
+            "Variational warm-start requires a deterministic v4/v5 profile adapter"
         )
     if metadata.get("component_hashes") != checkpoint_component_hashes(state_dict):
         raise ValueError("Variational warm-start source component hashes are invalid")
@@ -494,123 +488,6 @@ def warm_start_variational_model_checkpoint(
         "variational_profile_encoder_decoder_adapter"
     ):
         raise TypeError("Warm-start destination must be a variational profile model")
-    if variational_source:
-        if metadata.get("encoder_kind") != "modernbert" or current_metadata.get(
-            "encoder_kind"
-        ) != "modernbert_qformer":
-            raise ValueError(
-                "Cross-topology VAE warm-start requires modernbert -> "
-                "modernbert_qformer"
-            )
-        shared_identity = (
-            "base_model_name_or_path",
-            "qwen_revision",
-            "qwen_source_sha256",
-            "tokenizer_fingerprint",
-            "profile_serialization",
-            "trainable_dtype",
-            "decoder_is_causal",
-            "qwen_attention_mode",
-            "encoder_repository",
-            "encoder_revision",
-            "encoder_pretrained_initialization",
-            "encoder_tokenizer_fingerprint",
-            "projector_topology",
-            "lora_topology",
-        )
-        mismatches = {
-            key: (metadata.get(key), current_metadata.get(key))
-            for key in shared_identity
-            if metadata.get(key) != current_metadata.get(key)
-        }
-        source_posterior = metadata.get("posterior_topology")
-        destination_posterior = current_metadata.get("posterior_topology")
-        if not isinstance(source_posterior, Mapping) or not isinstance(
-            destination_posterior, Mapping
-        ):
-            mismatches["posterior_topology"] = (
-                source_posterior,
-                destination_posterior,
-            )
-        else:
-            for key in (
-                "input_dim",
-                "intermediate_dim",
-                "output_dim",
-                "activation",
-                "mean_parameterization",
-                "scale_parameterization",
-                "log_variance_init",
-                "min_log_variance",
-                "max_log_variance",
-                "prior",
-            ):
-                if source_posterior.get(key) != destination_posterior.get(key):
-                    mismatches[f"posterior_topology.{key}"] = (
-                        source_posterior.get(key),
-                        destination_posterior.get(key),
-                    )
-        if mismatches:
-            raise ValueError(
-                "Cross-topology VAE warm-start identity mismatch: "
-                f"{mismatches}"
-            )
-        transfer = {
-            name: value
-            for name, value in state_dict.items()
-            if name.startswith("encoder.model.")
-            or name.startswith(("posterior.", "projector."))
-            or name == "canvas_embedding"
-            or (
-                name.startswith("decoder.")
-                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
-            )
-        }
-        destination_state = model.checkpoint_state_dict()
-        expected = {
-            name
-            for name in destination_state
-            if name.startswith("encoder.model.")
-            or name.startswith(("posterior.", "projector."))
-            or name == "canvas_embedding"
-            or (
-                name.startswith("decoder.")
-                and (name.endswith(".lora_A") or name.endswith(".lora_B"))
-            )
-        }
-        if set(transfer) != expected:
-            raise ValueError(
-                "Cross-topology VAE warm-start keys are incompatible; "
-                f"missing={sorted(expected - set(transfer))}, "
-                f"unexpected={sorted(set(transfer) - expected)}"
-            )
-        fresh = set(destination_state) - expected
-        if not fresh or not all(name.startswith("encoder.qformer.") for name in fresh):
-            raise ValueError("Only Q-Former parameters may remain fresh")
-        incompatible = model.load_state_dict(transfer, strict=False)
-        if incompatible.unexpected_keys:
-            raise ValueError(
-                "Cross-topology VAE warm-start produced unexpected keys: "
-                f"{incompatible.unexpected_keys}"
-            )
-        ancestry = {
-            "operation": "variational_to_qformer_warm_start",
-            "source_checkpoint": str(path.resolve()),
-            "source_sha256": sha256_file(path),
-            "source_format_version": source_version,
-            "source_attention_mode": metadata.get("qwen_attention_mode"),
-            "transferred_components": [
-                "modernbert",
-                "posterior",
-                "projector",
-                "canvas",
-                "decoder_lora",
-            ],
-            "qformer_initialized_fresh": True,
-            "optimizer_transferred": False,
-        }
-        model.initialization_ancestry = ancestry
-        return ancestry
     identity_keys = (
         "base_model_name_or_path",
         "qwen_revision",

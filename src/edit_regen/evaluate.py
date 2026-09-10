@@ -96,21 +96,15 @@ def evaluate(config: DictConfig) -> Path:
         if options.target_ckpt_path is not None
         else None
     )
-    cache_path = options.get("cache_path")
-    source_cache_path = options.get("source_cache_path")
     num_samples = (
         int(options.num_samples) if options.num_samples is not None else None
     )
     artifact_dir = options.get("artifact_dir")
     if str(config.model.architecture.llm_name) == "vae_profile_ddim":
-        if (
-            dataset_task is not None
-            or cache_path is not None
-            or source_cache_path is not None
-        ):
+        if dataset_task is not None:
             raise ValueError(
                 "Profile-DDIM evaluation uses its configured held-out pair task; "
-                "dataset_task/cache overrides do not apply"
+                "evaluation.dataset_task does not apply"
             )
         result = evaluate_configured_profile_ddim(
             config=config,
@@ -127,14 +121,15 @@ def evaluate(config: DictConfig) -> Path:
             example_count=int(options.get("example_count", 6)),
         )
     else:
+        if dataset_task is None:
+            raise ValueError(
+                "ReGen evaluation needs evaluation.dataset_task naming a task "
+                "from config/tasks/regen_eval.yaml"
+            )
         result = evaluate_configured_regen(
             config=config,
             dataset_task=dataset_task,
             target_ckpt_path=checkpoint,
-            cache_path=str(cache_path) if cache_path is not None else None,
-            source_cache_path=(
-                str(source_cache_path) if source_cache_path is not None else None
-            ),
             seed=int(options.seed),
             batch_size=int(options.batch_size),
             dataloader_num_workers=int(options.dataloader_num_workers),

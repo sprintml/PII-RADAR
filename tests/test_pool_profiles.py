@@ -23,7 +23,7 @@ from src.edit_regen.data.contracts import (
     profile_grammar,
     resolve_profile_keys,
 )
-from src.edit_regen.data.profiles.paired import QWEN_REPOSITORY, QWEN_REVISION
+from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 from src.edit_regen.data.profiles.pool import (
     ADDRESS_STREET_NUMBER_NORMALIZER,
     CachedPooledProfileDataset,

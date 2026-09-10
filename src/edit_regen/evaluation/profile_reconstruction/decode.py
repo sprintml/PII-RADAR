@@ -182,8 +182,7 @@ def load_configured_model(config: Mapping[str, Any], checkpoint: Path, device):
         )
     # Evaluation restores the target checkpoint explicitly, so the preset's
     # training-time ancestry must not run: warm-starting here would reload an
-    # unrelated checkpoint and, for topology-changing lineages such as the
-    # Q-Former arms, fail before the target checkpoint is ever read.
+    # unrelated checkpoint before the target checkpoint is ever read.
     model_args.initialization_ckpt_path = None
     model_args.pretrained_ckpt_path = None
     model, tokenizer = models.load_model_and_tokenizer(
