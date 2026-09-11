@@ -1,0 +1,8 @@
+# @package _global_
+
+defaults:
+  - /preset/regen/base
+  - override /data/conditioned: template_profile_ignore_personas
+  - _self_
+
+experiment_name: regen_ignore
