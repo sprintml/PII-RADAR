@@ -17,3 +17,40 @@ template_profile_conditioned_validation:
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_v2
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+
+# The same corpus restricted to templates that annotate nobody but the subject:
+# every placeholder is an edit and there is no third-party PII to copy.
+#
+# Build the cache with:
+#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
+#     --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v1
+template_profile_single_persona_train:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v1
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v1
+
+template_profile_single_persona_validation:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v1
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v1
+
+# The same corpus read as if every document were about one person: every mapped
+# placeholder is an edit, so personas the template tells apart share the source
+# profile's values in the input and the target profile's in the target.
+#
+# Build the cache with:
+#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
+#     --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v1
+template_profile_ignore_personas_train:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v1
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v1
+
+template_profile_ignore_personas_validation:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v1
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v1

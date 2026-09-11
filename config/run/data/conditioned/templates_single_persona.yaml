@@ -1,0 +1,14 @@
+# @package data
+
+# The template corpus restricted to single-persona documents: every annotated
+# placeholder belongs to the subject, so the row carries no third-party PII to
+# copy. Same variable-length contract as `templates`, whose sibling cache it is.
+name: template_profile_single_persona
+tasks:
+  - template_profile_single_persona_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_single_persona_validation
+eval_num_samples: null

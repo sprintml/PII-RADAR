@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import torch
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
@@ -16,6 +18,9 @@ from src.edit_regen.models.lora import (
     merge_qwen_attention_lora,
 )
 from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
+from src.edit_regen.trainer.profile_conditioned_regen import (
+    ProfileConditionedReGenTrainer,
+)
 
 
 def _tokenizer(padding_side):
@@ -222,3 +227,47 @@ def test_merging_native_lora_preserves_qwen_outputs():
     after = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
     torch.testing.assert_close(before, after, rtol=2e-5, atol=2e-5)
     assert not any(name.endswith((".lora_A", ".lora_B")) for name, _ in model.named_parameters())
+
+
+def test_conditioned_optimizer_gives_every_head_its_own_group():
+    """Both ReGen heads are trained, so both need a classified parameter group.
+
+    ``create_optimizer`` refuses to guess: an unclassified trainable parameter
+    aborts the run rather than silently inheriting the decoder's schedule.
+    """
+    model = ProfileConditionedQwen3RegenLM(_qwen_config())
+    model.encoder = nn.Identity()
+    model.projector = nn.Identity()
+    model.trainable_components = ("loras", "copy_gate", "frame_expand")
+    model._attach_frame_expansion(2, 0)
+    inject_qwen_attention_lora(model, rank=2, alpha=2, expected_layers=1)
+    model.finalize_trainability()
+
+    trainer = object.__new__(ProfileConditionedReGenTrainer)
+    trainer.model = model
+    trainer.optimizer = None
+    trainer.args = SimpleNamespace(
+        encoder_learning_rate=None,
+        projector_learning_rate=None,
+        decoder_lora_learning_rate=3e-4,
+        encoder_weight_decay=0.01,
+        decoder_lora_weight_decay=0.01,
+        copy_gate_learning_rate=None,
+        copy_gate_weight_decay=0.0,
+        frame_expand_learning_rate=2e-4,
+        frame_expand_weight_decay=0.0,
+        full_decoder_learning_rate=None,
+        full_decoder_weight_decay=0.01,
+        learning_rate=1e-3,
+        adam_beta1=0.9,
+        adam_beta2=0.999,
+        adam_epsilon=1e-8,
+    )
+
+    optimizer = ProfileConditionedReGenTrainer.create_optimizer(trainer)
+
+    groups = {group["name"]: group for group in optimizer.param_groups}
+    assert set(groups) == {"decoder_lora", "copy_gate", "frame_expand"}
+    assert groups["frame_expand"]["lr"] == 2e-4
+    assert groups["frame_expand"]["params"] == [model.frame_expand.weight]
+    assert groups["copy_gate"]["lr"] == 1e-3

@@ -9,6 +9,14 @@ placeholder -- third-party personas, and the types the 10M schema has no field
 for -- takes its original template value in both documents, which is copy
 supervision: PII that is not the subject's stays.
 
+``single_persona`` builds the variant of the same corpus that keeps only the
+templates annotating nobody but the subject, so every placeholder in the
+document is an edit and no third-party PII is present to copy.
+``ignore_personas`` builds the variant that reads the whole document as one
+person's: every mapped placeholder is an edit, so the personas a template tells
+apart share the source profile's values in the input and the target profile's
+in the target.
+
 Templates are rendered whole: no excerpting, windowing or text-length cap.
 Two documents are rejected rather than kept: one whose replacement, in any
 field, needs more than ``upsample_factor`` CTC frames per source token (the
@@ -206,14 +214,20 @@ def _kept_eligible(field: str, value: str) -> bool:
     return bool(value)
 
 
-def _merge_address_parts(spans: list[dict], template: str, subject: int) -> list[dict]:
+def _is_subject(persona: Any, subject: int | None) -> bool:
+    """Whose placeholder becomes an edit; ``subject=None`` means everybody's."""
+    return subject is None or int(persona) == subject
+
+
+def _merge_address_parts(spans: list[dict], template: str, subject: int | None) -> list[dict]:
     """Join a subject's adjacent building number and street into one street span."""
     merged: list[dict] = []
     for span in spans:
         previous = merged[-1] if merged else None
         if (
             previous is not None
-            and span["persona"] == subject == previous["persona"]
+            and span["persona"] == previous["persona"]
+            and _is_subject(span["persona"], subject)
             and {span["type"], previous["type"]} == ADDRESS_PARTS
             and ADDRESS_PART_GAP.match(template[previous["end"]:span["start"]])
         ):
@@ -222,6 +236,14 @@ def _merge_address_parts(spans: list[dict], template: str, subject: int) -> list
             continue
         merged.append(dict(span))
     return merged
+
+
+def annotates_other_personas(row: Mapping[str, Any], *, subject: int = SUBJECT_PERSONA) -> bool:
+    """Does the upstream annotation attribute any PII to someone but the subject?"""
+    return any(
+        int(item["persona"]) != subject
+        for item in (*row["spans"], *row["kept_pii"])
+    )
 
 
 def mapped_field(span: Mapping[str, Any], template: str) -> str | None:
@@ -236,20 +258,23 @@ def mapped_field(span: Mapping[str, Any], template: str) -> str | None:
 
 def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
-                  subject: int = SUBJECT_PERSONA) -> tuple[str, list[Slot], Counter]:
+                  subject: int | None = SUBJECT_PERSONA) -> tuple[str, list[Slot], Counter]:
     """Fill every placeholder that is not the subject's with its template value.
 
     Returns the filled text, the subject slots left to render from a profile
     (placeholders of a mapped type plus eligible kept AGE/SEX/IP values), and
     counts of what was filled: third-party PII of a mapped type
     (``third_party_mapped``) and unmapped placeholder types (``unmapped_<TYPE>``).
+
+    ``subject=None`` reads the document as one person's: every mapped
+    placeholder becomes a slot, whichever persona the annotation named.
     """
     counts: Counter = Counter()
     items: list[tuple[int, int, str, str, str]] = []
     ordered = sorted((dict(span) for span in spans), key=lambda s: (s["start"], s["end"]))
     for span in _merge_address_parts(ordered, template, subject):
         field = mapped_field(span, template)
-        if field is not None and span["persona"] == subject:
+        if field is not None and _is_subject(span["persona"], subject):
             items.append((span["start"], span["end"], "slot", field,
                           template[span["start"]:span["end"]]))
         else:
@@ -260,7 +285,7 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                 counts["third_party_mapped"] += 1
     for kept in kept_pii:
         field = KEPT_FIELDS.get(kept["label"])
-        if field and kept["persona"] == subject and _kept_eligible(field, kept["value"]):
+        if field and _is_subject(kept["persona"], subject) and _kept_eligible(field, kept["value"]):
             items.append((kept["start"], kept["end"], "slot", field, kept["value"]))
     items.sort(key=lambda item: (item[0], item[1]))
 
@@ -376,7 +401,9 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
                    upsample_factor=int(config["upsample_factor"]),
-                   max_document_tokens=int(config["max_document_tokens"]))
+                   max_document_tokens=int(config["max_document_tokens"]),
+                   single_persona=bool(config["single_persona"]),
+                   subject=None if config["ignore_personas"] else SUBJECT_PERSONA)
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -405,10 +432,14 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             maxima[split][key] = value
 
     for row in rows:
+        if _WORKER["single_persona"] and annotates_other_personas(row):
+            counts["skipped_other_persona_pii"] += 1
+            continue
         document_id = f"{row['source']}:{row['row_idx']}:{row['source_id']}"
         split = document_split(document_id, _WORKER["validation_percent"])
         try:
-            text, slots, plan_counts = plan_template(row["template"], row["spans"], row["kept_pii"])
+            text, slots, plan_counts = plan_template(row["template"], row["spans"], row["kept_pii"],
+                                                     subject=_WORKER["subject"])
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1
             continue
@@ -566,6 +597,8 @@ def build_template_profile_cache(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
     max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
+    single_persona: bool = False,
+    ignore_personas: bool = False,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -613,6 +646,8 @@ def build_template_profile_cache(
             "validation_percent": int(validation_percent),
             "upsample_factor": int(upsample_factor),
             "max_document_tokens": int(max_document_tokens),
+            "single_persona": bool(single_persona),
+            "ignore_personas": bool(ignore_personas),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -695,10 +730,12 @@ def build_template_profile_cache(
                 "root": str(templates_root),
                 "language": language,
                 "possible_leak": False,
-                "subject_persona": SUBJECT_PERSONA,
+                "subject_persona": None if ignore_personas else SUBJECT_PERSONA,
                 "span_fields": SPAN_FIELDS,
                 "kept_fields": KEPT_FIELDS,
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
+                "single_persona": bool(single_persona),
+                "ignore_personas": bool(ignore_personas),
                 "birth_cue": BIRTH_CUE.pattern,
                 "birth_cue_window": BIRTH_CUE_WINDOW,
                 "limit_per_source": limit_per_source,
@@ -733,6 +770,12 @@ def build_template_profile_cache(
             "document_id": "<source>:<row_idx>:<source_id>",
             "source_index": "row ordinal over the concatenated source shards before filtering",
             "third_party_policy": (
+                "every mapped placeholder is an edit whatever persona it was "
+                "annotated to, so the personas share one source and one target profile"
+                if ignore_personas else
+                "templates annotating any persona but the subject are dropped "
+                "(skipped.other_persona_pii)"
+                if single_persona else
                 "placeholders of personas other than the subject, and of unmapped types, "
                 "take their template value in both documents"
             ),
@@ -788,6 +831,7 @@ __all__ = [
     "CachedTemplateProfileDataset",
     "ProfilePool",
     "Slot",
+    "annotates_other_personas",
     "build_template_profile_cache",
     "document_split",
     "materialize_pool",

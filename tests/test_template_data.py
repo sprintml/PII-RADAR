@@ -295,6 +295,53 @@ def test_replacement_longer_than_the_factor_allows_is_rejected(tmp_path):
     assert tight["split_counts"]["train"] < generous["split_counts"]["train"]
 
 
+def test_single_persona_build_keeps_only_the_templates_about_one_person(tmp_path):
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        single_persona=True,
+    )
+    # The form names a referee and the referral is a third party's entirely;
+    # only the long document is about nobody but its subject.
+    assert manifest["split_counts"] == {"train": 1, "validation": 0}
+    assert manifest["skipped"] == {"no_mapped_pii": 1, "other_persona_pii": 2}
+    assert manifest["templates"]["single_persona"] is True
+    assert "third_party_mapped" not in manifest["filled"]
+    assert manifest["statistics"]["train"].get("copy_only_documents", 0) == 0
+
+
+def test_ignoring_personas_turns_every_mapped_placeholder_into_an_edit(tmp_path):
+    row = _template_rows()[0]
+    _, slots, counts = plan_template(row["template"], row["spans"], row["kept_pii"], subject=None)
+    # Both the subject and the referee are named from the same profile.
+    assert [slot.pii_type for slot in slots].count("name") == 2
+    assert counts["third_party_mapped"] == 0
+
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        ignore_personas=True,
+    )
+    # The third-party referral is now an edit like the rest; nothing is copy-only.
+    assert manifest["split_counts"] == {"train": 3, "validation": 0}
+    assert manifest["skipped"] == {"no_mapped_pii": 1}
+    assert manifest["templates"]["subject_persona"] is None
+    assert "third_party_mapped" not in manifest["filled"]
+    assert manifest["statistics"]["train"].get("copy_only_documents", 0) == 0
+
+
 def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     from src.edit_regen.data.natural import CachedNaturalProfileDataset
 

@@ -75,6 +75,16 @@ def main() -> None:
              "they fit Qwen3's positions; 0 keeps every document (default: %(default)s).",
     )
     parser.add_argument(
+        "--single-persona", action="store_true",
+        help="Keep only templates whose every annotation belongs to the subject, so the "
+             "document holds no third-party PII to copy.",
+    )
+    parser.add_argument(
+        "--ignore-personas", action="store_true",
+        help="Read every document as one person's: every mapped placeholder is an edit, so "
+             "the personas a template tells apart share the source and target profile.",
+    )
+    parser.add_argument(
         "--limit-per-source", type=int, default=None,
         help="Cap matching templates per source; for smoke builds.",
     )
@@ -92,7 +102,8 @@ def main() -> None:
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
         f"upsample_factor={args.upsample_factor} "
-        f"max_document_tokens={args.max_document_tokens or 'unbounded'}",
+        f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
+        f"personas={'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
@@ -111,6 +122,8 @@ def main() -> None:
         chunk_size=args.batch_size,
         upsample_factor=args.upsample_factor,
         max_document_tokens=args.max_document_tokens,
+        single_persona=args.single_persona,
+        ignore_personas=args.ignore_personas,
         limit_per_source=args.limit_per_source,
         force=args.force,
     )

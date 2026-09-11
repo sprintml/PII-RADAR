@@ -403,6 +403,8 @@ class TextTrainingArguments(HFTrainingArguments):
     decoder_lora_weight_decay: float = 0.01
     copy_gate_learning_rate: float | None = None
     copy_gate_weight_decay: float = 0.0
+    frame_expand_learning_rate: float | None = None
+    frame_expand_weight_decay: float = 0.0
     full_decoder_learning_rate: float | None = None
     full_decoder_weight_decay: float = 0.01
     posterior_learning_rate: float = 1.0e-4
@@ -488,6 +490,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "encoder_weight_decay",
             "decoder_lora_weight_decay",
             "copy_gate_weight_decay",
+            "frame_expand_weight_decay",
             "full_decoder_weight_decay",
             "posterior_weight_decay",
         ):
@@ -543,6 +546,7 @@ class TextTrainingArguments(HFTrainingArguments):
             "projector_learning_rate",
             "decoder_lora_learning_rate",
             "copy_gate_learning_rate",
+            "frame_expand_learning_rate",
             "full_decoder_learning_rate",
             "posterior_learning_rate",
         ):

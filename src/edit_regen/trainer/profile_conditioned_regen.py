@@ -47,6 +47,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             "decoder_lora": [],
             "full_decoder": [],
             "copy_gate": [],
+            "frame_expand": [],
         }
         unclassified = []
         for name, parameter in self.model.named_parameters():
@@ -58,6 +59,8 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
                 grouped["projector"].append(parameter)
             elif name.startswith("copy_gate."):
                 grouped["copy_gate"].append(parameter)
+            elif name.startswith("frame_expand."):
+                grouped["frame_expand"].append(parameter)
             elif name.endswith(".lora_A") or name.endswith(".lora_B"):
                 grouped["decoder_lora"].append(parameter)
             elif name.startswith("model.") or name.startswith("lm_head."):
@@ -87,6 +90,14 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             "copy_gate": (
                 self.args.copy_gate_learning_rate or self.args.learning_rate,
                 self.args.copy_gate_weight_decay,
+            ),
+            # The CTC frame expansion starts at stacked identities, so it is a
+            # head that has to move, not a warm-started one: its own group keeps
+            # it off the gate's schedule and away from the decoder's weight decay,
+            # which would pull those identities back towards zero.
+            "frame_expand": (
+                self.args.frame_expand_learning_rate or self.args.learning_rate,
+                self.args.frame_expand_weight_decay,
             ),
         }
         parameter_groups = [
