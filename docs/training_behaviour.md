@@ -304,6 +304,35 @@ document whose upsampled length would exceed Qwen3's 40,960 positions is
 dropped at build time as well. The length-grouped sampler bins on the source
 length, which the uniform factor scales without reordering.
 
+That sampler is `PrecomputedLengthGroupedSampler`, and it groups by length at
+the granularity of a *step across every rank* rather than a megabatch, which
+`transformers` does not. The difference is not cosmetic. Upstream permutes,
+cuts into megabatches, and sorts each one descending; Accelerate's
+`BatchSamplerShard` then hands batch `i` to rank `i % world_size`. Every
+megabatch therefore puts its longest documents at the same offset, and rank
+zero draws them for the whole run — a fixed straggler, not a stochastic one.
+On the template cache (1.23M rows, median 856 tokens, max 14,959), costing a
+microbatch as its padded positions plus an attention term over twice them,
+rank zero does **1.91x** the mean rank's work and **48%** of the world's GPU
+time is spent in the collective. The live signature is one device near capacity
+at full power beside peers holding a third of the memory at idle clocks, all
+reporting 100% utilization — that number is the NCCL spin, not work.
+
+`length_balanced_indices` sorts globally instead and cuts at
+`world_size * per_device`, so every rank in a step draws one length band:
+**1.0015x** and 0.15% idle on the same corpus, every rank within 0.03% of the
+mean, worst single step 1.12x. Nothing is dropped or truncated. Three details
+carry it. Ties break on a fresh permutation, so equal-length documents still
+batch together at random — 98.8% of that corpus sits in a tie group wider than
+a step, so batch composition stays about as mixed as a megabatch made it. A
+step keeps its internal sort, since padding to the longest row is the point of
+grouping, and the resulting lead microbatch is rolled along the ranks from step
+to step; without that roll rank zero keeps a 3% edge. Whole steps are then
+shuffled so length does not order the run, except that the longest step is
+pinned first — a world that cannot fit it should fail at once rather than an
+hour in — and the remainder too short to fill a step stays last, because a
+short run in the middle would shift every later batch onto a different rank.
+
 At inference `generate` runs the same pass, detects spans with the gate,
 CTC-decodes each span's argmax (collapse repeats, then remove blanks) and
 splices the results back into source-token coordinates, preserving every
