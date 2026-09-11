@@ -11,12 +11,12 @@ A target profile (a ``key:value; key:value`` string) is encoded by a fine-tuned
 ModernBERT into four pooled slots, mapped to the VAE posterior mean, and
 projected into the Qwen3 embedding space as a four-token soft prefix.  A
 bidirectional Qwen3-0.6B with rank-64 LoRA on the attention projections reads
-``[prefix | document]`` once, with the document upsampled: every token is
-followed by ``upsample_factor - 1`` PAD slots.  A copy gate at each token's own
-position marks it as *copied* or *edited*; each maximal run of edited tokens is
-a span, and its replacement is the greedy CTC decode (collapse repeats, drop
-PAD blanks) of the argmax over all of the span's positions, tokens and slots.
-Copied source tokens are preserved exactly.
+``[prefix | document]`` once, at one position per token.  A copy gate marks
+each token as *copied* or *edited*; each maximal run of edited tokens is a
+span.  A replacement may be longer than the span it replaces, so ``frame_expand``
+turns every token state in the span into ``upsample_factor`` CTC frames, and
+the replacement is the greedy CTC decode (collapse repeats, drop PAD blanks)
+of the argmax over those frames.  Copied source tokens are preserved exactly.
 
 Instead of a profile string the model can *sample* a profile latent from a
 DDIM prior trained on the same posterior space.  That prior is conditioned on
@@ -115,6 +115,8 @@ class ReGenConfig(PreTrainedConfig):
     lora_rank: int = 64
     lora_alpha: float = 64.0
     lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+    # CTC frames per source token, produced by frame_expand from the token's
+    # own state -- not extra sequence positions.
     upsample_factor: int = 2
     slot_token_id: int = 151643
     pad_token_id: int = 151643
@@ -527,15 +529,6 @@ def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
     return spans
 
 
-def upsample(input_ids: Tensor, attention_mask: Tensor, factor: int, slot_token_id: int) -> tuple[Tensor, Tensor]:
-    """Follow every token with ``factor - 1`` visible slot tokens; token ``i`` lands at ``i * factor``."""
-    ids = input_ids.repeat_interleave(factor, dim=1)
-    mask = attention_mask.repeat_interleave(factor, dim=1)
-    if factor > 1:
-        ids[:, torch.arange(ids.shape[1], device=ids.device) % factor != 0] = slot_token_id
-    return ids, mask
-
-
 def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
     """Collapse repeated tokens, then drop blanks: the standard greedy CTC decoder."""
     result, previous = [], None
@@ -655,6 +648,13 @@ class ReGenModel(PreTrainedModel):
             if hasattr(module, "is_causal"):
                 module.is_causal = False
         self.copy_gate = nn.Linear(config.llm_config.hidden_size, 1)
+        # One token state -> upsample_factor CTC frames. Trained weights carry
+        # the expansion; the identity init only matters before they are loaded.
+        self.frame_expand = nn.Linear(
+            config.llm_config.hidden_size,
+            config.upsample_factor * config.llm_config.hidden_size,
+            bias=False,
+        )
         self.tokenizer = None
         self.profile_tokenizer = None
         self.post_init()
@@ -670,6 +670,10 @@ class ReGenModel(PreTrainedModel):
             nn.init.ones_(module.alpha)
         elif isinstance(module, ProfileDDIM) and module.slot_embeddings is not None:
             nn.init.normal_(module.slot_embeddings, mean=0.0, std=0.02)
+        elif module is getattr(self, "frame_expand", None):
+            width = self.config.llm_config.hidden_size
+            with torch.no_grad():
+                module.weight.copy_(torch.eye(width).repeat(self.config.upsample_factor, 1))
 
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
@@ -768,6 +772,10 @@ class ReGenModel(PreTrainedModel):
         weight = self.model.embed_tokens.weight
         return F.linear(hidden.to(weight.dtype), weight)
 
+    def expand_frames(self, states: Tensor) -> Tensor:
+        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames."""
+        return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
+
     def _backbone(self, input_ids: Tensor, attention_mask: Tensor, prefix: Tensor) -> Tensor:
         """Run ``[prefix | tokens]`` through the bidirectional decoder; return token-aligned states."""
         inputs_embeds = self.model.embed_tokens(input_ids)
@@ -819,12 +827,10 @@ class ReGenModel(PreTrainedModel):
         valid = attention_mask.bool()
         pad_id = int(self.config.pad_token_id)
         slot_id = int(self.config.slot_token_id)
-        factor = int(self.config.upsample_factor)
 
         prefix = self.projector(profile_latents.to(device))
-        upsampled_ids, upsampled_mask = upsample(input_ids, attention_mask, factor, slot_id)
-        hidden = self._backbone(upsampled_ids, upsampled_mask, prefix)
-        copy_probabilities = self.copy_gate(hidden[:, ::factor]).squeeze(-1).sigmoid()
+        hidden = self._backbone(input_ids, attention_mask, prefix)
+        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
         edit_mask = copy_probabilities.lt(copy_thr) & valid
 
         sources, outputs, edits = [], [], []
@@ -833,9 +839,9 @@ class ReGenModel(PreTrainedModel):
             source = input_ids[row][positions].tolist()
             result, cursor, row_edits = [], 0, []
             for start, end in contiguous_spans(edit_mask[row][positions].tolist()):
-                low = int(positions[start]) * factor
-                high = (int(positions[end - 1]) + 1) * factor
-                predicted = self._lm_logits(hidden[row, low:high]).argmax(dim=-1).tolist()
+                low, high = int(positions[start]), int(positions[end - 1]) + 1
+                frames = self.expand_frames(hidden[row, low:high])
+                predicted = self._lm_logits(frames).argmax(dim=-1).tolist()
                 replacement = collapse_ctc(predicted, slot_id)
                 result.extend(source[cursor:start])
                 result.extend(replacement)
@@ -983,5 +989,4 @@ __all__ = [
     "ReGenOutput",
     "collapse_ctc",
     "contiguous_spans",
-    "upsample",
 ]

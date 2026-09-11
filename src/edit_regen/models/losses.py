@@ -60,26 +60,36 @@ def masked_gate_loss(
 def span_ctc_loss(
     hidden: Tensor,
     spans: Sequence[tuple[int, int, int, Sequence[int]]],
+    expand,
     unembedding,
     blank_token_id: int,
+    frames_per_token: int,
     chunk_positions: int = 256,
 ) -> Tensor:
     """Summed CTC over every span of a batch, in one dynamic program.
 
-    ``spans`` are ``(row, start, end, target)`` with the bounds in upsampled
-    positions. Two things keep this off the critical path. Every span's slots
-    are gathered into one flat tensor, so the vocabulary projection and the CTC
-    recursion each run once for the batch instead of once per span. And each
-    row is reduced to the classes the batch's targets name, the blank, and one
-    trailing class holding the rest of the vocabulary's mass -- which keeps the
-    float32 tensor at ``[slots, alphabet]`` and changes neither the loss nor
-    its gradient.
+    ``spans`` are ``(row, start, end, target)`` with the bounds in *padded
+    source-token* positions. A span's CTC frames are not sequence positions:
+    ``expand`` turns each of its ``end - start`` token states into
+    ``frames_per_token`` consecutive frames, so the backbone never carries a
+    position whose only purpose is to be decoded from. Capacity is therefore
+    ``frames_per_token`` per source token, as it was when the frames were
+    interleaved PAD slots, and the caches are keyed on exactly that bound.
 
-    Each chunk of the projection is checkpointed on its own, so the transient
-    ``[chunk, vocabulary]`` tensor is bounded by ``chunk_positions`` rather
-    than by how many slots the batch holds. Checkpointing the whole loss
-    instead would keep one such tensor per chunk alive through the recompute,
-    which grows with span count and so with document length.
+    Two things keep this off the critical path. Every span's states are
+    gathered into one flat tensor, so the expansion, the vocabulary projection
+    and the CTC recursion each run once for the batch instead of once per span.
+    And each row is reduced to the classes the batch's targets name, the blank,
+    and one trailing class holding the rest of the vocabulary's mass -- which
+    keeps the float32 tensor at ``[frames, alphabet]`` and changes neither the
+    loss nor its gradient.
+
+    Expansion and projection are checkpointed together, one chunk at a time, so
+    the transient ``[frames, vocabulary]`` tensor is bounded by
+    ``chunk_positions`` frames rather than by how many the batch holds.
+    Checkpointing the whole loss instead would keep one such tensor per chunk
+    alive through the recompute, which grows with span count and so with
+    document length.
 
     The log probabilities are accumulated in at least float32, whatever the
     autocast dtype. Capacity and blank violations raise, rather than silently
@@ -87,19 +97,22 @@ def span_ctc_loss(
     """
     if not spans:
         raise ValueError("span_ctc_loss needs at least one span")
+    if frames_per_token < 1:
+        raise ValueError("frames_per_token must be positive")
     targets = [[int(token) for token in target] for *_, target in spans]
-    slot_counts = [end - start for _, start, end, _ in spans]
-    for target, capacity in zip(targets, slot_counts, strict=True):
+    token_counts = [end - start for _, start, end, _ in spans]
+    frame_counts = [count * frames_per_token for count in token_counts]
+    for target, capacity in zip(targets, frame_counts, strict=True):
         if not target or ctc_minimum_length(target) > capacity:
             raise ValueError(
-                f"CTC target needs {ctc_minimum_length(target)} slots, got {capacity}"
+                f"CTC target needs {ctc_minimum_length(target)} frames, got {capacity}"
             )
         if blank_token_id in target:
             raise ValueError("The CTC blank must not occur in a replacement target")
 
     device = hidden.device
     rows = torch.tensor(
-        [row for (row, _, _, _), count in zip(spans, slot_counts, strict=True)
+        [row for (row, _, _, _), count in zip(spans, token_counts, strict=True)
          for _ in range(count)],
         dtype=torch.long, device=device,
     )
@@ -123,36 +136,39 @@ def span_ctc_loss(
     ceiling = 1.0 - torch.finfo(accumulate).eps
 
     def project(states: Tensor) -> Tensor:
-        logits = unembedding(states).to(accumulate)
+        logits = unembedding(expand(states)).to(accumulate)
         kept = logits.index_select(-1, classes) - logits.logsumexp(-1, keepdim=True)
         rest = torch.log1p(-kept.logsumexp(-1, keepdim=True).exp().clamp(max=ceiling))
         return torch.cat((kept, rest), dim=-1)
 
+    # Chunk the source states, so the transient the checkpoint bounds is the
+    # expanded one: ``chunk_positions`` frames, not that many times the factor.
+    stride = max(1, chunk_positions // frames_per_token)
     log_probs = torch.cat(
         [
             checkpoint(project, states, use_reentrant=False)
-            for states in hidden[rows, columns].split(chunk_positions)
+            for states in hidden[rows, columns].split(stride)
         ]
     )
 
-    slots = max(slot_counts)
+    frames = max(frame_counts)
     length = max(len(target) for target in targets)
     destination = torch.tensor(
-        [index * slots + slot
-         for index, count in enumerate(slot_counts) for slot in range(count)],
+        [index * frames + frame
+         for index, count in enumerate(frame_counts) for frame in range(count)],
         dtype=torch.long, device=device,
     )
-    padded = log_probs.new_zeros(len(spans) * slots, log_probs.shape[-1]).index_copy(
+    padded = log_probs.new_zeros(len(spans) * frames, log_probs.shape[-1]).index_copy(
         0, destination, log_probs
     )
     return F.ctc_loss(
-        padded.view(len(spans), slots, log_probs.shape[-1]).transpose(0, 1),
+        padded.view(len(spans), frames, log_probs.shape[-1]).transpose(0, 1),
         torch.tensor(
             [[reduced[token] for token in target] + [0] * (length - len(target))
              for target in targets],
             dtype=torch.long, device=device,
         ),
-        torch.tensor(slot_counts, dtype=torch.long),
+        torch.tensor(frame_counts, dtype=torch.long),
         torch.tensor([len(target) for target in targets], dtype=torch.long),
         blank=blank,
         reduction="sum",

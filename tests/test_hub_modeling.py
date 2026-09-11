@@ -15,7 +15,6 @@ from src.edit_regen.hub.modeling_regen import (
     ReGenModel,
     collapse_ctc,
     contiguous_spans,
-    upsample,
 )
 
 MODELING_FILE = Path("src/edit_regen/hub/modeling_regen.py")
@@ -183,8 +182,6 @@ def test_regenerate_modes(exported):
 
 def test_span_helpers():
     assert contiguous_spans([False, True, True, False, True]) == [(1, 3), (4, 5)]
-    ids, mask = upsample(torch.tensor([[0, 7, 8]]), torch.tensor([[0, 1, 1]]), 2, 0)
-    assert ids.tolist() == [[0, 0, 7, 0, 8, 0]] and mask.tolist() == [[0, 0, 1, 1, 1, 1]]
     assert collapse_ctc([5, 5, 0, 6, 0], 0) == [5, 6]
 
 
@@ -244,7 +241,7 @@ def _real_regen_is_single_pass() -> bool:
         return False
     import json
 
-    return json.loads(sidecar.read_text()).get("objective") == "single-pass-upsampled-ctc-v1"
+    return json.loads(sidecar.read_text()).get("objective") == "single-pass-expanded-ctc-v1"
 
 
 @pytest.mark.skipif(

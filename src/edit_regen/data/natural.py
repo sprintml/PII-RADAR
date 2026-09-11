@@ -1,10 +1,10 @@
 """Variable-length profile edits in real documents, with auditable alignment.
 
 The source-side labels supervise detection only. ``edit_spans`` carry the true,
-independently tokenized replacement sequence. A replacement is decoded from its
-own span's positions after the model upsamples the document by a fixed factor,
-so a builder rejects a document whose replacement needs more than
-``upsample_factor`` positions per source token (:func:`required_upsample_factor`)
+independently tokenized replacement sequence. A replacement is decoded from the CTC
+frames its own span's token states expand into, a fixed number per token, so a
+builder rejects a document whose replacement needs more than
+``upsample_factor`` frames per source token (:func:`required_upsample_factor`)
 and records the widest factor it kept in the manifest; the reader refuses a
 model whose factor is narrower.
 """
@@ -127,7 +127,7 @@ def ctc_minimum_length(ids: Sequence[int]) -> int:
 
 
 def required_upsample_factor(edit: Mapping[str, Any]) -> int:
-    """Return the smallest positions-per-token factor that fits one edit's target."""
+    """Return the smallest CTC-frames-per-token factor that fits one edit's target."""
     span_length = int(edit["source_end"]) - int(edit["source_start"])
     if span_length <= 0:
         raise ValueError("An edit span must cover at least one source token")
@@ -209,7 +209,7 @@ class CachedNaturalProfileDataset(Dataset):
         raise RuntimeError(f"Natural profile cache at {self.cache_path}: {message}")
 
     def validate_upsample_factor(self, upsample_factor: int) -> None:
-        """Refuse a model that upsamples less than this cache's widest edit needs.
+        """Refuse a model with fewer CTC frames than this cache's widest edit needs.
 
         The bound is a property of the cache, recorded when it was built, so it
         is read rather than recomputed. Nothing is dropped or truncated here:

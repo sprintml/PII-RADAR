@@ -1,4 +1,0 @@
-# @package model.trainable
-
-name: loras_copy_gate
-components: [loras, copy_gate]

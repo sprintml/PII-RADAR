@@ -11,9 +11,9 @@ supervision: PII that is not the subject's stays.
 
 Templates are rendered whole: no excerpting, windowing or text-length cap.
 Two documents are rejected rather than kept: one whose replacement, in any
-field, needs more than ``upsample_factor`` positions per source token (the
-model decodes a replacement from its own span's upsampled positions), and one
-whose upsampled document would not fit Qwen3's 40,960 positions.
+field, needs more than ``upsample_factor`` CTC frames per source token (the
+model decodes a replacement from the frames its own span expands into), and
+one that would not fit Qwen3's 40,960 positions.
 
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`); only the manifest algorithm differs.
@@ -89,16 +89,16 @@ DEFAULT_LANGUAGE = "en"
 DEFAULT_VALIDATION_PERCENT = 1
 DEFAULT_SEED = 20260910
 DEFAULT_CHUNK_SIZE = 256
-# The model reads each document once, upsampled: every source token followed by
-# upsample_factor - 1 PAD slots, and a replacement is decoded from its own
-# span's positions. A document whose replacement in any field needs a larger
+# The model reads each document once, one position per source token, and
+# decodes a replacement from the upsample_factor CTC frames each of its span's
+# tokens expands into. A document whose replacement in any field needs a larger
 # factor than this is rejected (skipped.replacement_too_long), so the cache
 # loads at model.architecture.upsample_factor equal to it.
 DEFAULT_UPSAMPLE_FACTOR = 2
 # Qwen3 has 40,960 positions; the profile prefix takes a few of them. A document
-# whose upsampled length exceeds this is dropped (skipped.document_too_long)
-# rather than aborting a run hours in. No real template comes close. 0 disables.
-DEFAULT_MAX_UPSAMPLED_TOKENS = 40_000
+# longer than this is dropped (skipped.document_too_long) rather than aborting a
+# run hours in. No real template comes close. 0 disables.
+DEFAULT_MAX_DOCUMENT_TOKENS = 40_000
 DEFAULT_PROFILE_CACHE = (
     "data/10M_profiles/cache/"
     "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -376,7 +376,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
                    upsample_factor=int(config["upsample_factor"]),
-                   max_upsampled_tokens=int(config["max_upsampled_tokens"]))
+                   max_document_tokens=int(config["max_document_tokens"]))
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -436,8 +436,8 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts["skipped_token_alignment"] += 1
             continue
         edits = pair["edit_spans"]
-        upsampled = len(pair["input_ids"]) * _WORKER["upsample_factor"]
-        if _WORKER["max_upsampled_tokens"] and upsampled > _WORKER["max_upsampled_tokens"]:
+        document_tokens = len(pair["input_ids"])
+        if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
             counts["skipped_document_too_long"] += 1
             continue
         required_factor = max((required_upsample_factor(edit) for edit in edits), default=0)
@@ -473,7 +473,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         bump(split, "max_edit_spans", len(edits))
         bump(split, "max_source_tokens", len(pair["input_ids"]))
         bump(split, "max_target_tokens", len(pair["target_input_ids"]))
-        bump(split, "max_upsampled_tokens", upsampled)
+        bump(split, "max_document_tokens", document_tokens)
     return chunk_index, records, counts, maxima
 
 
@@ -565,7 +565,7 @@ def build_template_profile_cache(
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
-    max_upsampled_tokens: int = DEFAULT_MAX_UPSAMPLED_TOKENS,
+    max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -581,8 +581,8 @@ def build_template_profile_cache(
         raise ValueError("chunk_size must be positive")
     if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
         raise ValueError("upsample_factor must be a positive integer")
-    if int(max_upsampled_tokens) < 0:
-        raise ValueError("max_upsampled_tokens must be non-negative (0 disables the cap)")
+    if int(max_document_tokens) < 0:
+        raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
@@ -612,7 +612,7 @@ def build_template_profile_cache(
             "split_seed": int(split_seed), "seed": int(seed),
             "validation_percent": int(validation_percent),
             "upsample_factor": int(upsample_factor),
-            "max_upsampled_tokens": int(max_upsampled_tokens),
+            "max_document_tokens": int(max_document_tokens),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -721,12 +721,12 @@ def build_template_profile_cache(
             ),
             "upsampling": {
                 "factor": int(upsample_factor),
-                "max_upsampled_tokens": int(max_upsampled_tokens) or None,
+                "max_document_tokens": int(max_document_tokens) or None,
                 "policy": (
                     "documents whose replacement in any field needs more than factor "
-                    "positions per source token are dropped (skipped.replacement_too_long); "
-                    "documents whose source tokens times factor exceed max_upsampled_tokens "
-                    "are dropped (skipped.document_too_long)"
+                    "CTC frames per source token are dropped (skipped.replacement_too_long); "
+                    "documents longer than max_document_tokens are dropped "
+                    "(skipped.document_too_long)"
                 ),
             },
             "document_split": f"sha256(document_id) modulo 100 < {int(validation_percent)} validation",

@@ -109,4 +109,7 @@ def test_rank_without_editable_spans_still_reaches_the_backward():
     # DDP requires every rank to produce a gradient for every trained
     # parameter, including the rank whose replacement loss is a plain zero.
     for _, _, names in results:
-        assert names == ["copy_gate.bias", "copy_gate.weight", "lora_A", "lora_B"]
+        assert names == [
+            "copy_gate.bias", "copy_gate.weight", "frame_expand.weight",
+            "lora_A", "lora_B",
+        ]

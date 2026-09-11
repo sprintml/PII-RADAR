@@ -1,14 +1,28 @@
 """Profile-conditioned bidirectional ReGen on Qwen3, and its tokenizer.
 
-One pass. The document is upsampled by ``upsample_factor``: every source token
-is followed by ``upsample_factor - 1`` PAD slots, and the bidirectional decoder
-reads ``[profile prefix | upsampled document]`` once. The copy gate scores the
-state at each token's own position. Each edited span's replacement is read
-from all of its positions, the tokens and their slots, with a PAD-blank CTC
-loss, so a replacement may be up to ``upsample_factor`` times the length of
-the span it replaces. Inference is the same pass: gate, then CTC-collapse the
-argmax over each detected span. PAD is both the slot filler and the CTC blank,
-so the objective adds no parameter, embedding row, or output head.
+One pass, one position per source token. The bidirectional decoder reads
+``[profile prefix | document]`` once; the copy gate scores each token's state.
+A replacement may be longer than the span it replaces, so CTC needs more
+frames than the span has tokens -- but a frame need not be a sequence
+position. ``frame_expand`` turns one token state into ``upsample_factor``
+frames, and the PAD-blank CTC loss runs over a span's
+``upsample_factor * span_length`` frames. Inference is the same pass: gate,
+expand each detected span, then CTC-collapse the argmax.
+
+Interleaving PAD slots into the sequence instead would buy nothing here.
+Attention is bidirectional, so a slot after token ``i`` attends over exactly
+the key/value set token ``i`` does, its input embedding is a constant, and its
+only other input is its position -- which is what a per-frame transform of the
+token's own state encodes. It would cost a doubled sequence, quadrupled
+attention, for states that are read at 6.5% of positions: the rest of the
+document is copied, and the slots behind it were computed by every layer and
+then discarded. CTC's likelihood already factorizes over frames given the
+backbone, so nothing the loss exploits is lost by making them siblings rather
+than neighbours.
+
+PAD is both the blank and the padding token, so the objective adds one
+``hidden x upsample_factor * hidden`` matrix and no embedding row or output
+head.
 """
 
 from __future__ import annotations
@@ -50,7 +64,7 @@ from .profile_projector import ProfileProjector
 
 COPY_TOKEN = "[COPY]"
 
-# Positions per vocabulary projection while decoding, which bounds the
+# CTC frames per vocabulary projection while decoding, which bounds the
 # transient logit tensor on a document with very many detected spans.
 DECODE_CHUNK_POSITIONS = 1024
 
@@ -98,16 +112,17 @@ class RegenLMGenerationOutput(NamedTuple):
     edit_mask: Tensor
 
 
-def upsampled_span_bounds(
-    positions: Tensor, source_start: int, source_end: int, factor: int
+def padded_span_bounds(
+    positions: Tensor, source_start: int, source_end: int
 ) -> tuple[int, int]:
-    """Map a span in unpadded source coordinates onto upsampled padded positions."""
+    """Map a span in unpadded source coordinates onto padded sequence positions.
+
+    ``positions`` are the row's unmasked columns. The span's CTC frames come
+    from expanding these token states, so no factor enters here.
+    """
     if not 0 <= source_start < source_end <= positions.numel():
         raise ValueError("Source spans must be nonempty and in bounds")
-    return (
-        int(positions[source_start]) * factor,
-        (int(positions[source_end - 1]) + 1) * factor,
-    )
+    return int(positions[source_start]), int(positions[source_end - 1]) + 1
 
 
 def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
@@ -140,8 +155,9 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
     the story-aligned states feed a copy gate and the shared unembedding.
     """
 
-    # Set by attach_profile_conditioning. PAD fills the ``upsample_factor - 1``
-    # slots after every token and is the CTC blank.
+    # Set by attach_profile_conditioning. ``upsample_factor`` is how many CTC
+    # frames one source token expands into, which bounds how much longer a
+    # replacement may be than the span it replaces. PAD is the CTC blank.
     upsample_factor: int = 2
     slot_token_id: int | None = None
 
@@ -204,21 +220,42 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.trainable_components = tuple(trainable_config.components)
         self.lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
-        self._attach_upsampling(upsample_factor, slot_token_id)
+        self._attach_frame_expansion(upsample_factor, slot_token_id)
 
-    def _attach_upsampling(self, upsample_factor: int, slot_token_id: int | None) -> None:
-        """Record the upsampling contract: the factor and the PAD slot/blank token."""
+    def _attach_frame_expansion(
+        self, upsample_factor: int, slot_token_id: int | None
+    ) -> None:
+        """Attach the CTC frame expansion: the factor, its matrix, and the blank.
+
+        ``frame_expand`` is initialized to ``upsample_factor`` stacked
+        identities plus a small perturbation, so an untrained model reads each
+        token's own state once per frame. The perturbation is not decoration:
+        exact identities would make a span's frames equal, and while CTC's
+        forward-backward does give frame ``t`` a different gradient from frame
+        ``t + 1``, starting off the symmetric point costs nothing and removes
+        the question.
+        """
         if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
             raise ValueError("upsample_factor must be a positive integer")
         if slot_token_id is None:
             raise ValueError(
-                "The CTC objective needs a slot token; PAD is both the upsampling "
-                "filler and the CTC blank"
+                "The CTC objective needs a blank token; PAD is both the batch "
+                "padding and the CTC blank"
             )
         if not 0 <= int(slot_token_id) < self.get_output_embeddings().out_features:
-            raise ValueError("The slot token must be an existing output-vocabulary token")
+            raise ValueError("The blank must be an existing output-vocabulary token")
         self.upsample_factor = int(upsample_factor)
         self.slot_token_id = int(slot_token_id)
+        unembedding = self.get_output_embeddings().weight
+        width = unembedding.shape[1]
+        self.frame_expand = nn.Linear(
+            width, self.upsample_factor * width, bias=False,
+            device=unembedding.device, dtype=unembedding.dtype,
+        )
+        with torch.no_grad():
+            identities = torch.eye(width).repeat(self.upsample_factor, 1)
+            noise = torch.randn(identities.shape) * (0.02 / width**0.5)
+            self.frame_expand.weight.copy_((identities + noise).to(unembedding.dtype))
 
     def _attach_reconstruction_posterior(self, metadata: Mapping) -> None:
         """Restore the VAE conditioning topology without introducing trainables."""
@@ -380,6 +417,8 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             self.projector.requires_grad_(True)
         if "copy_gate" in components:
             self.copy_gate.requires_grad_(True)
+        if "frame_expand" in components:
+            self.frame_expand.requires_grad_(True)
         if "loras" in components:
             for name, parameter in self.named_parameters():
                 if name.endswith(".lora_A") or name.endswith(".lora_B"):
@@ -422,33 +461,23 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         if callable(encoder_method):
             encoder_method()
 
-    def upsample(self, input_ids: Tensor, attention_mask: Tensor) -> tuple[Tensor, Tensor]:
-        """Follow every token with ``upsample_factor - 1`` visible PAD slots.
+    def expand_frames(self, states: Tensor) -> Tensor:
+        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames.
 
-        Token ``i`` lands at position ``i * upsample_factor``; batch padding
-        stays invisible because its mask is repeated along with it.
+        Frames stay in token order: token ``i``'s frames occupy
+        ``i * upsample_factor`` onward, which is what makes a span's frame
+        block contiguous and its capacity proportional to its length.
         """
-        factor = self.upsample_factor
-        ids = input_ids.repeat_interleave(factor, dim=1)
-        mask = attention_mask.repeat_interleave(factor, dim=1)
-        if factor > 1:
-            slots = torch.arange(ids.shape[1], device=ids.device) % factor != 0
-            ids[:, slots] = int(self.slot_token_id)
-        return ids, mask
-
-    def token_states(self, hidden: Tensor) -> Tensor:
-        """Select each source token's own state from the upsampled states."""
-        return hidden[:, :: self.upsample_factor]
+        return self.frame_expand(states).view(-1, self.frame_expand.in_features)
 
     def span_bounds(
         self, attention_mask_row: Tensor, source_start: int, source_end: int
     ) -> tuple[int, int]:
-        """Map a span in unpadded source coordinates to upsampled padded positions."""
-        return upsampled_span_bounds(
+        """Map a span in unpadded source coordinates to padded sequence positions."""
+        return padded_span_bounds(
             attention_mask_row.nonzero(as_tuple=True)[0],
             source_start,
             source_end,
-            self.upsample_factor,
         )
 
     def forward(
@@ -462,7 +491,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         profile_code=None,
         **kwargs,
     ) -> RegenLMOutput | dict[str, Tensor]:
-        """One upsampled pass: gate on the tokens, CTC on the spans."""
+        """One pass: gate on the tokens, CTC on frames expanded from the spans."""
         del kwargs
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids)
@@ -473,7 +502,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             encoder_attention_mask=encoder_attention_mask,
             profile_code=profile_code,
         )
-        copy_logits = self.copy_gate(self.token_states(hidden)).squeeze(-1)
+        copy_logits = self.copy_gate(hidden).squeeze(-1)
         if labels is None:
             return {"copy_logits": copy_logits}
         if edit_spans is None:
@@ -524,8 +553,8 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         """Return the mean-per-target-token CTC loss over every span, and that count.
 
         No gate logic: the caller owns detection. Spans are read in source
-        coordinates; the states supervising a span are its tokens' positions
-        and their slots, so capacity is ``upsample_factor`` times its length.
+        coordinates; a span is supervised by the frames its own token states
+        expand into, so capacity is ``upsample_factor`` times its length.
         Bounds are resolved against a host copy of the mask, so a batch of
         spans costs one device synchronization rather than two per span.
         """
@@ -537,20 +566,27 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         for row, row_spans in enumerate(edit_spans):
             positions = mask[row].nonzero(as_tuple=True)[0]
             for span in row_spans:
-                start, end = upsampled_span_bounds(
+                start, end = padded_span_bounds(
                     positions,
                     int(span["source_start"]),
                     int(span["source_end"]),
-                    self.upsample_factor,
                 )
                 target = [int(token) for token in span["target_ids"]]
                 spans.append((row, start, end, target))
                 target_tokens += len(target)
         if not spans:
-            return zero, 0
+            # frame_expand is reached only through a span, so a rank whose
+            # microbatch has none must connect it by hand: DDP requires every
+            # rank to produce a gradient for every trained parameter.
+            return zero + self.frame_expand.weight.sum() * 0.0, 0
 
         total = span_ctc_loss(
-            hidden, spans, self.get_output_embeddings(), self.slot_token_id
+            hidden,
+            spans,
+            self.expand_frames,
+            self.get_output_embeddings(),
+            self.slot_token_id,
+            self.upsample_factor,
         )
         return zero + total / target_tokens, target_tokens
 
@@ -565,7 +601,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         copy_threshold: float = 0.5,
         **kwargs,
     ) -> RegenLMGenerationOutput:
-        """Detect spans, CTC-decode each one, and splice; copied IDs are preserved."""
+        """Detect spans, CTC-decode the frames each expands into, and splice.
+
+        Copied IDs are preserved exactly: only detected spans are rewritten.
+        """
         del kwargs
         if input_ids.ndim != 2:
             raise ValueError("Expected input IDs shaped [B, T].")
@@ -584,11 +623,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             profile_code=profile_code,
         )
         valid = attention_mask.bool()
-        copy_probabilities = self.copy_gate(self.token_states(hidden)).squeeze(-1).sigmoid()
+        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
         edit_mask = copy_probabilities.lt(copy_threshold) & valid
 
         # Plan every detected span on the host first, so the decode is one
-        # projection over all of their slots rather than one per span.
+        # expansion and projection over all of their states, not one per span.
         mask, ids, edits = attention_mask.bool().cpu(), input_ids.cpu(), edit_mask.cpu()
         rows: list[int] = []
         columns: list[int] = []
@@ -600,10 +639,9 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             sources.append(ids[row][keep].tolist())
             plan = []
             for start, end in contiguous_spans(edits[row][keep].tolist()):
-                low, high = upsampled_span_bounds(
-                    positions, start, end, self.upsample_factor
-                )
-                plan.append((start, end, len(columns), high - low))
+                low, high = padded_span_bounds(positions, start, end)
+                frames = (high - low) * self.upsample_factor
+                plan.append((start, end, len(columns) * self.upsample_factor, frames))
                 rows.extend([row] * (high - low))
                 columns.extend(range(low, high))
             plans.append(plan)
@@ -611,12 +649,17 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         predicted: list[int] = []
         if columns:
             unembedding = self.get_output_embeddings()
-            slots = hidden[
+            states = hidden[
                 torch.tensor(rows, dtype=torch.long, device=hidden.device),
                 torch.tensor(columns, dtype=torch.long, device=hidden.device),
             ]
-            for chunk in slots.split(DECODE_CHUNK_POSITIONS):
-                predicted.extend(unembedding(chunk).argmax(dim=-1).tolist())
+            # Chunk the source states so the transient logit tensor is bounded
+            # in frames, which is what the projection actually produces.
+            stride = max(1, DECODE_CHUNK_POSITIONS // self.upsample_factor)
+            for chunk in states.split(stride):
+                predicted.extend(
+                    unembedding(self.expand_frames(chunk)).argmax(dim=-1).tolist()
+                )
 
         sequences = []
         for source, plan in zip(sources, plans, strict=True):
@@ -640,11 +683,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         profile_code=None,
         **kwargs,
     ) -> Tensor:
-        """Prepend a projected target profile to the upsampled document; return its states.
+        """Prepend a projected target profile to the document; return its token states.
 
-        The result has ``upsample_factor`` positions per source token: token
-        ``i`` at ``i * upsample_factor`` (see :meth:`token_states`), its slots
-        right after it.
+        The result is one state per source token, aligned with ``input_ids``:
+        the CTC frames are made from these by :meth:`expand_frames`, not by
+        carrying extra positions through the backbone.
         """
         if encoder_input_ids is None and profile_code is None:
             raise ValueError(
@@ -670,8 +713,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         elif attention_mask.shape != (batch_size, sequence_length):
             raise ValueError("Story attention mask must match story inputs")
 
-        upsampled_ids, upsampled_mask = self.upsample(input_ids, attention_mask)
-        inputs_embeds = self.get_input_embeddings()(upsampled_ids)
+        inputs_embeds = self.get_input_embeddings()(input_ids)
         pooled = (
             self.encoder(encoder_input_ids, encoder_attention_mask)
             if profile_code is None
@@ -692,10 +734,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         combined_embeds = torch.cat((prefix, inputs_embeds), dim=1)
         prefix_mask = torch.ones(
             (batch_size, self.encoder.output_slots),
-            device=upsampled_mask.device,
-            dtype=upsampled_mask.dtype,
+            device=attention_mask.device,
+            dtype=attention_mask.dtype,
         )
-        combined_mask = torch.cat((prefix_mask, upsampled_mask), dim=1)
+        combined_mask = torch.cat((prefix_mask, attention_mask), dim=1)
         combined_positions = combined_mask.long().cumsum(dim=1) - 1
         combined_positions.masked_fill_(~combined_mask.bool(), 0)
         limit = getattr(self.config, "max_position_embeddings", None)
@@ -746,7 +788,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             },
             "trainable_components": list(self.trainable_components),
             "initialization_ancestry": dict(self.initialization_ancestry),
-            "objective": "single-pass-upsampled-ctc-v1",
+            "objective": "single-pass-expanded-ctc-v1",
             "upsample_factor": int(self.upsample_factor),
             "slot_token_id": self.slot_token_id,
         }
@@ -765,6 +807,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
                 or name.startswith("posterior.")
                 or name.startswith("projector.")
                 or name.startswith("copy_gate.")
+                or name.startswith("frame_expand.")
             )
             if self.lora_merged:
                 include |= name.startswith("model.") or name.startswith("lm_head.")

@@ -239,7 +239,7 @@ LM. For example:
 ```bash
 bash bash_scripts/train.bash \
   preset=regen/base \
-  model/trainable=full_decoder_copy_gate
+  model/trainable=full_decoder_heads
 ```
 
 The conditioned evaluator runs on the benchmark tasks in
@@ -254,33 +254,84 @@ in one pass. The cached row carries detection labels in source coordinates and
 the true replacement separately, in `edit_spans`; the collator passes that
 ragged list through as a model input rather than folding it into the labels.
 
-`ProfileConditionedQwen3RegenLM.forward_backbone` upsamples the document by
-`model.architecture.upsample_factor` (default 2): every source token is
-followed by `upsample_factor - 1` PAD slots, and the bidirectional decoder
-reads `[profile prefix | upsampled document]` once. The copy gate scores the
-state at each token's own position (`token_states`), so `copy_logits` stay in
-source coordinates. Each edit span's replacement is scored with `F.ctc_loss`
-in float32, PAD as the blank, over all of the span's upsampled positions
-(`span_bounds`), so a replacement may be up to `upsample_factor` times the
-length of the span it replaces.
+`ProfileConditionedQwen3RegenLM.forward_backbone` reads
+`[profile prefix | document]` once, at one position per source token. The copy
+gate scores each token's state directly, so `copy_logits` stay in source
+coordinates. A replacement may be longer than the span it replaces, so CTC
+needs more frames than the span has tokens -- but a frame need not be a
+sequence position. `frame_expand`, one `hidden x upsample_factor * hidden`
+matrix, turns each token state into `upsample_factor` consecutive frames
+(`expand_frames`), and each edit span's replacement is scored with
+`F.ctc_loss` in float32, PAD as the blank, over its
+`upsample_factor * span_length` frames.
 
-A batch's spans are scored in one call (`span_ctc_loss`). Their slots are
+**Why the frames are not positions.** The objective used to interleave
+`upsample_factor - 1` PAD slots into the sequence and decode from those. On
+this corpus only **6.5%** of source tokens fall inside an edit span (8.0 spans
+per document, 7.6 tokens each), and nothing reads a slot outside one: the gate
+reads token states, the loss and the decoder gather span positions. So 93.5%
+of the slots were computed by all 28 layers and then discarded, at a doubled
+sequence and quadrupled attention. Nothing was bought with them. Attention
+here is bidirectional (`config.is_causal = False`), so a slot after token `i`
+attends over exactly the key/value set token `i` does; its input embedding is
+a constant PAD and its only other input is its position, which is what a
+per-frame transform of the token's own state encodes. And CTC's likelihood
+already factorizes over frames given the backbone, so the loss never exploited
+whatever the slots might have learned from each other.
+
+Measured on an A40 with `.cache/ctc_bench/bench_expansion.py`, which times both
+shapes against the same weights and the same spans -- bf16 autocast, gradient
+checkpointing, `upsample_factor` 2:
+
+| batch | tokens | spans | upsampled ms / GiB | expanded ms / GiB | speedup | memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| p50 x 4 | 856 | 39 | 904 / 3.4 | 484 / 3.2 | 1.87x | 1.06x |
+| p50 x 8 | 856 | 65 | 1727 / 4.8 | 899 / 4.1 | 1.92x | 1.17x |
+| p50 x 16 | 856 | 133 | 3363 / 7.8 | 1738 / 6.1 | 1.93x | 1.28x |
+| p99 x 4 | 2780 | 76 | 3454 / 5.2 | 1506 / 3.8 | 2.29x | 1.37x |
+| p99 x 8 | 2780 | 113 | 6882 / 8.5 | 2941 / 5.8 | 2.34x | 1.48x |
+| p99 x 16 | 2780 | 188 | 13846 / 15.5 | 5808 / 10.0 | 2.38x | 1.56x |
+
+The gain grows with length because attention is the part that scales
+quadratically: per-row cost is roughly `L * (1 + L/6144)` for Qwen3-0.6B,
+where the attention term matches the linear one at L = 6144. It falls short of
+that ratio because the CTC loss itself does not shrink -- the same spans, the
+same frames, the same vocabulary projection, now over 6.5% of half as many
+positions. The expansion costs `upsample_factor` times one `d x d` matmul on
+those positions.
+
+It also makes the factor cheap. Raising `upsample_factor` from 2 to 4 used to
+quadruple the sequence; now it widens one matmul on those 6.5% of positions,
+so the 2-frames-per-token cache rule -- which drops 8.6% of template rows and
+2% of DCLM rows -- can be relaxed by rebuilding at a larger factor.
+
+`frame_expand` is initialized to `upsample_factor` stacked identities plus a
+perturbation of 0.02/sqrt(d), so an untrained model reads each token's state
+once per frame; it is a trained head and must be listed in
+`model.trainable.components` (`model/trainable=loras_heads`), or every frame
+of a token would keep the same logits and a replacement could never exceed one
+token per source token.
+
+A batch's spans are scored in one call (`span_ctc_loss`). Their states are
 gathered into a single tensor, so the vocabulary projection and the dynamic
 program each run once per step instead of once per entity, and the log
 probabilities are reduced to the classes the batch's targets name, the blank,
 and one trailing class carrying the rest of the vocabulary's mass. That last
 class is what keeps the reduction exact: the recursion never reads it, but it
 leaves each row a distribution, so both the loss and its gradient match
-full-vocabulary CTC while the float32 tensor stays `[slots, alphabet]`. Span
+full-vocabulary CTC while the float32 tensor stays `[frames, alphabet]`. Span
 bounds are resolved against a host copy of the attention mask, which costs one
 device synchronization per batch rather than two per span. The per-span losses
 are summed and divided by the target token count. A row with no editable span
-contributes a graph-connected zero, so every rank reaches the same backward
-collective.
+contributes a graph-connected zero, and that zero is routed through
+`frame_expand` as well -- nothing else reaches it without a span, and DDP wants
+a gradient for every trained parameter on every rank.
 
-The projection is chunked over positions and **each chunk is checkpointed on
-its own**, which bounds the transient `[chunk, 152k]` float32 tensor by
-`chunk_positions` instead of by how many slots the batch holds. Checkpointing
+The expansion and the projection are chunked together and **each chunk is
+checkpointed on its own**, which bounds the transient `[chunk, 152k]` float32
+tensor by `chunk_positions` *frames* -- the chunk stride is
+`chunk_positions // upsample_factor` source states -- instead of by how many
+the batch holds. Checkpointing
 the whole loss instead is the same arithmetic but keeps one such tensor per
 chunk alive across the recompute, so the transient grows with span count and
 therefore with document length: measured in isolation on an L40, 0.73 GiB at
@@ -300,9 +351,11 @@ whose replacement in any field needs more than the factor they were built at
 (`required_upsample_factor`, the ceiling of the CTC-required length over the
 span length) and record `upsample_factor` and `max_required_upsample_factor`
 in the manifest; the reader refuses a model whose factor is smaller. A
-document whose upsampled length would exceed Qwen3's 40,960 positions is
-dropped at build time as well. The length-grouped sampler bins on the source
-length, which the uniform factor scales without reordering.
+document longer than Qwen3's 40,960 positions is dropped at build time as well
+(`max_document_tokens`; this used to be a cap on the doubled length, so caches
+built before the frames moved off the sequence are merely conservative). The
+length-grouped sampler bins on the source length, which is now the sequence
+length outright.
 
 That sampler is `PrecomputedLengthGroupedSampler`, and it groups by length at
 the granularity of a *step across every rank* rather than a megabatch, which
@@ -334,7 +387,7 @@ hour in — and the remainder too short to fill a step stays last, because a
 short run in the middle would shift every later batch onto a different rank.
 
 At inference `generate` runs the same pass, detects spans with the gate,
-CTC-decodes each span's argmax (collapse repeats, then remove blanks) and
+CTC-decodes each span's expanded frames (argmax, collapse repeats, then remove blanks) and
 splices the results back into source-token coordinates, preserving every
 copied source ID exactly. Decoding is planned on the host and then projected
 in one chunked pass over every detected span's slots, for the same reason the
@@ -345,7 +398,7 @@ enter the model.
 ## Standalone Hub model
 
 `src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package:
-encoder → posterior mean → projector → one bidirectional Qwen3 + LoRA pass over the upsampled document → copy gate at the token positions → CTC decode of each detected span, with
+encoder → posterior mean → projector → one bidirectional Qwen3 + LoRA pass over the document → copy gate at the token positions → CTC decode of each detected span's expanded frames, with
 `copy_thr` (default 0.5, edit iff P(copy) < threshold) and two conditioning modes — one profile
 string per document, or latents sampled from the DDIM prior. Because the DDIM is layout
 conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized categorical over the

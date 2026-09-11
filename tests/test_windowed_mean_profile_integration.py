@@ -135,6 +135,6 @@ def test_windowed_mean_profile_conditioning_preserves_story_alignment():
         encoded = model.forward_backbone(input_ids=story, encoder_input_ids=ids)
         explicit = model.forward_backbone(input_ids=story, profile_code=model.encoder(ids))
     assert model.encoder.output_slots == 4
-    assert encoded.shape == (1, 6, 8)
-    assert model.token_states(encoded).shape == (1, 3, 8)
+    assert encoded.shape == (1, 3, 8)
+    assert model.expand_frames(encoded[0]).shape == (3 * model.upsample_factor, 8)
     torch.testing.assert_close(encoded, explicit)

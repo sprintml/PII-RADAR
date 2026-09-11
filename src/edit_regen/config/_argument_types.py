@@ -129,7 +129,7 @@ class DecoderLoRAConfig:
 class TrainableComponentsConfig:
     """Trainability selection for profile-conditioned ReGen."""
 
-    components: tuple[str, ...] = ("loras", "copy_gate")
+    components: tuple[str, ...] = ("loras", "copy_gate", "frame_expand")
 
     def validate(self) -> None:
         self.components = tuple(self.components)
@@ -139,6 +139,7 @@ class TrainableComponentsConfig:
             "loras",
             "full_decoder",
             "copy_gate",
+            "frame_expand",
         }
         unknown = sorted(set(self.components) - allowed)
         if unknown:
@@ -278,10 +279,11 @@ class TextModelArguments:
     deterministic_checkpoint_path: str | None = None
     trust_remote_code: bool = False
     attn_implementation: str = "sdpa"
-    # Positions per source token in the one upsampled pass: each token is
-    # followed by upsample_factor - 1 PAD slots, and a replacement is decoded
-    # with PAD-blank CTC from its span's positions, so it may be up to this many
-    # times longer than the span. The caches are built to the same bound.
+    # CTC frames per source token. The backbone runs at one position per
+    # token; frame_expand turns each token state into this many frames, and a
+    # replacement is decoded with PAD-blank CTC from its span's frames, so it
+    # may be up to this many times longer than the span. The caches are built
+    # to the same bound.
     upsample_factor: int = 2
 
     def validate(self) -> None:

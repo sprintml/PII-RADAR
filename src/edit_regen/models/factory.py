@@ -409,7 +409,7 @@ def load_model_and_tokenizer(
             tokenizer_fingerprint=profile_tokenizer_fingerprint,
             encoder_tokenizer_fingerprint=encoder_tokenizer_fingerprint,
             upsample_factor=model_args.upsample_factor,
-            # PAD fills the upsampled slots and is the CTC blank, so the
+            # PAD is both the batch padding and the CTC blank, so the
             # objective introduces no vocabulary of its own.
             slot_token_id=tokenizer.pad_token_id,
         )

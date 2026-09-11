@@ -109,7 +109,7 @@ def test_reporting_skips_log_events_without_a_training_loss():
 def test_sidecar_metadata_records_the_objective_contract():
     metadata = replacement_metadata(_Model())
     assert metadata == {
-        "objective": "single-pass-upsampled-ctc-v1",
+        "objective": "single-pass-expanded-ctc-v1",
         "upsample_factor": 2,
         "blank_token_id": 151643,
         "decoder": "greedy-ctc-collapse",

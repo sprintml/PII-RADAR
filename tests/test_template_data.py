@@ -247,24 +247,25 @@ def test_build_and_load_miniature_cache(tmp_path):
         assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v2"
 
 
-def test_position_cap_drops_documents_whose_upsampled_length_will_not_fit(tmp_path):
+def test_position_cap_drops_documents_that_will_not_fit(tmp_path):
     pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
     _write_pool(pool_root, "profiles", 40)
     _write_pool(pool_root, "mockaroo_profiles", 40)
     _write_templates(templates_root, "openpii", _template_rows())
 
-    # The long document is ~2.7k source tokens, so 5.4k upsampled; the form is
-    # short. A 4k bound keeps the form and drops the long one.
+    # The long document is ~2.7k source tokens; the form is short. The cap is
+    # on source tokens now -- the frames a span expands into cost the backbone
+    # no positions -- so a 2k bound keeps the form and drops the long one.
     manifest = build_template_profile_cache(
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
-        max_upsampled_tokens=4000,
+        max_document_tokens=2000,
     )
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
     assert manifest["skipped"] == {"document_too_long": 1, "no_mapped_pii": 1}
-    assert manifest["upsampling"]["max_upsampled_tokens"] == 4000
-    assert manifest["statistics"]["train"]["max_upsampled_tokens"] <= 4000
+    assert manifest["upsampling"]["max_document_tokens"] == 2000
+    assert manifest["statistics"]["train"]["max_document_tokens"] <= 2000
 
 
 def test_replacement_longer_than_the_factor_allows_is_rejected(tmp_path):

@@ -14,12 +14,6 @@ num_train_epochs: 1
 lr_scheduler_type: constant
 
 global_train_batch_size: 128
-# The upsampled pass doubles every document. Measured on a 46 GB L40 with the
-# whole-document template cache: without checkpointing one p99 row (2,780
-# source tokens) costs 8.4 GiB of activations, so eight OOM; with checkpointing
-# eight p99 rows take 8.6 GiB and the four longest rows (14,959 tokens) 29.9
-# GiB, while eight rows padded to the longest still OOM. Four per device is the
-# largest microbatch that survives every length-grouped megabatch.
 per_device_train_batch_size: 4
 gradient_checkpointing: true
 

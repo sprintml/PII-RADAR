@@ -14,7 +14,7 @@ from ..profiles.pool import (
 from ..templates import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_LANGUAGE,
-    DEFAULT_MAX_UPSAMPLED_TOKENS,
+    DEFAULT_MAX_DOCUMENT_TOKENS,
     DEFAULT_PROFILE_CACHE,
     DEFAULT_SEED,
     DEFAULT_TEMPLATE_SOURCES,
@@ -70,7 +70,7 @@ def main() -> None:
              "replacement in any field needs more (default: %(default)s).",
     )
     parser.add_argument(
-        "--max-upsampled-tokens", type=int, default=DEFAULT_MAX_UPSAMPLED_TOKENS,
+        "--max-document-tokens", type=int, default=DEFAULT_MAX_DOCUMENT_TOKENS,
         help="Drop documents whose source tokens times the upsample factor exceed this, so "
              "they fit Qwen3's positions; 0 keeps every document (default: %(default)s).",
     )
@@ -92,7 +92,7 @@ def main() -> None:
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
         f"upsample_factor={args.upsample_factor} "
-        f"max_upsampled_tokens={args.max_upsampled_tokens or 'unbounded'}",
+        f"max_document_tokens={args.max_document_tokens or 'unbounded'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
@@ -110,7 +110,7 @@ def main() -> None:
         workers=workers,
         chunk_size=args.batch_size,
         upsample_factor=args.upsample_factor,
-        max_upsampled_tokens=args.max_upsampled_tokens,
+        max_document_tokens=args.max_document_tokens,
         limit_per_source=args.limit_per_source,
         force=args.force,
     )
@@ -119,7 +119,7 @@ def main() -> None:
             f"  {split}: {statistics.get('documents', 0):,} rows, "
             f"{statistics.get('edit_spans', 0):,} edit spans, "
             f"max {statistics.get('max_source_tokens', 0):,} source tokens, "
-            f"max {statistics.get('max_upsampled_tokens', 0):,} upsampled, "
+            f"max {statistics.get('max_document_tokens', 0):,} tokens, "
             f"{statistics.get('copy_only_documents', 0):,} copy-only"
         )
     print(f"  widest replacement needs upsample_factor {manifest['max_required_upsample_factor']} "

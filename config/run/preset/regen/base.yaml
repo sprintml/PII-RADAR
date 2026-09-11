@@ -15,7 +15,7 @@ defaults:
   - /model/encoder: modernbert_pretrained
   - /model/projector: base
   - /model/lora: rank64
-  - /model/trainable: loras_copy_gate
+  - /model/trainable: loras_heads
   - _self_
 
 experiment_name: regen

@@ -58,7 +58,8 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     start, end = model.span_bounds(
                         inputs["attention_mask"][row], int(span["source_start"]), int(span["source_end"])
                     )
-                    slots = unembedding(hidden[row, start:end]).argmax(-1).tolist()
+                    frames = model.expand_frames(hidden[row, start:end])
+                    slots = unembedding(frames).argmax(-1).tolist()
                     output = collapse_ctc(slots, blank_token_id)
                     target = list(span["target_ids"])
                     counts["spans"] += 1
@@ -85,9 +86,9 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
 
 
 def replacement_decoder_metadata(*, model) -> dict[str, Any]:
-    """Describe the decoder ``generate`` uses: greedy CTC over upsampled span positions."""
+    """Describe the decoder ``generate`` uses: greedy CTC over a span's expanded frames."""
     return {
-        "objective": "single-pass-upsampled-ctc-v1",
+        "objective": "single-pass-expanded-ctc-v1",
         "upsample_factor": int(model.upsample_factor),
         "decoder_identity": "greedy_ctc_collapse_repeats_then_remove_blank_v1",
         "preserves_consecutive_repeated_tokens": False,

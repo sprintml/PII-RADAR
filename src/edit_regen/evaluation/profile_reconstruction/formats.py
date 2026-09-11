@@ -40,19 +40,33 @@ EMPTY_VALUE_TEMPLATE = ""
 _READ_BATCH_ROWS = 65_536
 
 
+_LENGTHLESS_CLASSES = frozenset("AaL")
+
+
 def value_template(value: str, *, relaxed: bool = False) -> str:
     """Reduce one value to a run-length character-class skeleton.
 
-    ``RWA-7X9Q2L5`` becomes ``A3-DADADAD`` and ``4895-3700-3279-2142`` becomes
-    ``D4-D4-D4-D4``.  Punctuation is kept verbatim, so a template still shows
-    the separators a reader recognises the field by; only alphanumerics and
-    other letters are abstracted.  Because literals are never alphanumeric, a
-    class symbol can never be confused with a literal character.
+    ``4895-3700-3279-2142`` becomes ``D4-D4-D4-D4``: digit and literal runs
+    keep their exact length because it is usually the diagnostic part of a
+    fixed-width identifier (a group size, a checksum digit, a fixed-length
+    code).  Letter runs (``A``/``a``/``L``) drop their length instead and
+    template as the bare class, e.g. ``RWA-7X9Q2L5`` becomes ``A-DaDaDaD``:
+    free-text words and names -- an email local part, a domain label, a
+    person's name embedded in a document number -- take on essentially every
+    length, so counting them turns one format into a combinatorial explosion
+    of near-duplicate templates and starves the long tail (this is why an
+    email's mined-inventory coverage of its *own* validation split used to
+    sit near 60% instead of near 100%: `ten_m_ours_1m.json` alone held 49k
+    distinct email templates, 20k of them seen exactly once in ~1M rows).
+    Punctuation is kept verbatim, so a template still shows the separators a
+    reader recognises the field by.  Because literals are never alphanumeric,
+    a class symbol can never be confused with a literal character.
 
-    ``relaxed`` merges digits and letters into one ``X`` class.  Hex-valued
-    fields need it: under the strict rule a MAC address takes dozens of
-    templates purely from which nibbles happened to land on digits, while
-    relaxed gives every MAC the same ``X2:X2:X2:X2:X2:X2``.
+    ``relaxed`` merges digits and letters into one ``X`` class, which keeps
+    its length: hex-valued fields need it exact, since under the strict rule
+    a MAC address takes dozens of templates purely from which nibbles
+    happened to land on digits, while relaxed gives every MAC the same
+    ``X2:X2:X2:X2:X2:X2``.
     """
     if len(value) > MAXIMUM_TEMPLATED_LENGTH:
         return LONG_VALUE_TEMPLATE
@@ -63,7 +77,10 @@ def value_template(value: str, *, relaxed: bool = False) -> str:
     def flush() -> None:
         nonlocal current, run
         if current is not None:
-            pieces.append(current if run == 1 else f"{current}{run}")
+            if current in _LENGTHLESS_CLASSES:
+                pieces.append(current)
+            else:
+                pieces.append(current if run == 1 else f"{current}{run}")
         current = None
         run = 0
 

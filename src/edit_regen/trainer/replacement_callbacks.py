@@ -54,7 +54,7 @@ _BROADCAST_STATE = (
 def replacement_metadata(model) -> dict[str, Any]:
     """Describe the objective a checkpoint was trained under (the sidecar contract)."""
     return {
-        "objective": "single-pass-upsampled-ctc-v1",
+        "objective": "single-pass-expanded-ctc-v1",
         "upsample_factor": int(model.upsample_factor),
         "blank_token_id": int(model.slot_token_id),
         "decoder": "greedy-ctc-collapse",

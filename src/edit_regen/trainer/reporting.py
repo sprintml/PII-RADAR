@@ -450,7 +450,7 @@ class ReGenReportingStrategy:
     """Report component losses and gate rates for the ReGen objective.
 
     There is no story-aligned vocabulary distribution to decode prediction
-    tables from: replacements are CTC-decoded from upsampled span positions.
+    tables from: replacements are CTC-decoded from a span's expanded frames.
     The gate confusion is counted in the model's forward instead, at the fixed
     0.5 threshold the checkpoint-selection metrics use.
     """

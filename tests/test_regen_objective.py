@@ -1,11 +1,11 @@
-"""Single-pass ReGen: upsampled document, gate on the tokens, CTC on the spans.
+"""Single-pass ReGen: one position per token, gate on the tokens, CTC on the spans.
 
-The document is upsampled once (each token followed by ``upsample_factor - 1``
-PAD slots) and read by one backbone pass. The copy gate scores each token's
-own position; a span's replacement is CTC-decoded from all of its positions,
-so a target may be up to ``upsample_factor`` times the span length. PAD is the
-slot filler and the CTC blank, so the objective adds no parameter, embedding
-row, or output head.
+The document is read by one backbone pass at its own length. The copy gate
+scores each token's state; a span's replacement is CTC-decoded from the
+``upsample_factor`` frames each of its token states expands into, so a target
+may be up to ``upsample_factor`` times the span length. The frames are made by
+``frame_expand`` rather than carried as PAD positions, which is what keeps the
+backbone off a doubled sequence. PAD is the CTC blank.
 """
 
 import pytest
@@ -46,10 +46,9 @@ class TinyConditionedModel(torch.nn.Module):
     forward = ProfileConditionedQwen3RegenLM.forward
     replacement_loss = ProfileConditionedQwen3RegenLM.replacement_loss
     generate = ProfileConditionedQwen3RegenLM.generate
-    upsample = ProfileConditionedQwen3RegenLM.upsample
-    token_states = ProfileConditionedQwen3RegenLM.token_states
+    expand_frames = ProfileConditionedQwen3RegenLM.expand_frames
     span_bounds = ProfileConditionedQwen3RegenLM.span_bounds
-    _attach_upsampling = ProfileConditionedQwen3RegenLM._attach_upsampling
+    _attach_frame_expansion = ProfileConditionedQwen3RegenLM._attach_frame_expansion
 
     def __init__(self, upsample_factor=2, slot_token_id=0):
         super().__init__()
@@ -66,7 +65,9 @@ class TinyConditionedModel(torch.nn.Module):
         self.lora_B.requires_grad_(True)
         self.copy_gate.requires_grad_(True)
         self.seen_backbone_inputs = []
-        self._attach_upsampling(upsample_factor, slot_token_id)
+        # Attached last, as in the real model: frame_expand is a trained head,
+        # so it stays outside the frozen set.
+        self._attach_frame_expansion(upsample_factor, slot_token_id)
 
     def get_output_embeddings(self):
         return self.unembedding
@@ -81,7 +82,7 @@ class TinyConditionedModel(torch.nn.Module):
     ):
         if profile_code is None:
             profile_code = self.encoder(encoder_input_ids, encoder_attention_mask)
-        ids, mask = self.upsample(input_ids, attention_mask)
+        ids, mask = input_ids, attention_mask
         self.seen_backbone_inputs.append((ids.detach().clone(), mask.detach().clone()))
         hidden = self.embedding(ids) + self.projector(profile_code)
         context = (hidden * mask.unsqueeze(-1)).sum(1, keepdim=True)
@@ -132,7 +133,7 @@ def _qwen_config():
     )
 
 
-def test_forward_is_one_upsampled_pass_with_joint_losses():
+def test_forward_is_one_unexpanded_pass_with_joint_losses():
     torch.manual_seed(7)
     model = TinyConditionedModel()
     inventory = {
@@ -154,11 +155,10 @@ def test_forward_is_one_upsampled_pass_with_joint_losses():
     assert len(model.seen_backbone_inputs) == 1
 
     ids, mask = model.seen_backbone_inputs[0]
-    # Every token is followed by one PAD slot; batch padding stays invisible.
-    assert ids[0].tolist() == [0, 0, 0, 0, 1, 0, 2, 0, 3, 0]
-    assert mask[0].tolist() == [0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
-    assert ids[1].tolist() == [1, 0, 2, 0, 3, 0, 4, 0, 5, 0]
-    assert mask[1].all()
+    # The backbone reads the document at its own length: no interleaved slots,
+    # which is the whole point of expanding at the head instead.
+    assert torch.equal(ids, batch["input_ids"])
+    assert torch.equal(mask, batch["attention_mask"])
 
     # Both gate losses reach the gate, and the checkpointed CTC branch reaches
     # the adapters through the frozen vocabulary head.
@@ -170,11 +170,17 @@ def test_forward_is_one_upsampled_pass_with_joint_losses():
         )
         assert torch.isfinite(gradient).all() and gradient.abs().sum() > 0
     span_gradients = torch.autograd.grad(
-        outputs.token_loss, (model.lora_A, model.lora_B), retain_graph=True
+        outputs.token_loss,
+        (model.lora_A, model.lora_B, model.frame_expand.weight),
+        retain_graph=True,
     )
     assert all(
         torch.isfinite(g).all() and g.abs().sum() > 0 for g in span_gradients
     )
+    # Each frame of a token gets its own gradient, or the expansion could never
+    # learn to emit more than one token per source token.
+    first, second = span_gradients[2].chunk(2, dim=0)
+    assert not torch.allclose(first, second)
 
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad], lr=0.01
@@ -198,11 +204,12 @@ def test_forward_is_one_upsampled_pass_with_joint_losses():
     }
 
 
-def test_span_bounds_follow_the_padding_offset_and_the_factor():
+def test_span_bounds_follow_the_padding_offset_only():
+    """Bounds are sequence positions now; the factor lives in the expansion."""
     model = TinyConditionedModel(upsample_factor=3)
     mask = torch.tensor([0, 0, 1, 1, 1])
-    assert model.span_bounds(mask, 1, 2) == (9, 12)
-    assert model.span_bounds(mask, 0, 3) == (6, 15)
+    assert model.span_bounds(mask, 1, 2) == (3, 4)
+    assert model.span_bounds(mask, 0, 3) == (2, 5)
     with pytest.raises(ValueError, match="in bounds"):
         model.span_bounds(mask, 2, 4)
     with pytest.raises(ValueError, match="in bounds"):
@@ -220,9 +227,14 @@ def test_forward_handles_entirely_negative_batch_with_a_graph_connected_zero():
     assert outputs.token_loss.item() == outputs.edit_loss.item() == 0
     assert outputs.target_tokens == 0
     assert len(model.seen_backbone_inputs) == 1
-    # A graph-connected zero keeps every rank's backward collective aligned.
+    # A graph-connected zero keeps every rank's backward collective aligned,
+    # and it has to reach frame_expand too -- nothing else does when a
+    # microbatch has no span, and DDP wants a gradient for every trained
+    # parameter on every rank.
     (outputs.copy_loss + outputs.edit_loss + outputs.token_loss).backward()
     assert model.copy_gate.weight.grad.abs().sum() > 0
+    assert model.frame_expand.weight.grad is not None
+    assert model.frame_expand.weight.grad.abs().sum() == 0
 
 
 def test_forward_without_labels_returns_only_gate_logits():
@@ -270,7 +282,11 @@ def test_generate_splices_ctc_decoded_spans_into_copied_source():
         low, high = model.span_bounds(
             batch["attention_mask"][row], 0, int(batch["attention_mask"][row].sum())
         )
-        predicted = unembedding(hidden[row, low:high]).argmax(-1).tolist()
+        frames = model.expand_frames(hidden[row, low:high])
+        # A whole-row span expands to factor frames per token, so a rewritten
+        # row may come back up to that many times longer.
+        assert frames.shape[0] == (high - low) * model.upsample_factor
+        predicted = unembedding(frames).argmax(-1).tolist()
         assert sequence == collapse_ctc(predicted, 0)
         assert all(token != 0 for token in sequence)
 
@@ -280,11 +296,11 @@ def test_generate_splices_ctc_decoded_spans_into_copied_source():
     [
         (0, 0, "positive integer"),
         (True, 0, "positive integer"),
-        (2, None, "needs a slot token"),
+        (2, None, "needs a blank token"),
         (2, 11, "existing output-vocabulary token"),
     ],
 )
-def test_upsampling_settings_reject_impossible_contracts(factor, slot_token_id, message):
+def test_expansion_settings_reject_impossible_contracts(factor, slot_token_id, message):
     with pytest.raises(ValueError, match=message):
         TinyConditionedModel(upsample_factor=factor, slot_token_id=slot_token_id)
 
@@ -294,36 +310,46 @@ def test_ctc_repeat_blank_and_variable_length_gradients():
     assert contiguous_spans([False, True, True, False, True]) == [(1, 3), (4, 5)]
     projection = torch.nn.Linear(5, 7, bias=False).requires_grad_(False)
     hidden = torch.randn(2, 8, 5, requires_grad=True)
-    loss = span_ctc_loss(hidden, [(0, 0, 8, [1, 1, 2])], projection, 0)
+    identity = lambda states: states
+    loss = span_ctc_loss(hidden, [(0, 0, 8, [1, 1, 2])], identity, projection, 0, 1)
     loss.backward()
     assert torch.isfinite(loss)
     assert hidden.grad[0, :8].abs().sum() > 0
     assert hidden.grad[1].abs().sum() == 0
     assert projection.weight.grad is None
-    with pytest.raises(ValueError, match="needs 4 slots"):
-        span_ctc_loss(hidden, [(0, 0, 3, [1, 1, 2])], projection, 0)
+    with pytest.raises(ValueError, match="needs 4 frames"):
+        span_ctc_loss(hidden, [(0, 0, 3, [1, 1, 2])], identity, projection, 0, 1)
     with pytest.raises(ValueError, match="blank must not occur"):
-        span_ctc_loss(hidden, [(0, 0, 8, [1, 0])], projection, 0)
+        span_ctc_loss(hidden, [(0, 0, 8, [1, 0])], identity, projection, 0, 1)
     with pytest.raises(ValueError, match="at least one span"):
-        span_ctc_loss(hidden, [], projection, 0)
+        span_ctc_loss(hidden, [], identity, projection, 0, 1)
+    with pytest.raises(ValueError, match="frames_per_token must be positive"):
+        span_ctc_loss(hidden, [(0, 0, 8, [1])], identity, projection, 0, 0)
 
 
-def test_batched_ctc_matches_per_span_full_vocabulary_ctc():
-    """The reduced alphabet and the shared dynamic program change no value."""
+@pytest.mark.parametrize("frames_per_token", [1, 2, 3])
+def test_batched_ctc_matches_per_span_full_vocabulary_ctc(frames_per_token):
+    """The reduced alphabet, the shared program and the expansion change no value.
+
+    The reference expands each span itself and runs full-vocabulary CTC over
+    the result, so this pins the frame *order* too: a token's frames must stay
+    adjacent and in token order, or a span's alignment lattice changes.
+    """
     torch.manual_seed(3)
-    projection = torch.nn.Linear(5, 11, bias=False).requires_grad_(False)
+    projection = torch.nn.Linear(5, 11, bias=False).requires_grad_(False).double()
+    expansion = torch.nn.Linear(5, frames_per_token * 5, bias=False).requires_grad_(False).double()
     hidden = torch.randn(3, 12, 5, dtype=torch.float64, requires_grad=True)
-    projection.double()
+    expand = lambda states: expansion(states).view(-1, 5)
     spans = [(0, 0, 6, [1, 1, 2]), (2, 4, 12, [3, 4, 5, 6]), (1, 2, 5, [7])]
 
-    batched = span_ctc_loss(hidden, spans, projection, 0)
+    batched = span_ctc_loss(hidden, spans, expand, projection, 0, frames_per_token)
     reference = hidden.new_zeros(())
     for row, start, end, target in spans:
-        logits = projection(hidden[row, start:end])
+        logits = projection(expand(hidden[row, start:end]))
         reference = reference + torch.nn.functional.ctc_loss(
             logits.log_softmax(-1).unsqueeze(1),
             torch.tensor(target),
-            [end - start],
+            [(end - start) * frames_per_token],
             [len(target)],
             blank=0,
             reduction="sum",
@@ -338,7 +364,7 @@ def test_batched_ctc_matches_per_span_full_vocabulary_ctc():
     assert torch.allclose(batched_grad, hidden.grad, atol=1e-10)
 
 
-def test_real_backbone_upsamples_and_exposes_token_states():
+def test_real_backbone_reads_one_position_per_token():
     torch.manual_seed(5)
     model = ProfileConditionedQwen3RegenLM(_qwen_config()).eval()
 
@@ -354,15 +380,16 @@ def test_real_backbone_upsamples_and_exposes_token_states():
     model.projector = torch.nn.Linear(4, 8, bias=False)
     model.trainable_components = ("copy_gate",)
     model.copy_token_id = 31
-    model._attach_upsampling(2, 0)
+    model._attach_frame_expansion(2, 0)
 
     story = torch.tensor([[0, 2, 3, 4]])
     mask = torch.tensor([[0, 1, 1, 1]])
     hidden = model.forward_backbone(
         input_ids=story, attention_mask=mask, encoder_input_ids=torch.tensor([[1, 2, 3, 4]])
     )
-    assert hidden.shape == (1, 8, 8)
-    assert model.token_states(hidden).shape == (1, 4, 8)
+    # One state per source token, and each expands into upsample_factor frames.
+    assert hidden.shape == (1, 4, 8)
+    assert model.expand_frames(hidden[0, 1:3]).shape == (4, 8)
 
     outputs = model(
         input_ids=story,

@@ -24,7 +24,7 @@ import torch
 from transformers import AutoTokenizer, ModernBertConfig, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.contracts import PROFILE_TOKEN_ROLE_VALUE, TEN_M_PROFILE_KEYS
-from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS, ReGenConfig, ReGenModel, upsample
+from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS, ReGenConfig, ReGenModel
 
 DEFAULT_REGEN = "outputs/regen/dclm_normal_500k_posterior_v3/best_validation/model.pth"
 # The lineage-matched prior (ddim_new_vae_inc_beta, same VAE as the ReGen warm start) lives on the
@@ -87,7 +87,7 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
             break
     else:
         raise FileNotFoundError(f"no replacement_objective.json next to {path}")
-    if sidecar.get("objective") != "single-pass-upsampled-ctc-v1" or "upsample_factor" not in sidecar:
+    if sidecar.get("objective") != "single-pass-expanded-ctc-v1" or "upsample_factor" not in sidecar:
         raise ValueError(f"unsupported replacement objective in {sidecar}")
     return metadata, state, sidecar
 
@@ -422,9 +422,10 @@ def export(
     )
 
     model = ReGenModel(config)
-    # Mirror the training dtypes: bf16 decoder and copy gate, fp32 everywhere else.
+    # Mirror the training dtypes: bf16 decoder and heads, fp32 everywhere else.
     model.model.to(torch.bfloat16)
     model.copy_gate.to(torch.bfloat16)
+    model.frame_expand.to(torch.bfloat16)
     for name, parameter in model.model.named_parameters():
         if name.endswith(("lora_A", "lora_B")):
             parameter.data = parameter.data.float()
@@ -514,7 +515,7 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
     valid = attention_mask.bool()
     report: dict[str, Any] = {
-        "objective": "single-pass-upsampled-ctc-v1",
+        "objective": "single-pass-expanded-ctc-v1",
         "upsample_factor": int(exported.config.upsample_factor),
     }
     with torch.no_grad():
@@ -530,17 +531,13 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
             raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff_vs_regen_encoder']}")
         latents = reference_latents
 
-        factor = int(exported.config.upsample_factor)
-        hidden = exported._backbone(
-            *upsample(input_ids, attention_mask, factor, int(exported.config.slot_token_id)),
-            exported.projector(latents),
-        )
-        probabilities = exported.copy_gate(hidden[:, ::factor]).squeeze(-1).sigmoid().float()
+        hidden = exported._backbone(input_ids, attention_mask, exported.projector(latents))
+        probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
         reference_hidden = reference.forward_backbone(
             input_ids=input_ids, attention_mask=attention_mask, profile_code=reference_code
         )
         reference_probabilities = (
-            reference.copy_gate(reference.token_states(reference_hidden)).squeeze(-1).sigmoid().float()
+            reference.copy_gate(reference_hidden).squeeze(-1).sigmoid().float()
         )
         report["gate_max_abs_diff"] = float((probabilities - reference_probabilities)[valid].abs().max())
         report["gate_exact_match_rate"] = float((probabilities == reference_probabilities)[valid].float().mean())

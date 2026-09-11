@@ -109,7 +109,7 @@ def evaluate_gate_model(
             # Match generate()'s gate semantics, including the model dtype's
             # sigmoid rounding at threshold boundaries.
             copy_probabilities = (
-                model.copy_gate(model.token_states(hidden)).squeeze(-1).sigmoid().float()
+                model.copy_gate(hidden).squeeze(-1).sigmoid().float()
             )
             labels = batch["labels"].to(device)
             if copy_probabilities.shape != labels.shape:

@@ -111,7 +111,7 @@ Did you mean 'trainer.num_train_epochs'?
 | decoder LoRA rank | `model.lora.rank` |
 | posterior width | `model.vae.intermediate_dim` |
 | trainable parts | `model.trainable.components` |
-| positions per source token (replacement capacity) | `model.architecture.upsample_factor` |
+| CTC frames per source token (replacement capacity) | `model.architecture.upsample_factor` |
 | replacement validation cadence | `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
 | stop a collapsed replacement run | `trainer.stop_on_collapse` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
@@ -163,13 +163,13 @@ mean/std drift, sliced Wasserstein distance) still run normally.
 with independently sampled 10M profiles (`data/conditioned=templates` by
 default; `natural_500k` for DCLM documents, `natural_templates` for both). A
 replacement has its own token length, so source and target documents do not
-align; the model reads each document once, upsampled by
-`model.architecture.upsample_factor` (every token followed by that many minus
-one PAD slots), scores the copy gate at each token's own position, and scores
-each edit span's replacement with PAD-blank CTC over all of the span's
-positions. A replacement may therefore be up to the factor times as long as
-its span. PAD is also the CTC blank, so the objective adds no parameter,
-embedding row, or output head.
+align; the model reads each document once at one position per token, scores
+the copy gate at each token's state, and expands each edit span's token states
+into `model.architecture.upsample_factor` CTC frames apiece (`frame_expand`),
+which a PAD-blank CTC scores against the replacement. A replacement may
+therefore be up to the factor times as long as its span, without the backbone
+carrying a position per frame. PAD is also the CTC blank, so the objective
+adds one matrix and no embedding row or output head.
 
 ```bash
 bash bash_scripts/train.bash preset=regen/base experiment_name=regen_templates

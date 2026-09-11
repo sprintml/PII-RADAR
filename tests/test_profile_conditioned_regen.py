@@ -131,7 +131,7 @@ def test_profile_prefix_is_removed_from_story_outputs():
     model.encoder = Encoder()
     model.projector = Projector()
     model.trainable_components = ("copy_gate",)
-    model.slot_token_id = 0
+    model._attach_frame_expansion(2, 0)
     story = torch.tensor([[0, 2, 3], [4, 2, 3]])
     story_mask = torch.tensor([[0, 1, 1], [1, 1, 1]])
     first = model.forward_backbone(
@@ -144,9 +144,9 @@ def test_profile_prefix_is_removed_from_story_outputs():
         attention_mask=story_mask,
         encoder_input_ids=torch.tensor([[4, 3, 2, 1], [4, 3, 2, 1]]),
     )
-    # Upsampled by two: each token's own state, then its PAD slot's.
-    assert first.shape == (2, 6, 8)
-    assert model.token_states(first).shape == (2, 3, 8)
+    # One state per source token; the CTC frames come from expanding them.
+    assert first.shape == (2, 3, 8)
+    assert model.expand_frames(first[0]).shape == (3 * model.upsample_factor, 8)
     assert not torch.allclose(first, changed)
 
 
