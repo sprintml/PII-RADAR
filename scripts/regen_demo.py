@@ -1,23 +1,27 @@
-"""Regenerate one document with the published ReGen model, straight from the Hub.
+"""Regenerate one document with the ReGen model.
 
     python scripts/regen_demo.py
     python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
     python scripts/regen_demo.py --sample-profile --seed 7
 
-The model carries its own modeling code (``trust_remote_code=True``), so this
-script imports nothing from this repository and needs only ``torch`` and
-``transformers``.  Pass ``--model`` a local export directory to try one before
-it is pushed.
+The weights are not on the Hub, so ``--model`` defaults to the local export
+directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``; pass
+any other export directory, or a Hub id once one carries weights.  The model
+brings its own modeling code (``trust_remote_code=True``), so this script
+imports nothing from this repository and needs only ``torch`` and
+``transformers``.
 """
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import torch
 from transformers import AutoModel
 
-MODEL = "SprintML/ReGen"
+# The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
+MODEL = str(Path(__file__).resolve().parent.parent / "hub" / "ReGen")
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
 )
@@ -33,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--model", default=MODEL, help="Hub repo id or local export directory")
+    parser.add_argument("--model", default=MODEL, help="local export directory (or a Hub repo id)")
     parser.add_argument("--document", default=DOCUMENT, help="document to regenerate")
     parser.add_argument("--profile", default=PROFILE, help="target profile, 'key:value; key:value'")
     parser.add_argument(
