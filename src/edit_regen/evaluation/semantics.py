@@ -157,8 +157,8 @@ def _mac_valid(value: str) -> bool | None:
     return all(character in "0123456789abcdefABCDEF:-." for character in value)
 
 
-_AT_MARKER = re.compile(r"@|\[at\]|\(at\)", re.IGNORECASE)
-_DOT_MARKER = re.compile(r"\[dot\]", re.IGNORECASE)
+_AT_MARKER = re.compile(r"\s*(?:@|\[at\]|\(at\))\s*", re.IGNORECASE)
+_DOT_MARKER = re.compile(r"\s*\[dot\]\s*", re.IGNORECASE)
 
 
 def _email_valid(value: str) -> bool | None:
