@@ -261,12 +261,34 @@ def test_canvas_cap_drops_documents_whose_output_slots_will_not_fit(tmp_path):
     )
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
     assert manifest["skipped"] == {"canvas_too_long": 1, "no_mapped_pii": 1}
-    assert manifest["canvas"] == {
-        "slots_reference": CANVAS_SLOTS_REFERENCE,
-        "max_canvas_tokens": 2000,
-        "policy": manifest["canvas"]["policy"],
-    }
+    assert manifest["canvas"]["slots_reference"] == CANVAS_SLOTS_REFERENCE
+    assert manifest["canvas"]["max_canvas_tokens"] == 2000
     assert manifest["statistics"]["train"][f"max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots"] <= 2000
+
+
+def test_edit_slot_cap_keeps_the_cache_loadable_at_the_configured_canvas(tmp_path):
+    pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    def build(cache, max_edit_slots):
+        return build_template_profile_cache(
+            cache_path=cache, templates_root=templates_root, sources=("openpii",),
+            profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+            validation_percent=0, workers=1, chunk_size=2, max_edit_slots=max_edit_slots,
+        )
+
+    # A composed `full_address` is the widest value the miniature pool renders.
+    unbounded = build(tmp_path / "unbounded", 0)
+    assert unbounded["canvas"]["max_edit_slots"] is None
+    widest = unbounded["max_ctc_required_slots"]
+    assert widest > 4
+
+    bounded = build(tmp_path / "bounded", widest - 1)
+    assert bounded["max_ctc_required_slots"] <= widest - 1
+    assert bounded["skipped"]["edit_too_wide"] >= 1
+    assert bounded["split_counts"]["train"] < unbounded["split_counts"]["train"]
 
 
 def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):

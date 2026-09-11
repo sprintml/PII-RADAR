@@ -98,6 +98,14 @@ DEFAULT_CHUNK_SIZE = 256
 # setting up to it. 0 disables the cap.
 CANVAS_SLOTS_REFERENCE = 128
 DEFAULT_MAX_CANVAS_TOKENS = 16384
+# The *widest single replacement* in the cache is a separate bound: the reader
+# refuses a model whose `replacement_canvas_slots` is narrower than any one
+# value needs (`max_ctc_required_slots`, plus one for CE's stop label). A
+# handful of documents carry one enormous value -- a seventy-token address --
+# and would force every row's canvas 20% wider for their sake, so they are
+# dropped. 63 is the widest value that still loads at the default 64 slots
+# under both objectives; 0 disables.
+DEFAULT_MAX_EDIT_SLOTS = 63
 DEFAULT_PROFILE_CACHE = (
     "data/10M_profiles/cache/"
     "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -374,7 +382,8 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     )
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
-                   max_canvas_tokens=int(config["max_canvas_tokens"]))
+                   max_canvas_tokens=int(config["max_canvas_tokens"]),
+                   max_edit_slots=int(config["max_edit_slots"]))
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -438,6 +447,10 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         if _WORKER["max_canvas_tokens"] and canvas > _WORKER["max_canvas_tokens"]:
             counts["skipped_canvas_too_long"] += 1
             continue
+        required_slots = max((ctc_minimum_length(edit["target_ids"]) for edit in edits), default=0)
+        if _WORKER["max_edit_slots"] and required_slots > _WORKER["max_edit_slots"]:
+            counts["skipped_edit_too_wide"] += 1
+            continue
         records[split].append({
             "source_index": int(row["_source_index"]), "document_id": document_id,
             "input_profile_id": source_identity_, "label_profile_id": target_identity,
@@ -463,7 +476,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts[prefix + f"field_{edit['pii_type']}"] += 1
             if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
                 counts[prefix + "unequal_edit_token_lengths"] += 1
-            bump(split, "max_ctc_required_slots", ctc_minimum_length(edit["target_ids"]))
+        bump(split, "max_ctc_required_slots", required_slots)
         bump(split, "max_edit_spans", len(edits))
         bump(split, "max_source_tokens", len(pair["input_ids"]))
         bump(split, "max_target_tokens", len(pair["target_input_ids"]))
@@ -559,6 +572,7 @@ def build_template_profile_cache(
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     max_canvas_tokens: int = DEFAULT_MAX_CANVAS_TOKENS,
+    max_edit_slots: int = DEFAULT_MAX_EDIT_SLOTS,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -574,6 +588,8 @@ def build_template_profile_cache(
         raise ValueError("chunk_size must be positive")
     if int(max_canvas_tokens) < 0:
         raise ValueError("max_canvas_tokens must be non-negative (0 disables the cap)")
+    if int(max_edit_slots) < 0:
+        raise ValueError("max_edit_slots must be non-negative (0 disables the cap)")
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
@@ -603,6 +619,7 @@ def build_template_profile_cache(
             "split_seed": int(split_seed), "seed": int(seed),
             "validation_percent": int(validation_percent),
             "max_canvas_tokens": int(max_canvas_tokens),
+            "max_edit_slots": int(max_edit_slots),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -712,9 +729,13 @@ def build_template_profile_cache(
             "canvas": {
                 "slots_reference": CANVAS_SLOTS_REFERENCE,
                 "max_canvas_tokens": int(max_canvas_tokens) or None,
+                "max_edit_slots": int(max_edit_slots) or None,
                 "policy": (
                     "documents whose source tokens plus slots_reference output slots per edit "
-                    "span would exceed max_canvas_tokens are dropped (skipped.canvas_too_long)"
+                    "span would exceed max_canvas_tokens are dropped (skipped.canvas_too_long); "
+                    "documents holding a single replacement wider than max_edit_slots are "
+                    "dropped so the cache loads at max_edit_slots + 1 canvas slots "
+                    "(skipped.edit_too_wide)"
                 ),
             },
             "document_split": f"sha256(document_id) modulo 100 < {int(validation_percent)} validation",

@@ -15,6 +15,7 @@ from ..templates import (
     CANVAS_SLOTS_REFERENCE,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_MAX_CANVAS_TOKENS,
+    DEFAULT_MAX_EDIT_SLOTS,
     DEFAULT_LANGUAGE,
     DEFAULT_PROFILE_CACHE,
     DEFAULT_SEED,
@@ -70,6 +71,12 @@ def main() -> None:
              "per edit span exceed this; 0 keeps every document (default: %(default)s).",
     )
     parser.add_argument(
+        "--max-edit-slots", type=int, default=DEFAULT_MAX_EDIT_SLOTS,
+        help="Drop documents holding a single replacement that needs more canvas slots than "
+             "this, so the cache loads at max-edit-slots + 1 slots; 0 keeps every document "
+             "(default: %(default)s).",
+    )
+    parser.add_argument(
         "--limit-per-source", type=int, default=None,
         help="Cap matching templates per source; for smoke builds.",
     )
@@ -86,7 +93,8 @@ def main() -> None:
         f"Building {args.output}\n  templates={list(sources)} language={args.language} "
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
-        f"max_canvas_tokens={args.max_canvas_tokens or 'unbounded'}",
+        f"max_canvas_tokens={args.max_canvas_tokens or 'unbounded'} "
+        f"max_edit_slots={args.max_edit_slots or 'unbounded'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
@@ -104,6 +112,7 @@ def main() -> None:
         workers=workers,
         chunk_size=args.batch_size,
         max_canvas_tokens=args.max_canvas_tokens,
+        max_edit_slots=args.max_edit_slots,
         limit_per_source=args.limit_per_source,
         force=args.force,
     )
@@ -115,6 +124,8 @@ def main() -> None:
             f"max {statistics.get(f'max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots', 0):,} canvas, "
             f"{statistics.get('copy_only_documents', 0):,} copy-only"
         )
+    print(f"  canvas: needs {manifest['max_ctc_required_slots'] + 1} ce / "
+          f"{manifest['max_ctc_required_slots']} ctc slots")
     if manifest["skipped"]:
         print(f"  skipped: {manifest['skipped']}")
 
