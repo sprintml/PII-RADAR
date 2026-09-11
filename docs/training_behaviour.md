@@ -28,14 +28,23 @@ The AI4Privacy evaluation tasks use the pinned Hugging Face validation files.
 `ai4privacy_pii_masking_300k_validation` evaluates all six languages. They
 derive token-aligned PII positions from each row's exact `privacy_mask`
 character offsets, preserve the dataset's label names in per-type metrics, and
-skip empty or inconsistent masks. For a profile-conditioned model, the mask
+skip only masks they cannot read. A record whose mask is empty, or annotates
+only types the profile schema has no field for, is a document the editor must
+copy unchanged and is evaluated as one -- roughly 21% of the English files --
+because the false-positive and off-target rates are undefined without it. For a
+profile-conditioned model, the mask
 label/value pairs are serialized as encoder input. Because the dataset does not
 provide token-aligned alternative profiles, replacement accuracy on these tasks
 is same-value reconstruction; TPR/TNR are the intended metrics.
 
-`ai4privacy_pii_masking_300k_english_10k` evaluates the first 10,000 usable
-English records from the pinned training file. It uses the training file because
-the English validation file contains fewer than 10,000 records.
+`ai4privacy_english_10k_holdout` evaluates 10,000 English records carrying PII
+the editor rewrites, plus the 2,663 documents with nothing to rewrite that fall
+in the same prefix of the pinned training file: 12,663 records. It uses the
+training file because the English validation file contains fewer than 10,000
+records, and it pins its membership as a list of source record ids in
+`config/benchmarks/` rather than as whatever a `num_samples` cap happens to
+collect. It replaces `ai4privacy_pii_masking_300k_english_10k`, which held the
+same 10,000 targeted records and none of the rest.
 
 The SPY evaluation tasks, `spy_legal_questions` (4,197 records) and
 `spy_medical_consultations` (4,491), read the pinned placeholder JSONL files of

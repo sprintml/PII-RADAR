@@ -24,7 +24,13 @@ from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
 VALIDATION_TASK = "ai4privacy_pii_masking_300k_english_validation"
-HOLDOUT_TASK = "ai4privacy_pii_masking_300k_english_10k"
+# 10,000 records carrying targeted PII plus every edit-free document in the same
+# prefix, with membership frozen in a manifest rather than implied by whatever
+# the loader currently filters. It replaces the positives-only
+# `ai4privacy_pii_masking_300k_english_10k`, on which `fpr` and
+# `off_target_edit_rate` were measured only over documents that also held an
+# edit, and were optimistic for exactly that reason.
+HOLDOUT_TASK = "ai4privacy_english_10k_holdout"
 MULTILINGUAL_TASK = "ai4privacy_pii_masking_300k_validation"
 # The transfer benchmarks: the default sweep for phase=detection.
 DETECTION_TASKS = (

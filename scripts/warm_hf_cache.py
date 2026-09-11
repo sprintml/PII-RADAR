@@ -11,7 +11,7 @@ pins its own revision and reads the raw files itself (see
 :mod:`src.edit_regen.data.external_pii`). This walks the task catalog instead,
 so it stays correct when a task's revision or file list changes.
 
-    python -m scripts.warm_hf_cache            # what the gate evaluations read
+    python -m scripts.warm_hf_cache            # every detection benchmark
     python -m scripts.warm_hf_cache --all      # every external corpus in the catalog
 """
 
@@ -30,18 +30,18 @@ from src.edit_regen.config.arguments import (
     QWEN_REVISION,
 )
 from src.edit_regen.data.registry import load_task_catalog
-from src.edit_regen.evaluation.regen.gate import (
-    DETECTION_TASKS,
-    HOLDOUT_TASK,
-    VALIDATION_TASK,
-)
+from src.edit_regen.evaluation.regen.gate import DETECTION_ELIGIBLE_TASKS
 
 EXTERNAL_TARGETS = (
     "src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset",
     "src.edit_regen.data.spy.SPYEvalDataset",
     "src.edit_regen.data.profiles.evaluation.PrivasisEvalDataset",
 )
-GATE_TASKS = (VALIDATION_TASK, HOLDOUT_TASK, *DETECTION_TASKS)
+# Exactly the tasks `phase=detection` accepts, so the default warm matches the
+# sweep. Naming them one by one drifts: the six-language AI4Privacy validation
+# set was missing from this list while being part of the sweep, and a file that
+# is not warmed only fails once the job is already on an offline node.
+BENCHMARK_TASKS = DETECTION_ELIGIBLE_TASKS
 
 
 def task_files(config: Mapping[str, Any]) -> list[str]:
@@ -59,12 +59,13 @@ def task_files(config: Mapping[str, Any]) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true",
-                        help="every external corpus in the catalog, not just the gate tasks")
+                        help="every external corpus in the catalog, not just the "
+                             "detection benchmarks")
     parser.add_argument("--dry-run", action="store_true", help="list what would be fetched")
     args = parser.parse_args()
 
     catalog = load_task_catalog()
-    tasks = sorted(catalog) if args.all else list(GATE_TASKS)
+    tasks = sorted(catalog) if args.all else list(BENCHMARK_TASKS)
     wanted: dict[tuple[str, str], set[str]] = {}
     for task in tasks:
         config = catalog[task]

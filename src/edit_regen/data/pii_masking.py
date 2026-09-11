@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,9 @@ from huggingface_hub import hf_hub_download
 from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
+from src.edit_regen.config.arguments import PROJECT_ROOT
 
-from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
+from .external_pii import RECORD_KINDS, ExternalPIIEvalDataset, ResolvedRecord
 from .templates import ADDRESS_PART_GAP
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
@@ -24,9 +26,9 @@ PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
 # names its labels its own way; the scoring, the reported per-type metrics and
 # the conditioning profile all speak the taxonomy instead, so they line up with
 # what the training templates replace. A type the taxonomy has no field for
-# (TIME, TITLE, USERNAME, PASSWORD, GEOCOORD, ORGANIZATION, DATE without a
-# birth cue, a standalone ADDRESS_BUILDINGNUM) is PII the editor is trained to
-# copy.
+# (TIME, TITLE, USERNAME, PASSWORD, GEOCOORD, ORGANIZATION, ADDRESS_SECONDARY,
+# DATE without a birth cue, a standalone ADDRESS_BUILDINGNUM) is PII the editor
+# is trained to copy.
 LABEL_TYPES: dict[str, str] = {
     "GIVENNAME": "GIVEN_NAME",
     "MIDDLENAME": "GIVEN_NAME",
@@ -35,7 +37,11 @@ LABEL_TYPES: dict[str, str] = {
     "TEL": "PHONE",
     "STREET": "ADDRESS_STREET",
     "BUILDING": "ADDRESS_BUILDINGNUM",
-    "SECADDRESS": "ADDRESS",
+    # A secondary unit designator (`Flat 494`, `Room 26`, `Box 596`) is not a
+    # full address: the profile's `full_address` is `street, postcode, city,
+    # country`, and no training template ever replaced a unit designator with
+    # one. It is PII the editor copies.
+    "SECADDRESS": "ADDRESS_SECONDARY",
     "CITY": "ADDRESS_CITY",
     "STATE": "ADDRESS_STATE",
     "POSTCODE": "ADDRESS_ZIPCODE",
@@ -65,6 +71,10 @@ _LABEL_INDEX = re.compile(r"\d+$")
 _DEFAULT_ENGLISH_VALIDATION_FILE = (
     "data/validation/1english_openpii_8k.jsonl"
 )
+
+# Header keys a frozen membership manifest pins, and which the loader checks
+# against the task it is loaded into.
+_MANIFEST_PROVENANCE = ("dataset", "revision", "data_file")
 
 
 def _attach_building_to_street(
@@ -100,6 +110,50 @@ def _attach_building_to_street(
     return adjusted
 
 
+def resolve_manifest_path(manifest: str | Path) -> Path:
+    """Resolve a manifest path, reading a relative one from the repository."""
+    path = Path(manifest)
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    if not path.is_file():
+        raise ValueError(f"Benchmark manifest {str(path)!r} does not exist")
+    return path
+
+
+def read_membership_manifest(path: str | Path) -> tuple[dict[str, str], list[str]]:
+    """Read a frozen benchmark manifest: ``# key: value`` header, then record ids.
+
+    Membership is pinned as source record ids rather than as a copy of the
+    records, so a taxonomy change alters how a record is *scored* and can never
+    alter *which* records the benchmark holds.
+    """
+    header: dict[str, str] = {}
+    record_ids: list[str] = []
+    seen: set[str] = set()
+    for line_number, raw_line in enumerate(
+        Path(path).read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            if record_ids:
+                raise ValueError(
+                    f"{path}:{line_number}: the header must precede every record id"
+                )
+            key, separator, value = line[1:].partition(":")
+            if separator:
+                header[key.strip()] = value.strip()
+            continue
+        if line in seen:
+            raise ValueError(f"{path}:{line_number}: duplicate record id {line!r}")
+        seen.add(line)
+        record_ids.append(line)
+    if not record_ids:
+        raise ValueError(f"{path} lists no record ids")
+    return header, record_ids
+
+
 class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
     """Create token-aligned copy/edit targets from AI4Privacy masks.
 
@@ -111,6 +165,12 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
 
     annotation_source = "privacy_mask"
     label_types = LABEL_TYPES
+    # ``language`` is task scope, ``not_selected`` is a frozen manifest holding
+    # only part of the file, and ``no_pii`` / ``untargeted_only`` appear only
+    # when a task explicitly asks for the pre-negatives behaviour.
+    SKIP_REASONS = (
+        "malformed", "language", "not_selected", "no_pii", "untargeted_only",
+    )
 
     @classmethod
     def canonical_type(cls, label: str) -> str:
@@ -130,6 +190,8 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         languages: Sequence[str] | None = None,
         cache_dir: str | None = None,
         num_samples: int | None = None,
+        keep_negatives: bool = True,
+        record_manifest: str | None = None,
         **kwargs,
     ) -> None:
         if not split:
@@ -160,6 +222,36 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         self.data_files = selected_files
         self.language = None if language is None else str(language)
         self.languages = [] if languages is None else [str(x) for x in languages]
+        self.record_manifest = None if record_manifest is None else str(record_manifest)
+        self.record_manifest_header: dict[str, str] = {}
+        self._selected_ids: set[str] | None = None
+        if self.record_manifest is not None:
+            if len(selected_files) != 1:
+                raise ValueError(
+                    "record_manifest pins bare source ids, so it applies to a "
+                    "single data file"
+                )
+            if num_samples is not None:
+                raise ValueError(
+                    "A frozen benchmark is the manifest; num_samples would "
+                    "resample it"
+                )
+            manifest_path = resolve_manifest_path(self.record_manifest)
+            self.record_manifest_header, self.record_ids = read_membership_manifest(
+                manifest_path
+            )
+            self._selected_ids = set(self.record_ids)
+            self._check_manifest_provenance(
+                dataset_name=dataset_name,
+                revision=revision,
+                data_file=selected_files[0],
+            )
+        # A manifest lists the negatives it wants, so membership -- not a
+        # filter -- decides what is kept.
+        self.keep_negatives = bool(keep_negatives) or self._selected_ids is not None
+        # Only a task reproducing the pre-negatives benchmarks asks for records
+        # it can guarantee hold an edit.
+        self.require_tokenized_pii = not self.keep_negatives
         self.source_record_count = 0
         self._observed_languages: set[str] = set()
         self._observed_labels: set[str] = set()
@@ -200,8 +292,11 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             raw_masks, (str, bytes)
         ):
             raise ValueError(f"Record {record_id!r} has invalid privacy_mask")
-        if not raw_masks:
-            raise ValueError(f"Record {record_id!r} has no PII masks")
+        # An empty mask list is not an error: AI4Privacy annotates that record
+        # as holding no PII, which is the pure negative a false-positive rate
+        # is measured on. Whether the benchmark wants it is the caller's
+        # decision, so the parser reports the kind and raises only for data it
+        # cannot read.
 
         masks: list[tuple[int, int, str, str]] = []
         for raw_mask in raw_masks:
@@ -232,25 +327,95 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             sorted(masks), text
         ):
             spans_by_type.setdefault(pii_type, set()).add((start, end))
-        # Nothing to rewrite: the record annotates only PII outside the profile
-        # schema, so every one of its tokens is a copy target.
-        if not any(
-            cls.targeted_field(pii_type) is not None for pii_type in spans_by_type
-        ):
-            raise ValueError(f"Record {record_id!r} annotates no targeted PII")
+        # Nothing to rewrite means every one of the record's tokens is a copy
+        # target: either it annotates no PII at all, or only PII outside the
+        # profile schema.
+        kind = cls.record_kind(spans_by_type)
 
         language = row.get("language")
         if language is not None and not isinstance(language, str):
             raise ValueError(f"Record {record_id!r} has an invalid language")
         return {
+            "source_id": record_id,
             "record_id": f"{source_file}:{record_id}",
             "text": text,
             "language": language,
+            "kind": kind,
             "spans_by_type": {
                 pii_type: sorted(spans)
                 for pii_type, spans in spans_by_type.items()
             },
         }
+
+    def _check_manifest_provenance(
+        self, *, dataset_name: str, revision: str | None, data_file: str
+    ) -> None:
+        """A frozen membership list is only valid for the file it was built on."""
+        actual = {
+            "dataset": str(dataset_name),
+            "revision": str(revision),
+            "data_file": str(data_file),
+        }
+        for key in _MANIFEST_PROVENANCE:
+            pinned = self.record_manifest_header.get(key)
+            if pinned is not None and pinned != actual[key]:
+                raise ValueError(
+                    f"Benchmark manifest {self.record_manifest!r} was built on "
+                    f"{key}={pinned!r}, but this task reads {actual[key]!r}"
+                )
+
+    def _keep_record(self, record: Mapping[str, Any]) -> bool:
+        """Decide whether one parsed record belongs to this benchmark."""
+        if self._selected_ids is not None:
+            if record["source_id"] not in self._selected_ids:
+                self._skip_record("not_selected")
+                return False
+            return True
+        language = record.get("language")
+        if self.language is not None and language != self.language:
+            self._skip_record("language")
+            return False
+        if self.languages and language not in self.languages:
+            self._skip_record("language")
+            return False
+        if record["kind"] != "targeted" and not self.keep_negatives:
+            self._skip_record(record["kind"])
+            return False
+        return True
+
+    def _check_manifest_membership(self) -> None:
+        """Every pinned id must be present, and still be the kind it was built as."""
+        found = {str(record["source_id"]) for record in self.samples}
+        missing = [record_id for record_id in self.record_ids if record_id not in found]
+        if missing:
+            raise ValueError(
+                f"Benchmark manifest {self.record_manifest!r} pins "
+                f"{len(self.record_ids)} records but {len(missing)} are absent or "
+                f"unparseable in {self.data_files[0]!r}; first: {missing[:5]}"
+            )
+        pinned = {
+            kind: int(value)
+            for kind in RECORD_KINDS
+            if (value := self.record_manifest_header.get(f"{kind}_records"))
+            is not None
+        }
+        drifted = {
+            kind: (count, self.record_kind_counts[kind])
+            for kind, count in pinned.items()
+            if count != self.record_kind_counts[kind]
+        }
+        if drifted:
+            # Membership is pinned, so the records are the same ones; what moved
+            # is which of them the taxonomy now calls an edit. That changes what
+            # the metrics mean, so it must not pass unremarked -- but it does not
+            # invalidate the run, and the realized counts reach the artifact.
+            warnings.warn(
+                f"Benchmark manifest {self.record_manifest!r} records "
+                f"{ {k: v[0] for k, v in drifted.items()} } but the current "
+                f"taxonomy yields { {k: v[1] for k, v in drifted.items()} }; "
+                "membership is unchanged, scoring is not",
+                stacklevel=2,
+            )
 
     def add_samples(self) -> None:
         if self.num_samples == 0:
@@ -277,17 +442,13 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                             source_file=data_file,
                             source_index=source_index,
                         )
-                        record_language = record.get("language")
-                        if self.language is not None and (
-                            record_language != self.language
-                        ):
-                            raise ValueError("Record language does not match task")
-                        if self.languages and record_language not in self.languages:
-                            raise ValueError("Record language is outside task scope")
                     except (json.JSONDecodeError, ValueError):
-                        self.skipped_record_count += 1
+                        self._skip_record("malformed")
+                        continue
+                    if not self._keep_record(record):
                         continue
                     self.samples.append(record)
+                    self.record_kind_counts[record["kind"]] += 1
                     language = record.get("language")
                     if language:
                         self._observed_languages.add(str(language))
@@ -297,6 +458,8 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                         and len(self.samples) >= self.num_samples
                     ):
                         return
+        if self._selected_ids is not None:
+            self._check_manifest_membership()
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         record = self.samples[index]
@@ -314,4 +477,6 @@ __all__ = [
     "DATASET_NAME",
     "LABEL_TYPES",
     "PINNED_REVISION",
+    "read_membership_manifest",
+    "resolve_manifest_path",
 ]

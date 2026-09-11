@@ -95,8 +95,20 @@ def test_conditioned_privasis_uses_only_contract_profile_keys(
         split="validation",
     )
 
-    assert len(dataset) == 1
-    assert dataset.skipped_record_count == 1
+    # `institution` is outside PROFILE_KEYS, so the second record annotates
+    # nothing the editor rewrites -- a document to copy unchanged, which is an
+    # evaluation record rather than a record to drop.
+    assert len(dataset) == 2
+    assert dataset.skipped_record_count == 0
+    assert dataset.record_kind_counts == {
+        "targeted": 1, "untargeted_only": 0, "no_pii": 1
+    }
+    copy_only = dataset[1]
+    assert copy_only["pii_positions"] == {}
+    assert all(
+        label == dataset.copy_token_id for label in copy_only["labels"]
+    )
+
     sample = dataset[0]
     # Spans and the profile both speak the shared taxonomy: the annotated
     # attribute `email` is reported as EMAIL and conditioned on as the 10M

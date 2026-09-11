@@ -196,8 +196,6 @@ def test_spy_record_values_are_independent_of_read_position(monkeypatch, tmp_pat
         _row(["<MADE_UP>"], ["B-MADE_UP"]),
         # Ragged annotations.
         _row(["a ", "<NAME>"], ["O"]),
-        # No annotated PII at all.
-        _row(["nothing ", "private"], ["O", "O"]),
         # Empty token list.
         _row([], []),
     ],
@@ -207,6 +205,25 @@ def test_spy_skips_and_counts_malformed_rows(monkeypatch, tmp_path, row):
     assert len(dataset) == 0
     assert dataset.source_record_count == 1
     assert dataset.skipped_record_count == 1
+    assert dataset.skipped_reasons == {"malformed": 1}
+
+
+@pytest.mark.parametrize(
+    ("row", "kind"),
+    [
+        (_row(["nothing ", "private"], ["O", "O"]), "no_pii"),
+        (_row(["see ", "<URL>"], ["O", "B-URL"]), "untargeted_only"),
+    ],
+)
+def test_spy_keeps_records_with_nothing_to_rewrite(monkeypatch, tmp_path, row, kind):
+    """A URL-only or PII-free consultation is still a document to leave alone."""
+    dataset = _dataset(monkeypatch, tmp_path, [row])
+
+    assert len(dataset) == 1
+    assert dataset.skipped_record_count == 0
+    assert dataset.record_kind_counts[kind] == 1
+    sample = dataset[0]
+    assert all(label == dataset.copy_token_id for label in sample["labels"])
 
 
 def test_spy_rejects_an_unknown_subset_without_a_data_file(monkeypatch, tmp_path):

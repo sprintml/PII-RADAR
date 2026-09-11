@@ -53,10 +53,22 @@ def test_same_value_targets_is_advertised(dataset_class):
     assert dataset_class.same_value_targets is True
 
 
-def test_privasis_keeps_unmatched_attributes_as_empty_position_lists():
-    assert PrivasisEvalDataset.require_tokenized_pii is False
-    assert AI4PrivacyEvalDataset.require_tokenized_pii is True
-    assert SPYEvalDataset.require_tokenized_pii is True
+@pytest.mark.parametrize("dataset_class", _SUBCLASSES)
+def test_a_document_with_nothing_to_rewrite_is_an_evaluation_record(dataset_class):
+    """No corpus drops the documents a false-positive rate is measured on."""
+    assert dataset_class.require_tokenized_pii is False
+
+
+@pytest.mark.parametrize("dataset_class", _SUBCLASSES)
+def test_record_kind_reads_only_located_spans(dataset_class):
+    """An attribute that never occurs literally leaves nothing to rewrite."""
+    assert dataset_class.record_kind({}) == "no_pii"
+    # Keys with empty position lists are annotations with no located span.
+    assert dataset_class.record_kind({"GIVEN_NAME": [], "TIME": []}) == "no_pii"
+    assert dataset_class.record_kind({"TIME": [(0, 4)]}) == "untargeted_only"
+    assert dataset_class.record_kind(
+        {"TIME": [(0, 4)], "GIVEN_NAME": [(5, 9)]}
+    ) == "targeted"
 
 
 def test_span_alignment_keeps_the_annotation_vocabulary():

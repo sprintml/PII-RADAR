@@ -25,7 +25,7 @@ from ..templates import (
 )
 
 
-DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v2"
+DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v3"
 
 
 def main() -> None:

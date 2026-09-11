@@ -64,6 +64,24 @@ PROFILE_DRAW_ATTEMPTS = 1000
 # which is how a drawn profile is checked for the fields it must state.
 TEN_M_FIELD_IDS = {key: index for index, key in enumerate(TEN_M_PROFILE_SCHEMA.keys)}
 
+# What a record contributes to a benchmark.
+#
+# ``targeted``
+#     Annotates at least one type the profile schema has a field for, so the
+#     record carries ground-truth edits.
+# ``untargeted_only``
+#     Annotates PII, but only types the editor is trained to copy. Every token
+#     is a copy target.
+# ``no_pii``
+#     Annotates nothing at all.
+#
+# The last two are the documents that ask whether the editor leaves text it was
+# not asked to rewrite alone, which is what the false-positive and off-target
+# rates measure. They are evaluation records like any other, so no corpus drops
+# them; :meth:`ExternalPIIEvalDataset.record_kind` reports which is which and
+# the count reaches the result artifact.
+RECORD_KINDS = ("targeted", "untargeted_only", "no_pii")
+
 
 @dataclass(frozen=True)
 class ResolvedRecord:
@@ -101,11 +119,20 @@ class ExternalPIIEvalDataset(TaskDataset):
     # manifest records this so a report cannot quote that number unqualified.
     same_value_targets = True
 
-    # AI4Privacy and SPY guarantee at least one annotated span per retained
-    # record, so a record that tokenizes to no PII position is a bug. Privasis
-    # validates spans while collecting instead, and keeps empty per-attribute
-    # position lists in its ``pii_positions`` mapping.
-    require_tokenized_pii = True
+    # A document with nothing to rewrite is a document the editor must leave
+    # alone, and the only kind on which a false-positive rate means anything.
+    # Every corpus here keeps them, so a record tokenizing to no targeted PII
+    # position is ordinary rather than a bug. Set this on a task that must hold
+    # edits in every record -- it is how the pre-negatives benchmarks are
+    # reproduced, and nothing else should want it.
+    require_tokenized_pii = False
+
+    # Why a source record did not make it into the benchmark. Only ``malformed``
+    # is data the parser cannot read; a subclass extends this with the reasons
+    # its own task scope adds. Counting reasons apart is what keeps a change in
+    # benchmark membership visible instead of silent -- a single total cannot
+    # distinguish a filter that moved from a corpus that changed.
+    SKIP_REASONS: tuple[str, ...] = ("malformed",)
 
     # Annotation label -> the taxonomy type it is reported and scored as.
     # Corpora name the same PII differently (`TEL`, `PHONE_NUM`,
@@ -163,6 +190,8 @@ class ExternalPIIEvalDataset(TaskDataset):
         self.revision = revision
         self.cache_dir = cache_dir
         self.skipped_record_count = 0
+        self.skipped_reasons: dict[str, int] = dict.fromkeys(type(self).SKIP_REASONS, 0)
+        self.record_kind_counts: dict[str, int] = dict.fromkeys(RECORD_KINDS, 0)
         self.profile_tasks = tuple(
             DEFAULT_PROFILE_TASKS if profile_tasks is None else profile_tasks
         )
@@ -177,6 +206,28 @@ class ExternalPIIEvalDataset(TaskDataset):
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         raise NotImplementedError
+
+    def _skip_record(self, reason: str) -> None:
+        """Record that one source record is not in the benchmark, and why."""
+        if reason not in self.skipped_reasons:
+            raise ValueError(f"{type(self).__name__} declares no skip reason {reason!r}")
+        self.skipped_record_count += 1
+        self.skipped_reasons[reason] += 1
+
+    @classmethod
+    def record_kind(
+        cls, spans_by_type: Mapping[str, Sequence[Any]]
+    ) -> str:
+        """Classify one record by what its annotation asks the editor to do.
+
+        Only a type with at least one located span counts: a corpus that keeps
+        empty per-attribute position lists annotates a value that never occurs
+        literally, which leaves nothing to rewrite at any position.
+        """
+        annotated = [pii_type for pii_type, spans in spans_by_type.items() if len(spans)]
+        if any(cls.targeted_field(pii_type) is not None for pii_type in annotated):
+            return "targeted"
+        return "untargeted_only" if annotated else "no_pii"
 
     @classmethod
     def canonical_type(cls, label: str) -> str:
@@ -361,6 +412,7 @@ class ExternalPIIEvalDataset(TaskDataset):
 
 __all__ = [
     "DEFAULT_PROFILE_TASKS",
+    "RECORD_KINDS",
     "ExternalPIIEvalDataset",
     "ResolvedRecord",
 ]

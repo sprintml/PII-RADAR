@@ -228,6 +228,10 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
                 f"{len(tags)} tags"
             )
 
+        # A record annotating nothing, or only URLs and usernames, is a
+        # document with nothing to rewrite -- an evaluation record like any
+        # other, and the only kind that measures whether the editor leaves text
+        # alone. Neither is filtered out; ``record_kind`` reports which it is.
         annotated: list[tuple[int, str]] = []
         for position, (token, tag) in enumerate(zip(tokens, tags, strict=True)):
             if not isinstance(token, str) or not isinstance(tag, str):
@@ -253,15 +257,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
                     f"one {marker} placeholder"
                 )
             annotated.append((position, pii_type))
-        if not annotated:
-            raise ValueError(f"Record {record_id!r} has no annotated PII")
-        if not any(
-            self.targeted_field(self.canonical_type(pii_type)) is not None
-            for _, pii_type in annotated
-        ):
-            # Only URLs and usernames: nothing to condition on, nothing to
-            # rewrite.
-            raise ValueError(f"Record {record_id!r} annotates no targeted PII")
 
         values = generate_record_values(
             {pii_type for _, pii_type in annotated},
@@ -293,13 +288,14 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
         text = "".join(chunks)
         if not text.strip():
             raise ValueError(f"Record {record_id!r} rendered to blank text")
+        spans_by_type = {
+            pii_type: sorted(spans) for pii_type, spans in spans_by_type.items()
+        }
         return {
             "record_id": record_id,
             "text": text,
-            "spans_by_type": {
-                pii_type: sorted(spans)
-                for pii_type, spans in spans_by_type.items()
-            },
+            "spans_by_type": spans_by_type,
+            "kind": self.record_kind(spans_by_type),
             "values": values,
         }
 
@@ -324,9 +320,10 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
                         raise ValueError("JSON line must contain a mapping")
                     record = self._parse_record(raw_row, source_index=source_index)
                 except (json.JSONDecodeError, ValueError):
-                    self.skipped_record_count += 1
+                    self._skip_record("malformed")
                     continue
                 self.samples.append(record)
+                self.record_kind_counts[record["kind"]] += 1
                 self._observed_labels.update(record["spans_by_type"])
                 if (
                     self.num_samples is not None

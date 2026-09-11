@@ -247,10 +247,61 @@ trained under. A threshold grid is rejected on any task but English
 validation; the frozen 10k holdout runs at 0.5, or at a threshold selected on
 validation and passed as `evaluation.selection_json`, over all 10,000 records.
 `evaluation.tasks` defaults to the five transfer benchmarks and also accepts
-the three AI4Privacy tasks (English validation, the frozen English 10k
-holdout, and the six-language validation set); `phase=detection` reports a
-fixed threshold on all of them and selects on none.
+the three AI4Privacy tasks (English validation, the frozen English 10k holdout,
+and the six-language validation set); `phase=detection` reports a fixed
+threshold on all of them and selects on none.
 
+### Documents with nothing to rewrite
+
+Every corpus here keeps them. A record annotating no PII, or annotating only
+types the profile schema has no field for, is a document the editor must copy
+unchanged — and it is the only kind on which `fpr` and `off_target_edit_rate`
+mean anything, because a document that also holds a real edit has the gate
+already primed to rewrite. About 21% of the English AI4Privacy files and 12% of
+the Privasis-Zero validation subsets are such documents; SPY has almost none.
+
+They used to be dropped by AI4Privacy and SPY (and partly by Privasis), which
+made the reported false-positive and off-target rates optimistic on every one of
+those tasks and not comparable between them. Results produced before this change
+are on smaller, positives-only record sets.
+
+The only records any loader still drops are those it cannot read — 0.3–0.7% of
+the English AI4Privacy files, where upstream placeholder substitution leaked
+into a value whose offsets still point at the rendered text. Drops are reported
+per reason as `dataset.skipped_reasons`, and what was kept as
+`dataset.record_kind_counts` (`targeted` / `untargeted_only` / `no_pii`), so a
+filter that moves shows up in the artifact instead of silently redefining a
+benchmark between two runs that look comparable.
+
+`AI4PrivacyEvalDataset(..., keep_negatives=False)` reproduces the old behaviour
+if an old number has to be reconstructed.
+
+### The frozen English holdout
+
+Once edit-free documents are evaluation records, a flat `num_samples: 10000` cap
+cuts a mixture whose composition nobody chose. `ai4privacy_english_10k_holdout`
+pins both halves instead: 10,000 records carrying targeted PII plus the 2,663
+edit-free documents in the same prefix of `1english_openpii_30k.jsonl`, 12,663
+in total. Its membership is a list of source record ids in `config/benchmarks/`,
+so a taxonomy change moves how a record is scored and never which records are
+scored; `evaluation.num_samples` is refused, and the detection phase checks the
+loaded task still holds exactly 10,000 targeted records.
+
+It replaces `ai4privacy_pii_masking_300k_english_10k`, which is gone. That task
+held the same 10,000 targeted records and none of the negatives, so its
+precision, recall and per-type recall carry over unchanged while its `fpr` and
+`off_target_edit_rate` do not.
+
+Rebuild the manifest — deliberately, understanding that the resulting numbers
+are on a different record set — with:
+
+```bash
+python -m src.edit_regen.data.commands.build_ai4privacy_benchmark --force
+```
+
+If the taxonomy gains a field, the pinned records stay the same but some
+`untargeted_only` ones become `targeted`; the loader warns, and the realized
+composition is reported as `dataset.record_kind_counts`.
 
 ## Layout
 

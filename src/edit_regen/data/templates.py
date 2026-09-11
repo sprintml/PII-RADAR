@@ -40,6 +40,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from string import Formatter
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -94,7 +95,7 @@ from .profiles.pool import (
 )
 from .profiles.serialization import render_profile
 
-TEMPLATE_ALGORITHM = "template-profile-independent-spans-v2"
+TEMPLATE_ALGORITHM = "template-profile-independent-spans-v3"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
@@ -124,19 +125,30 @@ SPLITS = ("train", "validation")
 # this document is about" in both corpora.
 SUBJECT_PERSONA = 1
 
+# The taxonomy types the corpora annotate as verbatim `kept_pii` rather than as
+# a placeholder, and which the build still rewrites from the profile.
+KEPT_TYPES = ("AGE", "SEX", "IP_ADDRESS")
 # The placeholder types rendered from a profile, and the profile field each
 # takes its value from: the shared taxonomy minus what the build keeps verbatim
-# (KEPT_TYPES below) and minus the two types it never rewrites outright
+# (KEPT_TYPES above) and minus the two types it never rewrites outright
 # (a standalone ADDRESS_BUILDINGNUM, a DATE without a birth cue).
 SPAN_FIELDS: dict[str, str] = {
     pii_type: field
     for pii_type, field in PII_TAXONOMY_FIELDS.items()
-    if pii_type not in ("AGE", "SEX", "IP_ADDRESS")
+    if pii_type not in KEPT_TYPES
 }
-# Verbatim (`kept_pii`) labels the 10M schema does have a field for.
+# Verbatim (`kept_pii`) labels the 10M schema does have a field for, keyed by
+# the label each corpus writes rather than by the taxonomy type: Privasis says
+# `SEX` and `IP_ADDRESS`, OpenPII says `GENDER` for the same value spelled as a
+# word (`Female`, `Two-spirit`) next to a `SEX` of `M`/`F`, and `IPV4` for an
+# IP address. A label left out of this map is copy supervision, so the subject's
+# own gender word or IP would never become an edit.
 KEPT_FIELDS: dict[str, str] = {
-    pii_type: PII_TAXONOMY_FIELDS[pii_type]
-    for pii_type in ("AGE", "SEX", "IP_ADDRESS")
+    "AGE": PII_TAXONOMY_FIELDS["AGE"],
+    "SEX": PII_TAXONOMY_FIELDS["SEX"],
+    "GENDER": PII_TAXONOMY_FIELDS["SEX"],
+    "IP_ADDRESS": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
+    "IPV4": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
 }
 # OpenPII labels birth dates DATE like any other date; a DATE is a birth date
 # only when the text right before it says so.
@@ -146,6 +158,34 @@ BIRTH_CUE_WINDOW = 40
 # address: whitespace, a comma, `#`, `No.`.
 ADDRESS_PART_GAP = re.compile(r"^[\s,  ]*(?:#|No\.?)?[\s  ]*$", re.I)
 ADDRESS_PARTS = frozenset({"ADDRESS_BUILDINGNUM", "ADDRESS_STREET"})
+# How a `full_address` placeholder is laid out, and how often. The first cache
+# rendered every one of its 1.2M ADDRESS edits as `street, postcode, city,
+# country` (the last shape here), so the model only ever saw an address written
+# one way and scored 0.025 on an AI4Privacy benchmark whose addresses are
+# mostly a bare street. A shape is drawn per slot instead, weighted towards the
+# bare street the benchmarks actually carry.
+#
+# A shape naming a field either profile leaves unstated is not drawn (the
+# mockaroo half of the pool states `state` for 16% of its rows and `postcode`
+# for 23%), so no address is rendered with an empty part. `{address}` names
+# only a field every full_address slot already requires, so a shape can always
+# be drawn.
+ADDRESS_SHAPES: tuple[tuple[str, float], ...] = (
+    ("{address}", 0.30),
+    ("{address}, {city}", 0.15),
+    ("{address}, {city}, {postcode}", 0.10),
+    ("{address}, {postcode} {city}", 0.10),
+    ("{address}, {city}, {state} {postcode}", 0.10),
+    ("{address}\n{city}, {state} {postcode}\n{country}", 0.05),
+    ("{address}, {postcode}, {city}, {country}", 0.20),
+)
+ADDRESS_SHAPE_FIELDS: dict[str, tuple[str, ...]] = {
+    shape: tuple(field for _, field, _, _ in Formatter().parse(shape) if field)
+    for shape, _ in ADDRESS_SHAPES
+}
+ADDRESS_SHAPE_INDEX: dict[str, int] = {
+    shape: index for index, (shape, _) in enumerate(ADDRESS_SHAPES)
+}
 
 
 @dataclass(frozen=True)
@@ -170,16 +210,55 @@ def _recase(value: str, like: str) -> str:
     return value
 
 
-def slot_value(profile: Mapping[str, Any], slot: Slot) -> str:
+def address_shape(rng: random.Random, *profiles: Mapping[str, Any]) -> str:
+    """Draw one `ADDRESS_SHAPES` layout every given profile can fill.
+
+    Every profile has to state the shape's fields, because the caller renders
+    the source and the target address with the one shape it gets back.
+    """
+    eligible = [
+        (shape, weight)
+        for shape, weight in ADDRESS_SHAPES
+        if all(
+            profile.get(field) not in (None, "")
+            for field in ADDRESS_SHAPE_FIELDS[shape]
+            for profile in profiles
+        )
+    ]
+    if not eligible:
+        raise ValueError("No address shape fits the profiles; none states `address`")
+    return rng.choices([shape for shape, _ in eligible],
+                       weights=[weight for _, weight in eligible])[0]
+
+
+def address_shapes(rng: random.Random, slots: Sequence[Slot],
+                   *profiles: Mapping[str, Any]) -> list[str | None]:
+    """One shape per ``full_address`` slot, ``None`` for every other slot.
+
+    Drawn once per slot and handed to both renderings: the source and the
+    target address differ in their values, never in their layout. A source
+    written as a bare street and a target as four comma-separated parts would
+    not fit the frame-expanded source span the CTC target decodes from, and
+    the document would be dropped (skipped.replacement_too_long) -- or, worse
+    where it did fit, teach the editor to reshape an address it cannot see the
+    shape of.
+    """
+    return [
+        address_shape(rng, *profiles) if slot.pii_type == "full_address" else None
+        for slot in slots
+    ]
+
+
+def slot_value(profile: Mapping[str, Any], slot: Slot, shape: str | None = None) -> str:
     """Render the profile's value for a slot, matching the template's surface form."""
     if slot.pii_type == "name":
         return f"{profile['given_name']} {profile['last_name']}"
     if slot.pii_type == "full_address":
-        return ", ".join(
-            str(profile[key])
-            for key in ("address", "postcode", "city", "country")
-            if profile.get(key) not in (None, "")
-        )
+        if shape is None:
+            raise ValueError("A full_address slot needs a shape from `address_shape`")
+        return shape.format_map({
+            field: str(profile[field]) for field in ADDRESS_SHAPE_FIELDS[shape]
+        })
     value = str(profile[slot.pii_type])
     if slot.pii_type == "sex":
         if len(slot.original) == 1:
@@ -439,10 +518,15 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         except RuntimeError:
             counts["skipped_no_profile_with_required_fields"] += 1
             continue
+        # Drawn from its own stream so the address layouts cannot shift which
+        # profiles a document is paired with.
+        shapes = address_shapes(random.Random(f"{_WORKER['seed']}:{document_id}:address"),
+                                slots, source_profile, target_profile)
         replacements = [
             Replacement(slot.start, slot.end, slot.pii_type,
-                        slot_value(source_profile, slot), slot_value(target_profile, slot))
-            for slot in slots
+                        slot_value(source_profile, slot, shape),
+                        slot_value(target_profile, slot, shape))
+            for slot, shape in zip(slots, shapes, strict=True)
         ]
         source_text, target_text, char_spans = render_replacements(text, replacements)
         try:
@@ -480,6 +564,11 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts[prefix + "unequal_document_token_lengths"] += 1
         if not edits:
             counts[prefix + "copy_only_documents"] += 1
+        for shape in shapes:
+            # The weights are nominal: a shape naming a field either profile
+            # leaves unstated is never drawn, so only the build knows the mix.
+            if shape is not None:
+                counts[prefix + f"address_shape_{ADDRESS_SHAPE_INDEX[shape]}"] += 1
         for edit in edits:
             counts[prefix + f"field_{edit['pii_type']}"] += 1
             if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
@@ -717,6 +806,8 @@ def build_template_profile_cache(
                 "subject_persona": None if ignore_personas else SUBJECT_PERSONA,
                 "span_fields": SPAN_FIELDS,
                 "kept_fields": KEPT_FIELDS,
+                "address_shapes": [{"shape": shape, "weight": weight}
+                                   for shape, weight in ADDRESS_SHAPES],
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
                 "single_persona": bool(single_persona),
                 "ignore_personas": bool(ignore_personas),
@@ -804,11 +895,14 @@ class CachedTemplateProfileDataset(CachedNaturalProfileDataset):
 
 
 __all__ = [
+    "ADDRESS_SHAPES",
+    "ADDRESS_SHAPE_FIELDS",
     "BIRTH_CUE",
     "COMPOSED_FIELDS",
     "DEFAULT_TEMPLATES_ROOT",
     "DEFAULT_TEMPLATE_SOURCES",
     "KEPT_FIELDS",
+    "KEPT_TYPES",
     "SPAN_FIELDS",
     "SUBJECT_PERSONA",
     "TEMPLATE_ALGORITHM",
@@ -820,6 +914,8 @@ __all__ = [
     "document_split",
     "materialize_pool",
     "plan_template",
+    "address_shape",
+    "address_shapes",
     "required_fields",
     "slot_value",
 ]

@@ -123,6 +123,27 @@ def test_pii_type_masks_separate_annotated_types_the_editor_copies():
     assert off_target["time"].tolist() == [[False, False, True]]
 
 
+def test_pii_type_masks_accept_a_document_with_no_annotated_pii():
+    """A pure negative contributes only copy tokens, which is the point of it.
+
+    ``ai4privacy_english_10k_with_negatives`` batches such records beside
+    annotated ones, so the union check has to tolerate an empty annotation
+    rather than read it as an annotation that fails to cover its edits.
+    """
+    targeted, off_target = _pii_type_masks(
+        batch={
+            "other_fields": {
+                "pii_positions": [{"email": [1], "time": [2]}, {}],
+            }
+        },
+        valid_mask=torch.tensor([[True, True, True], [True, True, True]]),
+        edit_mask=torch.tensor([[False, True, False], [False, False, False]]),
+        padding_side="right",
+    )
+    assert targeted["email"].tolist() == [[False, True, False], [False, False, False]]
+    assert off_target["time"].tolist() == [[False, False, True], [False, False, False]]
+
+
 def test_pii_type_masks_reject_a_type_that_is_half_edited():
     with pytest.raises(ValueError, match="partly edits"):
         _pii_type_masks(

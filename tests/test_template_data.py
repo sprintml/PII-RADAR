@@ -6,6 +6,8 @@ is rendered, whatever its length; the cache loads through the natural reader.
 """
 
 import json
+import random
+from collections import Counter
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -13,6 +15,9 @@ import pytest
 
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
+    ADDRESS_SHAPES,
+    address_shape,
+    address_shapes,
     CachedTemplateProfileDataset,
     Slot,
     build_template_profile_cache,
@@ -31,17 +36,17 @@ def _kept(start, end, label, value, persona=1):
 
 
 def test_third_party_and_unmapped_placeholders_return_to_their_values():
-    template = "Patient <FULL_NAME> saw Dr <FULL_NAME> on <DATE>."
+    template = "Patient <FULL_NAME> saw Dr <FULL_NAME> at <TIME>."
     spans = [
         _span(8, 19, "FULL_NAME", "Ann Lee"),
         _span(27, 38, "FULL_NAME", "Bob Roy", persona=0),
-        _span(42, 48, "DATE", "3 May 2021", persona=1),
+        _span(42, 48, "TIME", "14:05", persona=1),
     ]
     text, slots, counts = plan_template(template, spans, [])
-    assert text == "Patient <FULL_NAME> saw Dr Bob Roy on 3 May 2021."
+    assert text == "Patient <FULL_NAME> saw Dr Bob Roy at 14:05."
     assert slots == [Slot(8, 19, "name", "<FULL_NAME>")]
     assert counts["third_party_mapped"] == 1
-    assert counts["unmapped_DATE"] == 1
+    assert counts["unmapped_TIME"] == 1
 
 
 def test_birth_cue_turns_a_date_into_a_date_of_birth():
@@ -84,16 +89,55 @@ def test_kept_age_and_sex_of_the_subject_become_slots():
 
 def test_slot_values_compose_and_match_surface_form():
     profile = dict(given_name="Maria", last_name="Dias", address="Alameda Real, 217",
-                   postcode="46425-000", city="Lagoa Real", country="Brazil", sex="non-binary", age="69")
+                   postcode="46425-000", city="Lagoa Real", state="Bahia", country="Brazil",
+                   sex="non-binary", age="69")
     assert slot_value(profile, Slot(0, 1, "name", "")) == "Maria Dias"
-    assert slot_value(profile, Slot(0, 1, "full_address", "")) == "Alameda Real, 217, 46425-000, Lagoa Real, Brazil"
-    assert slot_value({**profile, "postcode": None}, Slot(0, 1, "full_address", "")) == "Alameda Real, 217, Lagoa Real, Brazil"
+    address = Slot(0, 1, "full_address", "")
+    assert slot_value(profile, address, "{address}, {postcode}, {city}, {country}") == \
+        "Alameda Real, 217, 46425-000, Lagoa Real, Brazil"
+    assert slot_value(profile, address, "{address}") == "Alameda Real, 217"
+    assert slot_value(profile, address, "{address}\n{city}, {state} {postcode}\n{country}") == \
+        "Alameda Real, 217\nLagoa Real, Bahia 46425-000\nBrazil"
+    with pytest.raises(ValueError, match="shape"):
+        slot_value(profile, address)
     assert slot_value(profile, Slot(0, 1, "sex", "Female")) == "Non-binary"
     assert slot_value(profile, Slot(0, 1, "sex", "MALE")) == "NON-BINARY"
     assert slot_value(profile, Slot(0, 1, "sex", "M")) == "O"
     assert slot_value({**profile, "sex": "male"}, Slot(0, 1, "sex", "F")) == "M"
     assert required_fields("full_address") == ("address", "city", "country")
     assert required_fields("email") == ("email",)
+
+
+def test_address_shape_is_drawn_once_and_shared_by_both_profiles():
+    rich = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+                postcode="LS1 1AA", country="United Kingdom")
+    other = {**rich, "address": "9 Low Rd", "city": "Hull", "state": "East Riding",
+             "postcode": "HU1 1AA", "country": "United Kingdom"}
+    slots = [Slot(0, 1, "full_address", ""), Slot(2, 3, "email", ""),
+             Slot(4, 5, "full_address", "")]
+    shapes = address_shapes(random.Random(7), slots, rich, other)
+    assert shapes[1] is None and shapes[0] is not None and shapes[2] is not None
+    # One draw per slot, and both profiles render through the same one, so the
+    # source and target addresses differ only in their values.
+    for shape in (shapes[0], shapes[2]):
+        assert slot_value(rich, slots[0], shape).count(",") == \
+            slot_value(other, slots[0], shape).count(",")
+
+    # A shape naming a field either profile leaves unstated is never drawn; the
+    # bare street needs only `address`, which every full_address slot requires.
+    thin = {**other, "state": None, "postcode": ""}
+    drawn = {address_shape(random.Random(seed), rich, thin) for seed in range(200)}
+    assert drawn <= {"{address}", "{address}, {city}"}
+
+
+def test_address_shapes_are_weighted_towards_the_bare_street():
+    rich = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+                postcode="LS1 1AA", country="United Kingdom")
+    rng = random.Random(0)
+    drawn = Counter(address_shape(rng, rich, rich) for _ in range(20_000))
+    assert sum(weight for _, weight in ADDRESS_SHAPES) == pytest.approx(1.0)
+    for shape, weight in ADDRESS_SHAPES:
+        assert drawn[shape] / 20_000 == pytest.approx(weight, abs=0.02)
 
 
 def test_render_after_plan_keeps_third_party_text_identical_on_both_sides():
@@ -195,7 +239,7 @@ def _template_rows():
     # Third-party-only document: copy supervision.
     rows.append(row("openpii", 2, "Referral from Dr <FULL_NAME>.", [_span(17, 28, "FULL_NAME", "Bob Roy", 0)]))
     # No mapped PII at all: skipped. Wrong language / leak flag: filtered out.
-    rows.append(row("openpii", 3, "Seen on <DATE>.", [_span(8, 14, "DATE", "1/1/2020")]))
+    rows.append(row("openpii", 3, "Seen at <TIME>.", [_span(8, 14, "TIME", "14:05")]))
     rows.append(row("openpii", 4, "Nom: <FULL_NAME>", [_span(5, 16, "FULL_NAME", "Jean")], language="fr"))
     rows.append(row("openpii", 5, "Name: <FULL_NAME>", [_span(6, 17, "FULL_NAME", "Ann Lee")], leak=True))
     return rows
@@ -244,7 +288,7 @@ def test_build_and_load_miniature_cache(tmp_path):
         assert spliced == row["target_input_ids"]
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
-        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v2"
+        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v3"
 
 
 def test_position_cap_drops_documents_that_will_not_fit(tmp_path):
@@ -348,7 +392,7 @@ def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "manifest.json").write_text(json.dumps({
-        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v2",
+        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v3",
         "split_counts": {"train": 0}, "max_required_upsample_factor": 1,
     }))
     with pytest.raises(RuntimeError, match="algorithm"):

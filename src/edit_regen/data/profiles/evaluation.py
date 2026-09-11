@@ -116,10 +116,6 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
 
     label_types = LABEL_TYPES
 
-    # Spans are validated while collecting, and attributes that never occur
-    # literally are kept as empty position lists.
-    require_tokenized_pii = False
-
     def __init__(
         self,
         args: DataArguments,
@@ -195,10 +191,11 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             table = parquet.read_row_group(row_group_index, columns=columns)
             for row in table.to_pylist():
                 try:
-                    self._record_profile(row, len(records))
+                    _, _, character_spans = self._record_profile(row, len(records))
                 except ValueError:
-                    self.skipped_record_count += 1
+                    self._skip_record("malformed")
                     continue
+                self.record_kind_counts[self.record_kind(character_spans)] += 1
                 records.append(row)
                 if len(records) >= limit:
                     break
@@ -228,30 +225,21 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             record_id=record_id,
         )
         annotated_profile = attributes.get("profile")
-        if not isinstance(annotated_profile, Mapping) or not annotated_profile:
+        if not isinstance(annotated_profile, Mapping):
             raise ValueError(
-                f"Record {record_id!r} must contain non-empty profile annotations."
+                f"Record {record_id!r} must contain a profile annotation mapping."
             )
         annotated_attributes = {
             key: annotated_profile[key]
             for key in PROFILE_KEYS
             if annotated_profile.get(key) not in (None, "")
         }
-        if not annotated_attributes:
-            raise ValueError(
-                f"Record {record_id!r} has no profile annotation allowed by "
-                "PROFILE_KEYS."
-            )
+        # An empty annotation, or one whose targeted values never occur
+        # literally, leaves nothing to rewrite. That is a document the editor
+        # must copy unchanged, which is an evaluation record like any other and
+        # the only kind a false-positive rate can be measured on -- so it is
+        # kept, and ``record_kind`` reports it.
         character_spans = _profile_spans(text, annotated_attributes)
-        if not any(
-            spans
-            for pii_type, spans in character_spans.items()
-            if self.targeted_field(pii_type) is not None
-        ):
-            raise ValueError(
-                f"Record {record_id!r} has no targeted profile annotation that "
-                f"occurs literally in {self.record_field}."
-            )
         return record_id, text, character_spans
 
     def _resolve_record(self, index: int) -> ResolvedRecord:

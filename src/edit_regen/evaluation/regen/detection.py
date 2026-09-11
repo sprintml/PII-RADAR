@@ -41,6 +41,9 @@ from .replacement import (
     resolve_replacement_configuration,
 )
 
+# Records carrying targeted PII that the frozen holdout pins. Its manifest also
+# pins the edit-free documents in the same prefix, so the task is larger than
+# this and is checked against the manifest rather than against a total.
 HOLDOUT_RECORD_COUNT = 10_000
 SCHEMA_VERSION = 1
 
@@ -59,6 +62,11 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
     """Record whatever provenance the task's loader exposes."""
     fields = (
         "revision", "data_files", "source_record_count", "skipped_record_count",
+        # Why records were dropped and what the retained ones are, so a filter
+        # that moves shows up in the artifact instead of silently redefining
+        # the benchmark between two runs that look comparable.
+        "skipped_reasons", "record_kind_counts",
+        "record_manifest", "record_manifest_header",
         "conditioning_profile_serialization", "conditioning_profile_fields",
         "profile_tasks", "profile_seed",
         "same_value_targets", "targeted_pii_types",
@@ -147,12 +155,12 @@ def evaluate_detection_phase(
                 f"phase={phase!r} scores {VALIDATION_TASK} or {HOLDOUT_TASK}; "
                 f"got {requested[0]!r}"
             )
-    # The holdout is frozen whichever phase reaches it.
-    if HOLDOUT_TASK in requested and num_samples not in (
-        None, HOLDOUT_RECORD_COUNT
-    ):
+    # The holdout's membership manifest *is* the benchmark, so there is no
+    # count to cap against: any cap at all would resample it.
+    if HOLDOUT_TASK in requested and num_samples is not None:
         raise ValueError(
-            f"The frozen holdout must retain all {HOLDOUT_RECORD_COUNT} records"
+            f"{HOLDOUT_TASK} is pinned by its membership manifest; "
+            "evaluation.num_samples would resample it"
         )
     if phase == "paired" and not paired_cache:
         raise ValueError("phase=paired requires evaluation.paired_cache")
@@ -194,6 +202,16 @@ def evaluate_detection_phase(
             data_args, tokenizer, model.encoder_tokenizer, task=task,
             num_samples=num_samples,
         )
+        if task == HOLDOUT_TASK:
+            # The manifest can be rebuilt; the holdout's headline claim -- that
+            # it scores 10,000 documents the editor must rewrite -- cannot
+            # change without the artifact saying so.
+            targeted = dataset.record_kind_counts["targeted"]
+            if targeted != HOLDOUT_RECORD_COUNT:
+                raise ValueError(
+                    f"{HOLDOUT_TASK} holds {targeted} records with targeted "
+                    f"PII, not the {HOLDOUT_RECORD_COUNT} it pins"
+                )
         result = evaluate_gate_model(
             model=model, dataset=dataset, collator=collator, device=device,
             batch_size=batch_size, thresholds=resolved,
