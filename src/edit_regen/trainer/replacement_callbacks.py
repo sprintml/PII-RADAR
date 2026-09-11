@@ -43,7 +43,7 @@ DEGENERATE_FPR = 0.98
 DEGENERATE_RECALL = 0.005
 EMPTY_REPLACEMENT_FRACTION = 0.98
 # Grace periods: a transient collapse in the first few hundred steps of a
-# one-epoch run is not a reason to truncate the epoch.
+# one-epoch run is not worth warning about.
 GATE_GRACE_STEPS = 100
 REPLACEMENT_GRACE_STEPS = 200
 CONSECUTIVE_BAD_VALIDATIONS = 2
@@ -53,7 +53,6 @@ _BROADCAST_STATE = (
     "best_f1",
     "bad_gate_count",
     "bad_replacement_count",
-    "collapse",
     "last_health",
     "quality_warnings",
 )
@@ -84,24 +83,19 @@ class ReplacementValidationCallback(TrainerCallback):
         paired_dataset,
         every: int,
         samples: int,
-        stop_on_collapse: bool = False,
         diagnostic_samples: int = 32,
     ) -> None:
-        if not isinstance(stop_on_collapse, bool):
-            raise TypeError("stop_on_collapse must be a boolean")
         if int(every) <= 0 or int(samples) <= 0:
             raise ValueError("Validation cadence and sample count must be positive")
         self.data_args = data_args
         self.every = int(every)
         self.samples = int(samples)
         self.diagnostic_samples = int(diagnostic_samples)
-        self.stop_on_collapse = stop_on_collapse
         self.paired_dataset = paired_dataset
         self.trainer = None
         self.best_f1 = -1.0
         self.bad_gate_count = 0
         self.bad_replacement_count = 0
-        self.collapse: dict[str, Any] | None = None
         self.last_health: dict[str, Any] | None = None
         self.quality_warnings: list[dict[str, Any]] = []
         self._last_step: int | None = None
@@ -119,8 +113,6 @@ class ReplacementValidationCallback(TrainerCallback):
         )
         for key, value in values.items():
             setattr(self, key, value)
-        if self.collapse is not None:
-            control.should_training_stop = True
         return control
 
     def on_train_end(self, args, state, control, **kwargs):
@@ -219,7 +211,6 @@ class ReplacementValidationCallback(TrainerCallback):
                 "step": state.global_step,
                 "epoch": state.epoch,
                 "reason": "persistent gate or empty replacement collapse",
-                "action": "stop" if self.stop_on_collapse else "continue_full_epoch",
                 "metrics": _compact(fixed),
                 "empty_span_fraction": diagnostic["empty_span_fraction"],
             }
@@ -227,11 +218,6 @@ class ReplacementValidationCallback(TrainerCallback):
             with (root / "quality_warnings.jsonl").open("a") as handle:
                 handle.write(json.dumps(warning) + "\n")
             print("QUALITY_WARNING " + json.dumps(warning), flush=True)
-            if self.stop_on_collapse:
-                self.collapse = {**warning, diagnostic_key: diagnostic}
-                (root / "collapse.json").write_text(
-                    json.dumps(self.collapse, indent=2)
-                )
         return {key: getattr(self, key) for key in _BROADCAST_STATE}
 
 

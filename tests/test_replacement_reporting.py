@@ -131,13 +131,11 @@ def _callback(**kwargs):
     )
 
 
-def test_callback_rejects_impossible_cadence_and_non_boolean_stop():
+def test_callback_rejects_impossible_cadence():
     with pytest.raises(ValueError, match="positive"):
         _callback(every=0)
     with pytest.raises(ValueError, match="positive"):
         _callback(samples=0)
-    with pytest.raises(TypeError, match="stop_on_collapse"):
-        _callback(stop_on_collapse="yes")
 
 
 def test_degenerate_gate_thresholds_are_the_recorded_ones():

@@ -158,7 +158,6 @@ def _attach_replacement_validation(
         paired_dataset=paired,
         every=int(training_args.replacement_eval_steps),
         samples=int(training_args.replacement_eval_samples),
-        stop_on_collapse=bool(training_args.stop_on_collapse),
     )
     callback.trainer = trainer
     trainer.add_callback(callback)

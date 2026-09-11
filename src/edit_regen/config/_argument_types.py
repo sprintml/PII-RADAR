@@ -389,10 +389,7 @@ class TextTrainingArguments(HFTrainingArguments):
     lambda_copy: float = 1.0
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
-    # ReGen: stop when the gate or the replacement decoder has collapsed for
-    # two consecutive validations, and the cadence of that in-loop validation.
-    # ``false`` lets a transient collapse pass without truncating the epoch.
-    stop_on_collapse: bool = False
+    # ReGen: the cadence and sample count of the in-loop detection validation.
     replacement_eval_steps: int = 100
     replacement_eval_samples: int = 512
     prediction_logging_steps: int | None = None
@@ -478,8 +475,6 @@ class TextTrainingArguments(HFTrainingArguments):
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
         self.validate_prediction_logging()
-        if not isinstance(self.stop_on_collapse, bool):
-            raise ValueError("stop_on_collapse must be a boolean")
         for name in ("replacement_eval_steps", "replacement_eval_samples"):
             value = getattr(self, name)
             if isinstance(value, bool) or int(value) <= 0:

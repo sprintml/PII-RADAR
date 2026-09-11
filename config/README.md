@@ -113,7 +113,6 @@ Did you mean 'trainer.num_train_epochs'?
 | trainable parts | `model.trainable.components` |
 | CTC frames per source token (replacement capacity) | `model.architecture.upsample_factor` |
 | replacement validation cadence | `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
-| stop a collapsed replacement run | `trainer.stop_on_collapse` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
@@ -207,9 +206,9 @@ source-coordinate detection on AI4Privacy English validation every
 to `<output_dir>/best_validation` with a `replacement_objective.json` sidecar
 recording the objective, upsample factor and decoder. A threshold whose FPR is at least 0.98 or
 whose recall is at most 0.005 is a failed detector and is never eligible, even
-when its F1 is high on a PII-dense benchmark. `trainer.stop_on_collapse`
-defaults to false, so a transient collapse does not truncate the epoch; each
-one is appended to `<output_dir>/quality_warnings.jsonl`. Training logs
+when its F1 is high on a PII-dense benchmark. A persistent gate or empty
+replacement collapse never truncates the run; each one is appended to
+`<output_dir>/quality_warnings.jsonl`. Training logs
 `copy_loss`, `edit_loss`, `ctc_loss`, `gate_precision`, `gate_recall` and
 `gate_fpr`, with no decoded prediction tables.
 
