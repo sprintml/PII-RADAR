@@ -69,7 +69,7 @@ def test_get_trainer_rejects_unresolved_or_unknown_selection():
             factory.get_trainer(None, None, None, training_args)
 
 
-def test_conditioned_trainer_receives_field_balanced_loss_setting(monkeypatch):
+def test_conditioned_trainer_receives_the_loss_weights(monkeypatch):
     captured = {}
 
     def fake_get_trainer(selected_class, *args, **kwargs):
@@ -79,17 +79,19 @@ def test_conditioned_trainer_receives_field_balanced_loss_setting(monkeypatch):
     monkeypatch.setattr(factory, "_get_trainer", fake_get_trainer)
     training_args = SimpleNamespace(
         trainer_class="ProfileConditionedReGenTrainer",
-        lambda_copy=1.0,
-        lambda_edit=1.0,
+        lambda_copy=0.1,
+        lambda_edit=0.1,
         lambda_token=1.0,
-        field_balanced_replacement_loss=True,
     )
 
     assert factory.get_trainer(None, None, None, training_args) == "trainer"
     assert captured["selected_class"] is ProfileConditionedReGenTrainer
-    assert captured["kwargs"]["trainer_kwargs"][
-        "field_balanced_replacement_loss"
-    ] is True
+    assert captured["kwargs"]["data_mode"] is DataMode.PROFILE_CONDITIONED_REGEN
+    assert captured["kwargs"]["trainer_kwargs"] == {
+        "lambda_copy": 0.1,
+        "lambda_edit": 0.1,
+        "lambda_token": 1.0,
+    }
 
 
 def test_vae_beta_schedule_reaches_default_max_after_first_tenth():

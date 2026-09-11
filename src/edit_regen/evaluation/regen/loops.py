@@ -81,10 +81,10 @@ def evaluate_regen_copy_gate(
             attention_mask=attention_mask,
             copy_threshold=copy_threshold,
         )
-        predicted_ids = getattr(generation, "predicted_ids", None)
-        if predicted_ids is None or predicted_ids.shape != labels.shape:
+        predicted_edit = getattr(generation, "edit_mask", None)
+        if predicted_edit is None or predicted_edit.shape != labels.shape:
             raise ValueError(
-                "ReGen generation must return predicted_ids matching the labels"
+                "ReGen generation must return an edit_mask matching the labels"
             )
         copy_mask, edit_mask = label_masks(
             labels=labels,
@@ -98,7 +98,7 @@ def evaluate_regen_copy_gate(
             edit_mask=edit_mask,
             padding_side=collator.tokenizer.padding_side,
         )
-        predicted_copy = predicted_ids.eq(int(copy_token_id))
+        predicted_copy = ~predicted_edit
         metrics.update(
             predicted_copy=predicted_copy,
             copy_mask=copy_mask,
@@ -138,11 +138,13 @@ def evaluate_profile_conditioned_regen(
     record_sink: RecordSink | None = None,
     route: str = ROUTE_MATCHED,
 ) -> ProfileConditionedMetrics:
-    """Evaluate conditioned gate decisions and alternative-profile replacement.
+    """Evaluate conditioned gate decisions on a catalog task.
 
-    When ``record_sink`` is supplied it receives one per-record counter row per
-    evaluated record, for the artifact directory; the returned metrics are
-    unaffected.
+    Replacement quality is not scored here: the catalog tasks carry no
+    variable-length targets, and same-value reconstruction would only reward
+    copying. End-to-end regeneration is ``evaluation.phase=paired``. When
+    ``record_sink`` is supplied it receives one per-record counter row per
+    evaluated record, for the artifact directory.
     """
     batch_size = int(batch_size)
     dataloader_num_workers = int(dataloader_num_workers)
@@ -180,8 +182,6 @@ def evaluate_profile_conditioned_regen(
         }
         labels = batch["labels"].to(device)
         generation = model.generate(**model_inputs, copy_threshold=copy_threshold)
-        predicted_ids = generation.predicted_ids
-        sequences = generation.sequences
         attention_mask = model_inputs.get("attention_mask")
         copy_mask, edit_mask = label_masks(
             labels=labels,
@@ -189,29 +189,20 @@ def evaluate_profile_conditioned_regen(
             vocab_size=vocab_size,
             copy_token_id=copy_token_id,
         )
-        target = model_inputs["input_ids"].clone()
-        target[edit_mask] = labels[edit_mask]
         valid = copy_mask | edit_mask
-        correct = sequences.eq(target) & valid
         pii_type_masks = _pii_type_masks(
             batch=batch,
             valid_mask=valid,
             edit_mask=edit_mask,
             padding_side=collator.tokenizer.padding_side,
         )
-        predicted_copy = predicted_ids.eq(copy_token_id)
+        predicted_copy = ~generation.edit_mask
         metrics.gate.update(
             predicted_copy=predicted_copy,
             copy_mask=copy_mask,
             edit_mask=edit_mask,
             pii_type_masks=pii_type_masks,
-            replacement_correct=correct,
         )
-        metrics.replacement_correct += int(correct[edit_mask].sum().item())
-        metrics.replacement_count += int(edit_mask.sum().item())
-        metrics.story_correct += int(correct.sum().item())
-        metrics.story_token_count += int(valid.sum().item())
-        metrics.story_exact_match += int((correct | ~valid).all(dim=1).sum().item())
         if record_sink is not None:
             global_rows, record_ids = record_identifiers(
                 batch, offset=seen, rows=int(labels.shape[0])
@@ -225,7 +216,6 @@ def evaluate_profile_conditioned_regen(
                     copy_mask=copy_mask,
                     edit_mask=edit_mask,
                     pii_type_masks=pii_type_masks,
-                    replacement_correct=correct,
                 )
             )
         seen += int(labels.shape[0])

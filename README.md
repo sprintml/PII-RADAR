@@ -41,15 +41,15 @@ sbatch --nodes=1 --time=01:00:00 bash_scripts/jureca_run.bash \
   evaluation.ddim_samples_path=evaluation_outputs/<run>/generated_profiles.arrow
 
 # Evaluate a ReGen checkpoint's copy/edit decisions on a benchmark task.
-python -m src.edit_regen.evaluate preset=regen/ctc \
+python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 
-# Train the two-pass span objective on natural documents, where a replacement
-# may have any token length.
-bash bash_scripts/train.bash preset=regen/ctc
+# Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
+# replacement, so a replacement may be up to 2x its span's token length.
+bash bash_scripts/train.bash preset=regen/base
 
 # Its detection/regeneration evaluation phases.
-python -m src.edit_regen.evaluate preset=regen/ctc \
+python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
 ```

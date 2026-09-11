@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Mapping, Sequence
 import torch
 from transformers import DataCollatorForLanguageModeling
 
-from .pii_positions import PII_KEYS
 from .contracts import (
     PROFILE_KEYS,
     PROFILE_NO_FIELD_ID,
@@ -15,20 +14,6 @@ from .contracts import (
     PROFILE_TOKEN_ROLE_VALUE,
     validate_profile_keys,
 )
-
-
-_PII_TO_REPLACEMENT_FIELD_ID = {
-    pii_key: field_id
-    for field_id, pii_key in enumerate(
-        (
-            "name",
-            "email",
-            "phone_number",
-            "ip_address",
-            "credit_card|number",
-        )
-    )
-}
 
 
 def _pad_aligned_sequences(
@@ -154,13 +139,16 @@ class RegenTextDocumentDataCollator(TextDocumentDataCollator):
 
 
 class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
-    """Collate left-padded ReGen stories and right-padded target profiles."""
+    """Collate left-padded ReGen stories and right-padded target profiles.
+
+    Training rows carry ``edit_spans``: one variable-length replacement target
+    per edited span, in source coordinates. The list is ragged, so it stays a
+    plain Python list beside the padded tensors, and it is a *model* input.
+    Detection benchmarks have no spans and collate without them.
+    """
 
     _ENCODER_FIELDS = ("encoder_input_ids", "encoder_attention_mask")
-    # Aligned replacement supervision maps each story position to a field, for
-    # the optional field-balanced loss. A variable-length objective supervises
-    # output slots instead, so its subclass turns this off.
-    _derive_replacement_field_ids = True
+    _SPAN_FIELD = "edit_spans"
 
     def __init__(self, *args, encoder_tokenizer=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -168,52 +156,10 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
             raise ValueError("Conditioned ReGen requires an encoder tokenizer with PAD")
         self.encoder_tokenizer = encoder_tokenizer
 
-    def _replacement_field_ids(
-        self,
-        features: Sequence[Mapping[str, Any]],
-        story_width: int,
-    ) -> list[list[int]]:
-        """Pad per-story PII positions into field IDs for balanced loss."""
-        padded_rows = []
-        for row, feature in enumerate(features):
-            input_ids = list(feature["input_ids"])
-            if len(input_ids) > story_width:
-                raise ValueError(
-                    f"Story row {row} exceeds the padded story width"
-                )
-            positions_by_key = feature.get("pii_positions")
-            if not isinstance(positions_by_key, Mapping):
-                raise ValueError(
-                    "Field-balanced replacement loss requires pii_positions "
-                    "for every conditioned story"
-                )
-            offset = (
-                story_width - len(input_ids)
-                if self.tokenizer.padding_side == "left"
-                else 0
-            )
-            field_ids = [-1] * story_width
-            for pii_key in PII_KEYS:
-                field_id = _PII_TO_REPLACEMENT_FIELD_ID[pii_key]
-                for raw_position in positions_by_key.get(pii_key, ()):
-                    position = int(raw_position)
-                    if position < 0 or position >= len(input_ids):
-                        raise ValueError(
-                            f"PII token position {position} is outside story row {row}"
-                        )
-                    padded_position = offset + position
-                    previous = field_ids[padded_position]
-                    if previous not in {-1, field_id}:
-                        raise ValueError(
-                            "A replacement token belongs to multiple fields"
-                        )
-                    field_ids[padded_position] = field_id
-            padded_rows.append(field_ids)
-        return padded_rows
-
     def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         normalized = []
         encoder_features = []
+        spans = []
         for feature in features:
             if not isinstance(feature, Mapping):
                 raise TypeError("Conditioned ReGen features must be mappings")
@@ -226,14 +172,18 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
             )
             if not encoder_ids or len(encoder_ids) != len(encoder_mask):
                 raise ValueError("Encoder IDs and mask must be non-empty and aligned")
+            if self._SPAN_FIELD in feature:
+                spans.append(list(feature[self._SPAN_FIELD]))
             normalized.append(
                 {
                     key: value
                     for key, value in feature.items()
-                    if key not in self._ENCODER_FIELDS
+                    if key not in (*self._ENCODER_FIELDS, self._SPAN_FIELD)
                 }
             )
             encoder_features.append((encoder_ids, encoder_mask))
+        if spans and len(spans) != len(features):
+            raise ValueError("Either every feature carries edit_spans or none does")
 
         batch = super().__call__(normalized)
         encoder_ids_batch, encoder_mask_batch = _pad_aligned_sequences(
@@ -244,51 +194,8 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
         )
         batch["encoder_input_ids"] = encoder_ids_batch
         batch["encoder_attention_mask"] = encoder_mask_batch
-        if self._derive_replacement_field_ids and all(
-            "pii_positions" in feature for feature in features
-        ):
-            batch.setdefault("other_fields", {})[
-                "replacement_field_ids"
-            ] = self._replacement_field_ids(
-                features,
-                batch["labels"].shape[1],
-            )
-        return batch
-
-
-class ReplacementRegenDataCollator(ProfileConditionedRegenDataCollator):
-    """Collate stories whose replacement targets are separate from the labels.
-
-    ``edit_spans`` is ragged — one variable-length target sequence per detected
-    entity — so it stays a plain Python list beside the padded tensors, and it
-    is a *model* input: the second canvas pass consumes it directly.
-    """
-
-    _derive_replacement_field_ids = False
-    _SPAN_FIELD = "edit_spans"
-
-    def __call__(self, features: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-        spans = []
-        without_spans = []
-        for row, feature in enumerate(features):
-            if not isinstance(feature, Mapping):
-                raise TypeError("Replacement ReGen features must be mappings")
-            try:
-                row_spans = feature[self._SPAN_FIELD]
-            except KeyError as error:
-                raise ValueError(
-                    f"Replacement row {row} is missing {self._SPAN_FIELD}"
-                ) from error
-            spans.append(list(row_spans))
-            without_spans.append(
-                {
-                    key: value
-                    for key, value in feature.items()
-                    if key != self._SPAN_FIELD
-                }
-            )
-        batch = super().__call__(without_spans)
-        batch[self._SPAN_FIELD] = spans
+        if spans:
+            batch[self._SPAN_FIELD] = spans
         return batch
 
 

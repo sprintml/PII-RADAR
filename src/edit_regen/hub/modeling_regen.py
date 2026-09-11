@@ -11,11 +11,12 @@ A target profile (a ``key:value; key:value`` string) is encoded by a fine-tuned
 ModernBERT into four pooled slots, mapped to the VAE posterior mean, and
 projected into the Qwen3 embedding space as a four-token soft prefix.  A
 bidirectional Qwen3-0.6B with rank-64 LoRA on the attention projections reads
-``[prefix | document]``.  A copy gate marks every document token as *copied* or
-*edited*; each maximal run of edited tokens is a span.  A second pass over the
-document with 64 PAD slots appended after each span decodes the replacement for
-that span (``ce``: prefix until the first PAD; ``ctc``: collapse repeats, drop
-PAD blanks), and the copied source tokens are preserved exactly.
+``[prefix | document]`` once, with the document upsampled: every token is
+followed by ``upsample_factor - 1`` PAD slots.  A copy gate at each token's own
+position marks it as *copied* or *edited*; each maximal run of edited tokens is
+a span, and its replacement is the greedy CTC decode (collapse repeats, drop
+PAD blanks) of the argmax over all of the span's positions, tokens and slots.
+Copied source tokens are preserved exactly.
 
 Instead of a profile string the model can *sample* a profile latent from a
 DDIM prior trained on the same posterior space.  That prior is conditioned on
@@ -76,7 +77,6 @@ PROFILE_FIELDS = (
 PROFILE_PAIR_SEPARATOR = ":"
 PROFILE_FIELD_SEPARATOR = "; "
 
-REPLACEMENT_OBJECTIVES = ("ce", "ctc")
 ENCODER_POOLINGS = {"windowed_mean": 4, "mean": 1}
 
 
@@ -115,8 +115,7 @@ class ReGenConfig(PreTrainedConfig):
     lora_rank: int = 64
     lora_alpha: float = 64.0
     lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
-    replacement_objective: str = "ce"
-    canvas_slots: int = 64
+    upsample_factor: int = 2
     slot_token_id: int = 151643
     pad_token_id: int = 151643
     eos_token_id: int = 151645
@@ -157,10 +156,8 @@ class ReGenConfig(PreTrainedConfig):
                 f"encoder_pooling={self.encoder_pooling!r} yields "
                 f"{ENCODER_POOLINGS[self.encoder_pooling]} slots, not {self.latent_slots}"
             )
-        if self.replacement_objective not in REPLACEMENT_OBJECTIVES:
-            raise ValueError(f"replacement_objective must be one of {REPLACEMENT_OBJECTIVES}")
-        if self.canvas_slots <= 0:
-            raise ValueError("canvas_slots must be positive")
+        if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
+            raise ValueError("upsample_factor must be a positive integer")
         if not 0.0 <= self.copy_thr <= 1.0:
             raise ValueError("copy_thr must lie in [0, 1]")
         if self.ddim_layout_fields != len(self.profile_fields):
@@ -530,34 +527,23 @@ def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
     return spans
 
 
-def make_canvas(
-    source_ids: list[int], spans: list[tuple[int, int]], *, canvas_slots: int, slot_token_id: int
-) -> tuple[list[int], list[tuple[int, int]]]:
-    """Insert ``canvas_slots`` slot tokens after each span; return ids and slot intervals."""
-    canvas, intervals, cursor = [], [], 0
-    for start, end in spans:
-        canvas.extend(source_ids[cursor:end])
-        intervals.append((len(canvas), len(canvas) + canvas_slots))
-        canvas.extend([slot_token_id] * canvas_slots)
-        cursor = end
-    canvas.extend(source_ids[cursor:])
-    return canvas, intervals
+def upsample(input_ids: Tensor, attention_mask: Tensor, factor: int, slot_token_id: int) -> tuple[Tensor, Tensor]:
+    """Follow every token with ``factor - 1`` visible slot tokens; token ``i`` lands at ``i * factor``."""
+    ids = input_ids.repeat_interleave(factor, dim=1)
+    mask = attention_mask.repeat_interleave(factor, dim=1)
+    if factor > 1:
+        ids[:, torch.arange(ids.shape[1], device=ids.device) % factor != 0] = slot_token_id
+    return ids, mask
 
 
-def decode_span(ids: Sequence[int], blank_token_id: int, objective: str) -> list[int]:
-    if objective == "ctc":
-        result, previous = [], None
-        for value in ids:
-            value = int(value)
-            if value != previous and value != blank_token_id:
-                result.append(value)
-            previous = value
-        return result
-    result = []
+def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
+    """Collapse repeated tokens, then drop blanks: the standard greedy CTC decoder."""
+    result, previous = [], None
     for value in ids:
-        if int(value) == blank_token_id:
-            break
-        result.append(int(value))
+        value = int(value)
+        if value != previous and value != blank_token_id:
+            result.append(value)
+        previous = value
     return result
 
 
@@ -833,38 +819,24 @@ class ReGenModel(PreTrainedModel):
         valid = attention_mask.bool()
         pad_id = int(self.config.pad_token_id)
         slot_id = int(self.config.slot_token_id)
-        objective = self.config.replacement_objective
+        factor = int(self.config.upsample_factor)
 
         prefix = self.projector(profile_latents.to(device))
-        hidden = self._backbone(input_ids, attention_mask, prefix)
-        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
+        upsampled_ids, upsampled_mask = upsample(input_ids, attention_mask, factor, slot_id)
+        hidden = self._backbone(upsampled_ids, upsampled_mask, prefix)
+        copy_probabilities = self.copy_gate(hidden[:, ::factor]).squeeze(-1).sigmoid()
         edit_mask = copy_probabilities.lt(copy_thr) & valid
 
-        sources, span_rows, canvases, interval_rows = [], [], [], []
+        sources, outputs, edits = [], [], []
         for row in range(batch_size):
-            source = input_ids[row][valid[row]].tolist()
-            spans = contiguous_spans(edit_mask[row][valid[row]].tolist())
-            canvas, intervals = make_canvas(
-                source, spans, canvas_slots=self.config.canvas_slots, slot_token_id=slot_id
-            )
-            sources.append(source)
-            span_rows.append(spans)
-            canvases.append(canvas)
-            interval_rows.append(intervals)
-
-        replacements: list[list[list[int]]] = [[] for _ in range(batch_size)]
-        if any(interval_rows):
-            canvas_ids, canvas_mask = _pad_rows(canvases, slot_id, device)
-            canvas_hidden = self._backbone(canvas_ids, canvas_mask, prefix)
-            for row, intervals in enumerate(interval_rows):
-                for start, end in intervals:
-                    predicted = self._lm_logits(canvas_hidden[row, start:end]).argmax(dim=-1).tolist()
-                    replacements[row].append(decode_span(predicted, slot_id, objective))
-
-        outputs, edits = [], []
-        for row, source in enumerate(sources):
+            positions = valid[row].nonzero(as_tuple=True)[0]
+            source = input_ids[row][positions].tolist()
             result, cursor, row_edits = [], 0, []
-            for (start, end), replacement in zip(span_rows[row], replacements[row], strict=True):
+            for start, end in contiguous_spans(edit_mask[row][positions].tolist()):
+                low = int(positions[start]) * factor
+                high = (int(positions[end - 1]) + 1) * factor
+                predicted = self._lm_logits(hidden[row, low:high]).argmax(dim=-1).tolist()
+                replacement = collapse_ctc(predicted, slot_id)
                 result.extend(source[cursor:start])
                 result.extend(replacement)
                 row_edits.append(
@@ -875,6 +847,7 @@ class ReGenModel(PreTrainedModel):
                 )
                 cursor = end
             result.extend(source[cursor:])
+            sources.append(source)
             outputs.append(result)
             edits.append(row_edits)
 
@@ -1008,7 +981,7 @@ __all__ = [
     "ReGenConfig",
     "ReGenModel",
     "ReGenOutput",
+    "collapse_ctc",
     "contiguous_spans",
-    "decode_span",
-    "make_canvas",
+    "upsample",
 ]

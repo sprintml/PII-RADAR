@@ -268,6 +268,7 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
     regen_model.encoder = FixedProfile()
     regen_model.projector = torch.nn.Identity()
     regen_model.trainable_components = ("copy_gate",)
+    regen_model.slot_token_id = 0
     profile_code = torch.zeros(1, 1, 16)
 
     first_input = torch.tensor([[0, 1, 2, 3, 4]])
@@ -283,16 +284,16 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
             input_ids=changed_future,
             attention_mask=attention_mask,
         ).last_hidden_state
-        regen_first = regen_model.forward_backbone(
+        regen_first = regen_model.token_states(regen_model.forward_backbone(
             input_ids=first_input,
             attention_mask=attention_mask,
             profile_code=profile_code,
-        )
-        regen_changed = regen_model.forward_backbone(
+        ))
+        regen_changed = regen_model.token_states(regen_model.forward_backbone(
             input_ids=changed_future,
             attention_mask=attention_mask,
             profile_code=profile_code,
-        )
+        ))
 
     # Position 1 cannot see position 4 in causal Qwen, but it must in ReGen.
     torch.testing.assert_close(causal_first[:, 1], causal_changed[:, 1])

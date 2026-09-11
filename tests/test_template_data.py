@@ -13,7 +13,6 @@ import pytest
 
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
-    CANVAS_SLOTS_REFERENCE,
     CachedTemplateProfileDataset,
     Slot,
     build_template_profile_cache,
@@ -214,17 +213,19 @@ def test_build_and_load_miniature_cache(tmp_path):
     manifest = build_template_profile_cache(
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
-        validation_percent=0, workers=1, chunk_size=2,
+        validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
     )
     assert manifest["split_counts"] == {"train": 3, "validation": 0}
     assert manifest["skipped"] == {"no_mapped_pii": 1}
+    assert manifest["upsample_factor"] == 8
+    assert 1 <= manifest["max_required_upsample_factor"] <= 8
     assert manifest["filled"]["third_party_mapped"] == 2
     assert manifest["statistics"]["train"]["copy_only_documents"] == 1
     assert manifest["statistics"]["train"]["max_source_tokens"] > 2500
 
     tokenizer = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)
     dataset = CachedTemplateProfileDataset(cache_path=cache, split="train", tokenizer=tokenizer)
-    assert dataset.requires_variable_length_objective
+    assert dataset.carries_edit_spans
     assert len(dataset) == 3
     by_document = {row["document_id"]: row for row in (dataset[index] for index in range(3))}
 
@@ -243,52 +244,54 @@ def test_build_and_load_miniature_cache(tmp_path):
         assert spliced == row["target_input_ids"]
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
-        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v1"
+        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v2"
 
 
-def test_canvas_cap_drops_documents_whose_output_slots_will_not_fit(tmp_path):
+def test_position_cap_drops_documents_whose_upsampled_length_will_not_fit(tmp_path):
     pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
     _write_pool(pool_root, "profiles", 40)
     _write_pool(pool_root, "mockaroo_profiles", 40)
     _write_templates(templates_root, "openpii", _template_rows())
 
-    # The long document is ~2.7k source tokens with two edits; the eight-edit
-    # form is short. A 2k canvas keeps the form and drops the long one.
+    # The long document is ~2.7k source tokens, so 5.4k upsampled; the form is
+    # short. A 4k bound keeps the form and drops the long one.
     manifest = build_template_profile_cache(
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
-        validation_percent=0, workers=1, chunk_size=2, max_canvas_tokens=2000,
+        validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        max_upsampled_tokens=4000,
     )
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
-    assert manifest["skipped"] == {"canvas_too_long": 1, "no_mapped_pii": 1}
-    assert manifest["canvas"]["slots_reference"] == CANVAS_SLOTS_REFERENCE
-    assert manifest["canvas"]["max_canvas_tokens"] == 2000
-    assert manifest["statistics"]["train"][f"max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots"] <= 2000
+    assert manifest["skipped"] == {"document_too_long": 1, "no_mapped_pii": 1}
+    assert manifest["upsampling"]["max_upsampled_tokens"] == 4000
+    assert manifest["statistics"]["train"]["max_upsampled_tokens"] <= 4000
 
 
-def test_edit_slot_cap_keeps_the_cache_loadable_at_the_configured_canvas(tmp_path):
+def test_replacement_longer_than_the_factor_allows_is_rejected(tmp_path):
     pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
     _write_pool(pool_root, "profiles", 40)
     _write_pool(pool_root, "mockaroo_profiles", 40)
     _write_templates(templates_root, "openpii", _template_rows())
 
-    def build(cache, max_edit_slots):
+    def build(cache, upsample_factor):
         return build_template_profile_cache(
             cache_path=cache, templates_root=templates_root, sources=("openpii",),
             profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
-            validation_percent=0, workers=1, chunk_size=2, max_edit_slots=max_edit_slots,
+            validation_percent=0, workers=1, chunk_size=2, upsample_factor=upsample_factor,
         )
 
-    # A composed `full_address` is the widest value the miniature pool renders.
-    unbounded = build(tmp_path / "unbounded", 0)
-    assert unbounded["canvas"]["max_edit_slots"] is None
-    widest = unbounded["max_ctc_required_slots"]
-    assert widest > 4
+    # The miniature pool renders a composed `full_address` into a short slot,
+    # so some edit needs more than one position per source token.
+    generous = build(tmp_path / "generous", 8)
+    widest = generous["max_required_upsample_factor"]
+    assert widest > 1
+    assert "replacement_too_long" not in generous["skipped"]
 
-    bounded = build(tmp_path / "bounded", widest - 1)
-    assert bounded["max_ctc_required_slots"] <= widest - 1
-    assert bounded["skipped"]["edit_too_wide"] >= 1
-    assert bounded["split_counts"]["train"] < unbounded["split_counts"]["train"]
+    tight = build(tmp_path / "tight", widest - 1)
+    assert tight["upsample_factor"] == widest - 1
+    assert tight["max_required_upsample_factor"] <= widest - 1
+    assert tight["skipped"]["replacement_too_long"] >= 1
+    assert tight["split_counts"]["train"] < generous["split_counts"]["train"]
 
 
 def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
@@ -297,8 +300,8 @@ def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "manifest.json").write_text(json.dumps({
-        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v1",
-        "split_counts": {"train": 0}, "max_ctc_required_slots": 0,
+        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v2",
+        "split_counts": {"train": 0}, "max_required_upsample_factor": 1,
     }))
     with pytest.raises(RuntimeError, match="algorithm"):
         CachedNaturalProfileDataset(cache_path=cache, split="train")

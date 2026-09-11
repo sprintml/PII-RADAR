@@ -335,7 +335,7 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
     from src.edit_regen.config import config_to_dict
     from src.edit_regen.config.list_params import rows
 
-    overrides = ["preset=regen/ctc"]
+    overrides = ["preset=regen/base"]
     payload = config_to_dict(compose_config(overrides=overrides))
     listed, unselected = rows(payload)
     assert "model.ddim" in unselected
@@ -349,7 +349,7 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
         ("trainer.learning_rate", "set"),
         ("trainer.num_train_epochs", "set"),
         ("model.lora.rank", "set"),
-        ("model.architecture.replacement_canvas_slots", "set"),
+        ("model.architecture.upsample_factor", "set"),
         ("trainer.replacement_eval_steps", "set"),
         ("trainer.max_steps", "needs +"),
         ("data.canvas_max_length", "needs +"),
@@ -367,8 +367,8 @@ def test_list_params_groups_match_the_config_tree():
     from src.edit_regen.config.list_params import group_options
 
     groups = group_options()
-    assert {"regen/base", "regen/ce", "regen/ctc", "ddim/vae"} <= set(groups["preset"])
-    assert groups["trainer/regen"] == ["base", "det_only", "replacement"]
+    assert {"regen/base", "ddim/vae"} <= set(groups["preset"])
+    assert groups["trainer/regen"] == ["base"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups
     assert "scratch" in groups["model/encoder"]

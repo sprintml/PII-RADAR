@@ -9,14 +9,10 @@ from src.edit_regen.data.collator import (
     ProfileConditionedRegenDataCollator,
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
-    ReplacementRegenDataCollator,
     SampledCanvasProfileTextDocumentDataCollator,
     _pad_aligned_sequences,
 )
-from src.edit_regen.models.losses import (
-    field_balanced_replacement_loss,
-    label_masks,
-)
+from src.edit_regen.models.losses import label_masks
 
 
 def _tokenizer():
@@ -46,28 +42,6 @@ def test_label_masks_separate_copy_and_edit():
     copy_mask, edit_mask = label_masks(labels, None, vocab_size=4, copy_token_id=10)
     assert copy_mask.tolist() == [[True, False, False]]
     assert edit_mask.tolist() == [[False, True, False]]
-
-
-def test_field_balanced_replacement_loss_equalizes_fields():
-    labels = torch.tensor([[99, 1, 2, 2]])
-    attention_mask = torch.ones_like(labels)
-    field_ids = torch.tensor([[-1, 0, 1, 1]])
-    logits = torch.tensor(
-        [[[0.0, 4.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 0.0]]]
-    )
-    loss = field_balanced_replacement_loss(
-        logits=logits,
-        labels=labels,
-        attention_mask=attention_mask,
-        field_ids=field_ids,
-        copy_token_id=99,
-        field_count=2,
-    )
-    token_losses = torch.nn.functional.cross_entropy(
-        logits[0], labels[0, 1:], reduction="none"
-    )
-    expected = 0.5 * (token_losses[0] + token_losses[1:].mean())
-    assert torch.allclose(loss, expected)
 
 
 def test_profile_collator_pads_aligned_annotations():
@@ -304,30 +278,28 @@ def _replacement_rows():
     ]
 
 
-def test_replacement_collator_keeps_ragged_spans_as_a_model_input():
-    collator = ReplacementRegenDataCollator(
+def test_conditioned_collator_keeps_ragged_spans_as_a_model_input():
+    collator = ProfileConditionedRegenDataCollator(
         tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
     )
     rows = _replacement_rows()
     batch = collator(rows)
 
-    # edit_spans is a *model* input: the canvas pass consumes it directly, so
-    # it must not be swept into other_fields with the bookkeeping columns.
+    # edit_spans is a *model* input: the forward decodes them from the
+    # upsampled span positions, so it must not be swept into other_fields.
     assert batch["edit_spans"] == [rows[0]["edit_spans"], []]
     assert batch["input_ids"].shape == batch["labels"].shape == (2, 3)
     assert batch["labels"][1].tolist() == [9, -100, -100]
-    # Aligned field IDs are meaningless when the targets are not aligned.
-    assert "replacement_field_ids" not in batch["other_fields"]
     assert batch["other_fields"]["target_input_ids"] == [
         rows[0]["target_input_ids"],
         rows[1]["target_input_ids"],
     ]
 
 
-def test_replacement_collator_matches_independent_padding():
+def test_conditioned_collator_matches_independent_padding():
     """Pin the tensors against a direct pad, so the native chain cannot drift."""
     tokenizer = _tokenizer()
-    collator = ReplacementRegenDataCollator(
+    collator = ProfileConditionedRegenDataCollator(
         tokenizer=tokenizer, encoder_tokenizer=tokenizer, mlm=False
     )
     rows = _replacement_rows()
@@ -355,27 +327,13 @@ def test_replacement_collator_matches_independent_padding():
     assert torch.equal(batch["encoder_attention_mask"], encoder_mask)
 
 
-def test_replacement_collator_requires_edit_spans():
-    collator = ReplacementRegenDataCollator(
-        tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
-    )
-    with pytest.raises(ValueError, match="missing edit_spans"):
-        collator([{"input_ids": [2], "labels": [9], "encoder_input_ids": [2]}])
-
-
-def test_aligned_conditioned_collator_still_derives_field_ids():
-    """The replacement subclass must not change its parent's contract."""
+def test_conditioned_collator_omits_spans_for_detection_benchmarks():
     collator = ProfileConditionedRegenDataCollator(
         tokenizer=_tokenizer(), encoder_tokenizer=_tokenizer(), mlm=False
     )
-    batch = collator(
-        [
-            {
-                "input_ids": [2, 3],
-                "labels": [9, 3],
-                "pii_positions": {"name": [1]},
-                "encoder_input_ids": [2, 3],
-            }
-        ]
-    )
-    assert batch["other_fields"]["replacement_field_ids"] == [[-1, 0]]
+    batch = collator([{"input_ids": [2, 3], "labels": [9, 3], "encoder_input_ids": [2, 3]}])
+    assert "edit_spans" not in batch
+    rows = _replacement_rows()
+    del rows[1]["edit_spans"]
+    with pytest.raises(ValueError, match="every feature carries edit_spans"):
+        collator(rows)

@@ -1,7 +1,7 @@
 # @package trainer
 
-# The fixed profile-conditioned ReGen recipe. Variants in this group override
-# individual settings and are selected as trainer/regen=<variant>.
+# The fixed profile-conditioned ReGen recipe: the schedule plus the in-loop
+# detection validation that selects the saved checkpoint.
 defaults:
   - /trainer/_common
   - _self_
@@ -13,22 +13,21 @@ trainer_class: auto
 num_train_epochs: 1
 lr_scheduler_type: constant
 
-# Effective batch across all ranks and accumulation steps; Python derives
-# gradient_accumulation_steps from WORLD_SIZE. Conditioned training keeps
-# decoder activations for every LoRA layer, so an 8-example microbatch leaves
-# backward-pass headroom for the longest documents on a 48 GB L40.
 global_train_batch_size: 128
-per_device_train_batch_size: 8
+# The upsampled pass doubles every document. Measured on a 46 GB L40 with the
+# whole-document template cache: without checkpointing one p99 row (2,780
+# source tokens) costs 8.4 GiB of activations, so eight OOM; with checkpointing
+# eight p99 rows take 8.6 GiB and the four longest rows (14,959 tokens) 29.9
+# GiB, while eight rows padded to the longest still OOM. Four per device is the
+# largest microbatch that survives every length-grouped megabatch.
+per_device_train_batch_size: 4
+gradient_checkpointing: true
 
 bf16: true
 lambda_copy: 0.1
 lambda_edit: 0.1
 
-# Scalar reductions happen at this cadence; decoded W&B tables are independent
-# and emitted several times per epoch. The reporting strategy additionally
-# captures the first optimizer step.
 logging_steps: 25
-prediction_logging_steps: 50
 
-# Opt in to equal weighting of replacement fields within each story.
-field_balanced_replacement_loss: false
+replacement_eval_steps: 100
+replacement_eval_samples: 512

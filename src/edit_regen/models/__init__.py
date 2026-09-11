@@ -60,23 +60,16 @@ from .vae_profile_ddim import (
     run_diffusion_loss,
 )
 from .deterministic_profile_ddim import DeterministicProfileDDIM
-from .replacement_canvas import (
-    collapse_ctc,
-    contiguous_spans,
-    decode_span,
-    make_canvas,
-    pad_rows,
-    regenerate,
-)
 from .regen import (
     COPY_TOKEN,
     ProfileConditionedQwen3RegenLM,
     RegenLMGenerationOutput,
     RegenLMOutput,
     RegenTokenizer,
-    ReplacementRegenOutput,
     TARGET_PROFILE_FIELDS,
     TARGET_PROFILE_SERIALIZATION,
+    collapse_ctc,
+    contiguous_spans,
 )
 
 __all__ = [
@@ -94,7 +87,6 @@ __all__ = [
     "ProfileEncoder",
     "ProfileEncoderDecoder",
     "ProfileConditionedQwen3RegenLM",
-    "ReplacementRegenOutput",
     "ProfileProjector",
     "VariationalProfileEncoderDecoder",
     "VariationalProfileEncoderDecoderOutput",
@@ -116,10 +108,6 @@ __all__ = [
     "RegenTokenizer",
     "collapse_ctc",
     "contiguous_spans",
-    "decode_span",
-    "make_canvas",
-    "pad_rows",
-    "regenerate",
     "STANDARD_LLM_NAMES",
     "AutoModel",
     "load_model_checkpoint",

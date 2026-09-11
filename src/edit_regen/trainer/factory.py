@@ -71,7 +71,6 @@ def _get_trainer(
         in {
             DataMode.PROFILE_RECONSTRUCTION,
             DataMode.PROFILE_CONDITIONED_REGEN,
-            DataMode.REPLACEMENT_REGEN,
             DataMode.VAE_PROFILE_DDIM,
         }
         else None
@@ -81,10 +80,9 @@ def _get_trainer(
         tokenizer=tokenizer,
         mode=data_mode,
         encoder_tokenizer=encoder_tokenizer,
-        # The model already validated and resolved these from config; reading
-        # them back keeps one source of truth for the canvas width.
-        replacement_objective=getattr(model, "replacement_objective", None),
-        replacement_canvas_slots=getattr(model, "replacement_canvas_slots", 64),
+        # The model already validated and resolved this from config; reading it
+        # back keeps one source of truth for the cache capacity check.
+        upsample_factor=getattr(model, "upsample_factor", None),
     )
     eval_dataset = None
     if data_mode is DataMode.VAE_PROFILE_DDIM:
@@ -117,11 +115,9 @@ def _get_trainer(
         callbacks=[DatasetEpochCallback()],
         **(trainer_kwargs or {}),
     )
-    if data_mode is DataMode.REPLACEMENT_REGEN:
+    if data_mode is DataMode.PROFILE_CONDITIONED_REGEN:
         # The Hugging Face evaluation loop cannot score this objective, so the
         # recipe's own detection validation is what selects its checkpoint.
-        # Attaching it here is what makes the recipe complete under
-        # bash_scripts/train.bash rather than only under a campaign wrapper.
         _attach_replacement_validation(
             trainer,
             data_args=data_args,
@@ -153,10 +149,9 @@ def _attach_replacement_validation(
     paired = build_data_bundle(
         data_args=paired_args,
         tokenizer=tokenizer,
-        mode=DataMode.REPLACEMENT_REGEN,
+        mode=DataMode.PROFILE_CONDITIONED_REGEN,
         encoder_tokenizer=encoder_tokenizer,
-        replacement_objective=model.replacement_objective,
-        replacement_canvas_slots=model.replacement_canvas_slots,
+        upsample_factor=model.upsample_factor,
     ).dataset
     callback = ReplacementValidationCallback(
         data_args,
@@ -311,28 +306,16 @@ def get_profile_conditioned_regen_trainer(
     data_args,
     training_args,
 ) -> ProfileConditionedReGenTrainer:
-    # A configured replacement objective changes the sample contract, not the
-    # trainer: replacement targets ride alongside the padded tensors instead of
-    # in the labels, so the collation mode differs and the loss composition
-    # does not.
-    data_mode = (
-        DataMode.REPLACEMENT_REGEN
-        if getattr(model, "replacement_objective", None) is not None
-        else DataMode.PROFILE_CONDITIONED_REGEN
-    )
     return _get_trainer(
         ProfileConditionedReGenTrainer,
         model,
         tokenizer,
         data_args,
         training_args,
-        data_mode=data_mode,
+        data_mode=DataMode.PROFILE_CONDITIONED_REGEN,
         trainer_kwargs={
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,
             "lambda_token": training_args.lambda_token,
-            "field_balanced_replacement_loss": getattr(
-                training_args, "field_balanced_replacement_loss", False
-            ),
         },
     )

@@ -76,11 +76,7 @@ def evaluate_gate_model(
     thresholds: Sequence[float] = (0.5,), show_progress: bool = True,
     max_batches: int | None = None,
 ) -> dict[str, Any]:
-    """Score the original source positions without materializing vocabulary logits.
-
-    Compatible with both the aligned and the span-replacement objectives:
-    detection always sees the original source.
-    """
+    """Score the original source positions without materializing vocabulary logits."""
     from src.edit_regen.evaluation.regen.masks import _pii_type_masks
     from src.edit_regen.models.losses import label_masks
 
@@ -109,10 +105,12 @@ def evaluate_gate_model(
             model_inputs = {
                 k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS
             }
-            hidden = model.forward_backbone(**model_inputs, use_cache=False)
-            # Match the existing generate() gate semantics, including the
-            # model dtype's sigmoid rounding at threshold boundaries.
-            copy_probabilities = model.copy_gate(hidden).squeeze(-1).sigmoid().float()
+            hidden = model.forward_backbone(**model_inputs)
+            # Match generate()'s gate semantics, including the model dtype's
+            # sigmoid rounding at threshold boundaries.
+            copy_probabilities = (
+                model.copy_gate(model.token_states(hidden)).squeeze(-1).sigmoid().float()
+            )
             labels = batch["labels"].to(device)
             if copy_probabilities.shape != labels.shape:
                 raise ValueError("Gate logits must match original source coordinates")

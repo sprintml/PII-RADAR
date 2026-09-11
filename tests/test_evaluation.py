@@ -150,12 +150,8 @@ class _EvaluationModel:
 
     def generate(self, **kwargs):
         del kwargs
-        result = {
-            "predicted_ids": torch.tensor([[10, 10, 1], [10, 1, 10]])
-        }
-        if self.conditioned:
-            result["sequences"] = torch.tensor([[1, 2, 9], [0, 4, 5]])
-        return SimpleNamespace(**result)
+        edit_mask = torch.tensor([[False, False, True], [False, True, False]])
+        return SimpleNamespace(edit_mask=edit_mask, sequences=[[1, 2, 9], [4, 5]])
 
 
 def test_gate_evaluator_reports_per_type_recall():
@@ -174,7 +170,7 @@ def test_gate_evaluator_reports_per_type_recall():
     assert "replacement_accuracy" not in metrics["pii_type_metrics"]["phone"]
 
 
-def test_conditioned_evaluator_reports_per_type_replacement_accuracy():
+def test_conditioned_evaluator_scores_the_gate_only():
     metrics = evaluate_profile_conditioned_regen(
         model=_EvaluationModel(conditioned=True),
         dataset=[0, 1],
@@ -184,10 +180,12 @@ def test_conditioned_evaluator_reports_per_type_replacement_accuracy():
         dataloader_num_workers=0,
         show_progress=False,
     ).to_dict()
-
-    assert metrics["pii_type_metrics"]["email"]["replacement_accuracy"] == 1.0
-    assert metrics["pii_type_metrics"]["phone"]["replacement_accuracy"] == 0.0
-    assert metrics["pii_type_metrics"]["name"]["replacement_accuracy"] == 1.0
+    # Same-value catalog tasks cannot score variable-length replacements, so
+    # only the gate is reported; phase=paired scores regeneration end to end.
+    assert metrics["pii_type_metrics"]["email"]["tpr"] == 0.0
+    assert metrics["pii_type_metrics"]["phone"]["tpr"] == 1.0
+    assert metrics["replacement_accuracy"] is None
+    assert "replacement_accuracy" not in metrics["pii_type_metrics"]["phone"]
 
 
 def test_each_evaluation_task_has_a_distinct_output_path(tmp_path):

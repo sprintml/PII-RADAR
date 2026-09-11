@@ -1,5 +1,5 @@
 # Root config for training. Every run is one complete preset, so there is no
-# default: bash bash_scripts/train.bash preset=regen/ctc
+# default: bash bash_scripts/train.bash preset=regen/base
 defaults:
   - _hydra
   - preset: ???

@@ -1,4 +1,15 @@
-"""Profile-conditioned bidirectional ReGen on Qwen3, and its tokenizer."""
+"""Profile-conditioned bidirectional ReGen on Qwen3, and its tokenizer.
+
+One pass. The document is upsampled by ``upsample_factor``: every source token
+is followed by ``upsample_factor - 1`` PAD slots, and the bidirectional decoder
+reads ``[profile prefix | upsampled document]`` once. The copy gate scores the
+state at each token's own position. Each edited span's replacement is read
+from all of its positions, the tokens and their slots, with a PAD-blank CTC
+loss, so a replacement may be up to ``upsample_factor`` times the length of
+the span it replaces. Inference is the same pass: gate, then CTC-collapse the
+argmax over each detected span. PAD is both the slot filler and the CTC blank,
+so the objective adds no parameter, embedding row, or output head.
+"""
 
 from __future__ import annotations
 
@@ -34,16 +45,9 @@ from .lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from .losses import (
-    masked_gate_loss,
-    prepare_loss_inputs,
-    span_ce_loss,
-    span_ctc_loss,
-    token_cross_entropy,
-)
+from .losses import LABEL_IGNORE_INDEX, masked_gate_loss, span_ctc_loss
 from .profile_encoder import GaussianProfileLatent, ModernBertProfileEncoder
 from .profile_projector import ProfileProjector
-from .replacement_canvas import make_canvas, pad_rows
 
 COPY_TOKEN = "[COPY]"
 
@@ -68,31 +72,12 @@ class RegenTokenizer(AutoTokenizer):
 
 @dataclass(frozen=True)
 class RegenLMOutput:
-    """Logits and component losses of the aligned copy/edit forward."""
-
-    logits: Tensor
-    copy_logits: Tensor
-    copy_loss: Tensor
-    edit_loss: Tensor
-    token_loss: Tensor
-
-
-class RegenLMGenerationOutput(NamedTuple):
-    """Reconstructed and pre-substitution token sequences from generation."""
-
-    sequences: Tensor
-    predicted_ids: Tensor
-
-
-@dataclass(frozen=True)
-class ReplacementRegenOutput:
-    """Gate losses plus the two-pass span replacement loss and its counters.
+    """Gate logits, the three component losses, and the gate confusion.
 
     Shaped for :meth:`ReGenTrainer.compute_loss`, which reads ``copy_loss``,
     ``edit_loss`` and ``token_loss`` by attribute and applies the configured
-    coefficients. There is no ``logits`` field: this objective supervises
-    output slots on a second canvas pass, not source positions, so no
-    story-aligned vocabulary distribution exists.
+    coefficients. ``copy_logits`` are in source-token coordinates; ``counts``
+    is ``[true edit, false edit, missed edit, true copy]`` at threshold 0.5.
     """
 
     copy_logits: Tensor
@@ -101,7 +86,36 @@ class ReplacementRegenOutput:
     token_loss: Tensor
     counts: Tensor
     target_tokens: int
-    supervised_tokens: int
+
+
+class RegenLMGenerationOutput(NamedTuple):
+    """Regenerated token rows and the gate decisions that produced them."""
+
+    sequences: list[list[int]]
+    edit_mask: Tensor
+
+
+def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
+    """Collapse repeated tokens, then drop blanks: the standard CTC decoder."""
+    result, previous = [], None
+    for value in ids:
+        value = int(value)
+        if value != previous and value != blank_token_id:
+            result.append(value)
+        previous = value
+    return result
+
+
+def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
+    """Return half-open ``(start, end)`` runs of true positions."""
+    result, start = [], None
+    for index, edit in enumerate([*mask, False]):
+        if edit and start is None:
+            start = index
+        elif not edit and start is not None:
+            result.append((start, index))
+            start = None
+    return result
 
 
 class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
@@ -111,11 +125,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
     the story-aligned states feed a copy gate and the shared unembedding.
     """
 
-    # Set by attach_profile_conditioning. ``None`` is the aligned copy/edit CE,
-    # so a model built without the replacement settings keeps that objective.
-    replacement_objective: str | None = None
-    replacement_canvas_slots: int = 64
-    replacement_slot_token_id: int | None = None
+    # Set by attach_profile_conditioning. PAD fills the ``upsample_factor - 1``
+    # slots after every token and is the CTC blank.
+    upsample_factor: int = 2
+    slot_token_id: int | None = None
 
     def __init__(self, config):
         """Initialize the backbone cooperatively, then attach the copy gate."""
@@ -138,9 +151,8 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         qwen_revision: str | None,
         tokenizer_fingerprint: str,
         encoder_tokenizer_fingerprint: str,
-        replacement_objective: str | None = None,
-        replacement_canvas_slots: int = 64,
-        replacement_slot_token_id: int | None = None,
+        upsample_factor: int = 2,
+        slot_token_id: int | None = None,
     ) -> None:
         """Attach the profile stack before importing its trained initialization."""
         if hasattr(self, "encoder"):
@@ -177,39 +189,21 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.trainable_components = tuple(trainable_config.components)
         self.lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
-        self._attach_replacement_objective(
-            replacement_objective,
-            replacement_canvas_slots,
-            replacement_slot_token_id,
-        )
+        self._attach_upsampling(upsample_factor, slot_token_id)
 
-    def _attach_replacement_objective(
-        self,
-        objective: str | None,
-        canvas_slots: int,
-        slot_token_id: int | None,
-    ) -> None:
-        """Record the span-replacement contract, or keep the aligned CE path."""
-        if objective is not None and objective not in {"ce", "ctc"}:
-            raise ValueError(f"Unknown replacement objective: {objective}")
-        if int(canvas_slots) <= 0:
-            raise ValueError("replacement_canvas_slots must be positive")
-        if objective is not None:
-            if slot_token_id is None:
-                raise ValueError(
-                    "The replacement objective needs a slot token; PAD serves as "
-                    "both the CE stop token and the CTC blank"
-                )
-            if not 0 <= int(slot_token_id) < self.get_output_embeddings().out_features:
-                raise ValueError(
-                    "The replacement slot token must be an existing "
-                    "output-vocabulary token"
-                )
-        self.replacement_objective = objective
-        self.replacement_canvas_slots = int(canvas_slots)
-        self.replacement_slot_token_id = (
-            None if slot_token_id is None else int(slot_token_id)
-        )
+    def _attach_upsampling(self, upsample_factor: int, slot_token_id: int | None) -> None:
+        """Record the upsampling contract: the factor and the PAD slot/blank token."""
+        if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
+            raise ValueError("upsample_factor must be a positive integer")
+        if slot_token_id is None:
+            raise ValueError(
+                "The CTC objective needs a slot token; PAD is both the upsampling "
+                "filler and the CTC blank"
+            )
+        if not 0 <= int(slot_token_id) < self.get_output_embeddings().out_features:
+            raise ValueError("The slot token must be an existing output-vocabulary token")
+        self.upsample_factor = int(upsample_factor)
+        self.slot_token_id = int(slot_token_id)
 
     def _attach_reconstruction_posterior(self, metadata: Mapping) -> None:
         """Restore the VAE conditioning topology without introducing trainables."""
@@ -413,121 +407,78 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         if callable(encoder_method):
             encoder_method()
 
-    def forward(self, *args, edit_spans=None, **kwargs):
-        """Dispatch to the aligned CE forward, or to the span-replacement one."""
-        if self.replacement_objective is None:
-            if edit_spans is not None:
-                raise ValueError(
-                    "edit_spans require model.architecture.replacement_objective "
-                    "to be 'ce' or 'ctc'"
-                )
-            return self._forward_aligned(*args, **kwargs)
-        return self._forward_replacement(*args, edit_spans=edit_spans, **kwargs)
+    def upsample(self, input_ids: Tensor, attention_mask: Tensor) -> tuple[Tensor, Tensor]:
+        """Follow every token with ``upsample_factor - 1`` visible PAD slots.
 
-    def _forward_aligned(
-        self,
-        input_ids=None,
-        attention_mask=None,
-        position_ids=None,
-        past_key_values=None,
-        inputs_embeds=None,
-        labels=None,
-        use_cache=None,
-        output_attentions=None,
-        output_hidden_states=None,
-        cache_position=None,
-        logits_to_keep=0,
-        **kwargs,
-    ) -> RegenLMOutput:
-        """Score aligned copy/edit labels: the backbone, then both heads."""
-        hidden_states = self.forward_backbone(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds,
-            use_cache=use_cache,
-            output_attentions=output_attentions,
-            output_hidden_states=output_hidden_states,
-            cache_position=cache_position,
-            **kwargs,
-        )
+        Token ``i`` lands at position ``i * upsample_factor``; batch padding
+        stays invisible because its mask is repeated along with it.
+        """
+        factor = self.upsample_factor
+        ids = input_ids.repeat_interleave(factor, dim=1)
+        mask = attention_mask.repeat_interleave(factor, dim=1)
+        if factor > 1:
+            slots = torch.arange(ids.shape[1], device=ids.device) % factor != 0
+            ids[:, slots] = int(self.slot_token_id)
+        return ids, mask
 
-        slice_indices = (
-            slice(-logits_to_keep, None)
-            if isinstance(logits_to_keep, int)
-            else logits_to_keep
-        )
-        hidden_states = hidden_states[:, slice_indices, :]
-        copy_logits = self.copy_gate(hidden_states)
+    def token_states(self, hidden: Tensor) -> Tensor:
+        """Select each source token's own state from the upsampled states."""
+        return hidden[:, :: self.upsample_factor]
 
-        sliced_labels = labels[:, slice_indices] if labels is not None else None
-        sliced_attention_mask = (
-            attention_mask[:, slice_indices]
-            if attention_mask is not None and labels is not None
-            else None
-        )
-        unembedding = self.get_output_embeddings()
-        loss_inputs = prepare_loss_inputs(
-            hidden_states=hidden_states,
-            labels=sliced_labels,
-            attention_mask=sliced_attention_mask,
-            vocab_size=unembedding.out_features,
-            copy_token_id=getattr(self, "copy_token_id", None),
-        )
-        logits = unembedding(loss_inputs.token_hidden_states)
+    def span_bounds(
+        self, attention_mask_row: Tensor, source_start: int, source_end: int
+    ) -> tuple[int, int]:
+        """Map a span in unpadded source coordinates to upsampled padded positions."""
+        positions = attention_mask_row.nonzero(as_tuple=True)[0]
+        if not 0 <= source_start < source_end <= positions.numel():
+            raise ValueError("Source spans must be nonempty and in bounds")
+        factor = self.upsample_factor
+        return int(positions[source_start]) * factor, (int(positions[source_end - 1]) + 1) * factor
 
-        return RegenLMOutput(
-            logits=logits,
-            copy_logits=copy_logits,
-            copy_loss=masked_gate_loss(copy_logits, loss_inputs.copy_mask, 1.0),
-            edit_loss=masked_gate_loss(copy_logits, loss_inputs.edit_mask, 0.0),
-            token_loss=token_cross_entropy(logits, loss_inputs.token_labels),
-        )
-
-    def _forward_replacement(
+    def forward(
         self,
         input_ids,
-        attention_mask,
+        attention_mask=None,
         encoder_input_ids=None,
         encoder_attention_mask=None,
         labels=None,
         edit_spans=None,
         profile_code=None,
         **kwargs,
-    ) -> ReplacementRegenOutput | dict[str, Tensor]:
-        """Score detection on the source, then replacements on a slot canvas.
-
-        The profile is encoded once and reused for the canvas pass, so the two
-        passes cannot disagree and the encoder cost is not doubled.
-        """
+    ) -> RegenLMOutput | dict[str, Tensor]:
+        """One upsampled pass: gate on the tokens, CTC on the spans."""
         del kwargs
-        if profile_code is None:
-            # Both frozen profile components retain their original
-            # deterministic behavior.
-            profile_code = self.encoder(encoder_input_ids, encoder_attention_mask)
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids)
         hidden = self.forward_backbone(
             input_ids=input_ids,
             attention_mask=attention_mask,
+            encoder_input_ids=encoder_input_ids,
+            encoder_attention_mask=encoder_attention_mask,
             profile_code=profile_code,
         )
-        copy_logits = self.copy_gate(hidden).squeeze(-1)
-        valid = attention_mask.bool()
-        if labels is None or edit_spans is None:
+        copy_logits = self.copy_gate(self.token_states(hidden)).squeeze(-1)
+        if labels is None:
             return {"copy_logits": copy_logits}
+        if edit_spans is None:
+            raise ValueError(
+                "Training needs edit_spans beside the labels; a detection benchmark "
+                "carries neither replacement targets nor a training loss"
+            )
+        copy_token_id = getattr(self, "copy_token_id", None)
+        if copy_token_id is None:
+            raise ValueError("ReGen training requires model.copy_token_id")
 
-        gold_edit = labels.ne(int(self.copy_token_id)) & labels.ne(-100) & valid
+        valid = attention_mask.bool()
+        gold_edit = labels.ne(int(copy_token_id)) & labels.ne(LABEL_IGNORE_INDEX) & valid
         gold_copy = ~gold_edit & valid
-        # Share the native gate reduction and AMP behavior with aligned CE.
         copy_loss = masked_gate_loss(copy_logits, gold_copy, 1.0)
         edit_loss = masked_gate_loss(copy_logits, gold_edit, 0.0)
-
-        token_loss, target_tokens, supervised_tokens = self.forward_replacement_canvas(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            profile_code=profile_code,
-            edit_spans=edit_spans,
-            # A row with no editable span still needs a graph-connected zero,
+        token_loss, target_tokens = self.replacement_loss(
+            hidden,
+            attention_mask,
+            edit_spans,
+            # A rank with no editable span still needs a graph-connected zero,
             # so every rank reaches the same backward collective.
             zero=copy_logits.sum() * 0.0,
         )
@@ -538,177 +489,122 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             (~prediction & gold_edit).sum(),
             (~prediction & gold_copy).sum(),
         ))
-        return ReplacementRegenOutput(
+        return RegenLMOutput(
             copy_logits=copy_logits,
             copy_loss=copy_loss,
             edit_loss=edit_loss,
             token_loss=token_loss,
             counts=counts.detach(),
             target_tokens=target_tokens,
-            supervised_tokens=supervised_tokens,
         )
 
-    def forward_replacement_canvas(
+    def replacement_loss(
         self,
-        *,
-        input_ids: Tensor,
+        hidden: Tensor,
         attention_mask: Tensor,
-        profile_code: Tensor,
         edit_spans: Sequence[Sequence[Mapping[str, object]]],
         zero: Tensor | None = None,
-    ) -> tuple[Tensor, int, int]:
-        """Return the per-span replacement loss and its token counters.
+    ) -> tuple[Tensor, int]:
+        """Return the mean-per-target-token CTC loss over every span, and that count.
 
-        No gate logic: the caller owns detection. The canvas is built from
-        source coordinates alone, so the slot count never reveals a target
-        length; targets are read only to supervise the slots afterwards.
+        No gate logic: the caller owns detection. Spans are read in source
+        coordinates; the states supervising a span are its tokens' positions
+        and their slots, so capacity is ``upsample_factor`` times its length.
         """
-        if self.replacement_objective is None:
-            raise ValueError(
-                "forward_replacement_canvas requires a replacement objective"
-            )
         if zero is None:
-            zero = profile_code.sum() * 0.0
-        valid = attention_mask.bool()
-        canvas_rows, all_intervals, active_rows = [], [], []
-        for row, spans in enumerate(edit_spans):
-            if not spans:
-                continue
-            source = input_ids[row][valid[row]].tolist()
-            canvas, intervals = make_canvas(
-                source,
-                spans,
-                canvas_slots=self.replacement_canvas_slots,
-                slot_token_id=self.replacement_slot_token_id,
-            )
-            canvas_rows.append(canvas)
-            all_intervals.append(intervals)
-            active_rows.append(row)
-        if not active_rows:
-            return zero, 0, 0
-
-        objective = self.replacement_objective
-        loss_function = span_ce_loss if objective == "ce" else span_ctc_loss
-        canvas_ids, canvas_mask = pad_rows(
-            canvas_rows, self.replacement_slot_token_id, input_ids.device
-        )
-        canvas_hidden = self.forward_backbone(
-            input_ids=canvas_ids,
-            attention_mask=canvas_mask,
-            profile_code=profile_code[active_rows],
-        )
+            zero = hidden.sum() * 0.0
+        unembedding = self.get_output_embeddings()
         total = zero
         target_tokens = 0
-        supervised_tokens = 0
-        for row, original_row in enumerate(active_rows):
-            spans = edit_spans[original_row]
-            for (start, end), span in zip(all_intervals[row], spans, strict=True):
-                target = list(span["target_ids"])
+        for row, spans in enumerate(edit_spans):
+            for span in spans:
+                start, end = self.span_bounds(
+                    attention_mask[row], int(span["source_start"]), int(span["source_end"])
+                )
+                target = [int(token) for token in span["target_ids"]]
 
                 # Recompute the large vocabulary projection in backward, rather
-                # than keeping one [slots, vocab] float32 tensor per entity.
+                # than keeping one [positions, vocab] float32 tensor per span.
                 def loss_fn(states, target=target):
-                    return loss_function(
-                        states,
-                        target,
-                        self.get_output_embeddings(),
-                        self.replacement_slot_token_id,
-                    )
+                    return span_ctc_loss(states, target, unembedding, self.slot_token_id)
 
                 total = total + checkpoint(
-                    loss_fn,
-                    canvas_hidden[row, start:end],
-                    use_reentrant=False,
+                    loss_fn, hidden[row, start:end], use_reentrant=False
                 )
                 target_tokens += len(target)
-                supervised_tokens += len(target) + (objective == "ce")
-        return total / supervised_tokens, target_tokens, supervised_tokens
+        return total / max(target_tokens, 1), target_tokens
 
     @torch.no_grad()
     def generate(
         self,
         input_ids: Tensor,
         attention_mask: Tensor | None = None,
+        encoder_input_ids: Tensor | None = None,
+        encoder_attention_mask: Tensor | None = None,
+        profile_code: Tensor | None = None,
         copy_threshold: float = 0.5,
         **kwargs,
     ) -> RegenLMGenerationOutput:
-        """Return reconstructed and ``[COPY]``-preserving predictions."""
+        """Detect spans, CTC-decode each one, and splice; copied IDs are preserved."""
+        del kwargs
         if input_ids.ndim != 2:
             raise ValueError("Expected input IDs shaped [B, T].")
-        if attention_mask is not None and attention_mask.shape != input_ids.shape:
-            raise ValueError(
-                "The attention mask and input IDs must have matching shapes."
-            )
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids)
+        if attention_mask.shape != input_ids.shape:
+            raise ValueError("The attention mask and input IDs must have matching shapes.")
         if not 0.0 <= copy_threshold <= 1.0:
             raise ValueError("The copy threshold must be between 0 and 1.")
-        copy_token_id = getattr(self, "copy_token_id", None)
-        if copy_token_id is None:
-            raise ValueError("ReGen generation requires a copy_token_id.")
 
-        hidden_states = self.forward_backbone(
+        hidden = self.forward_backbone(
             input_ids=input_ids,
             attention_mask=attention_mask,
-            **kwargs,
+            encoder_input_ids=encoder_input_ids,
+            encoder_attention_mask=encoder_attention_mask,
+            profile_code=profile_code,
         )
-        if hidden_states.shape[:2] != input_ids.shape:
-            raise ValueError(
-                "Hidden states and input IDs must have matching batch and sequence "
-                "dimensions."
-            )
-
-        copy_probabilities = self.copy_gate(hidden_states).squeeze(-1).sigmoid()
-        valid_mask = torch.ones_like(copy_probabilities, dtype=torch.bool)
-        if attention_mask is not None:
-            valid_mask &= attention_mask.to(dtype=torch.bool)
-        edit_mask = copy_probabilities.lt(copy_threshold) & valid_mask
-        copy_mask = ~edit_mask & valid_mask
-
-        generated_ids = input_ids.clone()
-        predicted_ids = input_ids.clone()
-        predicted_ids[copy_mask] = int(copy_token_id)
-        if edit_mask.any():
-            edit_logits = self.get_output_embeddings()(hidden_states[edit_mask])
-            edit_ids = edit_logits.argmax(dim=-1).to(dtype=input_ids.dtype)
-            generated_ids[edit_mask] = edit_ids
-            predicted_ids[edit_mask] = edit_ids
-        return RegenLMGenerationOutput(
-            sequences=generated_ids,
-            predicted_ids=predicted_ids,
-        )
-
+        valid = attention_mask.bool()
+        copy_probabilities = self.copy_gate(self.token_states(hidden)).squeeze(-1).sigmoid()
+        edit_mask = copy_probabilities.lt(copy_threshold) & valid
+        unembedding = self.get_output_embeddings()
+        sequences = []
+        for row in range(input_ids.shape[0]):
+            source = input_ids[row][valid[row]].tolist()
+            result, cursor = [], 0
+            for start, end in contiguous_spans(edit_mask[row][valid[row]].tolist()):
+                low, high = self.span_bounds(attention_mask[row], start, end)
+                predicted = unembedding(hidden[row, low:high]).argmax(dim=-1).tolist()
+                result.extend(source[cursor:start])
+                result.extend(collapse_ctc(predicted, self.slot_token_id))
+                cursor = end
+            result.extend(source[cursor:])
+            sequences.append(result)
+        return RegenLMGenerationOutput(sequences=sequences, edit_mask=edit_mask)
 
     def forward_backbone(
         self,
         input_ids=None,
         attention_mask=None,
-        position_ids=None,
-        past_key_values=None,
-        inputs_embeds=None,
-        use_cache=None,
-        output_attentions=None,
-        output_hidden_states=None,
-        cache_position=None,
         encoder_input_ids=None,
         encoder_attention_mask=None,
         profile_code=None,
         **kwargs,
     ) -> Tensor:
-        """Prepend a projected target profile and return story-aligned states."""
+        """Prepend a projected target profile to the upsampled document; return its states.
+
+        The result has ``upsample_factor`` positions per source token: token
+        ``i`` at ``i * upsample_factor`` (see :meth:`token_states`), its slots
+        right after it.
+        """
         if encoder_input_ids is None and profile_code is None:
             raise ValueError(
                 "Profile-conditioned ReGen requires encoder_input_ids or profile_code"
             )
         if encoder_input_ids is not None and profile_code is not None:
             raise ValueError("Pass either encoder_input_ids or profile_code, not both")
-        if input_ids is not None and inputs_embeds is not None:
-            raise ValueError("Pass either input_ids or inputs_embeds, not both")
-        if inputs_embeds is None:
-            if input_ids is None:
-                raise ValueError("Profile-conditioned ReGen requires story inputs")
-            inputs_embeds = self.get_input_embeddings()(input_ids)
-        if inputs_embeds.ndim != 3:
-            raise ValueError("Story embeddings must be shaped [batch, sequence, hidden]")
-        batch_size, sequence_length, hidden_size = inputs_embeds.shape
+        if input_ids is None or input_ids.ndim != 2:
+            raise ValueError("Profile-conditioned ReGen requires story input_ids shaped [B, T]")
+        batch_size, sequence_length = input_ids.shape
         if encoder_input_ids is not None and encoder_input_ids.shape[0] != batch_size:
             raise ValueError("Profile and story batch sizes must match")
         if profile_code is not None and profile_code.shape != (
@@ -720,39 +616,36 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
                 "profile_code must be shaped [batch, slots, encoder output width]"
             )
         if attention_mask is None:
-            attention_mask = torch.ones(
-                (batch_size, sequence_length),
-                device=inputs_embeds.device,
-                dtype=torch.long,
-            )
+            attention_mask = torch.ones_like(input_ids)
         elif attention_mask.shape != (batch_size, sequence_length):
             raise ValueError("Story attention mask must match story inputs")
 
+        upsampled_ids, upsampled_mask = self.upsample(input_ids, attention_mask)
+        inputs_embeds = self.get_input_embeddings()(upsampled_ids)
         pooled = (
             self.encoder(encoder_input_ids, encoder_attention_mask)
             if profile_code is None
             else profile_code
         )
-        # profile_code is always the RAW encoder output, including the shared
-        # code cached by two-pass CTC and generation. Transform it exactly once
-        # here so gate evaluation and both training passes use the same latent.
+        # profile_code is always the RAW encoder output. Transform it exactly
+        # once here so every caller conditions on the same latent.
         if hasattr(self, "posterior"):
             pooled = self.posterior(pooled, sample=False).mean
         projected = self.projector(pooled)
         if projected.shape != (
             batch_size,
             self.encoder.output_slots,
-            hidden_size,
+            inputs_embeds.shape[-1],
         ):
             raise ValueError("Projected profiles must match the Qwen embedding width")
         prefix = projected.to(dtype=inputs_embeds.dtype)
         combined_embeds = torch.cat((prefix, inputs_embeds), dim=1)
         prefix_mask = torch.ones(
             (batch_size, self.encoder.output_slots),
-            device=attention_mask.device,
-            dtype=attention_mask.dtype,
+            device=upsampled_mask.device,
+            dtype=upsampled_mask.dtype,
         )
-        combined_mask = torch.cat((prefix_mask, attention_mask), dim=1)
+        combined_mask = torch.cat((prefix_mask, upsampled_mask), dim=1)
         combined_positions = combined_mask.long().cumsum(dim=1) - 1
         combined_positions.masked_fill_(~combined_mask.bool(), 0)
         limit = getattr(self.config, "max_position_embeddings", None)
@@ -761,14 +654,12 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
 
         # Qwen3's decoder up to, but not including, the output heads.
         kwargs.pop("return_dict", None)
+        kwargs.pop("use_cache", None)
         hidden = self.get_decoder()(
             attention_mask=combined_mask,
             position_ids=combined_positions,
-            past_key_values=past_key_values,
             inputs_embeds=combined_embeds,
-            use_cache=False if use_cache is None else use_cache,
-            output_attentions=output_attentions,
-            output_hidden_states=output_hidden_states,
+            use_cache=False,
             return_dict=True,
             **kwargs,
         ).last_hidden_state
@@ -805,6 +696,9 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             },
             "trainable_components": list(self.trainable_components),
             "initialization_ancestry": dict(self.initialization_ancestry),
+            "objective": "single-pass-upsampled-ctc-v1",
+            "upsample_factor": int(self.upsample_factor),
+            "slot_token_id": self.slot_token_id,
         }
         if hasattr(self, "posterior"):
             metadata.update({"format_version": 3, "conditioning": "posterior_mean",

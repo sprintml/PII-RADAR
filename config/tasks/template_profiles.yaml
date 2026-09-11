@@ -2,18 +2,18 @@
 # sampled 10M profiles: the subject's placeholders take the source profile in
 # the input and the target profile in the target; third-party and unmapped
 # placeholders keep their template value (copy supervision). Whole documents,
-# no length cap. Same row layout and objective requirement as natural_profiles.
+# no length cap. Same row layout and upsampling contract as natural_profiles.
 #
 # Build the cache with:
 #   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 template_profile_conditioned_train:
   _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v1
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v2
   split: train
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
 template_profile_conditioned_validation:
   _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v1
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v2
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64

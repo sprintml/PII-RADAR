@@ -1,22 +1,22 @@
-"""Replacement-side diagnostics for the two-pass span objective.
+"""Replacement-side diagnostics for the single-pass CTC objective.
 
-The gold-span diagnostic isolates *replacement* learning by handing the model
-the true edit spans, so a weak gate cannot mask a working decoder or vice
+The gold-span diagnostic isolates *replacement* learning by decoding the true
+edit spans from one pass, so a weak gate cannot mask a working decoder or vice
 versa. End-to-end scoring lives in the paired evaluation, which drives
-:func:`~src.edit_regen.models.replacement_canvas.regenerate` instead.
+``ProfileConditionedQwen3RegenLM.generate`` instead.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import torch
 from torch.utils.data import DataLoader
 
-from src.edit_regen.models.replacement_canvas import decode_span, make_canvas, pad_rows
+from src.edit_regen.models.regen import collapse_ctc
 
 from .gate import MODEL_INPUT_KEYS
 
@@ -39,16 +39,9 @@ def token_edit_distance(predicted: Sequence[int], target: Sequence[int]) -> int:
 def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                                    num_samples=32, batch_size=8):
     """Diagnose replacement learning given GOLD spans, separate from end-to-end eval."""
-    from torch.utils.data import DataLoader, Subset
+    from torch.utils.data import Subset
 
-    objective = model.replacement_objective
-    if objective is None:
-        raise ValueError(
-            "The gold-span replacement diagnostic requires a replacement "
-            "objective; the model is configured for the aligned-CE path"
-        )
-    canvas_slots = model.replacement_canvas_slots
-    slot_token_id = model.replacement_slot_token_id
+    blank_token_id = int(model.slot_token_id)
     data = Subset(dataset, range(min(num_samples, len(dataset))))
     was_training = model.training
     model.eval()
@@ -57,26 +50,21 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
     examples = []
     try:
         for batch in DataLoader(data, batch_size=batch_size, collate_fn=collator):
-            canvas_rows, intervals = [], []
-            for ids, mask, spans in zip(batch["input_ids"], batch["attention_mask"],
-                                        batch["edit_spans"], strict=True):
-                canvas, locations = make_canvas(ids[mask.bool()].tolist(), spans,
-                    canvas_slots=canvas_slots, slot_token_id=slot_token_id)
-                canvas_rows.append(canvas)
-                intervals.append(locations)
-            ids, mask = pad_rows(canvas_rows, slot_token_id, device)
-            hidden = model.forward_backbone(input_ids=ids, attention_mask=mask,
-                encoder_input_ids=batch["encoder_input_ids"].to(device),
-                encoder_attention_mask=batch["encoder_attention_mask"].to(device))
+            inputs = {k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS}
+            hidden = model.forward_backbone(**inputs)
+            unembedding = model.get_output_embeddings()
             for row, spans in enumerate(batch["edit_spans"]):
-                for span, (start, end) in zip(spans, intervals[row], strict=True):
-                    slots = model.get_output_embeddings()(hidden[row, start:end]).argmax(-1).tolist()
-                    output = decode_span(slots, slot_token_id, objective)
+                for span in spans:
+                    start, end = model.span_bounds(
+                        inputs["attention_mask"][row], int(span["source_start"]), int(span["source_end"])
+                    )
+                    slots = unembedding(hidden[row, start:end]).argmax(-1).tolist()
+                    output = collapse_ctc(slots, blank_token_id)
                     target = list(span["target_ids"])
                     counts["spans"] += 1
                     counts["empty_spans"] += not output
                     counts["exact_spans"] += output == target
-                    counts["blank_slots"] += slots.count(slot_token_id)
+                    counts["blank_slots"] += slots.count(blank_token_id)
                     counts["slots"] += len(slots)
                     counts["target_tokens"] += len(target)
                     counts["output_tokens"] += len(output)
@@ -87,7 +75,7 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                                          "prediction": collator.tokenizer.decode(output)})
     finally:
         model.train(was_training)
-    return {"scope": "gold-span-replacement-diagnostic", "replacement_objective": objective, **counts,
+    return {"scope": "gold-span-replacement-diagnostic", **counts,
             "empty_span_fraction": counts["empty_spans"] / max(counts["spans"], 1),
             "exact_span_rate": counts["exact_spans"] / max(counts["spans"], 1),
             "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
@@ -96,59 +84,25 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
             "examples": examples}
 
 
-def replacement_decoder_metadata(
-    *, model, replacement_objective: str | None = None,
-    blank_token_id: int | None = None,
-) -> dict[str, Any]:
-    """Resolve the same decoder :func:`regenerate` will use, and describe it.
-
-    Checkpoint weights alone do not identify the objective, so an explicit
-    value wins over the model's configuration. A model configured for aligned
-    CE has no span decoder at all, and says so rather than guessing.
-    """
-    objective = replacement_objective
-    source = "explicit"
-    if objective is None:
-        objective = getattr(model, "replacement_objective", None)
-        source = "model_configuration"
-    if objective is None:
-        raise ValueError(
-            "This checkpoint is configured for the aligned-CE objective, which "
-            "has no span decoder. Pass replacement_objective explicitly, or "
-            "evaluate it with evaluation.phase=regen."
-        )
-    if objective not in {"ce", "ctc"}:
-        raise ValueError("replacement_objective must be 'ce' or 'ctc'")
-    if blank_token_id is None:
-        blank_token_id = getattr(model, "replacement_slot_token_id", None)
+def replacement_decoder_metadata(*, model) -> dict[str, Any]:
+    """Describe the decoder ``generate`` uses: greedy CTC over upsampled span positions."""
     return {
-        "replacement_objective": objective,
-        "replacement_objective_source": source,
-        "decoder_identity": (
-            "parallel_slot_argmax_stop_at_first_pad_v1" if objective == "ce"
-            else "greedy_ctc_collapse_repeats_then_remove_blank_v1"
-        ),
-        "preserves_consecutive_repeated_tokens": objective == "ce",
-        "special_token_role": "stop" if objective == "ce" else "ctc_blank",
-        "special_token_id": None if blank_token_id is None else int(blank_token_id),
+        "objective": "single-pass-upsampled-ctc-v1",
+        "upsample_factor": int(model.upsample_factor),
+        "decoder_identity": "greedy_ctc_collapse_repeats_then_remove_blank_v1",
+        "preserves_consecutive_repeated_tokens": False,
+        "special_token_role": "ctc_blank",
+        "special_token_id": int(model.slot_token_id),
     }
 
 
 def resolve_replacement_configuration(
     *, model, checkpoint_path: str | Path | None = None,
-    replacement_objective: str | None = None, canvas_slots: int = 64,
-    blank_token_id: int | None = None,
 ) -> dict[str, Any]:
-    """Honor a checkpoint's objective sidecar and reject mismatched decoding.
-
-    The sidecar keys are the on-disk contract recorded beside already-trained
-    checkpoints, so they are read verbatim even though the model attributes
-    they describe were renamed.
-    """
+    """Honor a checkpoint's objective sidecar and reject a mismatched model."""
     from src.edit_regen.evaluation.regen.configured import _file_sha256
 
-    if canvas_slots < 1:
-        raise ValueError("canvas_slots must be positive")
+    decoder = replacement_decoder_metadata(model=model)
     sidecar = None
     if checkpoint_path is not None:
         checkpoint = Path(checkpoint_path)
@@ -157,42 +111,17 @@ def resolve_replacement_configuration(
         if candidate.exists():
             sidecar = candidate
     if sidecar is None:
-        return {
-            **replacement_decoder_metadata(
-                model=model, replacement_objective=replacement_objective,
-                blank_token_id=blank_token_id,
-            ),
-            "canvas_slots": canvas_slots,
-            "objective_sidecar": None,
-        }
+        return {**decoder, "objective_sidecar": None}
 
     saved = json.loads(sidecar.read_text())
-    objective = saved.get("replacement_objective")
-    if objective not in {"ce", "ctc"}:
-        raise ValueError(f"Invalid replacement_objective in {sidecar}")
-    if replacement_objective is not None and replacement_objective != objective:
-        raise ValueError("Explicit replacement objective differs from checkpoint sidecar")
-    if saved.get("canvas_slots") != canvas_slots:
-        raise ValueError("Evaluation canvas_slots differs from checkpoint sidecar")
-    saved_blank = saved.get("blank_token_id")
-    if not isinstance(saved_blank, int) or isinstance(saved_blank, bool) or saved_blank < 0:
-        raise ValueError("Checkpoint sidecar requires an existing blank_token_id")
-    if blank_token_id is not None and blank_token_id != saved_blank:
-        raise ValueError("Evaluation blank_token_id differs from checkpoint sidecar")
-    expected_decoder = (
-        "prefix-until-pad-stop" if objective == "ce" else "greedy-ctc-collapse"
-    )
-    if (
-        saved.get("objective") != f"two-pass-span-{objective}-v1"
-        or saved.get("decoder") != expected_decoder
-    ):
-        raise ValueError("Checkpoint sidecar objective and decoder are inconsistent")
+    if saved.get("objective") != decoder["objective"]:
+        raise ValueError(f"Checkpoint sidecar {sidecar} records a different objective")
+    if saved.get("upsample_factor") != decoder["upsample_factor"]:
+        raise ValueError("Model upsample_factor differs from checkpoint sidecar")
+    if saved.get("blank_token_id") != decoder["special_token_id"]:
+        raise ValueError("Model blank_token_id differs from checkpoint sidecar")
     return {
-        **replacement_decoder_metadata(
-            model=model, replacement_objective=objective, blank_token_id=saved_blank
-        ),
-        "replacement_objective_source": "checkpoint_sidecar",
-        "canvas_slots": canvas_slots,
+        **decoder,
         "objective_sidecar": str(sidecar.resolve()),
         "objective_sidecar_sha256": _file_sha256(sidecar),
     }
@@ -200,36 +129,17 @@ def resolve_replacement_configuration(
 
 @torch.inference_mode()
 def evaluate_regeneration_model(
-    *, model, dataset, collator, device, regenerate: Callable,
-    generation_kwargs: dict[str, Any] | None = None,
-    replacement_objective: str | None = None,
+    *, model, dataset, collator, device, copy_threshold: float = 0.5,
     batch_size: int = 8, num_samples: int | None = 256,
 ) -> dict[str, Any]:
     """Score actual unequal-length complete targets on a paired holdout.
 
-    ``regenerate`` returns ``(list[list[int]], predicted_source_edit_mask)``.
-    Source labels and edit_spans are never supplied to regeneration. EOS, when
+    Source labels and edit_spans are never supplied to generation. EOS, when
     present in target_input_ids, remains part of the exact target sequence.
     """
     from torch.utils.data import Subset
 
-    generation_kwargs = dict(generation_kwargs or {})
-    kwarg_objective = generation_kwargs.pop("replacement_objective", None)
-    if (
-        replacement_objective is not None
-        and kwarg_objective is not None
-        and replacement_objective != kwarg_objective
-    ):
-        raise ValueError("Conflicting replacement_objective arguments")
-    decoder = replacement_decoder_metadata(
-        model=model,
-        replacement_objective=(
-            replacement_objective if replacement_objective is not None
-            else kwarg_objective
-        ),
-        blank_token_id=generation_kwargs.get("blank_token_id"),
-    )
-    generation_kwargs["replacement_objective"] = decoder["replacement_objective"]
+    decoder = replacement_decoder_metadata(model=model)
     if num_samples is not None:
         dataset = Subset(dataset, range(min(len(dataset), num_samples)))
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collator)
@@ -246,7 +156,7 @@ def evaluate_regeneration_model(
             inputs = {
                 k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS
             }
-            predicted, _ = regenerate(model=model, **inputs, **generation_kwargs)
+            predicted = model.generate(**inputs, copy_threshold=copy_threshold).sequences
             references = batch["other_fields"]["target_input_ids"]
             if len(predicted) != len(references):
                 raise ValueError(
@@ -277,7 +187,7 @@ def evaluate_regeneration_model(
             "Regeneration evaluation requires nonempty examples and targets"
         )
     return {
-        **counts, **decoder,
+        **counts, **decoder, "copy_threshold": float(copy_threshold),
         "story_exact_match_rate": counts["story_exact_match"] / counts["sample_count"],
         "token_error_rate": (
             counts["token_edit_distance"] / counts["target_token_count"]

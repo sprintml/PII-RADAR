@@ -1,8 +1,12 @@
 """Variable-length profile edits in real documents, with auditable alignment.
 
 The source-side labels supervise detection only. ``edit_spans`` carry the true,
-independently tokenized replacement sequence and may have any target length.
-No profile pair is accepted/rejected on the basis of token length.
+independently tokenized replacement sequence. A replacement is decoded from its
+own span's positions after the model upsamples the document by a fixed factor,
+so a builder rejects a document whose replacement needs more than
+``upsample_factor`` positions per source token (:func:`required_upsample_factor`)
+and records the widest factor it kept in the manifest; the reader refuses a
+model whose factor is narrower.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ from .cache_utils import ArrowRows, DatasetIndex, read_cache_manifest, require_m
 from .pii_positions import normalize_pii_positions
 
 NATURAL_SCHEMA_VERSION = 1
-NATURAL_ALGORITHM = "natural-profile-independent-spans-v1"
+NATURAL_ALGORITHM = "natural-profile-independent-spans-v2"
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,14 @@ def ctc_minimum_length(ids: Sequence[int]) -> int:
     return len(ids) + sum(left == right for left, right in zip(ids, ids[1:]))
 
 
+def required_upsample_factor(edit: Mapping[str, Any]) -> int:
+    """Return the smallest positions-per-token factor that fits one edit's target."""
+    span_length = int(edit["source_end"]) - int(edit["source_start"])
+    if span_length <= 0:
+        raise ValueError("An edit span must cover at least one source token")
+    return -(-ctc_minimum_length(edit["target_ids"]) // span_length)
+
+
 def tokenize_pair(source_text: str, target_text: str, char_spans, tokenizer) -> dict[str, Any]:
     encoded = tokenizer([source_text, target_text], add_special_tokens=False, return_offsets_mapping=True)
     return tokenized_pair(source_text, target_text, char_spans,
@@ -165,7 +177,7 @@ def natural_arrow_schema() -> pa.Schema:
 
 class CachedNaturalProfileDataset(Dataset):
     """Memory-mapped natural documents with source-side gates and variable edits."""
-    requires_variable_length_objective = True
+    carries_edit_spans = True
     # The manifest algorithm a cache must declare. Caches that share this row
     # layout but were built differently (src.edit_regen.data.templates) subclass
     # and override it, so a foreign cache is still refused at load time.
@@ -183,6 +195,8 @@ class CachedNaturalProfileDataset(Dataset):
         if encoder_tokenizer is not None:
             expected["encoder_tokenizer_fingerprint"] = tokenizer_fingerprint(encoder_tokenizer)
         require_manifest_values(self.manifest, expected, fail=self._fail)
+        if "max_required_upsample_factor" not in self.manifest:
+            self._fail("manifest predates the upsampling contract; rebuild the cache")
         self._rows = ArrowRows(self.cache_path / f"{split}.arrow")
         if len(self._rows) != self.manifest["split_counts"][split]:
             self._fail("Incorrect record count")
@@ -194,53 +208,20 @@ class CachedNaturalProfileDataset(Dataset):
     def _fail(self, message):
         raise RuntimeError(f"Natural profile cache at {self.cache_path}: {message}")
 
-    def required_canvas_slots(self, objective: str) -> int:
-        """Return the widest canvas any cached row needs under ``objective``.
+    def validate_upsample_factor(self, upsample_factor: int) -> None:
+        """Refuse a model that upsamples less than this cache's widest edit needs.
 
-        CTC capacity bounds the target length; CE additionally supervises one
-        stop label per span. The bound is a property of the cache, recorded by
-        the data audit, so it is read rather than recomputed.
+        The bound is a property of the cache, recorded when it was built, so it
+        is read rather than recomputed. Nothing is dropped or truncated here:
+        the builder already rejected every document beyond its own factor.
         """
-        if objective not in {"ce", "ctc"}:
-            raise ValueError(f"Unknown replacement objective: {objective}")
-        required = int(self.manifest["max_ctc_required_slots"])
-        return required + 1 if objective == "ce" else required
-
-    def validate_canvas_capacity(self, canvas_slots: int, objective: str) -> None:
-        """Reject a canvas too narrow for this cache. Never drop or truncate.
-
-        Unequal source/target lengths are the point of this dataset, so a
-        capacity shortfall is a configuration error, not a filter criterion.
-        """
-        required = self.required_canvas_slots(objective)
-        if required > int(canvas_slots):
+        required = int(self.manifest["max_required_upsample_factor"])
+        if required > int(upsample_factor):
             self._fail(
-                f"needs up to {required} {objective} slots; configured "
-                f"{int(canvas_slots)}. Increase the canvas capacity; do not "
-                "drop unequal-length examples"
+                f"needs upsample_factor >= {required}; the model is configured with "
+                f"{int(upsample_factor)}. Rebuild the cache at the model's factor or "
+                "raise model.architecture.upsample_factor"
             )
-
-    def edit_span_counts(self) -> tuple[int, ...]:
-        """Return each sampled row's edit-span count, in dataset order."""
-        return self._index.repeat(
-            self._rows.list_lengths("edit_spans", self._index.base_length)
-        )
-
-    def expanded_sequence_lengths(self, canvas_slots: int) -> tuple[int, ...]:
-        """Return each row's second-pass length, for the length-grouped sampler.
-
-        The canvas appends ``canvas_slots`` output slots per edit span, so the
-        replacement pass is longer than the source the cache records. Grouping
-        on the source length alone would mis-bin the batch that actually runs.
-        """
-        if int(canvas_slots) <= 0:
-            raise ValueError("canvas_slots must be positive")
-        return tuple(
-            length + int(canvas_slots) * spans
-            for length, spans in zip(
-                self.sequence_lengths, self.edit_span_counts(), strict=True
-            )
-        )
 
     def __len__(self):
         return len(self._index)

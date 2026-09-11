@@ -16,10 +16,6 @@ _EXPORTS = {
         ".collator",
         "ProfileConditionedRegenDataCollator",
     ),
-    "ReplacementRegenDataCollator": (
-        ".collator",
-        "ReplacementRegenDataCollator",
-    ),
     "ProfileTextDocumentDataCollator": (
         ".collator",
         "ProfileTextDocumentDataCollator",

@@ -126,6 +126,7 @@ def test_windowed_mean_profile_conditioning_preserves_story_alignment():
         qwen_revision=None,
         tokenizer_fingerprint="fingerprint",
         encoder_tokenizer_fingerprint="encoder-fingerprint",
+        slot_token_id=0,
     )
     model.eval()
     story = torch.tensor([[2, 3, 4]])
@@ -134,5 +135,6 @@ def test_windowed_mean_profile_conditioning_preserves_story_alignment():
         encoded = model.forward_backbone(input_ids=story, encoder_input_ids=ids)
         explicit = model.forward_backbone(input_ids=story, profile_code=model.encoder(ids))
     assert model.encoder.output_slots == 4
-    assert encoded.shape == (1, 3, 8)
+    assert encoded.shape == (1, 6, 8)
+    assert model.token_states(encoded).shape == (1, 3, 8)
     torch.testing.assert_close(encoded, explicit)

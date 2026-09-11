@@ -1,8 +1,8 @@
 # @package data
 
 # Independently sampled 10M profiles in fresh, filtered DCLM documents.
-# Source and target token lengths need not agree, so this group requires
-# model.architecture.replacement_objective=ce|ctc.
+# Source and target token lengths need not agree; the cache is built so every
+# replacement fits model.architecture.upsample_factor positions per token.
 name: natural_profile_conditioned_500k
 tasks:
   - natural_profile_conditioned_500k_train

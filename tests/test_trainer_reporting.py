@@ -13,7 +13,6 @@ from src.edit_regen.trainer.reporting import (
     ProfileReportBatch,
     ProfileReportingStrategy,
     ReGenReportBatch,
-    ReGenReportingStrategy,
     VAEProfileReportingStrategy,
 )
 
@@ -50,19 +49,6 @@ class _Accelerator:
             dtype=counts.dtype,
         )
         return counts + remote if reduction == "sum" else torch.maximum(counts, remote)
-
-
-class _Tokenizer:
-    def decode(
-        self,
-        token_ids,
-        *,
-        skip_special_tokens,
-        clean_up_tokenization_spaces,
-    ):
-        assert skip_special_tokens is True
-        assert clean_up_tokenization_spaces is False
-        return " ".join(str(token_id) for token_id in token_ids)
 
 
 def _trainer_state(
@@ -1054,145 +1040,6 @@ def test_vae_reporting_validation_avoids_individual_scalar_host_reads():
     # Each .item()/bool(tensor) would wait for the GPU independently. Validation
     # now transfers vectors of flags, including the posterior extrema checks.
     assert reads.count == 0
-
-
-def test_regen_reporting_aggregates_distributed_components_and_gate_rates():
-    accelerator = _Accelerator(
-        remote_counts=(
-            [6.0, 8.0, 10.0, 2.0],
-            [2, 1, 3, 0, 4, 4],
-        )
-    )
-    trainer = _trainer_state(
-        report_to=("tensorboard",),
-        accelerator=accelerator,
-    )
-    strategy = ReGenReportingStrategy()
-    model = nn.Linear(1, 1)
-
-    strategy.capture(trainer=trainer, model=model, batch=_regen_batch())
-    strategy.capture(
-        trainer=trainer,
-        model=model,
-        batch=_regen_batch(copy_loss=3.0, edit_loss=4.0, token_loss=5.0),
-    )
-    logs = {"loss": 7.0}
-    strategy.flush(trainer=trainer, logs=logs)
-
-    assert logs == {
-        "loss": 7.0,
-        "copy_loss": pytest.approx(2.5),
-        "edit_loss": pytest.approx(3.5),
-        "token_loss": pytest.approx(4.5),
-        "fnr": pytest.approx(4 / 9),
-        "tpr": pytest.approx(5 / 9),
-        "fpr": pytest.approx(1 / 4),
-        "tnr": pytest.approx(3 / 4),
-    }
-    assert [counts.shape for counts in accelerator.reduced] == [(4,), (6,)]
-
-    second_logs = {"loss": 6.0}
-    strategy.flush(trainer=trainer, logs=second_logs)
-    assert second_logs == {"loss": 6.0}
-    assert accelerator.reduce_calls == 2
-
-
-def test_regen_reporting_preserves_wandb_tables_and_capture_metadata(monkeypatch):
-    wandb, tables = _install_fake_wandb(monkeypatch)
-    trainer = _trainer_state(
-        global_step=1,
-        epoch=0.25,
-        prediction_logging_steps=2,
-        tokenizer=_Tokenizer(),
-    )
-    strategy = ReGenReportingStrategy()
-    model = nn.Linear(1, 1)
-
-    strategy.capture(trainer=trainer, model=model, batch=_regen_batch())
-    # Prediction cadence is independent from scalar cadence. The row must retain
-    # the optimizer step and epoch at which it was captured, not this flush state.
-    trainer.state.global_step = 7
-    trainer.state.epoch = 0.75
-    strategy.flush(trainer=trainer, logs={"loss": 1.0})
-
-    assert len(tables) == 2
-    prediction_table, edit_table = tables
-    assert prediction_table.columns == [
-        "step",
-        "epoch",
-        "batch_row",
-        "input_text",
-        "target_text",
-        "prediction_text",
-    ]
-    assert edit_table.columns == [
-        "step",
-        "epoch",
-        "batch_row",
-        "edit_idx",
-        "correct",
-        "input_edit",
-        "target_edit",
-        "predicted_edit",
-    ]
-    assert prediction_table.log_mode == edit_table.log_mode == "INCREMENTAL"
-    assert prediction_table.rows == [
-        (2, 0.25, 0, "10 11 12 13 14", "10 1 2 13 3", "10 1 5 13 3")
-    ]
-    assert edit_table.rows == [
-        (2, 0.25, 0, 0, False, "11 12", "1 2", "1 5"),
-        (2, 0.25, 0, 1, True, "14", "3", "3"),
-    ]
-    assert len(wandb.run.log_calls) == 1
-    payload, commit = wandb.run.log_calls[0]
-    assert payload == {
-        "train/predictions": prediction_table,
-        "train/edits": edit_table,
-    }
-    assert commit is False
-
-    trainer.state.global_step = 3
-    trainer.state.epoch = 0.5
-    strategy.capture(trainer=trainer, model=model, batch=_regen_batch())
-    trainer.state.global_step = 9
-    trainer.state.epoch = 0.9
-    strategy.flush(trainer=trainer, logs={"loss": 1.0})
-
-    assert len(tables) == 2
-    assert len(prediction_table.rows) == 2
-    assert prediction_table.rows[-1][:2] == (4, 0.5)
-    assert len(edit_table.rows) == 4
-    assert all(row[:2] == (4, 0.5) for row in edit_table.rows[-2:])
-    assert len(wandb.run.log_calls) == 2
-    assert wandb.run.log_calls[-1] == (
-        {
-            "train/predictions": prediction_table,
-            "train/edits": edit_table,
-        },
-        False,
-    )
-
-
-def test_regen_reporting_captures_first_step_before_periodic_cadence(monkeypatch):
-    wandb, tables = _install_fake_wandb(monkeypatch)
-    trainer = _trainer_state(
-        global_step=0,
-        epoch=0.0,
-        prediction_logging_steps=500,
-        tokenizer=_Tokenizer(),
-    )
-    strategy = ReGenReportingStrategy()
-
-    strategy.capture(
-        trainer=trainer,
-        model=nn.Linear(1, 1),
-        batch=_regen_batch(),
-    )
-    strategy.flush(trainer=trainer, logs={"loss": 1.0})
-
-    assert len(tables) == 2
-    assert tables[0].rows[0][:2] == (1, 0.0)
-    assert len(wandb.run.log_calls) == 1
 
 
 @pytest.mark.parametrize("return_outputs", [False, True])

@@ -13,9 +13,9 @@ from src.edit_regen.hub.modeling_regen import (
     PROFILE_FIELDS,
     ReGenConfig,
     ReGenModel,
+    collapse_ctc,
     contiguous_spans,
-    decode_span,
-    make_canvas,
+    upsample,
 )
 
 MODELING_FILE = Path("src/edit_regen/hub/modeling_regen.py")
@@ -37,7 +37,7 @@ def test_modeling_file_is_standalone():
     assert imported <= {"math", "collections", "dataclasses", "typing", "torch", "transformers", "__future__"}
 
 
-def tiny_config(objective="ce"):
+def tiny_config():
     llm = Qwen3Config(
         vocab_size=len(VOCAB), hidden_size=32, intermediate_size=64, num_hidden_layers=2,
         num_attention_heads=4, num_key_value_heads=2, head_dim=8, max_position_embeddings=256,
@@ -50,8 +50,8 @@ def tiny_config(objective="ce"):
     )
     return ReGenConfig(
         llm_config=llm, encoder_config=encoder, latent_dim=16, posterior_intermediate_dim=24,
-        projector_intermediate_dim=24, lora_rank=4, lora_alpha=4.0, replacement_objective=objective,
-        canvas_slots=3, slot_token_id=0, pad_token_id=0, eos_token_id=1,
+        projector_intermediate_dim=24, lora_rank=4, lora_alpha=4.0, upsample_factor=2,
+        slot_token_id=0, pad_token_id=0, eos_token_id=1,
         ddim_model_width=32, ddim_depth=2, ddim_timestep_embedding_dim=8, ddim_diffusion_steps=20,
         ddim_sampling_steps=5, layout_max_count=6, layout_max_overhead=10,
     )
@@ -183,10 +183,9 @@ def test_regenerate_modes(exported):
 
 def test_span_helpers():
     assert contiguous_spans([False, True, True, False, True]) == [(1, 3), (4, 5)]
-    canvas, intervals = make_canvas([7, 8, 9, 10], [(1, 3)], canvas_slots=2, slot_token_id=0)
-    assert canvas == [7, 8, 9, 0, 0, 10] and intervals == [(3, 5)]
-    assert decode_span([5, 5, 0, 6, 0], 0, "ctc") == [5, 6]
-    assert decode_span([5, 5, 0, 6, 0], 0, "ce") == [5, 5]
+    ids, mask = upsample(torch.tensor([[0, 7, 8]]), torch.tensor([[0, 1, 1]]), 2, 0)
+    assert ids.tolist() == [[0, 0, 7, 0, 8, 0]] and mask.tolist() == [[0, 0, 1, 1, 1, 1]]
+    assert collapse_ctc([5, 5, 0, 6, 0], 0) == [5, 6]
 
 
 def test_layout_prior_fit_from_synthetic_pool(tmp_path):
@@ -239,9 +238,18 @@ REAL_DDIM = Path(hub_export.DEFAULT_DDIM)
 REAL_POOL = Path(hub_export.DEFAULT_POOL)
 
 
+def _real_regen_is_single_pass() -> bool:
+    sidecar = REAL_REGEN.parent / "replacement_objective.json"
+    if not sidecar.is_file():
+        return False
+    import json
+
+    return json.loads(sidecar.read_text()).get("objective") == "single-pass-upsampled-ctc-v1"
+
+
 @pytest.mark.skipif(
-    not (REAL_REGEN.is_file() and REAL_DDIM.is_file() and REAL_POOL.is_dir()),
-    reason="trained ReGen/DDIM checkpoints and the 10M pool cache are not on this host",
+    not (REAL_REGEN.is_file() and REAL_DDIM.is_file() and REAL_POOL.is_dir() and _real_regen_is_single_pass()),
+    reason="a single-pass ReGen checkpoint, the DDIM checkpoint and the 10M pool cache are not all on this host",
 )
 def test_export_parity_with_training_code(tmp_path):
     output = hub_export.export(output=tmp_path / "ReGen", layout_rows=20_000, allow_vae_mismatch=True)

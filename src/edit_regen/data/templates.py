@@ -10,9 +10,10 @@ for -- takes its original template value in both documents, which is copy
 supervision: PII that is not the subject's stays.
 
 Templates are rendered whole: no excerpting, windowing or text-length cap.
-The one exception is a safety bound on the *decoder canvas* -- source tokens
-plus output slots per edit span -- which drops the few thousand-edit listings
-that do not fit Qwen3's 40,960 positions (see CANVAS_SLOTS_REFERENCE).
+Two documents are rejected rather than kept: one whose replacement, in any
+field, needs more than ``upsample_factor`` positions per source token (the
+model decodes a replacement from its own span's upsampled positions), and one
+whose upsampled document would not fit Qwen3's 40,960 positions.
 
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`); only the manifest algorithm differs.
@@ -62,9 +63,9 @@ from .natural import (
     NATURAL_SCHEMA_VERSION,
     CachedNaturalProfileDataset,
     Replacement,
-    ctc_minimum_length,
     natural_arrow_schema,
     render_replacements,
+    required_upsample_factor,
     tokenize_pair,
 )
 from .profiles.pool import (
@@ -81,31 +82,23 @@ from .profiles.pool import (
 )
 from .profiles.serialization import render_profile
 
-TEMPLATE_ALGORITHM = "template-profile-independent-spans-v1"
+TEMPLATE_ALGORITHM = "template-profile-independent-spans-v2"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
 DEFAULT_VALIDATION_PERCENT = 1
 DEFAULT_SEED = 20260910
 DEFAULT_CHUNK_SIZE = 256
-# The decoder canvas is the whole source document plus `canvas_slots` output
-# slots per edit span, so a listing with a thousand edits is an order of
-# magnitude longer than its own text. Rows whose canvas exceeds
-# DEFAULT_MAX_CANVAS_TOKENS at CANVAS_SLOTS_REFERENCE slots are dropped: Qwen3
-# has 40,960 positions, and those few documents would otherwise abort a run or
-# dominate its memory. The reference is deliberately above any sane
-# `model.architecture.replacement_canvas_slots`, so the bound holds for every
-# setting up to it. 0 disables the cap.
-CANVAS_SLOTS_REFERENCE = 128
-DEFAULT_MAX_CANVAS_TOKENS = 16384
-# The *widest single replacement* in the cache is a separate bound: the reader
-# refuses a model whose `replacement_canvas_slots` is narrower than any one
-# value needs (`max_ctc_required_slots`, plus one for CE's stop label). A
-# handful of documents carry one enormous value -- a seventy-token address --
-# and would force every row's canvas 20% wider for their sake, so they are
-# dropped. 63 is the widest value that still loads at the default 64 slots
-# under both objectives; 0 disables.
-DEFAULT_MAX_EDIT_SLOTS = 63
+# The model reads each document once, upsampled: every source token followed by
+# upsample_factor - 1 PAD slots, and a replacement is decoded from its own
+# span's positions. A document whose replacement in any field needs a larger
+# factor than this is rejected (skipped.replacement_too_long), so the cache
+# loads at model.architecture.upsample_factor equal to it.
+DEFAULT_UPSAMPLE_FACTOR = 2
+# Qwen3 has 40,960 positions; the profile prefix takes a few of them. A document
+# whose upsampled length exceeds this is dropped (skipped.document_too_long)
+# rather than aborting a run hours in. No real template comes close. 0 disables.
+DEFAULT_MAX_UPSAMPLED_TOKENS = 40_000
 DEFAULT_PROFILE_CACHE = (
     "data/10M_profiles/cache/"
     "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -382,8 +375,8 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     )
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
-                   max_canvas_tokens=int(config["max_canvas_tokens"]),
-                   max_edit_slots=int(config["max_edit_slots"]))
+                   upsample_factor=int(config["upsample_factor"]),
+                   max_upsampled_tokens=int(config["max_upsampled_tokens"]))
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -443,13 +436,13 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts["skipped_token_alignment"] += 1
             continue
         edits = pair["edit_spans"]
-        canvas = len(pair["input_ids"]) + CANVAS_SLOTS_REFERENCE * len(edits)
-        if _WORKER["max_canvas_tokens"] and canvas > _WORKER["max_canvas_tokens"]:
-            counts["skipped_canvas_too_long"] += 1
+        upsampled = len(pair["input_ids"]) * _WORKER["upsample_factor"]
+        if _WORKER["max_upsampled_tokens"] and upsampled > _WORKER["max_upsampled_tokens"]:
+            counts["skipped_document_too_long"] += 1
             continue
-        required_slots = max((ctc_minimum_length(edit["target_ids"]) for edit in edits), default=0)
-        if _WORKER["max_edit_slots"] and required_slots > _WORKER["max_edit_slots"]:
-            counts["skipped_edit_too_wide"] += 1
+        required_factor = max((required_upsample_factor(edit) for edit in edits), default=0)
+        if required_factor > _WORKER["upsample_factor"]:
+            counts["skipped_replacement_too_long"] += 1
             continue
         records[split].append({
             "source_index": int(row["_source_index"]), "document_id": document_id,
@@ -476,11 +469,11 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts[prefix + f"field_{edit['pii_type']}"] += 1
             if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
                 counts[prefix + "unequal_edit_token_lengths"] += 1
-        bump(split, "max_ctc_required_slots", required_slots)
+        bump(split, "max_required_upsample_factor", required_factor)
         bump(split, "max_edit_spans", len(edits))
         bump(split, "max_source_tokens", len(pair["input_ids"]))
         bump(split, "max_target_tokens", len(pair["target_input_ids"]))
-        bump(split, f"max_canvas_at_{CANVAS_SLOTS_REFERENCE}_slots", canvas)
+        bump(split, "max_upsampled_tokens", upsampled)
     return chunk_index, records, counts, maxima
 
 
@@ -571,8 +564,8 @@ def build_template_profile_cache(
     seed: int = DEFAULT_SEED,
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
-    max_canvas_tokens: int = DEFAULT_MAX_CANVAS_TOKENS,
-    max_edit_slots: int = DEFAULT_MAX_EDIT_SLOTS,
+    upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
+    max_upsampled_tokens: int = DEFAULT_MAX_UPSAMPLED_TOKENS,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -586,10 +579,10 @@ def build_template_profile_cache(
         raise ValueError("validation_percent must be in [0, 100)")
     if int(chunk_size) <= 0:
         raise ValueError("chunk_size must be positive")
-    if int(max_canvas_tokens) < 0:
-        raise ValueError("max_canvas_tokens must be non-negative (0 disables the cap)")
-    if int(max_edit_slots) < 0:
-        raise ValueError("max_edit_slots must be non-negative (0 disables the cap)")
+    if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
+        raise ValueError("upsample_factor must be a positive integer")
+    if int(max_upsampled_tokens) < 0:
+        raise ValueError("max_upsampled_tokens must be non-negative (0 disables the cap)")
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
@@ -618,8 +611,8 @@ def build_template_profile_cache(
             "keys": list(schema.keys), "validation_size": int(validation_size),
             "split_seed": int(split_seed), "seed": int(seed),
             "validation_percent": int(validation_percent),
-            "max_canvas_tokens": int(max_canvas_tokens),
-            "max_edit_slots": int(max_edit_slots),
+            "upsample_factor": int(upsample_factor),
+            "max_upsampled_tokens": int(max_upsampled_tokens),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -726,16 +719,14 @@ def build_template_profile_cache(
                 "document's split, conditioned only on the required fields being stated; "
                 "distinct identities; no length filtering"
             ),
-            "canvas": {
-                "slots_reference": CANVAS_SLOTS_REFERENCE,
-                "max_canvas_tokens": int(max_canvas_tokens) or None,
-                "max_edit_slots": int(max_edit_slots) or None,
+            "upsampling": {
+                "factor": int(upsample_factor),
+                "max_upsampled_tokens": int(max_upsampled_tokens) or None,
                 "policy": (
-                    "documents whose source tokens plus slots_reference output slots per edit "
-                    "span would exceed max_canvas_tokens are dropped (skipped.canvas_too_long); "
-                    "documents holding a single replacement wider than max_edit_slots are "
-                    "dropped so the cache loads at max_edit_slots + 1 canvas slots "
-                    "(skipped.edit_too_wide)"
+                    "documents whose replacement in any field needs more than factor "
+                    "positions per source token are dropped (skipped.replacement_too_long); "
+                    "documents whose source tokens times factor exceed max_upsampled_tokens "
+                    "are dropped (skipped.document_too_long)"
                 ),
             },
             "document_split": f"sha256(document_id) modulo 100 < {int(validation_percent)} validation",
@@ -750,8 +741,9 @@ def build_template_profile_cache(
             "filled": {key: int(value) for key, value in sorted(counts.items())
                        if key.startswith(("unmapped_", "third_party_mapped"))},
             "statistics": statistics,
-            "max_ctc_required_slots": max(
-                (maxima[split].get("max_ctc_required_slots", 0) for split in SPLITS), default=0
+            "upsample_factor": int(upsample_factor),
+            "max_required_upsample_factor": max(
+                (maxima[split].get("max_required_upsample_factor", 0) for split in SPLITS), default=0
             ),
         }
         (staging / CACHE_MANIFEST_FILENAME).write_text(

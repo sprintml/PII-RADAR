@@ -52,23 +52,12 @@ _BROADCAST_STATE = (
 
 
 def replacement_metadata(model) -> dict[str, Any]:
-    """Describe the objective a checkpoint was trained under.
-
-    These key names are the on-disk sidecar contract and are recorded in
-    already-trained checkpoints, so they stay as they are even though the
-    model attributes they read were renamed.
-    """
-    objective = model.replacement_objective
-    if objective is None:
-        raise ValueError("Only a span-replacement run has objective metadata")
+    """Describe the objective a checkpoint was trained under (the sidecar contract)."""
     return {
-        "replacement_objective": objective,
-        "objective": f"two-pass-span-{objective}-v1",
-        "canvas_slots": int(model.replacement_canvas_slots),
-        "blank_token_id": int(model.replacement_slot_token_id),
-        "decoder": (
-            "prefix-until-pad-stop" if objective == "ce" else "greedy-ctc-collapse"
-        ),
+        "objective": "single-pass-upsampled-ctc-v1",
+        "upsample_factor": int(model.upsample_factor),
+        "blank_token_id": int(model.slot_token_id),
+        "decoder": "greedy-ctc-collapse",
     }
 
 
@@ -153,10 +142,8 @@ class ReplacementValidationCallback(TrainerCallback):
             num_samples=self.diagnostic_samples,
             batch_size=args.per_device_train_batch_size,
         )
-        objective = model.replacement_objective
-        diagnostic_key = f"{objective}_diagnostic"
+        diagnostic_key = "ctc_diagnostic"
         result[diagnostic_key] = diagnostic
-        result["replacement_objective"] = objective
         result.update(
             {"step": state.global_step, "epoch": state.epoch, "split": "validation"}
         )
@@ -176,7 +163,6 @@ class ReplacementValidationCallback(TrainerCallback):
             "step": state.global_step,
             "gate_degenerate_at_fixed_threshold": gate_collapsed,
             "replacement_all_empty": empty_replacements,
-            "ctc_all_blank": objective == "ctc" and empty_replacements,
         }
         eligible = [
             row for row in result["thresholds"]
@@ -196,8 +182,7 @@ class ReplacementValidationCallback(TrainerCallback):
             flush=True,
         )
         print(
-            f"{objective.upper()}_DIAGNOSTIC "
-            + json.dumps({"step": state.global_step, **diagnostic}),
+            "CTC_DIAGNOSTIC " + json.dumps({"step": state.global_step, **diagnostic}),
             flush=True,
         )
 

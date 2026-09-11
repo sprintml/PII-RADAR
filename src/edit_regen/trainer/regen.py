@@ -44,20 +44,6 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
                 return int(copy_token_id)
         return None
 
-    def _token_loss(
-        self,
-        outputs,
-        *,
-        model,
-        model_inputs,
-        other_fields,
-    ):
-        """Return the token/replacement loss used by the ReGen objective."""
-        del model, model_inputs, other_fields
-        if isinstance(outputs, Mapping):
-            return outputs["token_loss"]
-        return outputs.token_loss
-
     def compute_loss(
         self,
         model,
@@ -66,7 +52,7 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         num_items_in_batch=None,
     ):
         model_inputs = dict(inputs)
-        other_fields = model_inputs.pop("other_fields", {})
+        model_inputs.pop("other_fields", None)
         outputs = model(**model_inputs)
         get_loss = (
             outputs.__getitem__
@@ -75,12 +61,7 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         )
         copy_loss = get_loss("copy_loss")
         edit_loss = get_loss("edit_loss")
-        token_loss = self._token_loss(
-            outputs,
-            model=model,
-            model_inputs=model_inputs,
-            other_fields=other_fields,
-        )
+        token_loss = get_loss("token_loss")
         loss = self.lambda_copy * copy_loss
         loss += self.lambda_edit * edit_loss
         loss += self.lambda_token * token_loss

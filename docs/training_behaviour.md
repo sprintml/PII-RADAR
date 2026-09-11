@@ -220,7 +220,7 @@ intended batch.
 The `regen/*` presets condition ReGen on an encoded target profile:
 
 ```bash
-bash bash_scripts/train.bash preset=regen/ctc
+bash bash_scripts/train.bash preset=regen/base
 ```
 
 It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
@@ -238,7 +238,7 @@ LM. For example:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=regen/ctc \
+  preset=regen/base \
   model/trainable=full_decoder_copy_gate
 ```
 
@@ -249,54 +249,56 @@ exact match, and per-PII-type gate and replacement accuracy.
 
 ## Variable-length replacement
 
-`preset=regen/ce` and `preset=regen/ctc` supervise replacements that have
-their own token length, which the aligned copy/edit CE cannot express. The
-cached row carries detection labels in source coordinates and the true
-replacement separately, in `edit_spans`; the collator passes that ragged list
-through as a model input rather than folding it into the labels.
+`preset=regen/base` supervises replacements that have their own token length
+in one pass. The cached row carries detection labels in source coordinates and
+the true replacement separately, in `edit_spans`; the collator passes that
+ragged list through as a model input rather than folding it into the labels.
 
-`ProfileConditionedQwen3RegenLM.forward` dispatches on
-`model.architecture.replacement_objective`. With `null` it is the unchanged
-aligned forward returning `RegenLMOutput`. With `ce` or `ctc` it encodes the
-profile once, scores the gate on the original document, then runs a second
-bidirectional pass over a canvas that keeps each source span and appends
-`replacement_canvas_slots` PAD tokens after it. Only those slots are
-supervised: `ce` scores the target prefix followed by PAD as a stop label and
-ignores later slots; `ctc` scores the whole slot run with `F.ctc_loss` in
-float32 using PAD as the blank. Each span's loss is wrapped in
-`torch.utils.checkpoint`, so the `[slots, 152k]` float32 projection is
-recomputed in backward instead of held per entity — the recorded 500k runs
-peaked at 20.2 GB with that in place. The per-span losses are summed and
-divided by the supervised token count, which includes CE's stop label. A row
-with no editable span contributes a graph-connected zero, so every rank
-reaches the same backward collective.
+`ProfileConditionedQwen3RegenLM.forward_backbone` upsamples the document by
+`model.architecture.upsample_factor` (default 2): every source token is
+followed by `upsample_factor - 1` PAD slots, and the bidirectional decoder
+reads `[profile prefix | upsampled document]` once. The copy gate scores the
+state at each token's own position (`token_states`), so `copy_logits` stay in
+source coordinates. Each edit span's replacement is scored with `F.ctc_loss`
+in float32, PAD as the blank, over all of the span's upsampled positions
+(`span_bounds`), so a replacement may be up to `upsample_factor` times the
+length of the span it replaces. Each span's loss is wrapped in
+`torch.utils.checkpoint`, so the `[positions, 152k]` float32 projection is
+recomputed in backward instead of held per entity. The per-span losses are
+summed and divided by the target token count. A row with no editable span
+contributes a graph-connected zero, so every rank reaches the same backward
+collective. The three losses, copy, edit and CTC, are combined by
+`ReGenTrainer.compute_loss` with `trainer.lambda_{copy,edit,token}`.
 
-Insufficient canvas capacity raises. The cache manifest records
-`max_ctc_required_slots`, and `data/conditioned=natural_500k` is rejected at
-startup when the configured slot count cannot hold its widest replacement
-(plus one for CE's stop label). No row is ever dropped or truncated to fit;
-unequal source/target lengths are the property the 500k data audit certifies.
-The length-grouped sampler bins on `length + canvas_slots * span_count`, the
-real second-pass length, rather than on the source length the cache stores.
+Capacity is a property of the cache, not a filter at training time. The
+builders (`src/edit_regen/data/templates.py`, the DCLM
+`experiments/profile_conditioned_500k/build_data_v4.py`) reject a document
+whose replacement in any field needs more than the factor they were built at
+(`required_upsample_factor`, the ceiling of the CTC-required length over the
+span length) and record `upsample_factor` and `max_required_upsample_factor`
+in the manifest; the reader refuses a model whose factor is smaller. A
+document whose upsampled length would exceed Qwen3's 40,960 positions is
+dropped at build time as well. The length-grouped sampler bins on the source
+length, which the uniform factor scales without reordering.
 
-At inference `regenerate` detects spans with the gate, decodes each slot run
-independently — `ctc` collapses repeats then removes blanks, `ce` takes the
-prefix up to the first PAD — and splices the results back into source-token
-coordinates, preserving every copied source ID exactly. Gate labels stay in
-source coordinates and never enter the model.
+At inference `generate` runs the same pass, detects spans with the gate,
+CTC-decodes each span's argmax (collapse repeats, then remove blanks) and
+splices the results back into source-token coordinates, preserving every
+copied source ID exactly. Gate labels stay in source coordinates and never
+enter the model.
 
 
 ## Standalone Hub model
 
 `src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package:
-encoder → posterior mean → projector → bidirectional Qwen3 + LoRA → copy gate → canvas pass, with
+encoder → posterior mean → projector → one bidirectional Qwen3 + LoRA pass over the upsampled document → copy gate at the token positions → CTC decode of each detected span, with
 `copy_thr` (default 0.5, edit iff P(copy) < threshold) and two conditioning modes — one profile
 string per document, or latents sampled from the DDIM prior. Because the DDIM is layout
 conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized categorical over the
 layout vector on the 10M pool and ships it as buffers; DDIM samples bypass the posterior (they
 already are posterior means). Outputs are right-padded `input_ids`/`output_ids`, a copy mask
 (True = copied), and per-document `(original_span, replacement)` edits. The exporter verifies
-token-exact parity with `replacement_canvas.regenerate` and the DDIM sampler before publishing.
+token-exact parity with `ProfileConditionedQwen3RegenLM.generate` and the DDIM sampler before publishing.
 
 ## Training reporting and memory
 

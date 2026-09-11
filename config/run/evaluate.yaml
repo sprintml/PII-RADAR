@@ -3,7 +3,7 @@
 # it, and pass the same experiment_name= if a script injected one: the
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
-#   python -m src.edit_regen.evaluate preset=regen/ctc evaluation.phase=gate ...
+#   python -m src.edit_regen.evaluate preset=regen/base evaluation.phase=gate ...
 #   python -m src.edit_regen.evaluate preset=ddim/vae evaluation.dataset_task=...
 #   python -m src.edit_regen.evaluation.profile_reconstruction decode \
 #       preset=profile_reconstruction/vae
@@ -11,8 +11,7 @@
 defaults:
   - _self_
   - _hydra
-  # The composed architecture selects the evaluator, and its objective drives
-  # paired decoding, so there is no default.
+  # The composed architecture selects the evaluator, so there is no default.
   - preset: ???
 
 evaluation:
@@ -24,7 +23,7 @@ evaluation:
   allow_untrained_initialization: false
 
   # ReGen and the profile DDIM (python -m src.edit_regen.evaluate).
-  # regen      the aligned copy/edit (or DDIM) evaluation every recipe uses
+  # regen      copy/edit gate metrics on a catalog task (or the DDIM evaluation)
   # gate       source-coordinate detection metrics over a threshold grid
   # paired     gate metrics plus variable-length regeneration on a paired cache
   # detection  fixed-threshold detection across the transfer benchmarks
@@ -64,11 +63,9 @@ evaluation:
   thresholds: [0.5]
   selection_json: null
   tasks: null
-  # Variable-length regeneration on the natural paired cache (phase=paired).
+  # Variable-length regeneration on a paired cache (phase=paired).
   paired_cache: null
   paired_num_samples: 256
-  replacement_objective: null
-  canvas_slots: 64
 
   # Per-run artifact directory: per-record Arrow counters, a provenance
   # manifest, the report's CSV tables, and REPORT_INSTRUCTIONS.md. Reports are

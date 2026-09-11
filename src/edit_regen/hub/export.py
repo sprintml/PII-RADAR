@@ -24,7 +24,7 @@ import torch
 from transformers import AutoTokenizer, ModernBertConfig, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.contracts import PROFILE_TOKEN_ROLE_VALUE, TEN_M_PROFILE_KEYS
-from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS, ReGenConfig, ReGenModel
+from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS, ReGenConfig, ReGenModel, upsample
 
 DEFAULT_REGEN = "outputs/regen/dclm_normal_500k_posterior_v3/best_validation/model.pth"
 # The lineage-matched prior (ddim_new_vae_inc_beta, same VAE as the ReGen warm start) lives on the
@@ -87,7 +87,7 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
             break
     else:
         raise FileNotFoundError(f"no replacement_objective.json next to {path}")
-    if sidecar.get("replacement_objective") not in ("ce", "ctc"):
+    if sidecar.get("objective") != "single-pass-upsampled-ctc-v1" or "upsample_factor" not in sidecar:
         raise ValueError(f"unsupported replacement objective in {sidecar}")
     return metadata, state, sidecar
 
@@ -286,8 +286,7 @@ def build_config(
         lora_rank=int(lora["rank"]),
         lora_alpha=float(lora["alpha"]),
         lora_targets=tuple(lora["targets"]),
-        replacement_objective=str(sidecar["replacement_objective"]),
-        canvas_slots=int(sidecar["canvas_slots"]),
+        upsample_factor=int(sidecar["upsample_factor"]),
         slot_token_id=int(sidecar["blank_token_id"]),
         pad_token_id=pad_token_id,
         eos_token_id=eos_token_id,
@@ -499,11 +498,13 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
     from src.edit_regen.config import args_from_config, compose_config
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
-    from src.edit_regen.models.replacement_canvas import regenerate as reference_regenerate
-
-    objective = exported.config.replacement_objective
     config = compose_config(
-        "evaluate", [f"preset=regen/{objective}", f"evaluation.target_ckpt_path={regen_path}"]
+        "evaluate",
+        [
+            "preset=regen/base",
+            f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
+            f"evaluation.target_ckpt_path={regen_path}",
+        ],
     )
     model_args, _, training_args = args_from_config(config)
     reference, _, _ = load_evaluation_model(
@@ -512,7 +513,10 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     reference = reference.to(device).eval()
     input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
     valid = attention_mask.bool()
-    report: dict[str, Any] = {"objective": objective}
+    report: dict[str, Any] = {
+        "objective": "single-pass-upsampled-ctc-v1",
+        "upsample_factor": int(exported.config.upsample_factor),
+    }
     with torch.no_grad():
         reference_code = reference.encoder(profile_ids, profile_mask)
         reference_latents = reference.posterior(reference_code, sample=False).mean
@@ -526,20 +530,26 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
             raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff_vs_regen_encoder']}")
         latents = reference_latents
 
-        hidden = exported._backbone(input_ids, attention_mask, exported.projector(latents))
-        probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
+        factor = int(exported.config.upsample_factor)
+        hidden = exported._backbone(
+            *upsample(input_ids, attention_mask, factor, int(exported.config.slot_token_id)),
+            exported.projector(latents),
+        )
+        probabilities = exported.copy_gate(hidden[:, ::factor]).squeeze(-1).sigmoid().float()
         reference_hidden = reference.forward_backbone(
             input_ids=input_ids, attention_mask=attention_mask, profile_code=reference_code
         )
-        reference_probabilities = reference.copy_gate(reference_hidden).squeeze(-1).sigmoid().float()
+        reference_probabilities = (
+            reference.copy_gate(reference.token_states(reference_hidden)).squeeze(-1).sigmoid().float()
+        )
         report["gate_max_abs_diff"] = float((probabilities - reference_probabilities)[valid].abs().max())
         report["gate_exact_match_rate"] = float((probabilities == reference_probabilities)[valid].float().mean())
         if report["gate_max_abs_diff"] > 1e-2:
             raise AssertionError(f"copy probabilities differ: {report['gate_max_abs_diff']}")
 
         for copy_thr in (0.5, 0.25, 0.75):
-            reference_rows, reference_edit = reference_regenerate(
-                reference, input_ids, attention_mask, profile_ids, profile_mask, copy_threshold=copy_thr
+            reference_rows, reference_edit = reference.generate(
+                input_ids, attention_mask, profile_ids, profile_mask, copy_threshold=copy_thr
             )
             result = exported(input_ids, attention_mask, latents, copy_thr=copy_thr)
             for row in range(input_ids.shape[0]):

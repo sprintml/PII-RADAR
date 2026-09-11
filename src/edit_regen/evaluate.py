@@ -75,12 +75,6 @@ def evaluate(config: DictConfig) -> Path:
                 if options.get("paired_num_samples") is not None
                 else None
             ),
-            replacement_objective=(
-                str(options.replacement_objective)
-                if options.get("replacement_objective") is not None
-                else None
-            ),
-            canvas_slots=int(options.get("canvas_slots", 64)),
             allow_untrained_initialization=bool(
                 options.get("allow_untrained_initialization", False)
             ),

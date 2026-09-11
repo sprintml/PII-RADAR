@@ -47,41 +47,34 @@ def _qwen_config():
     )
 
 
-def test_regen_presets_share_the_stack_and_differ_in_objective():
-    base = compose_config(overrides=["preset=regen/base"])
-    ce = compose_config(overrides=["preset=regen/ce"])
-    ctc = compose_config(overrides=["preset=regen/ctc"])
-    for config in (base, ce, ctc):
-        assert config.model.architecture.llm_name == "profile_conditioned_regen_qwen3"
-        assert config.model.trainable.components == ["loras", "copy_gate"]
-        assert config.model.encoder.pooling == "windowed_mean"
-        assert config.model.encoder.decoder_is_causal is False
-        assert config.trainer.name == "replacement"
-    assert base.model.architecture.replacement_objective is None
-    assert ce.model.architecture.replacement_objective == "ce"
-    assert ctc.model.architecture.replacement_objective == "ctc"
-    assert ce.experiment_name != ctc.experiment_name
+def test_regen_preset_is_the_single_pass_ctc_recipe():
+    config = compose_config(overrides=["preset=regen/base"])
+    assert config.model.architecture.name == "profile_conditioned_regen"
+    assert config.model.encoder.pooling == "windowed_mean"
+    assert config.trainer.name == "base"
+    assert config.experiment_name == "regen"
+    assert config.model.architecture.upsample_factor == 2
+    for key in ("replacement_objective", "replacement_canvas_slots"):
+        assert key not in config.model.architecture
 
 
 def test_conditioned_stack_materializes_training_arguments():
-    conditioned = compose_config(config_name="evaluate", overrides=["preset=regen/ctc"])
-    _, _, training = args_from_config(conditioned)
+    conditioned = compose_config(config_name="evaluate", overrides=["preset=regen/base"])
+    model_args, _, training = args_from_config(conditioned)
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.global_train_batch_size == 128
-    assert training.per_device_train_batch_size == 8
+    assert training.per_device_train_batch_size == 4
+    assert training.gradient_checkpointing is True
     assert training.prediction_logging_steps is None
     assert training.replacement_eval_steps == 100
-    assert training.field_balanced_replacement_loss is False
+    assert model_args.upsample_factor == 2
 
-    enabled = compose_config(
+    wider = compose_config(
         config_name="evaluate",
-        overrides=[
-            "preset=regen/ctc",
-            "trainer.field_balanced_replacement_loss=true",
-        ],
+        overrides=["preset=regen/base", "model.architecture.upsample_factor=3"],
     )
-    _, _, training = args_from_config(enabled)
-    assert training.field_balanced_replacement_loss is True
+    model_args, _, _ = args_from_config(wider)
+    assert model_args.upsample_factor == 3
 
 
 def test_lora_and_full_decoder_are_mutually_exclusive():
@@ -120,7 +113,7 @@ def test_conditioned_collator_pads_story_and_profile_independently():
     assert batch["encoder_input_ids"].tolist() == [[2, 3, 4], [3, 0, 0]]
     assert batch["encoder_attention_mask"].tolist() == [[1, 1, 1], [1, 0, 0]]
     assert batch["labels"].tolist() == [[9, 3], [-100, 9]]
-    assert batch["other_fields"]["replacement_field_ids"] == [[-1, 0], [-1, 1]]
+    assert "edit_spans" not in batch
 
 
 def test_profile_prefix_is_removed_from_story_outputs():
@@ -138,6 +131,7 @@ def test_profile_prefix_is_removed_from_story_outputs():
     model.encoder = Encoder()
     model.projector = Projector()
     model.trainable_components = ("copy_gate",)
+    model.slot_token_id = 0
     story = torch.tensor([[0, 2, 3], [4, 2, 3]])
     story_mask = torch.tensor([[0, 1, 1], [1, 1, 1]])
     first = model.forward_backbone(
@@ -150,7 +144,9 @@ def test_profile_prefix_is_removed_from_story_outputs():
         attention_mask=story_mask,
         encoder_input_ids=torch.tensor([[4, 3, 2, 1], [4, 3, 2, 1]]),
     )
-    assert first.shape == (2, 3, 8)
+    # Upsampled by two: each token's own state, then its PAD slot's.
+    assert first.shape == (2, 6, 8)
+    assert model.token_states(first).shape == (2, 3, 8)
     assert not torch.allclose(first, changed)
 
 
@@ -171,6 +167,7 @@ def test_explicit_profile_code_matches_encoder_path():
     model.encoder = Encoder()
     model.projector = Projector()
     model.trainable_components = ("copy_gate",)
+    model.slot_token_id = 0
     story = torch.tensor([[2, 3, 4]])
     encoder_input_ids = torch.tensor([[1, 2, 3, 4]])
     encoded = model.forward_backbone(
@@ -191,6 +188,7 @@ def test_explicit_profile_code_is_mutually_exclusive_with_encoder_inputs():
     model.encoder.output_slots = 1
     model.projector = nn.Identity()
     model.trainable_components = ("copy_gate",)
+    model.slot_token_id = 0
     try:
         model.forward_backbone(
             input_ids=torch.tensor([[2, 3, 4]]),
@@ -211,6 +209,7 @@ def test_merging_native_lora_preserves_qwen_outputs():
     model.encoder.output_slots = 1
     model.projector = nn.Identity()
     model.trainable_components = ("copy_gate",)
+    model.slot_token_id = 0
     inject_qwen_attention_lora(model, rank=2, alpha=2, expected_layers=1)
     with torch.no_grad():
         for name, parameter in model.named_parameters():

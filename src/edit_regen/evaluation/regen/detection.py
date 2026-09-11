@@ -118,12 +118,9 @@ def evaluate_detection_phase(
     dataset_task: str | None, tasks: Sequence[str] | None, thresholds: Sequence[float],
     selection_json: str | None, num_samples: int | None, batch_size: int, seed: int,
     paired_cache: str | None, paired_num_samples: int | None,
-    replacement_objective: str | None, canvas_slots: int,
     allow_untrained_initialization: bool, artifact_checkpoint_sha256: bool = True,
 ) -> list[Path]:
     """Run one detection phase and return the result paths it wrote."""
-    from src.edit_regen.models.replacement_canvas import regenerate
-
     if phase not in {"gate", "paired", "detection"}:
         raise ValueError(f"Unknown detection phase {phase!r}")
     if phase == "detection":
@@ -175,13 +172,9 @@ def evaluate_detection_phase(
             checkpoint_sha256=checkpoint_sha256,
         )
 
-    decoder = None
-    if phase == "paired" or model.replacement_objective is not None:
-        decoder = resolve_replacement_configuration(
-            model=model, checkpoint_path=checkpoint_path,
-            replacement_objective=replacement_objective,
-            canvas_slots=canvas_slots, blank_token_id=tokenizer.pad_token_id,
-        )
+    decoder = resolve_replacement_configuration(
+        model=model, checkpoint_path=checkpoint_path
+    )
 
     root = Path(output_dir)
     written: list[Path] = []
@@ -210,7 +203,7 @@ def evaluate_detection_phase(
                 "dataset.conditioning_profile_* describes actual encoder input; "
                 "model_metadata.target_profile_* is the unchanged checkpoint contract"
             ),
-            "replacement_decoding": {**(decoder or {}), "applied": False},
+            "replacement_decoding": {**decoder, "applied": False},
             "seed": seed,
             "selection_json": selection_json,
             "hydra_overrides": _hydra_overrides(),
@@ -233,29 +226,21 @@ def evaluate_detection_phase(
         written.append(path)
 
         if phase == "paired":
-            from src.edit_regen.data.collator import ReplacementRegenDataCollator
+            from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
             from src.edit_regen.data.natural import CachedNaturalProfileDataset
 
             paired = CachedNaturalProfileDataset(
                 cache_path=paired_cache, split="validation", tokenizer=tokenizer,
                 encoder_tokenizer=model.encoder_tokenizer,
             )
-            paired.validate_canvas_capacity(
-                decoder["canvas_slots"], decoder["replacement_objective"]
-            )
+            paired.validate_upsample_factor(model.upsample_factor)
             result["regeneration"] = evaluate_regeneration_model(
                 model=model, dataset=paired,
-                collator=ReplacementRegenDataCollator(
+                collator=ProfileConditionedRegenDataCollator(
                     tokenizer=tokenizer,
                     encoder_tokenizer=model.encoder_tokenizer, mlm=False,
                 ),
-                device=device, regenerate=regenerate,
-                generation_kwargs={
-                    "canvas_slots": decoder["canvas_slots"],
-                    "blank_token_id": decoder["special_token_id"],
-                },
-                replacement_objective=decoder["replacement_objective"],
-                batch_size=batch_size, num_samples=paired_num_samples,
+                device=device, batch_size=batch_size, num_samples=paired_num_samples,
             )
             result["replacement_decoding"] = {**decoder, "applied": True}
             result["paired_cache"] = str(paired_cache)

@@ -1,22 +1,24 @@
 # @package _global_
 
-# The profile-conditioned ReGen stack: bidirectional Qwen3 with copy/edit
-# heads, conditioned on a ModernBERT profile encoding imported from a
-# reconstruction adapter, trained on independently sampled 10M profiles
-# rendered into fresh, filtered DCLM documents. Source and target token lengths
-# need not agree there, so the two-pass span objective is required; the
-# sibling presets pick its flavour (regen/ce, regen/ctc).
+# The profile-conditioned ReGen stack: bidirectional Qwen3 with a copy gate and
+# PAD-blank CTC replacement, conditioned on a ModernBERT profile encoding
+# imported from a reconstruction adapter, trained on independently sampled 10M
+# profiles rendered into placeholder templates. Source and target token lengths
+# need not agree: the document is upsampled once and each replacement is read
+# from its own span's positions.
 
 defaults:
   - /model/architecture: profile_conditioned_regen_qwen3
   - /model/backbone: qwen3_0_6b
   - /data/conditioned: templates
-  - /trainer/regen: variable_replacement
+  - /trainer/regen: base
   - /model/encoder: modernbert_pretrained
   - /model/projector: base
   - /model/lora: rank64
   - /model/trainable: loras_copy_gate
   - _self_
+
+experiment_name: regen
 
 model:
   architecture:

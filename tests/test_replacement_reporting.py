@@ -1,8 +1,8 @@
-"""Replacement-objective training reporting and validation callback.
+"""ReGen training reporting and validation callback.
 
-These pin the two things a span-replacement run is judged on: the component
-losses and gate rates it logs, and the eligibility rule that decides which
-checkpoint gets saved.
+These pin the two things a run is judged on: the component losses and gate
+rates it logs, and the eligibility rule that decides which checkpoint gets
+saved.
 """
 
 import json
@@ -19,16 +19,15 @@ from src.edit_regen.trainer.replacement_callbacks import (
 )
 from src.edit_regen.trainer.reporting import (
     ReGenReportBatch,
-    ReplacementReGenReportingStrategy,
+    ReGenReportingStrategy,
 )
 
 
 class _Model(torch.nn.Module):
-    def __init__(self, objective="ctc"):
+    def __init__(self):
         super().__init__()
-        self.replacement_objective = objective
-        self.replacement_canvas_slots = 64
-        self.replacement_slot_token_id = 151643
+        self.upsample_factor = 2
+        self.slot_token_id = 151643
         self.train()
 
 
@@ -64,18 +63,17 @@ def _batch(copy_loss, edit_loss, token_loss, counts):
     )
 
 
-@pytest.mark.parametrize("objective", ["ctc", "ce"])
-def test_reporting_names_the_token_loss_for_its_objective(objective):
-    model = _Model(objective)
+def test_reporting_logs_component_losses_and_gate_rates():
+    model = _Model()
     trainer = _Trainer(model)
-    strategy = ReplacementReGenReportingStrategy()
+    strategy = ReGenReportingStrategy()
     # [true edit, false edit, missed edit, true copy]
     strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 3.0, 10.0, [6, 2, 2, 90]))
     strategy.capture(trainer=trainer, model=model, batch=_batch(3.0, 1.0, 20.0, [4, 2, 4, 90]))
 
     logs = {"loss": 15.0}
     strategy.flush(trainer=trainer, logs=logs)
-    assert logs[f"{objective}_loss"] == pytest.approx(15.0)
+    assert logs["ctc_loss"] == pytest.approx(15.0)
     assert logs["copy_loss"] == pytest.approx(2.0)
     assert logs["edit_loss"] == pytest.approx(2.0)
     assert logs["gate_precision"] == pytest.approx(10 / 14)
@@ -92,7 +90,7 @@ def test_reporting_is_independent_of_wandb_being_configured():
     model = _Model()
     trainer = _Trainer(model)
     assert trainer.args.report_to == []
-    strategy = ReplacementReGenReportingStrategy()
+    strategy = ReGenReportingStrategy()
     assert strategy.should_capture(trainer=trainer, model=model)
     model.eval()
     assert not strategy.should_capture(trainer=trainer, model=model)
@@ -101,39 +99,23 @@ def test_reporting_is_independent_of_wandb_being_configured():
 def test_reporting_skips_log_events_without_a_training_loss():
     model = _Model()
     trainer = _Trainer(model)
-    strategy = ReplacementReGenReportingStrategy()
+    strategy = ReGenReportingStrategy()
     strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 1.0, 1.0, [1, 1, 1, 1]))
     logs = {"eval_loss": 1.0}
     strategy.flush(trainer=trainer, logs=logs)
     assert logs == {"eval_loss": 1.0}
 
 
-@pytest.mark.parametrize(
-    "objective, expected_objective, expected_decoder",
-    [
-        ("ce", "two-pass-span-ce-v1", "prefix-until-pad-stop"),
-        ("ctc", "two-pass-span-ctc-v1", "greedy-ctc-collapse"),
-    ],
-)
-def test_sidecar_metadata_keeps_the_recorded_on_disk_contract(
-    objective, expected_objective, expected_decoder
-):
-    """Four trained checkpoints carry these keys; they are not ours to rename."""
-    metadata = replacement_metadata(_Model(objective))
+def test_sidecar_metadata_records_the_objective_contract():
+    metadata = replacement_metadata(_Model())
     assert metadata == {
-        "replacement_objective": objective,
-        "objective": expected_objective,
-        "canvas_slots": 64,
+        "objective": "single-pass-upsampled-ctc-v1",
+        "upsample_factor": 2,
         "blank_token_id": 151643,
-        "decoder": expected_decoder,
+        "decoder": "greedy-ctc-collapse",
     }
-    # It must round-trip through JSON unchanged; the campaign hashes the file.
+    # It must round-trip through JSON unchanged; the evaluators hash the file.
     assert json.loads(json.dumps(metadata)) == metadata
-
-
-def test_aligned_model_has_no_sidecar_metadata():
-    with pytest.raises(ValueError, match="span-replacement run"):
-        replacement_metadata(_Model(objective=None))
 
 
 def _callback(**kwargs):

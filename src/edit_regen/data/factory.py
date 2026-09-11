@@ -12,7 +12,6 @@ from transformers import PreTrainedTokenizerBase
 from .contracts import resolve_profile_keys
 from .collator import (
     ProfileConditionedRegenDataCollator,
-    ReplacementRegenDataCollator,
     ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
     SampledCanvasProfileTextDocumentDataCollator,
@@ -29,7 +28,6 @@ class DataMode(str, Enum):
     REGEN = "regen"
     PROFILE_RECONSTRUCTION = "profile_reconstruction"
     PROFILE_CONDITIONED_REGEN = "profile_conditioned_regen"
-    REPLACEMENT_REGEN = "replacement_regen"
     VAE_PROFILE_DDIM = "vae_profile_ddim"
 
 
@@ -113,21 +111,8 @@ _COLLATORS = {
     DataMode.REGEN: RegenTextDocumentDataCollator,
     DataMode.PROFILE_RECONSTRUCTION: ProfileTextDocumentDataCollator,
     DataMode.PROFILE_CONDITIONED_REGEN: ProfileConditionedRegenDataCollator,
-    DataMode.REPLACEMENT_REGEN: ReplacementRegenDataCollator,
     DataMode.VAE_PROFILE_DDIM: VAEProfileDDIMDataCollator,
 }
-
-
-def _prepare_replacement_children(children, *, objective: str, canvas_slots: int):
-    """Reject a too-narrow canvas, then group on the real second-pass length.
-
-    Both are per-cache facts, so they belong to the dataset. Grouping on the
-    source length alone would size batches for the first pass and then run the
-    longer canvas pass in them.
-    """
-    for child in children:
-        child.validate_canvas_capacity(canvas_slots, objective)
-        child.sequence_lengths = child.expanded_sequence_lengths(canvas_slots)
 
 
 def build_data_bundle(
@@ -137,10 +122,14 @@ def build_data_bundle(
     mode: DataMode | str = DataMode.TEXT,
     encoder_tokenizer=None,
     catalog=None,
-    replacement_objective: str | None = None,
-    replacement_canvas_slots: int = 64,
+    upsample_factor: int | None = None,
 ) -> DataBundle:
-    """Build a configured dataset and the collator for its explicit contract."""
+    """Build a configured dataset and the collator for its explicit contract.
+
+    A cache that stores variable-length replacement targets beside its
+    detection labels is checked against the model's ``upsample_factor``: the
+    cache records the widest factor any of its edits needs.
+    """
     catalog = TASKS if catalog is None else catalog
     try:
         mode = DataMode(mode)
@@ -149,7 +138,6 @@ def build_data_bundle(
     if mode in {
         DataMode.PROFILE_RECONSTRUCTION,
         DataMode.PROFILE_CONDITIONED_REGEN,
-        DataMode.REPLACEMENT_REGEN,
     } and encoder_tokenizer is None:
         # Scratch profile reconstruction deliberately uses Qwen inputs for both
         # sides, but conditioned ReGen always requires a native encoder tokenizer.
@@ -166,33 +154,17 @@ def build_data_bundle(
         catalog=catalog,
     )
     children = getattr(dataset, "datasets", (dataset,))
-    variable_length = [
-        getattr(child, "requires_variable_length_objective", False)
-        for child in children
+    edit_span_children = [
+        child for child in children if getattr(child, "carries_edit_spans", False)
     ]
-    if mode is DataMode.REPLACEMENT_REGEN:
-        if not all(variable_length):
-            raise ValueError(
-                "The replacement objective needs a dataset that stores its "
-                "replacement targets separately from the detection labels; "
-                "select data/conditioned=natural_500k, templates or natural_templates."
-            )
-        if replacement_objective is None:
-            raise ValueError(
-                "Replacement collation requires model.architecture."
-                "replacement_objective to be 'ce' or 'ctc'"
-            )
-        _prepare_replacement_children(
-            children,
-            objective=replacement_objective,
-            canvas_slots=replacement_canvas_slots,
-        )
-    elif any(variable_length):
+    if edit_span_children and mode is not DataMode.PROFILE_CONDITIONED_REGEN:
         raise ValueError(
-            "This dataset stores variable-length replacement targets separately from "
-            "detection labels. Select model.architecture.replacement_objective=ce|ctc; "
-            "the aligned trainers cannot consume its replacement objective."
+            "This dataset stores variable-length replacement targets beside its "
+            "detection labels; only profile-conditioned ReGen consumes them"
         )
+    if upsample_factor is not None:
+        for child in edit_span_children:
+            child.validate_upsample_factor(upsample_factor)
     if mode is DataMode.VAE_PROFILE_DDIM:
         return DataBundle(
             dataset=dataset,
@@ -205,7 +177,6 @@ def build_data_bundle(
     if mode in {
         DataMode.PROFILE_RECONSTRUCTION,
         DataMode.PROFILE_CONDITIONED_REGEN,
-        DataMode.REPLACEMENT_REGEN,
     }:
         kwargs["encoder_tokenizer"] = encoder_tokenizer
     collator_class = _COLLATORS[mode]

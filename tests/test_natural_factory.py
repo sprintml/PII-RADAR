@@ -1,8 +1,8 @@
-"""Route the variable-length replacement contract; refuse aligned CE on it.
+"""Route the variable-length replacement contract; refuse it outside ReGen.
 
 The natural-document caches keep detection labels and replacement targets in
-separate columns. Feeding them to an aligned trainer would silently supervise
-source tokens, so the mismatch raises in both directions.
+separate columns and record the widest upsample factor any edit needs. Only
+profile-conditioned ReGen consumes them, and it must upsample at least as much.
 """
 
 from types import SimpleNamespace
@@ -14,30 +14,26 @@ from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerFast
 
 from src.edit_regen.data import factory
-from src.edit_regen.data.collator import ReplacementRegenDataCollator
+from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
 
 
 class _PairedRows:
-    requires_variable_length_objective = True
+    carries_edit_spans = True
 
-    def __init__(self, required_slots=39):
-        self.required_slots = required_slots
+    def __init__(self, required_factor=2):
+        self.required_factor = required_factor
         self.sequence_lengths = (10, 20)
         self.validated = []
 
     def __len__(self):
         return 2
 
-    def validate_canvas_capacity(self, canvas_slots, objective):
-        self.validated.append((canvas_slots, objective))
-        required = self.required_slots + (objective == "ce")
-        if required > canvas_slots:
+    def validate_upsample_factor(self, upsample_factor):
+        self.validated.append(upsample_factor)
+        if self.required_factor > upsample_factor:
             raise RuntimeError(
-                f"needs up to {required} {objective} slots; configured {canvas_slots}"
+                f"needs upsample_factor >= {self.required_factor}; configured {upsample_factor}"
             )
-
-    def expanded_sequence_lengths(self, canvas_slots):
-        return tuple(length + canvas_slots for length in self.sequence_lengths)
 
 
 class _AlignedRows:
@@ -58,7 +54,7 @@ def _install(monkeypatch, dataset):
     )
 
 
-def test_aligned_factory_rejects_variable_length_target_contract(monkeypatch):
+def test_unconditioned_factory_rejects_variable_length_target_contract(monkeypatch):
     _install(monkeypatch, _PairedRows())
     with pytest.raises(ValueError, match="variable-length replacement targets"):
         factory.build_data_bundle(
@@ -66,60 +62,41 @@ def test_aligned_factory_rejects_variable_length_target_contract(monkeypatch):
         )
 
 
-def test_replacement_mode_requires_the_variable_length_contract(monkeypatch):
-    _install(monkeypatch, _AlignedRows())
-    with pytest.raises(ValueError, match="natural_500k"):
-        factory.build_data_bundle(
-            SimpleNamespace(),
-            tokenizer=object(),
-            mode=factory.DataMode.REPLACEMENT_REGEN,
-            encoder_tokenizer=object(),
-            replacement_objective="ctc",
-        )
-
-
-def test_replacement_mode_requires_a_configured_objective(monkeypatch):
-    _install(monkeypatch, _PairedRows())
-    with pytest.raises(ValueError, match="replacement_objective"):
-        factory.build_data_bundle(
-            SimpleNamespace(),
-            tokenizer=object(),
-            mode=factory.DataMode.REPLACEMENT_REGEN,
-            encoder_tokenizer=object(),
-        )
-
-
-def test_replacement_mode_checks_capacity_and_regroups_on_the_canvas_length(
-    monkeypatch,
-):
+def test_conditioned_mode_checks_the_cache_against_the_model_factor(monkeypatch):
     rows = _PairedRows()
     _install(monkeypatch, rows)
     tokenizer = _tokenizer()
     bundle = factory.build_data_bundle(
         SimpleNamespace(),
         tokenizer=tokenizer,
-        mode=factory.DataMode.REPLACEMENT_REGEN,
+        mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
         encoder_tokenizer=tokenizer,
-        replacement_objective="ce",
-        replacement_canvas_slots=64,
+        upsample_factor=2,
     )
-    assert isinstance(bundle.collator, ReplacementRegenDataCollator)
-    assert rows.validated == [(64, "ce")]
-    # The sampler must bin on the longer second pass, not the source length.
-    assert rows.sequence_lengths == (74, 84)
+    assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
+    assert rows.validated == [2]
 
 
-@pytest.mark.parametrize("objective, slots", [("ctc", 32), ("ce", 39)])
-def test_insufficient_canvas_capacity_raises_rather_than_dropping_rows(
-    monkeypatch, objective, slots
-):
-    _install(monkeypatch, _PairedRows())
-    with pytest.raises(RuntimeError, match="configured"):
+def test_insufficient_upsample_factor_raises_rather_than_dropping_rows(monkeypatch):
+    _install(monkeypatch, _PairedRows(required_factor=3))
+    with pytest.raises(RuntimeError, match="configured 2"):
         factory.build_data_bundle(
             SimpleNamespace(),
             tokenizer=object(),
-            mode=factory.DataMode.REPLACEMENT_REGEN,
+            mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
             encoder_tokenizer=object(),
-            replacement_objective=objective,
-            replacement_canvas_slots=slots,
+            upsample_factor=2,
         )
+
+
+def test_detection_benchmarks_need_no_capacity_check(monkeypatch):
+    _install(monkeypatch, _AlignedRows())
+    tokenizer = _tokenizer()
+    bundle = factory.build_data_bundle(
+        SimpleNamespace(),
+        tokenizer=tokenizer,
+        mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
+        encoder_tokenizer=tokenizer,
+        upsample_factor=2,
+    )
+    assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)

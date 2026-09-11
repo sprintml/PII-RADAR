@@ -50,12 +50,12 @@ def _failure_worker(rank, port, queue):
 
 def _empty_span_worker(rank, port, queue):
     """Rank 1 has no editable span; both ranks must still reduce a gradient."""
-    from tests.test_replacement_objective import TinyConditionedModel, _tiny_batch
+    from tests.test_regen_objective import TinyConditionedModel, _tiny_batch
 
     try:
         _init(rank, 2, port)
         torch.manual_seed(3)
-        model = TinyConditionedModel(objective="ctc")
+        model = TinyConditionedModel()
         batch = _tiny_batch()
         if rank == 1:
             batch["labels"] = torch.where(batch["attention_mask"].bool(), 10, -100)
@@ -105,7 +105,7 @@ def test_rank_zero_callback_failure_reaches_every_rank():
 def test_rank_without_editable_spans_still_reaches_the_backward():
     results = _run(_empty_span_worker, 29519)
     target_tokens = {rank: tokens for rank, tokens, _ in results}
-    assert target_tokens == {0: 4, 1: 0}
+    assert target_tokens == {0: 5, 1: 0}
     # DDP requires every rank to produce a gradient for every trained
     # parameter, including the rank whose replacement loss is a plain zero.
     for _, _, names in results:

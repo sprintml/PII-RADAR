@@ -16,27 +16,6 @@ from src.edit_regen.data.contracts import (
     PROFILE_TOKEN_ROLE_OTHER,
     PROFILE_TOKEN_ROLE_VALUE,
 )
-from src.edit_regen.models.losses import label_masks
-
-_WANDB_PREDICTION_COLUMNS = (
-    "step",
-    "epoch",
-    "batch_row",
-    "input_text",
-    "target_text",
-    "prediction_text",
-)
-
-_WANDB_EDIT_COLUMNS = (
-    "step",
-    "epoch",
-    "batch_row",
-    "edit_idx",
-    "correct",
-    "input_edit",
-    "target_edit",
-    "predicted_edit",
-)
 
 _VAE_ACTIVE_VARIANCE_THRESHOLD = 0.01
 _VAE_ACTIVE_KL_THRESHOLD = 0.01
@@ -467,321 +446,13 @@ class _ReconstructionSplitReporter:
                 )
 
 
-def _decode(
-    tokenizer,
-    token_ids: Tensor,
-    *,
-    skip_special_tokens: bool = True,
-) -> str:
-    """Decode one token sequence without tokenizer cleanup."""
-    return tokenizer.decode(
-        token_ids.detach().cpu().tolist(),
-        skip_special_tokens=skip_special_tokens,
-        clean_up_tokenization_spaces=False,
-    )
-
-
-def _edit_spans(edit_mask: Tensor) -> list[slice]:
-    """Return contiguous slices covering all true positions in a 1-D mask."""
-    positions = edit_mask.nonzero(as_tuple=False).flatten().tolist()
-    if not positions:
-        return []
-
-    spans = []
-    start = previous = positions[0]
-    for position in positions[1:]:
-        if position != previous + 1:
-            spans.append(slice(start, previous + 1))
-            start = position
-        previous = position
-    spans.append(slice(start, previous + 1))
-    return spans
-
-
-def _decoded_prediction_row(
-    tokenizer,
-    input_ids: Tensor,
-    labels: Tensor,
-    valid_mask: Tensor,
-    edit_mask: Tensor,
-    token_logits: Tensor,
-) -> dict[str, object]:
-    """Decode full sequences and edit spans for one compact-logit row."""
-    edit_count = int(edit_mask.sum().item())
-    prediction_ids = token_logits[:edit_count].argmax(dim=-1).to(input_ids.device)
-
-    target_ids = input_ids.clone()
-    target_ids[edit_mask] = labels[edit_mask]
-    reconstructed_prediction_ids = input_ids.clone()
-    reconstructed_prediction_ids[edit_mask] = prediction_ids
-
-    spans = _edit_spans(edit_mask)
-    return {
-        "input_text": _decode(tokenizer, input_ids[valid_mask]),
-        "target_text": _decode(tokenizer, target_ids[valid_mask]),
-        "prediction_text": _decode(tokenizer, reconstructed_prediction_ids[valid_mask]),
-        "input_edits": [_decode(tokenizer, input_ids[span]) for span in spans],
-        "target_edits": [_decode(tokenizer, target_ids[span]) for span in spans],
-        "predicted_edits": [
-            _decode(tokenizer, reconstructed_prediction_ids[span]) for span in spans
-        ],
-    }
-
-
-class _WandbReGenPredictionTables:
-    """Capture and append ReGen examples to incremental W&B tables."""
-
-    def __init__(self) -> None:
-        self._pending_row = None
-        self._prediction_table = None
-        self._edit_table = None
-
-    def capture(
-        self,
-        *,
-        trainer,
-        model_inputs: Mapping[str, Any],
-        sliced_labels: Tensor,
-        sliced_attention_mask: Tensor | None,
-        edit_mask: Tensor,
-        slice_indices,
-        token_logits: Tensor,
-    ) -> None:
-        """Retain the first editable rank-zero example at a due cadence."""
-        if (
-            self._pending_row is not None
-            or not _reporting_is_enabled(trainer, "wandb")
-            or not _next_step_is_due(
-                trainer,
-                getattr(trainer.args, "prediction_logging_steps", None),
-                include_first_step=True,
-            )
-        ):
-            return
-
-        tokenizer = getattr(trainer, "processing_class", None)
-        if tokenizer is None or not trainer.is_world_process_zero():
-            return
-
-        input_ids = model_inputs.get("input_ids")
-        editable_rows = edit_mask.any(dim=1).nonzero(as_tuple=False).flatten()
-        if input_ids is None or editable_rows.numel() == 0:
-            return
-
-        batch_row = int(editable_rows[0].item())
-        sliced_input_ids = input_ids[:, slice_indices]
-        valid_mask = sliced_labels.ne(-100)
-        if sliced_attention_mask is not None:
-            valid_mask &= sliced_attention_mask.to(dtype=bool)
-
-        # Compact logits drop rows without edits, so the first editable batch row
-        # always corresponds to compact row zero.
-        row = _decoded_prediction_row(
-            tokenizer=tokenizer,
-            input_ids=sliced_input_ids[batch_row],
-            labels=sliced_labels[batch_row],
-            valid_mask=valid_mask[batch_row],
-            edit_mask=edit_mask[batch_row],
-            token_logits=token_logits.detach()[0],
-        )
-        row.update(
-            {
-                "step": trainer.state.global_step + 1,
-                "epoch": trainer.state.epoch,
-                "batch_row": batch_row,
-            }
-        )
-        self._pending_row = row
-
-    def flush(self, trainer) -> None:
-        """Append the pending comparison to incremental W&B tables."""
-        row = self._pending_row
-        self._pending_row = None
-        if (
-            row is None
-            or not _reporting_is_enabled(trainer, "wandb")
-            or not trainer.is_world_process_zero()
-        ):
-            return
-
-        import wandb
-
-        if wandb.run is None:
-            return
-        if self._prediction_table is None:
-            self._prediction_table = wandb.Table(
-                columns=list(_WANDB_PREDICTION_COLUMNS),
-                log_mode="INCREMENTAL",
-            )
-        if self._edit_table is None:
-            self._edit_table = wandb.Table(
-                columns=list(_WANDB_EDIT_COLUMNS),
-                log_mode="INCREMENTAL",
-            )
-
-        self._prediction_table.add_data(
-            *(row[column] for column in _WANDB_PREDICTION_COLUMNS)
-        )
-        for edit_idx, (input_edit, target_edit, predicted_edit) in enumerate(
-            zip(
-                row["input_edits"],
-                row["target_edits"],
-                row["predicted_edits"],
-                strict=True,
-            )
-        ):
-            self._edit_table.add_data(
-                row["step"],
-                row["epoch"],
-                row["batch_row"],
-                edit_idx,
-                predicted_edit == target_edit,
-                input_edit,
-                target_edit,
-                predicted_edit,
-            )
-        wandb.run.log(
-            {
-                "train/predictions": self._prediction_table,
-                "train/edits": self._edit_table,
-            },
-            commit=False,
-        )
-
-
 class ReGenReportingStrategy:
-    """Aggregate ReGen losses/gate metrics and render optional W&B examples."""
+    """Report component losses and gate rates for the ReGen objective.
 
-    def __init__(self) -> None:
-        self._component_stats = _DistributedTensorAccumulator()
-        self._gate_counts = _DistributedTensorAccumulator()
-        self._prediction_tables = _WandbReGenPredictionTables()
-
-    def should_capture(self, *, trainer, model) -> bool:
-        return model.training and _reporting_is_enabled(trainer)
-
-    def capture(
-        self,
-        *,
-        trainer,
-        model,
-        batch: ReGenReportBatch,
-    ) -> None:
-        """Accumulate one ReGen microbatch for the next training log event."""
-        if not self.should_capture(trainer=trainer, model=model):
-            return
-
-        copy_loss = _output_value(batch.outputs, "copy_loss")
-        edit_loss = _output_value(batch.outputs, "edit_loss")
-        token_loss = (
-            batch.token_loss
-            if batch.token_loss is not None
-            else _output_value(batch.outputs, "token_loss")
-        )
-        component_losses = torch.stack(
-            (
-                copy_loss.detach().mean(),
-                edit_loss.detach().mean(),
-                token_loss.detach().mean(),
-            )
-        ).float()
-        self._component_stats.add(
-            torch.cat((component_losses, component_losses.new_ones(1)))
-        )
-
-        labels = batch.model_inputs.get("labels")
-        if labels is None:
-            return
-        logits_to_keep = batch.model_inputs.get("logits_to_keep", 0)
-        slice_indices = (
-            slice(-logits_to_keep, None)
-            if isinstance(logits_to_keep, int)
-            else logits_to_keep
-        )
-        sliced_labels = labels[:, slice_indices]
-        attention_mask = batch.model_inputs.get("attention_mask")
-        sliced_attention_mask = (
-            attention_mask[:, slice_indices] if attention_mask is not None else None
-        )
-        logits = _output_value(batch.outputs, "logits")
-        copy_mask, edit_mask = label_masks(
-            labels=sliced_labels,
-            attention_mask=sliced_attention_mask,
-            vocab_size=logits.shape[-1],
-            copy_token_id=batch.copy_token_id,
-        )
-
-        predicted_copy = (
-            _output_value(batch.outputs, "copy_logits").detach().squeeze(-1).ge(0)
-        )
-        self._gate_counts.add(
-            torch.stack(
-                (
-                    (predicted_copy & edit_mask).sum(),
-                    (~predicted_copy & edit_mask).sum(),
-                    edit_mask.sum(),
-                    (~predicted_copy & copy_mask).sum(),
-                    (predicted_copy & copy_mask).sum(),
-                    copy_mask.sum(),
-                )
-            )
-        )
-        self._prediction_tables.capture(
-            trainer=trainer,
-            model_inputs=batch.model_inputs,
-            sliced_labels=sliced_labels,
-            sliced_attention_mask=sliced_attention_mask,
-            edit_mask=edit_mask,
-            slice_indices=slice_indices,
-            token_logits=logits,
-        )
-
-    def flush(self, *, trainer, logs: dict[str, float]) -> None:
-        """Reduce pending ReGen values into one training log event."""
-        if "loss" not in logs:
-            return
-
-        component_stats = self._component_stats.reduce_and_reset(trainer)
-        if component_stats is None:
-            return
-        component_means = component_stats[:3] / component_stats[3]
-        logs.update(
-            {
-                "copy_loss": component_means[0].item(),
-                "edit_loss": component_means[1].item(),
-                "token_loss": component_means[2].item(),
-            }
-        )
-
-        gate_counts = self._gate_counts.reduce_and_reset(trainer)
-        if gate_counts is not None:
-            edit_count = gate_counts[2].item()
-            if edit_count > 0:
-                logs.update(
-                    {
-                        "fnr": gate_counts[0].item() / edit_count,
-                        "tpr": gate_counts[1].item() / edit_count,
-                    }
-                )
-            copy_count = gate_counts[5].item()
-            if copy_count > 0:
-                logs.update(
-                    {
-                        "fpr": gate_counts[3].item() / copy_count,
-                        "tnr": gate_counts[4].item() / copy_count,
-                    }
-                )
-        self._prediction_tables.flush(trainer)
-
-
-class ReplacementReGenReportingStrategy:
-    """Report component losses and gate rates for the span-replacement objective.
-
-    The parent ReGen reporter decodes story-aligned prediction tables from a
-    ``[tokens, vocab]`` logits tensor. This objective has no such tensor: it
-    supervises output slots on a second canvas pass, so the gate confusion is
-    counted in the model's forward instead, at the fixed 0.5 threshold the
-    checkpoint-selection metrics use.
+    There is no story-aligned vocabulary distribution to decode prediction
+    tables from: replacements are CTC-decoded from upsampled span positions.
+    The gate confusion is counted in the model's forward instead, at the fixed
+    0.5 threshold the checkpoint-selection metrics use.
     """
 
     def __init__(self) -> None:
@@ -789,15 +460,15 @@ class ReplacementReGenReportingStrategy:
         self._gate_counts = _DistributedTensorAccumulator()
 
     def should_capture(self, *, trainer, model) -> bool:
-        # Unlike the aligned reporter this does not check `report_to`: these
-        # four scalars and four counters are the only training-time view of a
-        # run whose loss is otherwise uninterpretable, and they are cheap
-        # enough to keep in `trainer_state.json` with no W&B destination.
+        # This does not check `report_to`: these three scalars and four
+        # counters are the only training-time view of a run whose loss is
+        # otherwise uninterpretable, and they are cheap enough to keep in
+        # `trainer_state.json` with no W&B destination.
         del trainer
         return bool(model.training)
 
     def capture(self, *, trainer, model, batch: ReGenReportBatch) -> None:
-        """Accumulate one replacement microbatch for the next log event."""
+        """Accumulate one ReGen microbatch for the next log event."""
         if not self.should_capture(trainer=trainer, model=model):
             return
         token_loss = (
@@ -819,29 +490,18 @@ class ReplacementReGenReportingStrategy:
         self._gate_counts.add(_output_value(batch.outputs, "counts").float())
 
     def flush(self, *, trainer, logs: dict[str, float]) -> None:
-        """Reduce pending replacement values into one training log event."""
+        """Reduce pending ReGen values into one training log event."""
         if "loss" not in logs:
             return
 
         component_stats = self._component_stats.reduce_and_reset(trainer)
         if component_stats is None:
             return
-        objective = getattr(
-            trainer.accelerator.unwrap_model(trainer.model),
-            "replacement_objective",
-            None,
-        )
-        if objective is None:
-            raise ValueError(
-                "Replacement reporting requires a configured replacement objective"
-            )
         component_means = component_stats[:3] / component_stats[3]
         logs.update({
             "copy_loss": component_means[0].item(),
             "edit_loss": component_means[1].item(),
-            # Named for the objective, so ce and ctc runs stay distinguishable
-            # in one W&B project.
-            f"{objective}_loss": component_means[2].item(),
+            "ctc_loss": component_means[2].item(),
         })
 
         gate_counts = self._gate_counts.reduce_and_reset(trainer)

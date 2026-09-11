@@ -13,6 +13,7 @@ from src.edit_regen.data.natural import (
     align_token_edits,
     ctc_minimum_length,
     render_replacements,
+    required_upsample_factor,
     tokenize_pair,
 )
 
@@ -32,6 +33,15 @@ def test_repeated_values_record_occurrences_not_search():
 
 def test_ctc_repeated_target_tokens_need_extra_slots():
     assert ctc_minimum_length([2, 2, 3, 3, 3]) == 8
+
+
+def test_required_upsample_factor_is_the_ceiling_of_ctc_length_over_span():
+    edit = {"source_start": 3, "source_end": 5, "target_ids": [2, 2, 3, 3, 3]}
+    assert required_upsample_factor(edit) == 4
+    assert required_upsample_factor({**edit, "source_end": 13}) == 1
+    assert required_upsample_factor({**edit, "target_ids": [7, 8, 9]}) == 2
+    with pytest.raises(ValueError, match="at least one source token"):
+        required_upsample_factor({**edit, "source_end": 3})
 
 
 def test_boundary_merge_keeps_exact_replacement_tokens():
