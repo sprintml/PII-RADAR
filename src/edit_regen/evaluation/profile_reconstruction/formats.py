@@ -50,7 +50,7 @@ def value_template(value: str, *, relaxed: bool = False) -> str:
     keep their exact length because it is usually the diagnostic part of a
     fixed-width identifier (a group size, a checksum digit, a fixed-length
     code).  Letter runs (``A``/``a``/``L``) drop their length instead and
-    template as the bare class, e.g. ``RWA-7X9Q2L5`` becomes ``A-DaDaDaD``:
+    template as the bare class, e.g. ``RWA-7X9Q2L5`` becomes ``A-DADADAD``:
     free-text words and names -- an email local part, a domain label, a
     person's name embedded in a document number -- take on essentially every
     length, so counting them turns one format into a combinatorial explosion

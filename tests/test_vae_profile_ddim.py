@@ -468,9 +468,9 @@ def _inventory():
                     "by_region": {"Brazil": {"D3": 5}},
                 },
                 "postcode": {
-                    "global": {"D5": 3, "A2D2": 1},
+                    "global": {"D5": 3, "AD2": 1},
                     "relaxed": {"X5": 3, "X4": 1},
-                    "by_region": {"Brazil": {"D5": 3}, "Poland": {"A2D2": 1}},
+                    "by_region": {"Brazil": {"D5": 3}, "Poland": {"AD2": 1}},
                 },
             },
         }

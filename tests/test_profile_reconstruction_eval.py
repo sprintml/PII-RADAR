@@ -550,11 +550,11 @@ def test_metrics_phase_writes_every_table(tmp_path):
 @pytest.mark.parametrize(
     ("value", "strict", "relaxed"),
     [
-        ("RWA-7X9Q2L5", "A3-DADADAD", "X3-X7"),
-        ("GB29 NWBK 6016 1331 9268 19", "A2D2 A4 D4 D4 D4 D2", "X4 X4 X4 X4 X4 X2"),
+        ("RWA-7X9Q2L5", "A-DADADAD", "X3-X7"),
+        ("GB29 NWBK 6016 1331 9268 19", "AD2 A D4 D4 D4 D2", "X4 X4 X4 X4 X4 X2"),
         ("4895-3700-3279-2142", "D4-D4-D4-D4", "X4-X4-X4-X4"),
         ("07/06/1957", "D2/D2/D4", "X2/X2/X4"),
-        ("17 May 1992", "D2 Aa2 D4", "X2 X3 X4"),
+        ("17 May 1992", "D2 Aa D4", "X2 X3 X4"),
         # Hex is why the relaxed variant exists: which nibbles land on digits is
         # a property of the draw, not of the format.
         ("3f:2a:9c:00:1b:8e", "Da:Da:Da:D2:Da:Da", "X2:X2:X2:X2:X2:X2"),
@@ -567,8 +567,10 @@ def test_value_template_abstracts_classes_and_keeps_separators(value, strict, re
 
 
 def test_value_template_refuses_to_describe_an_overlong_value():
-    assert value_template("x" * 129) == "LONG"
-    assert value_template("x" * 128) == "a128"
+    # Digits, not letters: letter runs are lengthless now, so only a digit run
+    # still shows whether the exact-length boundary is respected.
+    assert value_template("9" * 129) == "LONG"
+    assert value_template("9" * 128) == "D128"
 
 
 def test_diversity_table_separates_a_collapsed_field_from_a_varied_one(tmp_path):
@@ -610,7 +612,7 @@ def test_format_tables_score_predictions_against_the_mined_inventory(tmp_path):
         tmp_path / "inventory.json",
         ("email", "phone_number", "date_of_birth"),
         {
-            "email": ("a4D2@a4.a3",),
+            "email": ("aD2@a.a",),
             "phone_number": ("+D-D3-D4",),
             "date_of_birth": ("D4-D2-D2",),
         },
@@ -649,7 +651,7 @@ def test_inventory_scorer_unions_several_inventories(tmp_path):
 
     ours = _inventory(tmp_path / "ours.json", ("email", "postcode"), {"postcode": ("D5",)})
     mockaroo = _inventory(
-        tmp_path / "mockaroo.json", ("email", "postcode"), {"postcode": ("A2D2",)}
+        tmp_path / "mockaroo.json", ("email", "postcode"), {"postcode": ("AD2",)}
     )
 
     scorer = InventoryScorer.load(ours, mockaroo, required_fields=("postcode",))
