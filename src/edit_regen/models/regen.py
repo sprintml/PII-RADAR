@@ -20,7 +20,6 @@ from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
-from torch.utils.checkpoint import checkpoint
 from transformers import AutoTokenizer, Qwen3ForCausalLM
 
 from src.edit_regen.config import (
@@ -550,14 +549,9 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         if not spans:
             return zero, 0
 
-        unembedding = self.get_output_embeddings()
-
-        # Recompute the large vocabulary projection in backward, rather than
-        # keeping one [slots, vocabulary] float32 tensor alive for the batch.
-        def loss_fn(states):
-            return span_ctc_loss(states, spans, unembedding, self.slot_token_id)
-
-        total = checkpoint(loss_fn, hidden, use_reentrant=False)
+        total = span_ctc_loss(
+            hidden, spans, self.get_output_embeddings(), self.slot_token_id
+        )
         return zero + total / target_tokens, target_tokens
 
     @torch.no_grad()

@@ -271,16 +271,26 @@ probabilities are reduced to the classes the batch's targets name, the blank,
 and one trailing class carrying the rest of the vocabulary's mass. That last
 class is what keeps the reduction exact: the recursion never reads it, but it
 leaves each row a distribution, so both the loss and its gradient match
-full-vocabulary CTC while the float32 tensor stays `[slots, alphabet]`. The
-call is wrapped in `torch.utils.checkpoint` and the projection is chunked over
-positions, so no `[positions, 152k]` float32 tensor is held. Span bounds are
-resolved against a host copy of the attention mask, which costs one device
-synchronization per batch rather than two per span. The per-span losses are
-summed and divided by the target token count. On four median-length template
-documents (856 tokens, 39 spans) the replacement loss is 6.7% of a training
-step on an L40; a per-span loop over the same batch costs 14.8%. A row with no editable span
+full-vocabulary CTC while the float32 tensor stays `[slots, alphabet]`. Span
+bounds are resolved against a host copy of the attention mask, which costs one
+device synchronization per batch rather than two per span. The per-span losses
+are summed and divided by the target token count. A row with no editable span
 contributes a graph-connected zero, so every rank reaches the same backward
-collective. The three losses, copy, edit and CTC, are combined by
+collective.
+
+The projection is chunked over positions and **each chunk is checkpointed on
+its own**, which bounds the transient `[chunk, 152k]` float32 tensor by
+`chunk_positions` instead of by how many slots the batch holds. Checkpointing
+the whole loss instead is the same arithmetic but keeps one such tensor per
+chunk alive across the recompute, so the transient grows with span count and
+therefore with document length: measured in isolation on an L40, 0.73 GiB at
+486 slots, 1.89 GiB at 1,466 and 4.81 GiB at 3,974, against a flat 0.58-0.62
+GiB per chunk. That matters because the length-grouped sampler puts the longest
+rows in a batch together, so the spike lands exactly on the batches that are
+already the largest, and the loss is also 1.6x slower there (282 ms against 178
+ms for 3,974 slots, both against 1,672 ms for a per-span loop). Whole-step
+shares on an L40, four documents per batch: 5.4% at 856 tokens and 39 spans,
+1.7% at 2,780 tokens and 76 spans; a per-span loop costs 15.6% at p50. The three losses, copy, edit and CTC, are combined by
 `ReGenTrainer.compute_loss` with `trainer.lambda_{copy,edit,token}`.
 
 Capacity is a property of the cache, not a filter at training time. The

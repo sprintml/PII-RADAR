@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import torch
 from torch import Tensor
 from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
 
 from src.edit_regen.data.natural import ctc_minimum_length
 
@@ -74,6 +75,12 @@ def span_ctc_loss(
     float32 tensor at ``[slots, alphabet]`` and changes neither the loss nor
     its gradient.
 
+    Each chunk of the projection is checkpointed on its own, so the transient
+    ``[chunk, vocabulary]`` tensor is bounded by ``chunk_positions`` rather
+    than by how many slots the batch holds. Checkpointing the whole loss
+    instead would keep one such tensor per chunk alive through the recompute,
+    which grows with span count and so with document length.
+
     The log probabilities are accumulated in at least float32, whatever the
     autocast dtype. Capacity and blank violations raise, rather than silently
     zeroing a span.
@@ -106,23 +113,27 @@ def span_ctc_loss(
     classes = torch.tensor(alphabet, dtype=torch.long, device=device)
     reduced = {token: index for index, token in enumerate(alphabet)}
 
-    # One projection for the batch, chunked over positions so the float32
-    # vocabulary tensor stays bounded however many spans a document carries.
     # The recursion never reads the trailing class, but folding the rest of the
     # vocabulary into it keeps every row a distribution. That is load bearing:
     # the gradient PyTorch returns for CTC is in logit space and sums to zero
     # over the classes it was given, so dropping the remaining mass would leave
-    # the loss right and the gradient quietly wrong.
-    chunks = []
+    # the loss right and the gradient quietly wrong. It is read as
+    # ``log1p(-kept)`` rather than by masking, which would double the transient.
     accumulate = torch.promote_types(hidden.dtype, torch.float32)
-    for chunk in hidden[rows, columns].split(chunk_positions):
-        logits = unembedding(chunk).to(accumulate)
-        rest = logits.index_fill(-1, classes, -torch.inf).logsumexp(-1, keepdim=True)
-        chunks.append(
-            torch.cat((logits.index_select(-1, classes), rest), dim=-1)
-            - logits.logsumexp(-1, keepdim=True)
-        )
-    log_probs = torch.cat(chunks)
+    ceiling = 1.0 - torch.finfo(accumulate).eps
+
+    def project(states: Tensor) -> Tensor:
+        logits = unembedding(states).to(accumulate)
+        kept = logits.index_select(-1, classes) - logits.logsumexp(-1, keepdim=True)
+        rest = torch.log1p(-kept.logsumexp(-1, keepdim=True).exp().clamp(max=ceiling))
+        return torch.cat((kept, rest), dim=-1)
+
+    log_probs = torch.cat(
+        [
+            checkpoint(project, states, use_reentrant=False)
+            for states in hidden[rows, columns].split(chunk_positions)
+        ]
+    )
 
     slots = max(slot_counts)
     length = max(len(target) for target in targets)
