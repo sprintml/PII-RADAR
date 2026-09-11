@@ -24,7 +24,13 @@ import torch
 from transformers import AutoTokenizer, ModernBertConfig, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.contracts import PROFILE_TOKEN_ROLE_VALUE, TEN_M_PROFILE_KEYS
-from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS, ReGenConfig, ReGenModel
+from src.edit_regen.hub.modeling_regen import (
+    EXPANDED_CTC_OBJECTIVE,
+    PROFILE_FIELDS,
+    REPLACEMENT_OBJECTIVES,
+    ReGenConfig,
+    ReGenModel,
+)
 
 DEFAULT_REGEN = "outputs/regen/dclm_normal_500k_posterior_v3/best_validation/model.pth"
 # The lineage-matched prior (ddim_new_vae_inc_beta, same VAE as the ReGen warm start) lives on the
@@ -87,7 +93,7 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
             break
     else:
         raise FileNotFoundError(f"no replacement_objective.json next to {path}")
-    if sidecar.get("objective") != "single-pass-expanded-ctc-v1" or "upsample_factor" not in sidecar:
+    if sidecar.get("objective") not in REPLACEMENT_OBJECTIVES or "upsample_factor" not in sidecar:
         raise ValueError(f"unsupported replacement objective in {sidecar}")
     return metadata, state, sidecar
 
@@ -286,6 +292,7 @@ def build_config(
         lora_rank=int(lora["rank"]),
         lora_alpha=float(lora["alpha"]),
         lora_targets=tuple(lora["targets"]),
+        replacement_objective=str(sidecar["objective"]),
         upsample_factor=int(sidecar["upsample_factor"]),
         slot_token_id=int(sidecar["blank_token_id"]),
         pad_token_id=pad_token_id,
@@ -425,7 +432,8 @@ def export(
     # Mirror the training dtypes: bf16 decoder and heads, fp32 everywhere else.
     model.model.to(torch.bfloat16)
     model.copy_gate.to(torch.bfloat16)
-    model.frame_expand.to(torch.bfloat16)
+    if model.frame_expand is not None:
+        model.frame_expand.to(torch.bfloat16)
     for name, parameter in model.model.named_parameters():
         if name.endswith(("lora_A", "lora_B")):
             parameter.data = parameter.data.float()
@@ -495,10 +503,44 @@ def _verify_batch(exported: ReGenModel, device: torch.device):
     )
 
 
+def _regeneration_report(
+    exported: ReGenModel, input_ids: torch.Tensor, attention_mask: torch.Tensor, latents: torch.Tensor
+) -> dict[str, Any]:
+    """Run the exported model at its default threshold and describe what it did."""
+    result = exported(input_ids, attention_mask, latents)
+    return {
+        "edits_at_0.5": [len(edits) for edits in result.edits],
+        "texts_at_0.5": exported.tokenizer.batch_decode(
+            [ids[mask.bool()].tolist() for ids, mask in zip(result.output_ids, result.output_attention_mask)],
+            skip_special_tokens=True,
+        ),
+    }
+
+
 def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
-    """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
+    """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen.
+
+    Only the current objective has a training-time counterpart: the repository's
+    model expands frames from one position per token, so a pre-frame_expand
+    checkpoint has nothing to be compared against and is exercised on its own.
+    Its encoder and posterior are still checked against the source VAE by
+    :func:`verify_ddim`.
+    """
+    objective = str(exported.config.replacement_objective)
+    if objective != EXPANDED_CTC_OBJECTIVE:
+        input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
+        with torch.no_grad():
+            latents = exported.encode_profiles(profile_ids, profile_mask)
+            report = _regeneration_report(exported, input_ids, attention_mask, latents)
+        return {
+            "objective": objective,
+            "upsample_factor": int(exported.config.upsample_factor),
+            "verified_against_training_code": False,
+            **report,
+        }
     from src.edit_regen.config import args_from_config, compose_config
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
+
     config = compose_config(
         "evaluate",
         [
@@ -515,8 +557,9 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
     valid = attention_mask.bool()
     report: dict[str, Any] = {
-        "objective": "single-pass-expanded-ctc-v1",
+        "objective": objective,
         "upsample_factor": int(exported.config.upsample_factor),
+        "verified_against_training_code": True,
     }
     with torch.no_grad():
         reference_code = reference.encoder(profile_ids, profile_mask)
@@ -531,8 +574,10 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
             raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff_vs_regen_encoder']}")
         latents = reference_latents
 
-        hidden = exported._backbone(input_ids, attention_mask, exported.projector(latents))
-        probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
+        hidden = exported._backbone(
+            *exported.decoder_inputs(input_ids, attention_mask), exported.projector(latents)
+        )
+        probabilities = exported.copy_gate(exported.token_states(hidden)).squeeze(-1).sigmoid().float()
         reference_hidden = reference.forward_backbone(
             input_ids=input_ids, attention_mask=attention_mask, profile_code=reference_code
         )
@@ -557,12 +602,7 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
                 if not torch.equal(exported_copy, ~reference_edit[row][valid[row]]):
                     raise AssertionError(f"copy masks differ at copy_thr={copy_thr}, row {row}")
         report["regenerate_rows_checked"] = 3 * input_ids.shape[0]
-        result = exported(input_ids, attention_mask, latents)
-        report["edits_at_0.5"] = [len(edits) for edits in result.edits]
-        report["texts_at_0.5"] = exported.tokenizer.batch_decode(
-            [ids[mask.bool()].tolist() for ids, mask in zip(result.output_ids, result.output_attention_mask)],
-            skip_special_tokens=True,
-        )
+        report.update(_regeneration_report(exported, input_ids, attention_mask, latents))
     del reference
     if device.type == "cuda":
         torch.cuda.empty_cache()

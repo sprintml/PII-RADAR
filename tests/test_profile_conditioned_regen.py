@@ -68,8 +68,8 @@ def test_conditioned_stack_materializes_training_arguments():
     model_args, _, training = args_from_config(conditioned)
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.global_train_batch_size == 128
-    assert training.per_device_train_batch_size == 4
-    assert training.gradient_checkpointing is True
+    assert training.per_device_train_batch_size == 8
+    assert training.gradient_checkpointing is False
     assert training.prediction_logging_steps is None
     assert training.replacement_eval_steps == 100
     assert model_args.upsample_factor == 2
