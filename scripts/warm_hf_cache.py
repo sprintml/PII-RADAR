@@ -60,8 +60,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true",
                         help="every external corpus in the catalog, not just the gate tasks")
-    parser.add_argument("--streaming", action="store_true",
-                        help="also fetch the files of tasks that stream them at load time")
     parser.add_argument("--dry-run", action="store_true", help="list what would be fetched")
     args = parser.parse_args()
 
@@ -71,11 +69,6 @@ def main() -> None:
     for task in tasks:
         config = catalog[task]
         if config.get("_target_") not in EXTERNAL_TARGETS:
-            continue
-        if config.get("streaming") and not args.streaming:
-            # Reads row groups over the network at load time; the whole file is
-            # a large download that an offline run needs but nothing else does.
-            print(f"skip  {task}: streams at load time (--streaming to fetch it)")
             continue
         key = (str(config["dataset_name"]), str(config["revision"]))
         wanted.setdefault(key, set()).update(task_files(config))

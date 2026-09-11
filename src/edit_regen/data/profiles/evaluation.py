@@ -8,7 +8,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import pyarrow.parquet as pq
-from huggingface_hub import HfFileSystem, hf_hub_download
+from huggingface_hub import hf_hub_download
 from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
@@ -132,7 +132,6 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         cache_dir: str | None = None,
         record_field: str = "original_record",
         attributes_field: str = "annotated_attributes",
-        streaming: bool = False,
         data_file: str | None = None,
         num_samples: int | None = None,
         **kwargs,
@@ -145,18 +144,12 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             raise ValueError("record_field is required for PrivasisEvalDataset")
         if not attributes_field:
             raise ValueError("attributes_field is required for PrivasisEvalDataset")
-        if streaming and num_samples is None:
-            raise ValueError("streaming Privasis evaluation requires num_samples")
-        if streaming and not data_file:
-            raise ValueError("streaming Privasis evaluation requires data_file")
-
         self.subset = str(subset)
         self.split = str(split)
         self.record_field = str(record_field)
         self.attributes_field = str(attributes_field)
-        self.streaming = bool(streaming)
         self.data_file = data_file
-        self._records = None
+        self._records: list[dict[str, Any]] = []
         super().__init__(
             args=args,
             tokenizer=tokenizer,
@@ -172,11 +165,6 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         )
 
     def add_samples(self) -> None:
-        if self.streaming:
-            self._records = self._load_bounded_parquet()
-            self.samples.extend(range(len(self._records)))
-            return
-
         split_name = "valid" if self.split == "validation" else self.split
         filename = self.data_file or f"{self.subset}_{split_name}.parquet"
         local_path = hf_hub_download(
@@ -186,51 +174,35 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             revision=self.revision,
             cache_dir=self.cache_dir,
         )
-        self._records = pq.read_table(local_path, memory_map=True)
+        self._records = self._read_rows(pq.ParquetFile(local_path, memory_map=True))
+        self.samples.extend(range(len(self._records)))
 
-        for source_index in range(len(self._records)):
-            row = self._row_at(source_index)
-            try:
-                self._record_profile(row, source_index)
-            except ValueError:
-                self.skipped_record_count += 1
-                continue
-            self.samples.append(source_index)
-            if self.num_samples is not None and len(self.samples) >= self.num_samples:
-                break
+    def _read_rows(self, parquet: pq.ParquetFile) -> list[dict[str, Any]]:
+        """Read row groups until ``num_samples`` records are kept, or the file ends.
 
-    def _load_bounded_parquet(self) -> list[dict[str, Any]]:
-        """Read only enough remote parquet row groups for ``num_samples``."""
-        revision_suffix = f"@{self.revision}" if self.revision is not None else ""
-        remote_path = f"datasets/{self.dataset_name}{revision_suffix}/{self.data_file}"
+        The corpus file holds two orders of magnitude more records than a
+        bounded run reads, so decoding stops at the row group that fills the
+        request rather than materialising the whole file.
+        """
+        limit = self.num_samples
+        if limit is None:
+            limit = parquet.metadata.num_rows
         columns = list(dict.fromkeys(("id", self.record_field, self.attributes_field)))
         records: list[dict[str, Any]] = []
-        filesystem = HfFileSystem()
-        with filesystem.open(remote_path, "rb") as parquet_file:
-            parquet = pq.ParquetFile(parquet_file)
-            for row_group_index in range(parquet.metadata.num_row_groups):
-                remaining = self.num_samples - len(records)
-                if remaining <= 0:
+        for row_group_index in range(parquet.metadata.num_row_groups):
+            if len(records) >= limit:
+                break
+            table = parquet.read_row_group(row_group_index, columns=columns)
+            for row in table.to_pylist():
+                try:
+                    self._record_profile(row, len(records))
+                except ValueError:
+                    self.skipped_record_count += 1
+                    continue
+                records.append(row)
+                if len(records) >= limit:
                     break
-                table = parquet.read_row_group(row_group_index, columns=columns)
-                for row in table.to_pylist():
-                    try:
-                        self._record_profile(row, len(records))
-                    except ValueError:
-                        self.skipped_record_count += 1
-                        continue
-                    records.append(row)
-                    if len(records) >= self.num_samples:
-                        break
         return records
-
-    def _row_at(self, source_index: int) -> Mapping[str, Any]:
-        if isinstance(self._records, list):
-            return self._records[source_index]
-        return {
-            name: self._records[name][source_index].as_py()
-            for name in self._records.column_names
-        }
 
     def _record_profile(
         self,
@@ -284,11 +256,9 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         source_index = int(self.samples[index])
-        row = self._row_at(source_index)
-        if not isinstance(row, Mapping):
-            raise ValueError(f"Privasis-Zero row {source_index} must be a mapping.")
-
-        record_id, text, character_spans = self._record_profile(row, source_index)
+        record_id, text, character_spans = self._record_profile(
+            self._records[source_index], source_index
+        )
         return ResolvedRecord(
             record_id=record_id,
             text=text,

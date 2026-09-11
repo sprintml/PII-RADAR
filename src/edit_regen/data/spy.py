@@ -143,9 +143,10 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
     """Create token-aligned copy/edit targets from SPY placeholder records.
 
     Values are inserted at annotated placeholder positions, so the annotation is
-    exact by construction. As with the other external corpora the conditioning
-    profile is built from the record's own values, which makes this a detection
-    task: use gate TPR/TNR and per-type recall, not replacement accuracy.
+    exact by construction. As with the other external corpora the record is
+    conditioned on a drawn 10M profile while its targets are its own source
+    tokens, which makes this a detection task: use gate TPR/TNR and per-type
+    recall, never replacement accuracy.
     """
 
     annotation_source = "placeholder_substitution"
