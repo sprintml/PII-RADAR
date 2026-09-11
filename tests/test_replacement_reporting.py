@@ -6,6 +6,7 @@ saved.
 """
 
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,8 @@ from src.edit_regen.trainer.replacement_callbacks import (
 from src.edit_regen.trainer.reporting import (
     ReGenReportBatch,
     ReGenReportingStrategy,
+    log_validation_metrics,
+    replacement_validation_logs,
 )
 
 
@@ -142,3 +145,87 @@ def test_degenerate_gate_thresholds_are_the_recorded_ones():
     a failed detector, so these bounds gate checkpoint selection."""
     assert DEGENERATE_FPR == 0.98
     assert DEGENERATE_RECALL == 0.005
+
+
+def _validation_result():
+    """One validation event in the shape the callback writes to validation.jsonl."""
+    def row(threshold, f1, recall, fpr):
+        return {
+            "copy_threshold": threshold,
+            "true_positives": 6, "false_positives": 2,
+            "false_negatives": 2, "true_negatives": 90,
+            "precision": 0.75, "recall": recall, "f1": f1, "fpr": fpr,
+            "pii_type_metrics": {
+                "EMAIL": {
+                    "true_positives": 3, "false_negatives": 1,
+                    "edit_count": 4, "recall": 0.75, "sample_count": 4,
+                },
+            },
+        }
+
+    return {
+        "sample_count": 512,
+        "elapsed_seconds": 12.5,
+        "thresholds": [row(0.5, 0.6, 0.5, 0.02), row(0.75, 0.8, 0.9, 0.2)],
+        "ctc_diagnostic": {
+            "scope": "gold-span-replacement-diagnostic",
+            "spans": 40, "empty_spans": 4, "exact_spans": 10,
+            "blank_slots": 30, "slots": 80,
+            "target_tokens": 100, "output_tokens": 90, "edit_distance": 25,
+            "empty_span_fraction": 0.1, "exact_span_rate": 0.25,
+            "blank_fraction": 0.375, "output_target_length_ratio": 0.9,
+            "token_error_rate": 0.25,
+            "examples": [{"type": "EMAIL", "target": "a@b.c", "prediction": "a@b"}],
+        },
+        "health": {
+            "step": 100,
+            "gate_degenerate_at_fixed_threshold": False,
+            "replacement_all_empty": False,
+        },
+        "eligible_for_detection_selection": True,
+    }
+
+
+def test_validation_logs_split_detection_from_replacement():
+    """The two questions -- found the span, rewrote it -- stay separately selectable."""
+    logs = replacement_validation_logs(_validation_result())
+
+    assert all(
+        name.startswith(("valid_detect/", "valid_replace/")) for name in logs
+    )
+    # The headline gate rates are the fixed 0.5 threshold's, not the sweep's best.
+    assert logs["valid_detect/f1"] == pytest.approx(0.6)
+    assert logs["valid_detect/fpr"] == pytest.approx(0.02)
+    assert logs["valid_detect/best_f1"] == pytest.approx(0.8)
+    assert logs["valid_detect/best_copy_threshold"] == pytest.approx(0.75)
+    assert logs["valid_detect/sweep/f1@0.75"] == pytest.approx(0.8)
+    assert logs["valid_detect/pii_recall/EMAIL"] == pytest.approx(0.75)
+    assert logs["valid_detect/eligible_for_selection"] == 1.0
+    assert logs["valid_replace/token_error_rate"] == pytest.approx(0.25)
+    assert logs["valid_replace/empty_span_fraction"] == pytest.approx(0.1)
+    assert logs["valid_replace/spans"] == 40.0
+    assert logs["valid_replace/all_empty"] == 0.0
+    # Non-scalar diagnostics stay in the JSONL record.
+    assert all(
+        key not in logs
+        for key in ("valid_replace/examples", "valid_replace/scope")
+    )
+    assert all(isinstance(value, float) for value in logs.values())
+
+
+def test_validation_metrics_reach_wandb_without_a_trainer_log_event(monkeypatch):
+    """Trainer.log would print the wall of numbers these metrics exist to avoid."""
+    posted = []
+    monkeypatch.setitem(
+        sys.modules,
+        "wandb",
+        SimpleNamespace(run=SimpleNamespace(log=posted.append)),
+    )
+    trainer = _Trainer(_Model())
+
+    assert not log_validation_metrics(trainer=trainer, values={"a": 1.0}, step=7)
+    assert posted == []
+
+    trainer.args.report_to = ["wandb"]
+    assert log_validation_metrics(trainer=trainer, values={"a": 1.0}, step=7)
+    assert posted == [{"a": 1.0, "train/global_step": 7}]

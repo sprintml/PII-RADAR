@@ -515,6 +515,103 @@ class ReGenReportingStrategy:
         })
 
 
+VALIDATION_DETECTION_PREFIX = "valid_detect"
+VALIDATION_REPLACEMENT_PREFIX = "valid_replace"
+
+_GATE_RATE_KEYS = ("precision", "recall", "f1", "fpr")
+_GATE_COUNT_KEYS = (
+    "true_positives",
+    "false_positives",
+    "false_negatives",
+    "true_negatives",
+)
+_REPLACEMENT_KEYS = (
+    "empty_span_fraction",
+    "exact_span_rate",
+    "blank_fraction",
+    "output_target_length_ratio",
+    "token_error_rate",
+    "spans",
+    "empty_spans",
+    "exact_spans",
+    "slots",
+    "blank_slots",
+    "target_tokens",
+    "output_tokens",
+    "edit_distance",
+)
+
+
+def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """Flatten one in-loop validation result into two selectable metric groups.
+
+    The gate sweep and the CTC diagnostic answer different questions -- whether
+    the model found the spans, and whether it rewrote them -- so they are
+    reported under separate prefixes instead of one flat namespace, and the
+    W&B run selector can show either one alone.
+    """
+    detection = f"{VALIDATION_DETECTION_PREFIX}/"
+    replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
+    rows = result["thresholds"]
+    fixed = next(row for row in rows if row["copy_threshold"] == 0.5)
+    best = max(rows, key=lambda row: row["f1"])
+    health = result["health"]
+    diagnostic = result["ctc_diagnostic"]
+
+    logs = {
+        f"{detection}sample_count": float(result["sample_count"]),
+        f"{detection}elapsed_seconds": float(result["elapsed_seconds"]),
+        f"{detection}eligible_for_selection": float(
+            bool(result["eligible_for_detection_selection"])
+        ),
+        f"{detection}gate_degenerate": float(
+            bool(health["gate_degenerate_at_fixed_threshold"])
+        ),
+        f"{detection}best_copy_threshold": float(best["copy_threshold"]),
+    }
+    for name in _GATE_RATE_KEYS:
+        logs[f"{detection}{name}"] = float(fixed[name])
+        logs[f"{detection}best_{name}"] = float(best[name])
+    logs.update(
+        {f"{detection}{name}": float(fixed[name]) for name in _GATE_COUNT_KEYS}
+    )
+    for row in rows:
+        threshold = f"{float(row['copy_threshold']):g}"
+        for name in _GATE_RATE_KEYS:
+            logs[f"{detection}sweep/{name}@{threshold}"] = float(row[name])
+    for pii_type, type_metrics in fixed["pii_type_metrics"].items():
+        logs[f"{detection}pii_recall/{pii_type}"] = float(type_metrics["recall"])
+
+    logs[f"{replacement}all_empty"] = float(bool(health["replacement_all_empty"]))
+    logs.update(
+        {f"{replacement}{name}": float(diagnostic[name]) for name in _REPLACEMENT_KEYS}
+    )
+    return logs
+
+
+def log_validation_metrics(
+    *,
+    trainer,
+    values: Mapping[str, float],
+    step: int,
+) -> bool:
+    """Send rank-zero validation scalars to W&B without a Trainer log event.
+
+    ``Trainer.log`` would route these through the console callback and print
+    the wall of numbers these metrics are meant to leave, so they go straight
+    to the run instead, on the ``train/global_step`` axis the Trainer's own
+    logs already use. Returns whether the run accepted them.
+    """
+    if not _reporting_is_enabled(trainer, "wandb"):
+        return False
+    import wandb
+
+    if wandb.run is None:
+        return False
+    wandb.run.log({**values, "train/global_step": int(step)})
+    return True
+
+
 class ProfileReportingStrategy:
     """Report overall, key, value, and exact-match metrics for profiles."""
 

@@ -3,7 +3,9 @@
 The span objective has no aligned token targets, so the Hugging Face
 evaluation loop cannot score it. This callback runs the detection benchmark on
 rank zero at a fixed cadence, selects the saved checkpoint on it, and records
-the replacement diagnostic beside it.
+the replacement diagnostic beside it. Both land in ``validation.jsonl`` in full
+and in W&B as the ``valid_detect``/``valid_replace`` metric groups; only a
+collapse warning reaches the console.
 
 Rank zero does the work inside :func:`main_process_call`, so peers wait there
 rather than entering the next backward pass, and a reporting failure reaches
@@ -28,6 +30,10 @@ from src.edit_regen.evaluation.regen.replacement import (
 )
 from src.edit_regen.models.checkpoints import save_model_checkpoint
 from src.edit_regen.runtime.distributed import main_process_call
+from src.edit_regen.trainer.reporting import (
+    log_validation_metrics,
+    replacement_validation_logs,
+)
 
 # An all-edit classifier can score well on a PII-dense benchmark. It is still a
 # failed detector and must never replace a useful checkpoint.
@@ -149,7 +155,6 @@ class ReplacementValidationCallback(TrainerCallback):
         )
 
         root = Path(args.output_dir)
-        best = max(result["thresholds"], key=lambda row: row["f1"])
         fixed = next(
             row for row in result["thresholds"] if row["copy_threshold"] == 0.5
         )
@@ -172,18 +177,10 @@ class ReplacementValidationCallback(TrainerCallback):
         result["eligible_for_detection_selection"] = bool(eligible)
         with (root / "validation.jsonl").open("a") as handle:
             handle.write(json.dumps(result) + "\n")
-        print(
-            "VALIDATION "
-            + json.dumps({
-                "step": state.global_step,
-                "fixed": _compact(fixed),
-                "best": _compact(best),
-            }),
-            flush=True,
-        )
-        print(
-            "CTC_DIAGNOSTIC " + json.dumps({"step": state.global_step, **diagnostic}),
-            flush=True,
+        log_validation_metrics(
+            trainer=trainer,
+            values=replacement_validation_logs(result),
+            step=state.global_step,
         )
 
         selected = max(eligible, key=lambda row: row["f1"]) if eligible else None
