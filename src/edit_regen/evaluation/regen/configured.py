@@ -178,6 +178,10 @@ def evaluate_configured_regen(
         # library version are part of the dataset's identity.
         "faker_seed",
         "faker_version",
+        # Which 10M profiles the records are conditioned on, and the key the
+        # per-record draw is seeded from.
+        "profile_tasks",
+        "profile_seed",
     ):
         metadata_value = getattr(dataset, metadata_key, None)
         if metadata_value not in (None, [], ()):

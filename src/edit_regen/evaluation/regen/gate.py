@@ -25,6 +25,8 @@ from tqdm.auto import tqdm
 
 VALIDATION_TASK = "ai4privacy_pii_masking_300k_english_validation"
 HOLDOUT_TASK = "ai4privacy_pii_masking_300k_english_10k"
+MULTILINGUAL_TASK = "ai4privacy_pii_masking_300k_validation"
+# The transfer benchmarks: the default sweep for phase=detection.
 DETECTION_TASKS = (
     "spy_legal_questions",
     "spy_medical_consultations",
@@ -32,6 +34,11 @@ DETECTION_TASKS = (
     "privasis_zero_hard_validation",
     "privasis_zero_corpus_10k",
 )
+# AI4Privacy annotates the same kind of spans and scores the same way, so it is
+# a legitimate fixed-threshold detection benchmark. It is in-domain rather than
+# transfer, so naming it is deliberate and it stays out of the default sweep.
+AI4PRIVACY_TASKS = (VALIDATION_TASK, HOLDOUT_TASK, MULTILINGUAL_TASK)
+DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
 MODEL_INPUT_KEYS = {
     "input_ids",
     "attention_mask",
@@ -252,8 +259,11 @@ def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
 
 
 __all__ = [
+    "AI4PRIVACY_TASKS",
+    "DETECTION_ELIGIBLE_TASKS",
     "DETECTION_TASKS",
     "HOLDOUT_TASK",
+    "MULTILINGUAL_TASK",
     "VALIDATION_TASK",
     "evaluate_gate_model",
     "gate_rates",

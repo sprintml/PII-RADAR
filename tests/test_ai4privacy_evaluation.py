@@ -7,6 +7,10 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
 from src.edit_regen.data import pii_masking
+from src.edit_regen.data.contracts import (
+    PII_TAXONOMY_FIELDS,
+    TEN_M_PROFILE_SCHEMA,
+)
 from src.edit_regen.data.registry import load_task_catalog
 
 
@@ -100,8 +104,8 @@ def _write_fixture(path):
     )
 
 
-def test_ai4privacy_dataset_preserves_types_and_encodes_mask_profile(
-    monkeypatch, tmp_path
+def test_ai4privacy_dataset_preserves_types_and_draws_a_pool_profile(
+    monkeypatch, tmp_path, fixture_profile_pool
 ):
     fixture_path = tmp_path / "validation.jsonl"
     _write_fixture(fixture_path)
@@ -128,11 +132,17 @@ def test_ai4privacy_dataset_preserves_types_and_encodes_mask_profile(
     assert dataset.pii_types == ["EMAIL", "TIME"]
     # TIME is annotated but has no profile field, so it is neither conditioned
     # on nor asked for: the editor is trained to copy it.
-    assert dataset.targeted_pii_types == sorted(pii_masking.TARGETED_FIELDS)
-    assert dataset.conditioning_profile_fields == ["email"]
+    assert dataset.targeted_pii_types == sorted(
+        {
+            pii_type
+            for pii_type in pii_masking.LABEL_TYPES.values()
+            if pii_type in PII_TAXONOMY_FIELDS
+        }
+    )
+    assert dataset.conditioning_profile_fields == TEN_M_PROFILE_SCHEMA.keys
     assert (
         dataset.conditioning_profile_serialization
-        == "ai4privacy-targeted-mask-v1"
+        == TEN_M_PROFILE_SCHEMA.serialization
     )
 
     sample = dataset[0]
@@ -147,9 +157,12 @@ def test_ai4privacy_dataset_preserves_types_and_encodes_mask_profile(
         for position in sample["pii_positions"]["TIME"]
     )
     assert sample["labels"][-1] == dataset.copy_token_id
-    assert sample["encoder_input_ids"] == [101, 17, 102]
+    # The conditioning profile is a 10M pool row, exactly as training draws
+    # one: the record's own values never reach the encoder.
+    assert sample["profile_id"] == fixture_profile_pool["source_id"]
+    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == ["email: ada@example.test"]
+    assert encoder.texts == []
 
 
 def test_ai4privacy_num_samples_stops_after_requested_valid_rows(

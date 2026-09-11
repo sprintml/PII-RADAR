@@ -16,19 +16,32 @@ A subclass supplies:
 
 ``_resolve_record``
     Turns one ``self.samples`` entry into a :class:`ResolvedRecord`: the text to
-    evaluate, the annotated character spans grouped by PII type, and the
-    conditioning profile text.
+    evaluate and the annotated character spans grouped by PII type.
 
-``targeted_fields``
-    Which of its annotation labels the editor actually rewrites, and from which
-    profile field. Everything else the corpus annotates is PII the editor is
-    trained to *copy*, and is scored as such.
+``label_types``
+    How its own annotation labels map onto the shared PII taxonomy
+    (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`). Spans are
+    reported and scored under the taxonomy type, and whether the editor
+    rewrites that type follows from the taxonomy alone: a type with no profile
+    field is PII the editor is trained to *copy*, and is scored as such.
+
+The conditioning profile is not one of those differences and is owned here:
+every corpus is conditioned on a profile drawn from the 10M pool's validation
+split, the way training conditions on an independently drawn target profile.
+None of these corpora ships a second identity to rewrite towards, and a profile
+assembled from the record's own annotation is not one the model has ever seen
+-- it states a handful of fields, in values already present in the text. What
+the model gets here is a complete, valid profile of a stranger, so its four
+profile positions carry what they carry in training. The draw is keyed by
+record id, so it is the same profile whatever the sample count or read order.
 """
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
@@ -36,7 +49,20 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
+from .contracts import COMPOSED_FIELDS, PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA
 from .pii_positions import CharacterSpan, token_positions_for_spans
+
+# The 10M profile splits an evaluation record is conditioned on, and how many
+# draws it may take to find one stating every field the record's annotation
+# needs -- the same contract as the template build's ``ProfilePool.sample``.
+DEFAULT_PROFILE_TASKS = (
+    "ten_m_profiles_ours_validation",
+    "ten_m_profiles_mockaroo_validation",
+)
+PROFILE_DRAW_ATTEMPTS = 1000
+# A field's index in the schema is its id in a cached profile's field vector,
+# which is how a drawn profile is checked for the fields it must state.
+TEN_M_FIELD_IDS = {key: index for index, key in enumerate(TEN_M_PROFILE_SCHEMA.keys)}
 
 
 @dataclass(frozen=True)
@@ -45,8 +71,8 @@ class ResolvedRecord:
 
     record_id: str
     text: str
+    # Keyed by taxonomy type, not by the corpus' own annotation label.
     spans_by_type: Mapping[str, Sequence[CharacterSpan]]
-    profile_text: str | None = None
     extra: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -64,7 +90,10 @@ class ExternalPIIEvalDataset(TaskDataset):
     # ``conditioning_profile_serialization`` explicitly: declaring it here means
     # the caller's ``getattr`` default no longer applies.
     annotation_source: str | None = None
-    conditioning_profile_serialization: str | None = None
+    # One profile story for every external corpus: a 10M pool row, rendered and
+    # tokenized by the pool cache exactly as training rendered its targets.
+    conditioning_profile_serialization: str | None = TEN_M_PROFILE_SCHEMA.serialization
+    conditioning_profile_fields: tuple[str, ...] = TEN_M_PROFILE_SCHEMA.keys
 
     # These corpora supply detection spans, so each annotated position's target
     # is its own source token. A missed edit that copies the input still matches
@@ -78,13 +107,17 @@ class ExternalPIIEvalDataset(TaskDataset):
     # position lists in its ``pii_positions`` mapping.
     require_tokenized_pii = True
 
-    # Annotation label -> the profile field whose value replaces it. A label
-    # absent from this map is PII the editor never rewrites: the training
-    # templates keep such placeholders verbatim in both renderings, which is
-    # copy supervision. Scoring it as a missed edit would penalize the model
-    # for doing what it was trained to do, so it is a copy target here too and
-    # is reported separately as an off-target edit.
-    targeted_fields: Mapping[str, str] = {}
+    # Annotation label -> the taxonomy type it is reported and scored as.
+    # Corpora name the same PII differently (`TEL`, `PHONE_NUM`,
+    # `phone_number`), and a per-type metric is only comparable across tasks,
+    # and only relatable to what training replaces, once they agree.
+    #
+    # A taxonomy type with no profile field is PII the editor never rewrites:
+    # the training templates keep such placeholders verbatim in both
+    # renderings, which is copy supervision. Scoring it as a missed edit would
+    # penalize the model for doing what it was trained to do, so it is a copy
+    # target here too and is reported separately as an off-target edit.
+    label_types: Mapping[str, str] = {}
 
     def __init__(
         self,
@@ -99,6 +132,8 @@ class ExternalPIIEvalDataset(TaskDataset):
         cache_dir: str | None = None,
         metadata_paths: list[str] | None = None,
         num_samples: int | None = None,
+        profile_tasks: Sequence[str] | None = None,
+        profile_seed: int = 0,
         **kwargs,
     ) -> None:
         name = type(self).__name__
@@ -128,6 +163,11 @@ class ExternalPIIEvalDataset(TaskDataset):
         self.revision = revision
         self.cache_dir = cache_dir
         self.skipped_record_count = 0
+        self.profile_tasks = tuple(
+            DEFAULT_PROFILE_TASKS if profile_tasks is None else profile_tasks
+        )
+        self.profile_seed = int(profile_seed)
+        self._profile_splits: list[Any] | None = None
         super().__init__(
             args=args,
             metadata_paths=metadata_paths,
@@ -139,14 +179,85 @@ class ExternalPIIEvalDataset(TaskDataset):
         raise NotImplementedError
 
     @classmethod
+    def canonical_type(cls, label: str) -> str:
+        """The taxonomy type an annotation label is reported under."""
+        return cls.label_types.get(str(label), str(label))
+
+    @classmethod
     def targeted_field(cls, pii_type: str) -> str | None:
-        """The profile field a label is rewritten from, or ``None`` if copied."""
-        return cls.targeted_fields.get(str(pii_type))
+        """The profile field a type is rewritten from, or ``None`` if copied."""
+        return PII_TAXONOMY_FIELDS.get(str(pii_type))
 
     @property
     def targeted_pii_types(self) -> list[str]:
-        """The annotation labels this task scores as edits (artifact provenance)."""
-        return sorted(self.targeted_fields)
+        """The taxonomy types this task scores as edits (artifact provenance)."""
+        return sorted(
+            {
+                pii_type
+                for pii_type in self.label_types.values()
+                if pii_type in PII_TAXONOMY_FIELDS
+            }
+        )
+
+    def _profile_splits_(self) -> list[Any]:
+        """The 10M pool splits to draw from, opened once per dataset."""
+        if self._profile_splits is None:
+            from .registry import instantiate_task
+
+            # The pool is the conditioning source, never the sample budget, so
+            # the task's own `num_samples` must not reach it.
+            self._profile_splits = [
+                instantiate_task(
+                    task,
+                    args=SimpleNamespace(num_samples=None),
+                    encoder_tokenizer=self.encoder_tokenizer,
+                )
+                for task in self.profile_tasks
+            ]
+            if not any(len(split) for split in self._profile_splits):
+                raise ValueError(
+                    f"Profile tasks {list(self.profile_tasks)} hold no profiles"
+                )
+        return self._profile_splits
+
+    def _required_fields(
+        self, spans_by_type: Mapping[str, Sequence[CharacterSpan]]
+    ) -> list[str]:
+        """The profile fields a record's annotation asks the editor to write."""
+        fields: set[str] = set()
+        for pii_type in spans_by_type:
+            field_name = self.targeted_field(pii_type)
+            if field_name is not None:
+                fields.update(COMPOSED_FIELDS.get(field_name, (field_name,)))
+        return sorted(fields)
+
+    def _draw_profile(
+        self, record_id: str, required: Sequence[str]
+    ) -> dict[str, Any]:
+        """Draw the 10M profile this record is rewritten towards.
+
+        Uniform over the splits, and restricted to profiles that state every
+        field the record needs -- a mockaroo row that has no postcode cannot be
+        the target of a document whose postcode the editor must replace.
+        """
+        splits = self._profile_splits_()
+        sizes = [len(split) for split in splits]
+        total = sum(sizes)
+        wanted = {TEN_M_FIELD_IDS[field_name] for field_name in required}
+        rng = random.Random(f"{self.profile_seed}:{record_id}")
+        for _ in range(PROFILE_DRAW_ATTEMPTS):
+            draw = rng.randrange(total)
+            for split, size in zip(splits, sizes, strict=True):
+                if draw < size:
+                    break
+                draw -= size
+            profile = split[draw]
+            if wanted <= set(profile["profile_field_ids"]):
+                return profile
+        raise RuntimeError(
+            f"No 10M profile states {sorted(required)} in "
+            f"{PROFILE_DRAW_ATTEMPTS} draws for record {record_id!r}"
+        )
 
     def _tokenize(
         self,
@@ -196,29 +307,6 @@ class ExternalPIIEvalDataset(TaskDataset):
             input_ids.append(int(self.tokenizer.eos_token_id))
         return input_ids, normalized_offsets
 
-    def _encode_profile_text(
-        self,
-        profile_text: str | None,
-        *,
-        record_id: str,
-    ) -> list[int]:
-        if self.encoder_tokenizer is None:
-            raise ValueError("encoder_tokenizer is required to encode a profile")
-        if not profile_text:
-            raise ValueError(f"Record {record_id!r} has an empty conditioning profile")
-        tokenized = self.encoder_tokenizer(
-            profile_text,
-            add_special_tokens=True,
-            padding=False,
-            truncation=False,
-        )
-        input_ids = [int(value) for value in tokenized["input_ids"]]
-        if not input_ids:
-            raise ValueError(
-                f"Encoder tokenizer returned no profile tokens for {record_id!r}."
-            )
-        return input_ids
-
     def __getitem__(self, index: int) -> dict[str, Any]:
         record = self._resolve_record(index)
         input_ids, offsets = self._tokenize(record.text, record_id=record.record_id)
@@ -258,16 +346,21 @@ class ExternalPIIEvalDataset(TaskDataset):
         }
         sample.update(record.extra)
         if self.encoder_tokenizer is not None:
-            encoder_input_ids = self._encode_profile_text(
-                record.profile_text, record_id=record.record_id
+            profile = self._draw_profile(
+                record.record_id, self._required_fields(record.spans_by_type)
             )
             sample.update(
                 {
-                    "encoder_input_ids": encoder_input_ids,
-                    "encoder_attention_mask": [1] * len(encoder_input_ids),
+                    "profile_id": profile["source_id"],
+                    "encoder_input_ids": profile["encoder_input_ids"],
+                    "encoder_attention_mask": profile["encoder_attention_mask"],
                 }
             )
         return sample
 
 
-__all__ = ["ExternalPIIEvalDataset", "ResolvedRecord"]
+__all__ = [
+    "DEFAULT_PROFILE_TASKS",
+    "ExternalPIIEvalDataset",
+    "ResolvedRecord",
+]

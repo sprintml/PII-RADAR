@@ -188,6 +188,59 @@ TEN_M_IDENTIFIER_FIELDS = (
     "ip_address",
 )
 
+# The PII taxonomy the corpora are annotated with (the `dataset_templates`
+# placeholder types) -> the 10M profile field whose value replaces it. This is
+# the one naming every producer and consumer speaks: the training templates
+# render replacements from it, and every evaluation corpus maps its own labels
+# (`TEL`, `PHONE_NUM`, `phone_number`) onto it before anything is scored or
+# reported, so a per-type metric means the same thing on every task.
+#
+# `name` and `full_address` are composed from several fields (see
+# `templates.COMPOSED_FIELDS`). Two taxonomy types are deliberately absent: a
+# `DATE` is a birth date only when the surrounding text says so, and an
+# `ADDRESS_BUILDINGNUM` is replaced only when it merges into a street. PII
+# outside this map is copy supervision in training and a copy target in
+# evaluation.
+PII_TAXONOMY_FIELDS: dict[str, str] = {
+    "FULL_NAME": "name",
+    "GIVEN_NAME": "given_name",
+    "SURNAME": "last_name",
+    "EMAIL": "email",
+    "PHONE": "phone_number",
+    "ADDRESS": "full_address",
+    # The pool's `address` is `street, number` / `number street`, i.e. exactly
+    # a street placeholder, or a building number and street merged.
+    "ADDRESS_STREET": "address",
+    "ADDRESS_CITY": "city",
+    "ADDRESS_STATE": "state",
+    "ADDRESS_ZIPCODE": "postcode",
+    "ADDRESS_COUNTRY": "country",
+    "DOB": "date_of_birth",
+    "CREDIT_CARD": "credit_card_number",
+    "DRIVER_LICENSE": "driver_license",
+    "TAX_ID": "tax_id",
+    "NATIONAL_ID": "national_id",
+    "PASSPORT": "passport",
+    # Left verbatim by the template build (`kept_pii`) but still replaced: the
+    # subject's own age, sex and IP address come from the profile like the rest.
+    "AGE": "age",
+    "SEX": "sex",
+    "IP_ADDRESS": "ip_address",
+}
+# Values that are composed from several profile fields rather than read from
+# one. A corpus annotating a composed type needs every field listed here.
+COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
+    "name": ("given_name", "last_name"),
+    "full_address": ("address", "city", "country"),
+}
+
+# Every type the annotation can carry, replaced or kept.
+PII_TAXONOMY: tuple[str, ...] = (
+    *PII_TAXONOMY_FIELDS,
+    "DATE",
+    "ADDRESS_BUILDINGNUM",
+)
+
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
     schema.name: schema
     for schema in (PRIVASIS_PROFILE_SCHEMA, TEN_M_PROFILE_SCHEMA)
@@ -287,6 +340,9 @@ class ProfileConditionedReGenSample(ReGenSample):
 
 
 __all__ = [
+    "COMPOSED_FIELDS",
+    "PII_TAXONOMY",
+    "PII_TAXONOMY_FIELDS",
     "PRIVASIS_PROFILE_SCHEMA",
     "PROFILE_KEYS",
     "PROFILE_NO_FIELD_ID",

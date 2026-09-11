@@ -33,7 +33,7 @@ from src.edit_regen.hub.modeling_regen import (
 
 # The released trio: the template-trained editor, and the prior and VAE it
 # shares a latent space with (one lineage, so no --allow-vae-mismatch).
-DEFAULT_REGEN = "outputs/regen/regen_cheaper_ctc/model.pth"
+DEFAULT_REGEN = "outputs/regen/regen_ignore/model.pth"
 DEFAULT_DDIM = "outputs/profile_ddim/ddim_10M_big_smooth/model.pth"
 VAE_ROOT = Path("outputs/profile_reconstruction")
 DEFAULT_POOL = (

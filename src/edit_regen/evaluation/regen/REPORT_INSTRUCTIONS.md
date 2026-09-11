@@ -56,6 +56,15 @@ source text. A missed edit that copies the input therefore still matches the
 target and is scored **correct**. On such a task `replacement_accuracy` is not a
 replacement-success measure and rewards copying.
 
+It is worse than uninformative on the external detection corpora, because the
+profile they condition on is *not* the record's own values: it is a 10M pool
+profile drawn per record (`profile_tasks`, `profile_seed` in the manifest), the
+way training draws a target identity. A correct edit there writes the drawn
+profile's value, which cannot match a target made of the source token, so on
+those tasks a working editor drives `replacement_accuracy` **down** and
+`attempted_replacement_accuracy` towards zero. Quote neither: these tasks
+measure detection. The spans say where PII is, not what should replace it.
+
 So, on a `same_value_targets: true` task:
 
 - You **must** quote `attempted_replacement_accuracy` and `copied_contribution`

@@ -26,7 +26,8 @@ evaluation:
   # regen      copy/edit gate metrics on a catalog task (or the DDIM evaluation)
   # gate       source-coordinate detection metrics over a threshold grid
   # paired     gate metrics plus variable-length regeneration on a paired cache
-  # detection  fixed-threshold detection across the transfer benchmarks
+  # detection  fixed-threshold detection across the transfer benchmarks,
+  #            and over the AI4Privacy tasks when evaluation.tasks names them
   phase: regen
   # A task from config/tasks/regen_eval.yaml; required for phase=regen.
   dataset_task: null

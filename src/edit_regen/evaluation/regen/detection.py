@@ -8,6 +8,11 @@ enforced here rather than left to the caller:
 * The frozen 10k holdout runs at 0.5, or at a threshold already selected on
   validation and frozen into a selection artifact, over all 10,000 records.
 * Selection is never computed on a holdout or on the transfer benchmarks.
+
+``phase=detection`` scores the transfer benchmarks by default and the
+AI4Privacy tasks when they are named, so one fixed-threshold sweep can cover
+every corpus. The rules above still hold there: it reports 0.5, or a threshold
+carried in from a selection artifact, and selects nothing itself.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from src.edit_regen.models import resolve_model_checkpoint
 
 from .configured import _file_sha256, load_evaluation_model
 from .gate import (
+    DETECTION_ELIGIBLE_TASKS,
     DETECTION_TASKS,
     HOLDOUT_TASK,
     VALIDATION_TASK,
@@ -54,6 +60,7 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
     fields = (
         "revision", "data_files", "source_record_count", "skipped_record_count",
         "conditioning_profile_serialization", "conditioning_profile_fields",
+        "profile_tasks", "profile_seed",
         "same_value_targets", "targeted_pii_types",
     )
     metadata = {"task": task, "sample_count": len(dataset)}
@@ -125,13 +132,13 @@ def evaluate_detection_phase(
         raise ValueError(f"Unknown detection phase {phase!r}")
     if phase == "detection":
         requested = tuple(tasks) if tasks else DETECTION_TASKS
-        unknown = sorted(set(requested) - set(DETECTION_TASKS))
+        unknown = sorted(set(requested) - set(DETECTION_ELIGIBLE_TASKS))
         if unknown:
             raise ValueError(f"Unknown detection tasks: {unknown}")
         if validate_thresholds(thresholds) != (0.5,):
             raise ValueError(
-                "The transfer benchmarks report a fixed threshold; selection "
-                f"belongs on {VALIDATION_TASK}."
+                "The detection benchmarks report a fixed threshold; selection "
+                f"belongs on {VALIDATION_TASK} under phase=gate."
             )
     else:
         requested = (dataset_task or VALIDATION_TASK,)
@@ -140,12 +147,13 @@ def evaluate_detection_phase(
                 f"phase={phase!r} scores {VALIDATION_TASK} or {HOLDOUT_TASK}; "
                 f"got {requested[0]!r}"
             )
-        if requested[0] == HOLDOUT_TASK and num_samples not in (
-            None, HOLDOUT_RECORD_COUNT
-        ):
-            raise ValueError(
-                f"The frozen holdout must retain all {HOLDOUT_RECORD_COUNT} records"
-            )
+    # The holdout is frozen whichever phase reaches it.
+    if HOLDOUT_TASK in requested and num_samples not in (
+        None, HOLDOUT_RECORD_COUNT
+    ):
+        raise ValueError(
+            f"The frozen holdout must retain all {HOLDOUT_RECORD_COUNT} records"
+        )
     if phase == "paired" and not paired_cache:
         raise ValueError("phase=paired requires evaluation.paired_cache")
 
@@ -208,7 +216,7 @@ def evaluate_detection_phase(
             "selection_json": selection_json,
             "hydra_overrides": _hydra_overrides(),
         })
-        if task == VALIDATION_TASK and selection is None:
+        if phase != "detection" and task == VALIDATION_TASK and selection is None:
             result["selected_threshold"] = select_validation_threshold(result)[
                 "copy_threshold"
             ]

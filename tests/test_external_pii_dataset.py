@@ -9,7 +9,7 @@ Privasis metrics JSON. These tests pin that.
 
 import pytest
 
-from src.edit_regen.data.contracts import PROFILE_KEYS, PROFILE_SERIALIZATION
+from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
 from src.edit_regen.data.external_pii import ExternalPIIEvalDataset
 from src.edit_regen.data.pii_masking import AI4PrivacyEvalDataset
 from src.edit_regen.data.pii_positions import token_positions_for_spans
@@ -23,7 +23,7 @@ _SUBCLASSES = (AI4PrivacyEvalDataset, PrivasisEvalDataset, SPYEvalDataset)
 def test_every_external_pii_dataset_shares_the_base(dataset_class):
     assert issubclass(dataset_class, ExternalPIIEvalDataset)
     # The base owns tokenization, alignment, profile encoding and __getitem__.
-    for name in ("_tokenize", "_encode_profile_text", "__getitem__"):
+    for name in ("_tokenize", "_draw_profile", "__getitem__"):
         assert getattr(dataset_class, name) is getattr(ExternalPIIEvalDataset, name)
     # Only record resolution is per-dataset.
     assert dataset_class._resolve_record is not ExternalPIIEvalDataset._resolve_record
@@ -31,22 +31,19 @@ def test_every_external_pii_dataset_shares_the_base(dataset_class):
 
 def test_the_base_does_not_shadow_the_privasis_metadata_defaults():
     """The Privasis metrics JSON relies on `getattr` falling back."""
-    assert not hasattr(ExternalPIIEvalDataset, "conditioning_profile_fields")
     assert not hasattr(ExternalPIIEvalDataset, "pii_types")
     assert not hasattr(ExternalPIIEvalDataset, "source_record_count")
-    assert not hasattr(PrivasisEvalDataset, "conditioning_profile_fields")
     assert not hasattr(PrivasisEvalDataset, "pii_types")
     assert not hasattr(PrivasisEvalDataset, "source_record_count")
-    # Privasis reported `plain-key-value-v1` from the caller's default before the
-    # refactor; declaring it on the base means it must now be set explicitly.
+    assert getattr(PrivasisEvalDataset, "annotation_source", None) is None
+    # Every external corpus is conditioned on a drawn 10M profile, so all three
+    # advertise that schema rather than each reporting its own.
     assert (
         PrivasisEvalDataset.conditioning_profile_serialization
-        == PROFILE_SERIALIZATION
+        == TEN_M_PROFILE_SCHEMA.serialization
     )
-    assert getattr(PrivasisEvalDataset, "annotation_source", None) is None
     assert (
-        list(getattr(PrivasisEvalDataset, "conditioning_profile_fields", PROFILE_KEYS))
-        == list(PROFILE_KEYS)
+        PrivasisEvalDataset.conditioning_profile_fields == TEN_M_PROFILE_SCHEMA.keys
     )
 
 

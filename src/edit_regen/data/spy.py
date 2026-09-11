@@ -45,7 +45,6 @@ from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
 
 DATASET_NAME = "mks-logic/SPY"
 PINNED_REVISION = "093be5a0235c9e15bc1c364f10ac48b9563de34c"
-SPY_SERIALIZATION = "spy-placeholder-v1"
 DEFAULT_FAKER_SEED = 0
 
 SPY_DATA_FILES = {
@@ -84,30 +83,20 @@ PII_ENT_PROVIDERS: dict[str, tuple[Callable[[Any], str], ...]] = {
 }
 SPY_PII_TYPES = tuple(sorted(PII_ENT_PROVIDERS))
 
-# SPY type -> the 10M profile field whose value replaces it. ``URL`` and
-# ``USERNAME`` are absent: the profile schema has no field for them, so the
-# editor is trained to copy them and they are scored as copy targets.
-TARGETED_FIELDS: dict[str, str] = {
-    "ADDRESS": "full_address",
-    "EMAIL": "email",
-    "ID_NUM": "national_id",
-    "NAME": "name",
-    "PHONE_NUM": "phone_number",
+# SPY type -> the shared PII taxonomy type
+# (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`), so this task
+# reports its per-type metrics under the same names as every other one. ``URL``
+# and ``USERNAME`` map to taxonomy types the profile schema has no field for:
+# the editor is trained to copy them, and they are scored as copy targets.
+LABEL_TYPES: dict[str, str] = {
+    "ADDRESS": "ADDRESS",
+    "EMAIL": "EMAIL",
+    "ID_NUM": "NATIONAL_ID",
+    "NAME": "FULL_NAME",
+    "PHONE_NUM": "PHONE",
+    "URL": "URL",
+    "USERNAME": "USERNAME",
 }
-
-
-def format_spy_profile(values: Mapping[str, str]) -> str:
-    """Serialize a record's PII values as lowercased ``label: value`` pairs.
-
-    Matches the AI4Privacy serialization so the two external detection tasks
-    condition the encoder the same way. Labels stay SPY's own (``phone_num``,
-    ``id_num``) rather than being remapped onto
-    :data:`~src.edit_regen.data.contracts.PROFILE_KEYS`. The caller passes the
-    targeted values only.
-    """
-    return "; ".join(
-        f"{pii_type.lower()}: {values[pii_type]}" for pii_type in sorted(values)
-    )
 
 
 def _record_seed(*, faker_seed: int, subset: str, source_index: int) -> int:
@@ -160,8 +149,7 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
     """
 
     annotation_source = "placeholder_substitution"
-    conditioning_profile_serialization = SPY_SERIALIZATION
-    targeted_fields = TARGETED_FIELDS
+    label_types = LABEL_TYPES
 
     def __init__(
         self,
@@ -215,12 +203,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             **kwargs,
         )
         self.pii_types = sorted(self._observed_labels)
-        # The profile states only what the editor is asked to replace.
-        self.conditioning_profile_fields = sorted(
-            label.lower()
-            for label in self._observed_labels
-            if self.targeted_field(label) is not None
-        )
 
     def _parse_record(
         self,
@@ -273,7 +255,8 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
         if not annotated:
             raise ValueError(f"Record {record_id!r} has no annotated PII")
         if not any(
-            self.targeted_field(pii_type) is not None for _, pii_type in annotated
+            self.targeted_field(self.canonical_type(pii_type)) is not None
+            for _, pii_type in annotated
         ):
             # Only URLs and usernames: nothing to condition on, nothing to
             # rewrite.
@@ -301,7 +284,9 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             prefix, suffix = token.split(marker, 1)
             chunks.extend((prefix, value, suffix))
             start = length + len(prefix)
-            spans_by_type.setdefault(pii_type, []).append((start, start + len(value)))
+            spans_by_type.setdefault(self.canonical_type(pii_type), []).append(
+                (start, start + len(value))
+            )
             length = start + len(value) + len(suffix)
 
         text = "".join(chunks)
@@ -354,13 +339,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             record_id=str(record["record_id"]),
             text=str(record["text"]),
             spans_by_type=record["spans_by_type"],
-            profile_text=format_spy_profile(
-                {
-                    pii_type: value
-                    for pii_type, value in record["values"].items()
-                    if self.targeted_field(pii_type) is not None
-                }
-            ),
         )
 
 
@@ -379,11 +357,9 @@ __all__ = [
     "DEFAULT_FAKER_SEED",
     "PII_ENT_PROVIDERS",
     "PINNED_REVISION",
+    "LABEL_TYPES",
     "SPY_DATA_FILES",
     "SPY_PII_TYPES",
-    "SPY_SERIALIZATION",
     "SPYEvalDataset",
-    "TARGETED_FIELDS",
-    "format_spy_profile",
     "generate_record_values",
 ]

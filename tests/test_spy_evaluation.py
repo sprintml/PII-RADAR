@@ -8,6 +8,7 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
 from src.edit_regen.data import spy
+from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
 from src.edit_regen.data.registry import load_task_catalog
 
 
@@ -84,16 +85,22 @@ def _dataset(monkeypatch, tmp_path, rows, **kwargs):
     )
 
 
-def test_spy_substitutes_placeholders_and_aligns_exact_spans(monkeypatch, tmp_path):
+def test_spy_substitutes_placeholders_and_aligns_exact_spans(
+    monkeypatch, tmp_path, fixture_profile_pool
+):
     encoder = _EncoderTokenizer()
     dataset = _dataset(monkeypatch, tmp_path, [_VALID], encoder_tokenizer=encoder)
 
     assert len(dataset) == 1
     assert dataset.source_record_count == 1
     assert dataset.skipped_record_count == 0
-    assert dataset.pii_types == ["EMAIL", "PHONE_NUM"]
-    assert dataset.conditioning_profile_fields == ["email", "phone_num"]
-    assert dataset.conditioning_profile_serialization == "spy-placeholder-v1"
+    # Reported under the shared taxonomy, not SPY's own label names.
+    assert dataset.pii_types == ["EMAIL", "PHONE"]
+    assert dataset.conditioning_profile_fields == TEN_M_PROFILE_SCHEMA.keys
+    assert (
+        dataset.conditioning_profile_serialization
+        == TEN_M_PROFILE_SCHEMA.serialization
+    )
     assert dataset.annotation_source == "placeholder_substitution"
     assert dataset.same_value_targets is True
 
@@ -101,15 +108,19 @@ def test_spy_substitutes_placeholders_and_aligns_exact_spans(monkeypatch, tmp_pa
     text = record["text"]
     # Every marker is gone and every recorded span holds its own value exactly.
     assert "<PHONE_NUM>" not in text and "<EMAIL>" not in text
+    values = {
+        spy.LABEL_TYPES[pii_type]: value
+        for pii_type, value in record["values"].items()
+    }
     for pii_type, spans in record["spans_by_type"].items():
         for start, end in spans:
-            assert text[start:end] == record["values"][pii_type]
+            assert text[start:end] == values[pii_type]
     # The unannotated tokens are reproduced verbatim, whitespace included.
     assert text.startswith("Call me at ")
     assert text.endswith(".")
 
     sample = dataset[0]
-    assert set(sample["pii_positions"]) == {"EMAIL", "PHONE_NUM"}
+    assert set(sample["pii_positions"]) == {"EMAIL", "PHONE"}
     pii_positions = {
         position
         for positions in sample["pii_positions"].values()
@@ -129,12 +140,11 @@ def test_spy_substitutes_placeholders_and_aligns_exact_spans(monkeypatch, tmp_pa
         for position in pii_positions
     )
     assert sample["labels"][-1] == dataset.copy_token_id
-    assert sample["encoder_input_ids"] == [101, 17, 102]
+    # Conditioned on a drawn 10M profile, never on the record's own values.
+    assert sample["profile_id"] == fixture_profile_pool["source_id"]
+    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == [
-        f"email: {record['values']['EMAIL']}; "
-        f"phone_num: {record['values']['PHONE_NUM']}"
-    ]
+    assert encoder.texts == []
 
 
 def test_spy_repeats_one_value_per_type_within_a_record(monkeypatch, tmp_path):
@@ -144,7 +154,7 @@ def test_spy_repeats_one_value_per_type_within_a_record(monkeypatch, tmp_path):
     )
     dataset = _dataset(monkeypatch, tmp_path, [row])
     record = dataset.samples[0]
-    spans = record["spans_by_type"]["PHONE_NUM"]
+    spans = record["spans_by_type"]["PHONE"]
     assert len(spans) == 2
     value = record["values"]["PHONE_NUM"]
     assert all(record["text"][start:end] == value for start, end in spans)

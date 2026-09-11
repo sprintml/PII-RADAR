@@ -1,6 +1,6 @@
 """Profile datasets: the 10.67M-pool paired cache and the Privasis-Zero benchmark."""
 
-from .evaluation import PrivasisEvalDataset, format_profile
+from .evaluation import PrivasisEvalDataset
 from .pool import (
     CachedPooledProfileDataset,
     build_pooled_profile_cache,
@@ -14,7 +14,6 @@ __all__ = [
     "PrivasisEvalDataset",
     "annotate_offsets",
     "build_pooled_profile_cache",
-    "format_profile",
     "paired_arrow_schema",
     "render_profile",
     "verify_pool_sources",

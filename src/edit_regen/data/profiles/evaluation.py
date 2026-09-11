@@ -13,35 +13,41 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
 
-from ..contracts import PROFILE_KEYS, PROFILE_SERIALIZATION
+from ..contracts import PROFILE_KEYS
 from ..external_pii import ExternalPIIEvalDataset, ResolvedRecord
-from .serialization import render_profile
 
 _DEFAULT_DATASET_NAME = "nvidia/Privasis-Zero"
 _PINNED_REVISION = "82b66bc75d0945ba1aec255fff857e83c2ed72ca"
 
-# Privasis attribute -> the 10M profile field whose value replaces it. The
-# other allowed attributes (blood type, citizenship, ethnicity, income class,
-# native language, user handle, id type, url, marital status, morality level
-# and the bare ``date``) have no field in the profile schema, so the editor is
-# trained to copy them and they are scored as copy targets.
-TARGETED_FIELDS: dict[str, str] = {
-    "age": "age",
-    "date_of_birth": "date_of_birth",
-    "email": "email",
-    "first_name": "given_name",
-    "id_number": "national_id",
-    "last_name": "last_name",
-    "passport_number": "passport",
-    "phone_number": "phone_number",
-    "sex": "sex",
+# Privasis attribute -> the shared PII taxonomy type
+# (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`), so this task
+# reports its per-type metrics under the same names as every other one. The
+# types the taxonomy has no profile field for (blood type, nationality,
+# ethnicity, income class, native language, username, id type, url, marital
+# status, morality level and the bare date) are PII the editor is trained to
+# copy, and they are scored as copy targets.
+LABEL_TYPES: dict[str, str] = {
+    "age": "AGE",
+    "blood_type": "BLOOD_TYPE",
+    "citizenship": "NATIONALITY",
+    "date": "DATE",
+    "date_of_birth": "DOB",
+    "email": "EMAIL",
+    "ethnicity": "ETHNICITY",
+    "first_name": "GIVEN_NAME",
+    "id_number": "NATIONAL_ID",
+    "id_type": "ID_TYPE",
+    "income_class": "INCOME_CLASS",
+    "last_name": "SURNAME",
+    "marital_status": "MARITAL_STATUS",
+    "morality_level": "MORALITY_LEVEL",
+    "native_language": "NATIVE_LANGUAGE",
+    "passport_number": "PASSPORT",
+    "phone_number": "PHONE",
+    "sex": "SEX",
+    "url": "URL",
+    "user_handle": "USERNAME",
 }
-
-
-def format_profile(profile: str | Mapping[str, Any]) -> str:
-    """Render a Privasis profile's allowed fields in canonical order."""
-    text, _ = render_profile(profile, PROFILE_KEYS)
-    return text
 
 
 def _mapping_field(value: Any, *, field_name: str, record_id: str) -> Mapping:
@@ -89,7 +95,10 @@ def _profile_spans(
     text: str,
     profile_attributes: Mapping[str, Any],
 ) -> dict[str, list[tuple[int, int]]]:
-    """Locate every literal occurrence of the annotated profile values."""
+    """Locate every literal occurrence of the annotated profile values.
+
+    Keyed by taxonomy type, which is what the spans are scored and reported as.
+    """
     spans: dict[str, list[tuple[int, int]]] = {}
     for attribute, annotated_value in profile_attributes.items():
         attribute_spans = {
@@ -97,15 +106,15 @@ def _profile_spans(
             for value in set(_leaf_values(annotated_value))
             for match in _literal_value_pattern(value).finditer(text)
         }
-        spans[str(attribute)] = sorted(attribute_spans)
-    return spans
+        pii_type = PrivasisEvalDataset.canonical_type(attribute)
+        spans.setdefault(pii_type, []).extend(attribute_spans)
+    return {pii_type: sorted(found) for pii_type, found in spans.items()}
 
 
 class PrivasisEvalDataset(ExternalPIIEvalDataset):
     """Create copy/edit targets from rendered Privasis-Zero eval records."""
 
-    conditioning_profile_serialization = PROFILE_SERIALIZATION
-    targeted_fields = TARGETED_FIELDS
+    label_types = LABEL_TYPES
 
     # Spans are validated while collecting, and attributes that never occur
     # literally are kept as empty position lists.
@@ -182,11 +191,7 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         for source_index in range(len(self._records)):
             row = self._row_at(source_index)
             try:
-                _, _, profile_attributes, _ = self._record_profile(
-                    row, source_index
-                )
-                if self.encoder_tokenizer is not None:
-                    format_profile(profile_attributes)
+                self._record_profile(row, source_index)
             except ValueError:
                 self.skipped_record_count += 1
                 continue
@@ -210,11 +215,7 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
                 table = parquet.read_row_group(row_group_index, columns=columns)
                 for row in table.to_pylist():
                     try:
-                        _, _, profile_attributes, _ = self._record_profile(
-                            row, len(records)
-                        )
-                        if self.encoder_tokenizer is not None:
-                            format_profile(profile_attributes)
+                        self._record_profile(row, len(records))
                     except ValueError:
                         self.skipped_record_count += 1
                         continue
@@ -231,33 +232,16 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             for name in self._records.column_names
         }
 
-    def _record_profile_spans(
-        self,
-        row: Mapping[str, Any],
-        source_index: int,
-    ) -> tuple[str, str, dict[str, list[tuple[int, int]]]]:
-        """Validate one row and return its ID, text, and matched profile spans."""
-        record_id, text, _, character_spans = self._record_profile(
-            row, source_index
-        )
-        return record_id, text, character_spans
-
     def _record_profile(
         self,
         row: Mapping[str, Any],
         source_index: int,
-    ) -> tuple[
-        str,
-        str,
-        dict[str, Any],
-        dict[str, list[tuple[int, int]]],
-    ]:
-        """Return one record, its targeted profile fields, and every allowed span.
+    ) -> tuple[str, str, dict[str, list[tuple[int, int]]]]:
+        """Return one record and every span its annotation allows.
 
         The spans cover every attribute :data:`PROFILE_KEYS` allows, because an
         attribute the editor does not rewrite is still PII whose tokens must be
-        scored as copied rather than as a missed edit. The conditioning profile
-        states the targeted attributes alone.
+        scored as copied rather than as a missed edit.
         """
         record_id = str(row.get("id", source_index))
         text = row.get(self.record_field)
@@ -287,17 +271,16 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
                 "PROFILE_KEYS."
             )
         character_spans = _profile_spans(text, annotated_attributes)
-        profile_attributes = {
-            key: value
-            for key, value in annotated_attributes.items()
-            if self.targeted_field(key) is not None
-        }
-        if not any(character_spans[key] for key in profile_attributes):
+        if not any(
+            spans
+            for pii_type, spans in character_spans.items()
+            if self.targeted_field(pii_type) is not None
+        ):
             raise ValueError(
                 f"Record {record_id!r} has no targeted profile annotation that "
                 f"occurs literally in {self.record_field}."
             )
-        return record_id, text, profile_attributes, character_spans
+        return record_id, text, character_spans
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         source_index = int(self.samples[index])
@@ -305,16 +288,9 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         if not isinstance(row, Mapping):
             raise ValueError(f"Privasis-Zero row {source_index} must be a mapping.")
 
-        record_id, text, profile_attributes, character_spans = self._record_profile(
-            row, source_index
-        )
+        record_id, text, character_spans = self._record_profile(row, source_index)
         return ResolvedRecord(
             record_id=record_id,
             text=text,
             spans_by_type=character_spans,
-            profile_text=(
-                format_profile(profile_attributes)
-                if self.encoder_tokenizer is not None
-                else None
-            ),
         )

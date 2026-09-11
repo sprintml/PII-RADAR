@@ -54,7 +54,7 @@ class _EncoderTokenizer:
 
 
 def test_conditioned_privasis_uses_only_contract_profile_keys(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, fixture_profile_pool
 ):
     parquet_path = tmp_path / "fixture.parquet"
     rows = [
@@ -98,8 +98,14 @@ def test_conditioned_privasis_uses_only_contract_profile_keys(
     assert len(dataset) == 1
     assert dataset.skipped_record_count == 1
     sample = dataset[0]
-    assert set(sample["pii_positions"]) == {"email"}
-    assert sample["pii_positions"]["email"]
-    assert sample["encoder_input_ids"] == [101, 17, 102]
+    # Spans and the profile both speak the shared taxonomy: the annotated
+    # attribute `email` is reported as EMAIL and conditioned on as the 10M
+    # field of the same name, in the grammar training renders.
+    assert set(sample["pii_positions"]) == {"EMAIL"}
+    assert sample["pii_positions"]["EMAIL"]
+    # The record's annotation defines the spans; the profile it is rewritten
+    # towards is drawn from the 10M pool, as in training.
+    assert sample["profile_id"] == fixture_profile_pool["source_id"]
+    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == ["email: ada@example.test"]
+    assert encoder.texts == []

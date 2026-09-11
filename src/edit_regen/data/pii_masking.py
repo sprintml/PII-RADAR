@@ -18,42 +18,48 @@ from .templates import ADDRESS_PART_GAP
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
 PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
-# Only the labels the editor rewrites reach the conditioning profile, so the
-# serialization is not the one older artifacts recorded.
-MASK_SERIALIZATION = "ai4privacy-targeted-mask-v1"
 
-# AI4Privacy label -> the 10M profile field whose value replaces it, following
-# the same label map the training templates were built with (see
-# ``dataset_templates`` and :data:`~src.edit_regen.data.templates.SPAN_FIELDS`).
-# A label absent here is PII the editor is trained to copy: TIME, DATE without
-# a birth cue, TITLE, USERNAME, PASS, GEOCOORD, CARDISSUER, and a BUILDING that
-# does not adjoin a street.
-TARGETED_FIELDS: dict[str, str] = {
-    "GIVENNAME": "given_name",
-    "MIDDLENAME": "given_name",
-    "LASTNAME": "last_name",
-    "EMAIL": "email",
-    "TEL": "phone_number",
-    "STREET": "address",
-    "SECADDRESS": "full_address",
-    "CITY": "city",
-    "STATE": "state",
-    "POSTCODE": "postcode",
-    "COUNTRY": "country",
-    "BOD": "date_of_birth",
-    "AGE": "age",
-    "SEX": "sex",
-    "IP": "ip_address",
-    "IDCARD": "national_id",
-    "SOCIALNUMBER": "national_id",
-    "TAXNUM": "tax_id",
-    "PASSPORT": "passport",
-    "DRIVERLICENSE": "driver_license",
-    "CREDITCARDNUMBER": "credit_card_number",
+# AI4Privacy label -> the shared PII taxonomy type
+# (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`). The corpus
+# names its labels its own way; the scoring, the reported per-type metrics and
+# the conditioning profile all speak the taxonomy instead, so they line up with
+# what the training templates replace. A type the taxonomy has no field for
+# (TIME, TITLE, USERNAME, PASSWORD, GEOCOORD, ORGANIZATION, DATE without a
+# birth cue, a standalone ADDRESS_BUILDINGNUM) is PII the editor is trained to
+# copy.
+LABEL_TYPES: dict[str, str] = {
+    "GIVENNAME": "GIVEN_NAME",
+    "MIDDLENAME": "GIVEN_NAME",
+    "LASTNAME": "SURNAME",
+    "EMAIL": "EMAIL",
+    "TEL": "PHONE",
+    "STREET": "ADDRESS_STREET",
+    "BUILDING": "ADDRESS_BUILDINGNUM",
+    "SECADDRESS": "ADDRESS",
+    "CITY": "ADDRESS_CITY",
+    "STATE": "ADDRESS_STATE",
+    "POSTCODE": "ADDRESS_ZIPCODE",
+    "COUNTRY": "ADDRESS_COUNTRY",
+    "BOD": "DOB",
+    "DATE": "DATE",
+    "AGE": "AGE",
+    "SEX": "SEX",
+    "IP": "IP_ADDRESS",
+    "IDCARD": "NATIONAL_ID",
+    "SOCIALNUMBER": "NATIONAL_ID",
+    "TAXNUM": "TAX_ID",
+    "PASSPORT": "PASSPORT",
+    "DRIVERLICENSE": "DRIVER_LICENSE",
+    "CREDITCARDNUMBER": "CREDIT_CARD",
+    "CARDISSUER": "ORGANIZATION",
+    "TIME": "TIME",
+    "TITLE": "TITLE",
+    "USERNAME": "USERNAME",
+    "PASS": "PASSWORD",
+    "GEOCOORD": "GEOCOORD",
 }
-# AI4Privacy numbers a person's name parts (``LASTNAME1`` first surname,
-# ``LASTNAME2`` second); the number is kept in the reported type but is not
-# part of the label map.
+# AI4Privacy numbers the parts of one person's name (``LASTNAME1`` first
+# surname, ``LASTNAME2`` second), which are one taxonomy type between them.
 _LABEL_INDEX = re.compile(r"\d+$")
 
 _DEFAULT_ENGLISH_VALIDATION_FILE = (
@@ -67,6 +73,8 @@ def _attach_building_to_street(
 ) -> list[tuple[int, int, str, str]]:
     """Relabel a building number that adjoins a street as part of that street.
 
+    Both labels are taxonomy types here, as they are everywhere downstream.
+
     The training templates merge the two into one ``<ADDRESS_STREET>``
     placeholder whenever only whitespace, a comma or a ``No.`` separates them,
     so ``12 Baker Street`` is a single replaced span there. A building number
@@ -74,38 +82,22 @@ def _attach_building_to_street(
     """
     adjusted = list(masks)
     for index, (start, end, label, value) in enumerate(masks):
-        if label != "BUILDING":
+        if label != "ADDRESS_BUILDINGNUM":
             continue
         before = masks[index - 1] if index else None
         after = masks[index + 1] if index + 1 < len(masks) else None
         adjoins = (
             before is not None
-            and before[2] == "STREET"
+            and before[2] == "ADDRESS_STREET"
             and ADDRESS_PART_GAP.match(text[before[1] : start])
         ) or (
             after is not None
-            and after[2] == "STREET"
+            and after[2] == "ADDRESS_STREET"
             and ADDRESS_PART_GAP.match(text[end : after[0]])
         )
         if adjoins:
-            adjusted[index] = (start, end, "STREET", value)
+            adjusted[index] = (start, end, "ADDRESS_STREET", value)
     return adjusted
-
-
-def _format_mask_profile(
-    entries: Sequence[tuple[int, int, str, str]],
-) -> str:
-    """Serialize mask labels and values in source occurrence order."""
-    parts: list[str] = []
-    seen: set[tuple[str, str]] = set()
-    for _, _, raw_label, value in sorted(entries):
-        label = raw_label.strip().lower()
-        key = (label, value)
-        if key in seen:
-            continue
-        seen.add(key)
-        parts.append(f"{label}: {value}")
-    return "; ".join(parts)
 
 
 class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
@@ -118,12 +110,11 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
     """
 
     annotation_source = "privacy_mask"
-    conditioning_profile_serialization = MASK_SERIALIZATION
-    targeted_fields = TARGETED_FIELDS
+    label_types = LABEL_TYPES
 
     @classmethod
-    def targeted_field(cls, pii_type: str) -> str | None:
-        return cls.targeted_fields.get(_LABEL_INDEX.sub("", str(pii_type)))
+    def canonical_type(cls, label: str) -> str:
+        return super().canonical_type(_LABEL_INDEX.sub("", str(label)))
 
     def __init__(
         self,
@@ -191,13 +182,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         if not self.languages:
             self.languages = sorted(self._observed_languages)
         self.pii_types = sorted(self._observed_labels)
-        # The profile states the values the editor is asked to replace, and
-        # nothing else: the rest of the annotation is PII it must copy.
-        self.conditioning_profile_fields = sorted(
-            label.lower()
-            for label in self._observed_labels
-            if self.targeted_field(label) is not None
-        )
 
     @classmethod
     def _parse_record(
@@ -241,19 +225,18 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                 raise ValueError(
                     f"Record {record_id!r} has a PII value/offset mismatch"
                 )
-            masks.append((start, end, label.strip(), value))
+            masks.append((start, end, cls.canonical_type(label.strip()), value))
 
         spans_by_type: dict[str, set[tuple[int, int]]] = {}
-        entries: set[tuple[int, int, str, str]] = set()
         for start, end, pii_type, value in _attach_building_to_street(
             sorted(masks), text
         ):
             spans_by_type.setdefault(pii_type, set()).add((start, end))
-            if cls.targeted_field(pii_type) is not None:
-                entries.add((start, end, pii_type, value))
-        # Nothing to condition on and nothing to rewrite: the record annotates
-        # only PII outside the profile schema.
-        if not entries:
+        # Nothing to rewrite: the record annotates only PII outside the profile
+        # schema, so every one of its tokens is a copy target.
+        if not any(
+            cls.targeted_field(pii_type) is not None for pii_type in spans_by_type
+        ):
             raise ValueError(f"Record {record_id!r} annotates no targeted PII")
 
         language = row.get("language")
@@ -267,7 +250,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                 pii_type: sorted(spans)
                 for pii_type, spans in spans_by_type.items()
             },
-            "profile_entries": sorted(entries),
         }
 
     def add_samples(self) -> None:
@@ -323,7 +305,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             record_id=record_id,
             text=str(record["text"]),
             spans_by_type=record["spans_by_type"],
-            profile_text=_format_mask_profile(record["profile_entries"]),
             extra={"language": record.get("language")},
         )
 
@@ -331,6 +312,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
 __all__ = [
     "AI4PrivacyEvalDataset",
     "DATASET_NAME",
-    "MASK_SERIALIZATION",
+    "LABEL_TYPES",
     "PINNED_REVISION",
 ]

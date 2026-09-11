@@ -232,6 +232,13 @@ python -m src.edit_regen.evaluate preset=regen/base \
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=detection \
   evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
+
+# One task at a time, so a sweep can run one GPU per benchmark. AI4Privacy
+# scores under this phase too, but only when it is named.
+python -m src.edit_regen.evaluate preset=regen/base \
+  evaluation.phase=detection \
+  'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
+  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
 ```
 
 `phase=paired` reads the checkpoint's `replacement_objective.json` and refuses
@@ -239,6 +246,10 @@ to decode with a different objective or upsample factor than the one it was
 trained under. A threshold grid is rejected on any task but English
 validation; the frozen 10k holdout runs at 0.5, or at a threshold selected on
 validation and passed as `evaluation.selection_json`, over all 10,000 records.
+`evaluation.tasks` defaults to the five transfer benchmarks and also accepts
+the three AI4Privacy tasks (English validation, the frozen English 10k
+holdout, and the six-language validation set); `phase=detection` reports a
+fixed threshold on all of them and selects on none.
 
 
 ## Layout

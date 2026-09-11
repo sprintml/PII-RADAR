@@ -66,7 +66,11 @@ from .cache_utils import (
     source_identity,
     tokenizer_fingerprint,
 )
-from .contracts import TEN_M_PROFILE_SCHEMA
+from .contracts import (
+    COMPOSED_FIELDS,
+    PII_TAXONOMY_FIELDS,
+    TEN_M_PROFILE_SCHEMA,
+)
 from .natural import (
     NATURAL_SCHEMA_VERSION,
     CachedNaturalProfileDataset,
@@ -120,39 +124,19 @@ SPLITS = ("train", "validation")
 # this document is about" in both corpora.
 SUBJECT_PERSONA = 1
 
-# Placeholder type -> the value rendered from a profile. Plain entries are 10M
-# fields; `name` and `full_address` are compositions (COMPOSED_FIELDS). Types
-# absent here (ADDRESS_BUILDINGNUM alone, DATE without a birth cue) keep their
-# template value.
+# The placeholder types rendered from a profile, and the profile field each
+# takes its value from: the shared taxonomy minus what the build keeps verbatim
+# (KEPT_TYPES below) and minus the two types it never rewrites outright
+# (a standalone ADDRESS_BUILDINGNUM, a DATE without a birth cue).
 SPAN_FIELDS: dict[str, str] = {
-    "FULL_NAME": "name",
-    "GIVEN_NAME": "given_name",
-    "SURNAME": "last_name",
-    "EMAIL": "email",
-    "PHONE": "phone_number",
-    "ADDRESS": "full_address",
-    # The pool's `address` is `street, number` / `number street`, i.e. exactly
-    # a street placeholder, or a building number and street merged (below).
-    "ADDRESS_STREET": "address",
-    "ADDRESS_CITY": "city",
-    "ADDRESS_STATE": "state",
-    "ADDRESS_ZIPCODE": "postcode",
-    "ADDRESS_COUNTRY": "country",
-    "DOB": "date_of_birth",
-    "CREDIT_CARD": "credit_card_number",
-    "DRIVER_LICENSE": "driver_license",
-    "TAX_ID": "tax_id",
-    "NATIONAL_ID": "national_id",
-    "PASSPORT": "passport",
+    pii_type: field
+    for pii_type, field in PII_TAXONOMY_FIELDS.items()
+    if pii_type not in ("AGE", "SEX", "IP_ADDRESS")
 }
 # Verbatim (`kept_pii`) labels the 10M schema does have a field for.
-KEPT_FIELDS: dict[str, str] = {"AGE": "age", "SEX": "sex", "IP_ADDRESS": "ip_address"}
-# Composed values and the fields they require. `full_address` follows the
-# pool's own `street, number, postcode, city, country` template minus what the
-# row lacks; postcode is optional because Mockaroo rows often have none.
-COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
-    "name": ("given_name", "last_name"),
-    "full_address": ("address", "city", "country"),
+KEPT_FIELDS: dict[str, str] = {
+    pii_type: PII_TAXONOMY_FIELDS[pii_type]
+    for pii_type in ("AGE", "SEX", "IP_ADDRESS")
 }
 # OpenPII labels birth dates DATE like any other date; a DATE is a birth date
 # only when the text right before it says so.

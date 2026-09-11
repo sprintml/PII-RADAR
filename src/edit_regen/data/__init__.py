@@ -44,7 +44,6 @@ _EXPORTS = {
     "resolve_target": (".registry", "resolve_target"),
     "CachedNaturalProfileDataset": (".natural", "CachedNaturalProfileDataset"),
     "PrivasisEvalDataset": (".profiles.evaluation", "PrivasisEvalDataset"),
-    "format_profile": (".profiles.evaluation", "format_profile"),
     "AI4PrivacyEvalDataset": (".pii_masking", "AI4PrivacyEvalDataset"),
     "SPYEvalDataset": (".spy", "SPYEvalDataset"),
     "ExternalPIIEvalDataset": (".external_pii", "ExternalPIIEvalDataset"),
