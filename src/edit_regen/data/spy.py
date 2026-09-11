@@ -84,14 +84,26 @@ PII_ENT_PROVIDERS: dict[str, tuple[Callable[[Any], str], ...]] = {
 }
 SPY_PII_TYPES = tuple(sorted(PII_ENT_PROVIDERS))
 
+# SPY type -> the 10M profile field whose value replaces it. ``URL`` and
+# ``USERNAME`` are absent: the profile schema has no field for them, so the
+# editor is trained to copy them and they are scored as copy targets.
+TARGETED_FIELDS: dict[str, str] = {
+    "ADDRESS": "full_address",
+    "EMAIL": "email",
+    "ID_NUM": "national_id",
+    "NAME": "name",
+    "PHONE_NUM": "phone_number",
+}
+
 
 def format_spy_profile(values: Mapping[str, str]) -> str:
     """Serialize a record's PII values as lowercased ``label: value`` pairs.
 
     Matches the AI4Privacy serialization so the two external detection tasks
     condition the encoder the same way. Labels stay SPY's own (``phone_num``,
-    ``username``, ``id_num``) rather than being remapped onto
-    :data:`~src.edit_regen.data.contracts.PROFILE_KEYS`.
+    ``id_num``) rather than being remapped onto
+    :data:`~src.edit_regen.data.contracts.PROFILE_KEYS`. The caller passes the
+    targeted values only.
     """
     return "; ".join(
         f"{pii_type.lower()}: {values[pii_type]}" for pii_type in sorted(values)
@@ -149,6 +161,7 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
 
     annotation_source = "placeholder_substitution"
     conditioning_profile_serialization = SPY_SERIALIZATION
+    targeted_fields = TARGETED_FIELDS
 
     def __init__(
         self,
@@ -202,8 +215,11 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             **kwargs,
         )
         self.pii_types = sorted(self._observed_labels)
+        # The profile states only what the editor is asked to replace.
         self.conditioning_profile_fields = sorted(
-            label.lower() for label in self._observed_labels
+            label.lower()
+            for label in self._observed_labels
+            if self.targeted_field(label) is not None
         )
 
     def _parse_record(
@@ -256,6 +272,12 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             annotated.append((position, pii_type))
         if not annotated:
             raise ValueError(f"Record {record_id!r} has no annotated PII")
+        if not any(
+            self.targeted_field(pii_type) is not None for _, pii_type in annotated
+        ):
+            # Only URLs and usernames: nothing to condition on, nothing to
+            # rewrite.
+            raise ValueError(f"Record {record_id!r} annotates no targeted PII")
 
         values = generate_record_values(
             {pii_type for _, pii_type in annotated},
@@ -332,7 +354,13 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             record_id=str(record["record_id"]),
             text=str(record["text"]),
             spans_by_type=record["spans_by_type"],
-            profile_text=format_spy_profile(record["values"]),
+            profile_text=format_spy_profile(
+                {
+                    pii_type: value
+                    for pii_type, value in record["values"].items()
+                    if self.targeted_field(pii_type) is not None
+                }
+            ),
         )
 
 
@@ -355,6 +383,7 @@ __all__ = [
     "SPY_PII_TYPES",
     "SPY_SERIALIZATION",
     "SPYEvalDataset",
+    "TARGETED_FIELDS",
     "format_spy_profile",
     "generate_record_values",
 ]

@@ -126,28 +126,30 @@ def test_ai4privacy_dataset_preserves_types_and_encodes_mask_profile(
     assert dataset.source_record_count == 3
     assert dataset.skipped_record_count == 2
     assert dataset.pii_types == ["EMAIL", "TIME"]
-    assert dataset.conditioning_profile_fields == ["email", "time"]
+    # TIME is annotated but has no profile field, so it is neither conditioned
+    # on nor asked for: the editor is trained to copy it.
+    assert dataset.targeted_pii_types == sorted(pii_masking.TARGETED_FIELDS)
+    assert dataset.conditioning_profile_fields == ["email"]
     assert (
         dataset.conditioning_profile_serialization
-        == "ai4privacy-privacy-mask-v1"
+        == "ai4privacy-targeted-mask-v1"
     )
 
     sample = dataset[0]
     assert set(sample["pii_positions"]) == {"EMAIL", "TIME"}
-    pii_positions = {
-        position
-        for positions in sample["pii_positions"].values()
-        for position in positions
-    }
-    assert pii_positions
+    assert sample["pii_positions"]["EMAIL"] and sample["pii_positions"]["TIME"]
     assert all(
         sample["labels"][position] == sample["input_ids"][position]
-        for position in pii_positions
+        for position in sample["pii_positions"]["EMAIL"]
+    )
+    assert all(
+        sample["labels"][position] == dataset.copy_token_id
+        for position in sample["pii_positions"]["TIME"]
     )
     assert sample["labels"][-1] == dataset.copy_token_id
     assert sample["encoder_input_ids"] == [101, 17, 102]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == ["email: ada@example.test; time: 10:30"]
+    assert encoder.texts == ["email: ada@example.test"]
 
 
 def test_ai4privacy_num_samples_stops_after_requested_valid_rows(

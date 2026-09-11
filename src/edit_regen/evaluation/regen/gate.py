@@ -5,6 +5,12 @@ profiles, so their gate metrics are the meaningful ones and replacement
 accuracy on them would be same-value reconstruction. Ground-truth labels only
 define scoring masks and never enter the model, and the caller's training mode
 is restored — so this is usable from a training callback as well as the CLI.
+
+The positives are the PII the editor targets, which is the PII its profile
+schema has a field for. These corpora also annotate types it is trained to copy
+(times, usernames, titles); those tokens are copy targets here, and how often
+the gate edits them anyway is reported per type as ``off_target_metrics``
+rather than as a missed edit.
 """
 
 from __future__ import annotations
@@ -69,6 +75,24 @@ def select_validation_threshold(result: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _accumulate_types(
+    masks: dict[str, torch.Tensor],
+    *,
+    predicted_edit: torch.Tensor,
+    totals: dict[str, torch.Tensor],
+    samples: dict[str, int],
+) -> None:
+    """Add one batch's per-type [edited, not edited] counts, per threshold."""
+    for pii_type, mask in masks.items():
+        hits = (predicted_edit & mask.unsqueeze(-1)).sum((0, 1))
+        pair = torch.stack((hits, mask.sum() - hits), dim=-1)
+        if pii_type not in totals:
+            totals[pii_type] = torch.zeros_like(pair)
+            samples[pii_type] = 0
+        totals[pii_type] += pair
+        samples[pii_type] += int(mask.any(dim=1).sum())
+
+
 @torch.inference_mode()
 def evaluate_gate_model(
     *, model, dataset, collator, device,
@@ -92,6 +116,11 @@ def evaluate_gate_model(
     counts = torch.zeros((len(thresholds), 4), dtype=torch.long, device=device)
     per_type: dict[str, torch.Tensor] = {}
     per_type_samples: dict[str, int] = {}
+    per_off_type: dict[str, torch.Tensor] = {}
+    per_off_type_samples: dict[str, int] = {}
+    off_target_counts = torch.zeros(
+        (len(thresholds), 2), dtype=torch.long, device=device
+    )
     was_training = model.training
     started = time.perf_counter()
     seen = 0
@@ -120,7 +149,7 @@ def evaluate_gate_model(
                 vocab_size=int(model.get_output_embeddings().out_features),
                 copy_token_id=int(model.copy_token_id),
             )
-            typed_masks = _pii_type_masks(
+            typed_masks, off_target_masks = _pii_type_masks(
                 batch=batch, valid_mask=copy | edit, edit_mask=edit,
                 padding_side=collator.tokenizer.padding_side,
             )
@@ -130,20 +159,31 @@ def evaluate_gate_model(
             counts += torch.stack(
                 (tp, fp, edit.sum() - tp, copy.sum() - fp), dim=-1
             )
-            for pii_type, mask in typed_masks.items():
-                hits = (predicted_edit & mask.unsqueeze(-1)).sum((0, 1))
-                pair = torch.stack((hits, mask.sum() - hits), dim=-1)
-                if pii_type not in per_type:
-                    per_type[pii_type] = torch.zeros_like(pair)
-                    per_type_samples[pii_type] = 0
-                per_type[pii_type] += pair
-                per_type_samples[pii_type] += int(mask.any(dim=1).sum())
+            _accumulate_types(
+                typed_masks, predicted_edit=predicted_edit,
+                totals=per_type, samples=per_type_samples,
+            )
+            _accumulate_types(
+                off_target_masks, predicted_edit=predicted_edit,
+                totals=per_off_type, samples=per_off_type_samples,
+            )
+            if off_target_masks:
+                # Types may share a token, so the aggregate counts the union.
+                union = torch.stack(list(off_target_masks.values())).any(dim=0)
+                edited = (predicted_edit & union.unsqueeze(-1)).sum((0, 1))
+                off_target_counts += torch.stack(
+                    (edited, union.sum() - edited), dim=-1
+                )
             seen += labels.shape[0]
     finally:
         model.train(was_training)
     if not seen:
         raise ValueError("Evaluation dataset produced no examples")
     host_types = {name: value.cpu().tolist() for name, value in per_type.items()}
+    host_off_types = {
+        name: value.cpu().tolist() for name, value in per_off_type.items()
+    }
+    host_off_counts = off_target_counts.cpu().tolist()
     rows = []
     for i, (threshold, values) in enumerate(
         zip(thresholds, counts.cpu().tolist(), strict=True)
@@ -156,10 +196,27 @@ def evaluate_gate_model(
                 "edit_count": tp + fn, "recall": tp / (tp + fn),
                 "sample_count": per_type_samples[name],
             }
+        off_types = {}
+        for name, type_counts in sorted(host_off_types.items()):
+            edited, copied = type_counts[i]
+            off_types[name] = {
+                "edited_tokens": edited, "copied_tokens": copied,
+                "token_count": edited + copied,
+                "edit_rate": edited / (edited + copied),
+                "sample_count": per_off_type_samples[name],
+            }
+        edited, copied = host_off_counts[i]
         rows.append({
             "copy_threshold": threshold,
             **gate_rates(values),
+            # The share of PII the editor does not target that the gate edits
+            # anyway; these tokens are copy targets, so this is part of `fpr`.
+            "off_target_edit_rate": (
+                edited / (edited + copied) if edited + copied else 0.0
+            ),
+            "off_target_tokens": edited + copied,
             "pii_type_metrics": types,
+            "off_target_metrics": off_types,
         })
     return {
         "sample_count": seen,

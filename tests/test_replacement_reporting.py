@@ -155,10 +155,17 @@ def _validation_result():
             "true_positives": 6, "false_positives": 2,
             "false_negatives": 2, "true_negatives": 90,
             "precision": 0.75, "recall": recall, "f1": f1, "fpr": fpr,
+            "off_target_edit_rate": 0.05, "off_target_tokens": 20,
             "pii_type_metrics": {
                 "EMAIL": {
                     "true_positives": 3, "false_negatives": 1,
                     "edit_count": 4, "recall": 0.75, "sample_count": 4,
+                },
+            },
+            "off_target_metrics": {
+                "TIME": {
+                    "edited_tokens": 1, "copied_tokens": 19,
+                    "token_count": 20, "edit_rate": 0.05, "sample_count": 6,
                 },
             },
         }
@@ -200,6 +207,11 @@ def test_validation_logs_split_detection_from_replacement():
     assert logs["valid_detect/best_copy_threshold"] == pytest.approx(0.75)
     assert logs["valid_detect/sweep/f1@0.75"] == pytest.approx(0.8)
     assert logs["valid_detect/pii_recall/EMAIL"] == pytest.approx(0.75)
+    # PII the editor never rewrites is a copy target, reported as an off-target
+    # edit rate rather than as a missed detection.
+    assert "valid_detect/pii_recall/TIME" not in logs
+    assert logs["valid_detect/off_target_rate/TIME"] == pytest.approx(0.05)
+    assert logs["valid_detect/off_target_edit_rate"] == pytest.approx(0.05)
     assert logs["valid_detect/eligible_for_selection"] == 1.0
     assert logs["valid_replace/token_error_rate"] == pytest.approx(0.25)
     assert logs["valid_replace/empty_span_fraction"] == pytest.approx(0.1)

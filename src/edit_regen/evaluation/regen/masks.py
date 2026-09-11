@@ -1,4 +1,12 @@
-"""Align per-sample PII annotations with a padded evaluation batch."""
+"""Align per-sample PII annotations with a padded evaluation batch.
+
+An annotated type is either *targeted* -- the editor rewrites it, so its tokens
+are the ground-truth edits -- or *off target*: PII the profile schema has no
+field for, which the editor is trained to copy and which is therefore scored as
+a copy target, not as a missed edit. The dataset decides which is which and
+resolves any token the two share in favour of the edit, so here the split is
+read back off the edit mask and the contract is asserted.
+"""
 
 from __future__ import annotations
 
@@ -14,8 +22,12 @@ def _pii_type_masks(
     valid_mask: torch.Tensor,
     edit_mask: torch.Tensor,
     padding_side: str,
-) -> dict[str, torch.Tensor]:
-    """Align unpadded per-sample PII positions with a padded token batch."""
+) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Align unpadded per-sample PII positions with a padded token batch.
+
+    Returns the targeted masks, whose union is exactly ``edit_mask``, and the
+    off-target masks, which are disjoint from it.
+    """
     if valid_mask.shape != edit_mask.shape or valid_mask.ndim != 2:
         raise ValueError("Valid and edit masks must have matching [B, T] shapes.")
     if padding_side not in {"left", "right"}:
@@ -82,14 +94,26 @@ def _pii_type_masks(
             )
             type_mask[row_index, sorted(positions)] = True
 
+    targeted: dict[str, torch.Tensor] = {}
+    off_target: dict[str, torch.Tensor] = {}
     union = torch.zeros_like(edit_mask, dtype=torch.bool)
-    for type_mask in masks.values():
-        union |= type_mask
+    for pii_type, type_mask in masks.items():
+        edited = type_mask & edit_mask
+        if torch.equal(edited, type_mask):
+            targeted[pii_type] = type_mask
+            union |= type_mask
+        elif not edited.any():
+            off_target[pii_type] = type_mask
+        else:
+            raise ValueError(
+                f"PII positions for {pii_type!r} are partly edits and partly "
+                "copies; the dataset must assign each token to one of them."
+            )
     if not torch.equal(union, edit_mask):
         raise ValueError(
             "The union of pii_positions must exactly match ground-truth edit tokens."
         )
-    return masks
+    return targeted, off_target
 
 
 # The historical private name; imported directly by tests and experiments.

@@ -5,7 +5,9 @@ evaluation loop cannot score it. This callback runs the detection benchmark on
 rank zero at a fixed cadence, selects the saved checkpoint on it, and records
 the replacement diagnostic beside it. Both land in ``validation.jsonl`` in full
 and in W&B as the ``valid_detect``/``valid_replace`` metric groups; only a
-collapse warning reaches the console.
+collapse warning reaches the console. Detection is scored over the PII the
+editor targets -- the benchmark's other annotated types are PII it is trained
+to copy, reported as off-target edits instead of missed ones.
 
 Rank zero does the work inside :func:`main_process_call`, so peers wait there
 rather than entering the next backward pass, and a reporting failure reaches
@@ -68,7 +70,8 @@ def replacement_metadata(model) -> dict[str, Any]:
 
 
 def _compact(row: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in row.items() if key != "pii_type_metrics"}
+    per_type = ("pii_type_metrics", "off_target_metrics")
+    return {key: value for key, value in row.items() if key not in per_type}
 
 
 class ReplacementValidationCallback(TrainerCallback):

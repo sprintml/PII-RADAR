@@ -21,7 +21,7 @@ import torch
 from transformers import AutoModel
 
 # The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
-MODEL = str(Path(__file__).resolve().parent.parent / "hub" / "ReGen")
+MODEL = "/storage4/multimodal_memorization/regen/hub/ReGen"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
 )

@@ -172,6 +172,8 @@ def evaluate_configured_regen(
         "annotation_source",
         "source_record_count",
         "pii_types",
+        # Which of those types count as edits; the rest are copy targets.
+        "targeted_pii_types",
         # SPY renders its values at load time, so the generator seed and
         # library version are part of the dataset's identity.
         "faker_seed",

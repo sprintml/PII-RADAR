@@ -79,7 +79,7 @@ def test_copy_edit_metrics_split_edit_tokens_by_pii_type():
 def test_pii_type_masks_align_unpadded_positions_with_padding(
     padding_side, valid_mask, edit_mask, expected_name
 ):
-    masks = _pii_type_masks(
+    masks, off_target = _pii_type_masks(
         batch={
             "other_fields": {
                 "pii_positions": [
@@ -95,6 +95,7 @@ def test_pii_type_masks_align_unpadded_positions_with_padding(
     assert masks["name"].tolist() == expected_name
     assert masks["email"].sum().item() == 1
     assert masks["phone"].sum().item() == 1
+    assert off_target == {}
 
 
 def test_pii_type_masks_reject_annotations_that_do_not_cover_edits():
@@ -103,6 +104,31 @@ def test_pii_type_masks_reject_annotations_that_do_not_cover_edits():
             batch={"other_fields": {"pii_positions": [{"email": [1]}]}},
             valid_mask=torch.tensor([[True, True, True]]),
             edit_mask=torch.tensor([[False, True, True]]),
+            padding_side="right",
+        )
+
+
+def test_pii_type_masks_separate_annotated_types_the_editor_copies():
+    targeted, off_target = _pii_type_masks(
+        batch={
+            "other_fields": {
+                "pii_positions": [{"email": [1], "time": [2]}],
+            }
+        },
+        valid_mask=torch.tensor([[True, True, True]]),
+        edit_mask=torch.tensor([[False, True, False]]),
+        padding_side="right",
+    )
+    assert list(targeted) == ["email"]
+    assert off_target["time"].tolist() == [[False, False, True]]
+
+
+def test_pii_type_masks_reject_a_type_that_is_half_edited():
+    with pytest.raises(ValueError, match="partly edits"):
+        _pii_type_masks(
+            batch={"other_fields": {"pii_positions": [{"email": [1, 2]}]}},
+            valid_mask=torch.tensor([[True, True, True]]),
+            edit_mask=torch.tensor([[False, True, False]]),
             padding_side="right",
         )
 

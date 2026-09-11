@@ -18,6 +18,11 @@ A subclass supplies:
     Turns one ``self.samples`` entry into a :class:`ResolvedRecord`: the text to
     evaluate, the annotated character spans grouped by PII type, and the
     conditioning profile text.
+
+``targeted_fields``
+    Which of its annotation labels the editor actually rewrites, and from which
+    profile field. Everything else the corpus annotates is PII the editor is
+    trained to *copy*, and is scored as such.
 """
 
 from __future__ import annotations
@@ -73,6 +78,14 @@ class ExternalPIIEvalDataset(TaskDataset):
     # position lists in its ``pii_positions`` mapping.
     require_tokenized_pii = True
 
+    # Annotation label -> the profile field whose value replaces it. A label
+    # absent from this map is PII the editor never rewrites: the training
+    # templates keep such placeholders verbatim in both renderings, which is
+    # copy supervision. Scoring it as a missed edit would penalize the model
+    # for doing what it was trained to do, so it is a copy target here too and
+    # is reported separately as an off-target edit.
+    targeted_fields: Mapping[str, str] = {}
+
     def __init__(
         self,
         args: DataArguments,
@@ -124,6 +137,16 @@ class ExternalPIIEvalDataset(TaskDataset):
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         raise NotImplementedError
+
+    @classmethod
+    def targeted_field(cls, pii_type: str) -> str | None:
+        """The profile field a label is rewritten from, or ``None`` if copied."""
+        return cls.targeted_fields.get(str(pii_type))
+
+    @property
+    def targeted_pii_types(self) -> list[str]:
+        """The annotation labels this task scores as edits (artifact provenance)."""
+        return sorted(self.targeted_fields)
 
     def _tokenize(
         self,
@@ -200,15 +223,30 @@ class ExternalPIIEvalDataset(TaskDataset):
         record = self._resolve_record(index)
         input_ids, offsets = self._tokenize(record.text, record_id=record.record_id)
         pii_positions = token_positions_for_spans(offsets, record.spans_by_type)
-        pii_token_positions = {
-            position for positions in pii_positions.values() for position in positions
+        edit_positions = {
+            position
+            for pii_type, positions in pii_positions.items()
+            if self.targeted_field(pii_type) is not None
+            for position in positions
         }
-        if self.require_tokenized_pii and not pii_token_positions:
+        # A token an off-target span shares with a targeted one is an edit: the
+        # replacement rewrites it, so it cannot also be scored as copied. This
+        # keeps every annotated type either wholly inside the edit mask or
+        # wholly outside it, which is what the evaluation masks assert.
+        pii_positions = {
+            pii_type: (
+                positions
+                if self.targeted_field(pii_type) is not None
+                else [p for p in positions if p not in edit_positions]
+            )
+            for pii_type, positions in pii_positions.items()
+        }
+        if self.require_tokenized_pii and not edit_positions:
             raise ValueError(
-                f"Record {record.record_id!r} has no tokenized PII positions"
+                f"Record {record.record_id!r} has no tokenized targeted PII positions"
             )
         labels = [
-            token_id if position in pii_token_positions else self.copy_token_id
+            token_id if position in edit_positions else self.copy_token_id
             for position, token_id in enumerate(input_ids)
         ]
         sample: dict[str, Any] = {

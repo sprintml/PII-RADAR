@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -13,14 +14,82 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 from src.edit_regen.config import DataArguments
 
 from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
+from .templates import ADDRESS_PART_GAP
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
 PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
-MASK_SERIALIZATION = "ai4privacy-privacy-mask-v1"
+# Only the labels the editor rewrites reach the conditioning profile, so the
+# serialization is not the one older artifacts recorded.
+MASK_SERIALIZATION = "ai4privacy-targeted-mask-v1"
+
+# AI4Privacy label -> the 10M profile field whose value replaces it, following
+# the same label map the training templates were built with (see
+# ``dataset_templates`` and :data:`~src.edit_regen.data.templates.SPAN_FIELDS`).
+# A label absent here is PII the editor is trained to copy: TIME, DATE without
+# a birth cue, TITLE, USERNAME, PASS, GEOCOORD, CARDISSUER, and a BUILDING that
+# does not adjoin a street.
+TARGETED_FIELDS: dict[str, str] = {
+    "GIVENNAME": "given_name",
+    "MIDDLENAME": "given_name",
+    "LASTNAME": "last_name",
+    "EMAIL": "email",
+    "TEL": "phone_number",
+    "STREET": "address",
+    "SECADDRESS": "full_address",
+    "CITY": "city",
+    "STATE": "state",
+    "POSTCODE": "postcode",
+    "COUNTRY": "country",
+    "BOD": "date_of_birth",
+    "AGE": "age",
+    "SEX": "sex",
+    "IP": "ip_address",
+    "IDCARD": "national_id",
+    "SOCIALNUMBER": "national_id",
+    "TAXNUM": "tax_id",
+    "PASSPORT": "passport",
+    "DRIVERLICENSE": "driver_license",
+    "CREDITCARDNUMBER": "credit_card_number",
+}
+# AI4Privacy numbers a person's name parts (``LASTNAME1`` first surname,
+# ``LASTNAME2`` second); the number is kept in the reported type but is not
+# part of the label map.
+_LABEL_INDEX = re.compile(r"\d+$")
 
 _DEFAULT_ENGLISH_VALIDATION_FILE = (
     "data/validation/1english_openpii_8k.jsonl"
 )
+
+
+def _attach_building_to_street(
+    masks: Sequence[tuple[int, int, str, str]],
+    text: str,
+) -> list[tuple[int, int, str, str]]:
+    """Relabel a building number that adjoins a street as part of that street.
+
+    The training templates merge the two into one ``<ADDRESS_STREET>``
+    placeholder whenever only whitespace, a comma or a ``No.`` separates them,
+    so ``12 Baker Street`` is a single replaced span there. A building number
+    standing alone keeps its template value, and stays a copy target here.
+    """
+    adjusted = list(masks)
+    for index, (start, end, label, value) in enumerate(masks):
+        if label != "BUILDING":
+            continue
+        before = masks[index - 1] if index else None
+        after = masks[index + 1] if index + 1 < len(masks) else None
+        adjoins = (
+            before is not None
+            and before[2] == "STREET"
+            and ADDRESS_PART_GAP.match(text[before[1] : start])
+        ) or (
+            after is not None
+            and after[2] == "STREET"
+            and ADDRESS_PART_GAP.match(text[end : after[0]])
+        )
+        if adjoins:
+            adjusted[index] = (start, end, "STREET", value)
+    return adjusted
 
 
 def _format_mask_profile(
@@ -50,6 +119,11 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
 
     annotation_source = "privacy_mask"
     conditioning_profile_serialization = MASK_SERIALIZATION
+    targeted_fields = TARGETED_FIELDS
+
+    @classmethod
+    def targeted_field(cls, pii_type: str) -> str | None:
+        return cls.targeted_fields.get(_LABEL_INDEX.sub("", str(pii_type)))
 
     def __init__(
         self,
@@ -116,13 +190,18 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         )
         if not self.languages:
             self.languages = sorted(self._observed_languages)
-        self.conditioning_profile_fields = sorted(
-            label.lower() for label in self._observed_labels
-        )
         self.pii_types = sorted(self._observed_labels)
+        # The profile states the values the editor is asked to replace, and
+        # nothing else: the rest of the annotation is PII it must copy.
+        self.conditioning_profile_fields = sorted(
+            label.lower()
+            for label in self._observed_labels
+            if self.targeted_field(label) is not None
+        )
 
-    @staticmethod
+    @classmethod
     def _parse_record(
+        cls,
         row: Mapping[str, Any],
         *,
         source_file: str,
@@ -140,8 +219,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         if not raw_masks:
             raise ValueError(f"Record {record_id!r} has no PII masks")
 
-        spans_by_type: dict[str, set[tuple[int, int]]] = {}
-        entries: set[tuple[int, int, str, str]] = set()
+        masks: list[tuple[int, int, str, str]] = []
         for raw_mask in raw_masks:
             if not isinstance(raw_mask, Mapping):
                 raise ValueError(f"Record {record_id!r} has a non-mapping mask")
@@ -163,9 +241,20 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                 raise ValueError(
                     f"Record {record_id!r} has a PII value/offset mismatch"
                 )
-            normalized_label = label.strip()
-            spans_by_type.setdefault(normalized_label, set()).add((start, end))
-            entries.add((start, end, normalized_label, value))
+            masks.append((start, end, label.strip(), value))
+
+        spans_by_type: dict[str, set[tuple[int, int]]] = {}
+        entries: set[tuple[int, int, str, str]] = set()
+        for start, end, pii_type, value in _attach_building_to_street(
+            sorted(masks), text
+        ):
+            spans_by_type.setdefault(pii_type, set()).add((start, end))
+            if cls.targeted_field(pii_type) is not None:
+                entries.add((start, end, pii_type, value))
+        # Nothing to condition on and nothing to rewrite: the record annotates
+        # only PII outside the profile schema.
+        if not entries:
+            raise ValueError(f"Record {record_id!r} annotates no targeted PII")
 
         language = row.get("language")
         if language is not None and not isinstance(language, str):

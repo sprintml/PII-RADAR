@@ -235,18 +235,9 @@ REAL_DDIM = Path(hub_export.DEFAULT_DDIM)
 REAL_POOL = Path(hub_export.DEFAULT_POOL)
 
 
-def _real_regen_is_single_pass() -> bool:
-    sidecar = REAL_REGEN.parent / "replacement_objective.json"
-    if not sidecar.is_file():
-        return False
-    import json
-
-    return json.loads(sidecar.read_text()).get("objective") == "single-pass-expanded-ctc-v1"
-
-
 @pytest.mark.skipif(
-    not (REAL_REGEN.is_file() and REAL_DDIM.is_file() and REAL_POOL.is_dir() and _real_regen_is_single_pass()),
-    reason="a single-pass ReGen checkpoint, the DDIM checkpoint and the 10M pool cache are not all on this host",
+    not (REAL_REGEN.is_file() and REAL_DDIM.is_file() and REAL_POOL.is_dir()),
+    reason="the released ReGen and DDIM checkpoints and the 10M pool cache are not all on this host",
 )
 def test_export_parity_with_training_code(tmp_path):
     output = hub_export.export(output=tmp_path / "ReGen", layout_rows=20_000, allow_vae_mismatch=True)

@@ -54,7 +54,7 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
     fields = (
         "revision", "data_files", "source_record_count", "skipped_record_count",
         "conditioning_profile_serialization", "conditioning_profile_fields",
-        "same_value_targets",
+        "same_value_targets", "targeted_pii_types",
     )
     metadata = {"task": task, "sample_count": len(dataset)}
     for field in fields:

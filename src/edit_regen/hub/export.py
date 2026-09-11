@@ -25,18 +25,16 @@ from transformers import AutoTokenizer, ModernBertConfig, Qwen3Config, Qwen3ForC
 
 from src.edit_regen.data.contracts import PROFILE_TOKEN_ROLE_VALUE, TEN_M_PROFILE_KEYS
 from src.edit_regen.hub.modeling_regen import (
-    EXPANDED_CTC_OBJECTIVE,
     PROFILE_FIELDS,
-    REPLACEMENT_OBJECTIVES,
+    REPLACEMENT_OBJECTIVE,
     ReGenConfig,
     ReGenModel,
 )
 
-DEFAULT_REGEN = "outputs/regen/dclm_normal_500k_posterior_v3/best_validation/model.pth"
-# The lineage-matched prior (ddim_new_vae_inc_beta, same VAE as the ReGen warm start) lives on the
-# cluster; this one shares the pool and slot layout but descends from the 10M_vae_fin VAE, so
-# exporting it needs --allow-vae-mismatch.
-DEFAULT_DDIM = "outputs/profile_ddim/ddim_const_lr_bigger/checkpoint-7746/model.pth"
+# The released trio: the template-trained editor, and the prior and VAE it
+# shares a latent space with (one lineage, so no --allow-vae-mismatch).
+DEFAULT_REGEN = "outputs/regen/regen_cheaper_ctc/model.pth"
+DEFAULT_DDIM = "outputs/profile_ddim/ddim_10M_big_smooth/model.pth"
 VAE_ROOT = Path("outputs/profile_reconstruction")
 DEFAULT_POOL = (
     "data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -73,9 +71,12 @@ def _expect(metadata: dict[str, Any], **expected: Any) -> None:
 # --------------------------------------------------------------------------
 
 
-def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor], dict[str, Any]]:
-    """Return the ReGen metadata, its state dict and the replacement-objective sidecar."""
-    path = Path(path)
+def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+    """Return the ReGen metadata and state dict after structural checks.
+
+    The envelope records the objective the checkpoint was trained under; the
+    exported model implements exactly one, so anything else is refused here.
+    """
     metadata, state = load_envelope(path)
     _expect(
         metadata,
@@ -86,16 +87,11 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
         encoder_output_slots=4,
         qwen_attention_mode="bidirectional",
         encoder_kind="modernbert",
+        objective=REPLACEMENT_OBJECTIVE,
     )
-    for candidate in (path.parent / "replacement_objective.json", path.parent.parent / "replacement_objective.json"):
-        if candidate.is_file():
-            sidecar = json.loads(candidate.read_text())
-            break
-    else:
-        raise FileNotFoundError(f"no replacement_objective.json next to {path}")
-    if sidecar.get("objective") not in REPLACEMENT_OBJECTIVES or "upsample_factor" not in sidecar:
-        raise ValueError(f"unsupported replacement objective in {sidecar}")
-    return metadata, state, sidecar
+    if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
+        raise ValueError("the checkpoint does not record a usable CTC frame factor and blank")
+    return metadata, state
 
 
 def load_ddim(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
@@ -259,7 +255,6 @@ def fit_layout_prior(pool_cache: str | Path, max_rows: int | None = None) -> dic
 def build_config(
     *,
     regen_metadata: dict[str, Any],
-    sidecar: dict[str, Any],
     ddim_metadata: dict[str, Any],
     layout: dict[str, Any],
     llm_config: Qwen3Config,
@@ -277,8 +272,8 @@ def build_config(
         raise ValueError("posterior width and DDIM latent width differ")
     if list(lora["targets"]) != ["q_proj", "k_proj", "v_proj", "o_proj"]:
         raise ValueError(f"unexpected LoRA targets {lora['targets']}")
-    if int(sidecar["blank_token_id"]) != pad_token_id:
-        raise ValueError("the replacement slot token is expected to be PAD")
+    if int(regen_metadata["slot_token_id"]) != pad_token_id:
+        raise ValueError("the CTC blank is expected to be PAD")
     return ReGenConfig(
         llm_config=llm_config,
         encoder_config=encoder_config,
@@ -292,9 +287,9 @@ def build_config(
         lora_rank=int(lora["rank"]),
         lora_alpha=float(lora["alpha"]),
         lora_targets=tuple(lora["targets"]),
-        replacement_objective=str(sidecar["objective"]),
-        upsample_factor=int(sidecar["upsample_factor"]),
-        slot_token_id=int(sidecar["blank_token_id"]),
+        replacement_objective=str(regen_metadata["objective"]),
+        upsample_factor=int(regen_metadata["upsample_factor"]),
+        slot_token_id=int(regen_metadata["slot_token_id"]),
         pad_token_id=pad_token_id,
         eos_token_id=eos_token_id,
         copy_thr=0.5,
@@ -361,7 +356,7 @@ def export(
     if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
         raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
     output = Path(output)
-    regen_metadata, regen_state, sidecar = load_regen(regen_path)
+    regen_metadata, regen_state = load_regen(regen_path)
     ddim_metadata, ddim_state = load_ddim(ddim_path)
     vae_path = Path(vae_path) if vae_path is not None else local_vae_path(ddim_metadata)
     vae_metadata, vae_state = load_vae(
@@ -398,7 +393,7 @@ def export(
     provenance = {
         "regen_checkpoint": str(Path(regen_path).resolve()),
         "regen_sha256": sha256_file(regen_path),
-        "regen_objective": sidecar,
+        "regen_objective": regen_metadata["objective"],
         "ddim_checkpoint": str(Path(ddim_path).resolve()),
         "ddim_sha256": sha256_file(ddim_path),
         "vae_checkpoint": str(vae_path.resolve()),
@@ -418,7 +413,6 @@ def export(
     }
     config = build_config(
         regen_metadata=regen_metadata,
-        sidecar=sidecar,
         ddim_metadata=ddim_metadata,
         layout=layout,
         llm_config=llm_config,
@@ -432,8 +426,7 @@ def export(
     # Mirror the training dtypes: bf16 decoder and heads, fp32 everywhere else.
     model.model.to(torch.bfloat16)
     model.copy_gate.to(torch.bfloat16)
-    if model.frame_expand is not None:
-        model.frame_expand.to(torch.bfloat16)
+    model.frame_expand.to(torch.bfloat16)
     for name, parameter in model.model.named_parameters():
         if name.endswith(("lora_A", "lora_B")):
             parameter.data = parameter.data.float()
@@ -518,26 +511,7 @@ def _regeneration_report(
 
 
 def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
-    """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen.
-
-    Only the current objective has a training-time counterpart: the repository's
-    model expands frames from one position per token, so a pre-frame_expand
-    checkpoint has nothing to be compared against and is exercised on its own.
-    Its encoder and posterior are still checked against the source VAE by
-    :func:`verify_ddim`.
-    """
-    objective = str(exported.config.replacement_objective)
-    if objective != EXPANDED_CTC_OBJECTIVE:
-        input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
-        with torch.no_grad():
-            latents = exported.encode_profiles(profile_ids, profile_mask)
-            report = _regeneration_report(exported, input_ids, attention_mask, latents)
-        return {
-            "objective": objective,
-            "upsample_factor": int(exported.config.upsample_factor),
-            "verified_against_training_code": False,
-            **report,
-        }
+    """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
     from src.edit_regen.config import args_from_config, compose_config
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
 
@@ -557,7 +531,7 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
     valid = attention_mask.bool()
     report: dict[str, Any] = {
-        "objective": objective,
+        "objective": str(exported.config.replacement_objective),
         "upsample_factor": int(exported.config.upsample_factor),
         "verified_against_training_code": True,
     }
@@ -574,10 +548,8 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
             raise AssertionError(f"profile latents differ: {report['latent_max_abs_diff_vs_regen_encoder']}")
         latents = reference_latents
 
-        hidden = exported._backbone(
-            *exported.decoder_inputs(input_ids, attention_mask), exported.projector(latents)
-        )
-        probabilities = exported.copy_gate(exported.token_states(hidden)).squeeze(-1).sigmoid().float()
+        hidden = exported._backbone(input_ids, attention_mask, exported.projector(latents))
+        probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
         reference_hidden = reference.forward_backbone(
             input_ids=input_ids, attention_mask=attention_mask, profile_code=reference_code
         )

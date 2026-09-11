@@ -16,20 +16,14 @@ bidirectional Qwen3-0.6B with rank-64 LoRA on the attention projections reads
 the greedy CTC decode (collapse repeats, drop PAD blanks) of the argmax over
 the span's CTC frames.  Copied source tokens are preserved exactly.
 
-A replacement may be longer than the span it replaces, and ``upsample_factor``
-CTC frames per source token buy that room.  Where those frames come from is the
-checkpoint's ``replacement_objective``:
-
-``single-pass-expanded-ctc-v1``
-    The decoder reads one position per token and ``frame_expand`` turns each
-    token state in the span into ``upsample_factor`` frames.
-
-``single-pass-upsampled-ctc-v1``
-    The frames are sequence positions: the document is upsampled before the
-    decoder reads it, every token followed by ``upsample_factor - 1`` visible
-    PAD slots, and the gate reads the token's own position.  Checkpoints
-    trained before ``frame_expand`` existed carry this objective and have no
-    ``frame_expand`` weights.
+A replacement may be longer than the span it replaces, so CTC needs more
+frames than the span has tokens -- but a frame need not be a sequence
+position.  ``frame_expand`` turns one token state into ``upsample_factor``
+frames, and a span is decoded from the ``upsample_factor * span_length`` frames
+its own token states expand into.  The backbone therefore never carries a
+position whose only purpose is to be decoded from, and PAD is both the padding
+token and the CTC blank, so the objective adds one matrix and no vocabulary
+row.
 
 Instead of a profile string the model can *sample* a profile latent from a
 DDIM prior trained on the same posterior space.  That prior is conditioned on
@@ -92,11 +86,12 @@ PROFILE_FIELD_SEPARATOR = "; "
 
 ENCODER_POOLINGS = {"windowed_mean": 4, "mean": 1}
 
-# Where a span's CTC frames come from: the frame_expand head, or extra sequence
-# positions (the objective trained before that head existed).
-EXPANDED_CTC_OBJECTIVE = "single-pass-expanded-ctc-v1"
-UPSAMPLED_CTC_OBJECTIVE = "single-pass-upsampled-ctc-v1"
-REPLACEMENT_OBJECTIVES = (EXPANDED_CTC_OBJECTIVE, UPSAMPLED_CTC_OBJECTIVE)
+# The training objective this file implements; exported checkpoints record it.
+REPLACEMENT_OBJECTIVE = "single-pass-expanded-ctc-v1"
+
+# CTC frames per vocabulary projection while decoding, which bounds the
+# transient logit tensor on a document with very many detected spans.
+DECODE_CHUNK_POSITIONS = 1024
 
 
 # --------------------------------------------------------------------------
@@ -134,9 +129,9 @@ class ReGenConfig(PreTrainedConfig):
     lora_rank: int = 64
     lora_alpha: float = 64.0
     lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
-    replacement_objective: str = EXPANDED_CTC_OBJECTIVE
-    # CTC frames per source token: frame_expand's outputs under the expanded
-    # objective, extra sequence positions under the upsampled one.
+    replacement_objective: str = REPLACEMENT_OBJECTIVE
+    # CTC frames a source token expands into, which bounds how much longer a
+    # replacement may be than the span it replaces.
     upsample_factor: int = 2
     slot_token_id: int = 151643
     pad_token_id: int = 151643
@@ -178,8 +173,8 @@ class ReGenConfig(PreTrainedConfig):
                 f"encoder_pooling={self.encoder_pooling!r} yields "
                 f"{ENCODER_POOLINGS[self.encoder_pooling]} slots, not {self.latent_slots}"
             )
-        if self.replacement_objective not in REPLACEMENT_OBJECTIVES:
-            raise ValueError(f"replacement_objective must be one of {list(REPLACEMENT_OBJECTIVES)}")
+        if self.replacement_objective != REPLACEMENT_OBJECTIVE:
+            raise ValueError(f"replacement_objective must be {REPLACEMENT_OBJECTIVE!r}")
         if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
             raise ValueError("upsample_factor must be a positive integer")
         if not 0.0 <= self.copy_thr <= 1.0:
@@ -551,15 +546,6 @@ def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
     return spans
 
 
-def upsample(input_ids: Tensor, attention_mask: Tensor, factor: int, slot_token_id: int) -> tuple[Tensor, Tensor]:
-    """Follow every token with ``factor - 1`` visible slot tokens; token ``i`` lands at ``i * factor``."""
-    ids = input_ids.repeat_interleave(factor, dim=1)
-    mask = attention_mask.repeat_interleave(factor, dim=1)
-    if factor > 1:
-        ids[:, torch.arange(ids.shape[1], device=ids.device) % factor != 0] = slot_token_id
-    return ids, mask
-
-
 def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
     """Collapse repeated tokens, then drop blanks: the standard greedy CTC decoder."""
     result, previous = [], None
@@ -681,16 +667,11 @@ class ReGenModel(PreTrainedModel):
         self.copy_gate = nn.Linear(config.llm_config.hidden_size, 1)
         # One token state -> upsample_factor CTC frames. Trained weights carry
         # the expansion; the identity init only matters before they are loaded.
-        # An upsampled-objective checkpoint has no such head, and registering
-        # None keeps it out of the state dict instead of loading it randomly.
-        if config.replacement_objective == EXPANDED_CTC_OBJECTIVE:
-            self.frame_expand = nn.Linear(
-                config.llm_config.hidden_size,
-                config.upsample_factor * config.llm_config.hidden_size,
-                bias=False,
-            )
-        else:
-            self.register_module("frame_expand", None)
+        self.frame_expand = nn.Linear(
+            config.llm_config.hidden_size,
+            config.upsample_factor * config.llm_config.hidden_size,
+            bias=False,
+        )
         self.tokenizer = None
         self.profile_tokenizer = None
         self.post_init()
@@ -808,40 +789,14 @@ class ReGenModel(PreTrainedModel):
         weight = self.model.embed_tokens.weight
         return F.linear(hidden.to(weight.dtype), weight)
 
-    @property
-    def upsamples_sequence(self) -> bool:
-        """Whether this checkpoint's CTC frames are sequence positions, not expanded states."""
-        return self.config.replacement_objective == UPSAMPLED_CTC_OBJECTIVE
-
     def expand_frames(self, states: Tensor) -> Tensor:
-        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames."""
-        if self.frame_expand is None:
-            raise RuntimeError(
-                f"{UPSAMPLED_CTC_OBJECTIVE} checkpoints have no frame_expand head; "
-                "their CTC frames are sequence positions"
-            )
+        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames.
+
+        Frames stay in token order: token ``i``'s frames occupy
+        ``i * upsample_factor`` onward, which is what makes a span's frame
+        block contiguous and its capacity proportional to its length.
+        """
         return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
-
-    def decoder_inputs(self, input_ids: Tensor, attention_mask: Tensor) -> tuple[Tensor, Tensor]:
-        """The sequence the decoder reads: the document, upsampled for the older objective."""
-        if not self.upsamples_sequence:
-            return input_ids, attention_mask
-        return upsample(
-            input_ids, attention_mask, int(self.config.upsample_factor), int(self.config.slot_token_id)
-        )
-
-    def token_states(self, hidden: Tensor) -> Tensor:
-        """The one-per-source-token states the copy gate reads."""
-        if not self.upsamples_sequence:
-            return hidden
-        return hidden[:, :: int(self.config.upsample_factor)]
-
-    def span_frames(self, hidden_row: Tensor, low: int, high: int) -> Tensor:
-        """The CTC frames of source tokens ``[low, high)`` of one row's decoder states."""
-        if not self.upsamples_sequence:
-            return self.expand_frames(hidden_row[low:high])
-        factor = int(self.config.upsample_factor)
-        return hidden_row[low * factor : high * factor]
 
     def _backbone(self, input_ids: Tensor, attention_mask: Tensor, prefix: Tensor) -> Tensor:
         """Run ``[prefix | tokens]`` through the bidirectional decoder; return token-aligned states."""
@@ -894,22 +849,50 @@ class ReGenModel(PreTrainedModel):
         valid = attention_mask.bool()
         pad_id = int(self.config.pad_token_id)
         slot_id = int(self.config.slot_token_id)
+        factor = int(self.config.upsample_factor)
 
         prefix = self.projector(profile_latents.to(device))
-        hidden = self._backbone(*self.decoder_inputs(input_ids, attention_mask), prefix)
-        copy_probabilities = self.copy_gate(self.token_states(hidden)).squeeze(-1).sigmoid()
+        hidden = self._backbone(input_ids, attention_mask, prefix)
+        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
         edit_mask = copy_probabilities.lt(copy_thr) & valid
 
-        sources, outputs, edits = [], [], []
+        # Plan every detected span on the host first, so the decode is one
+        # expansion and projection over all of their states, not one per span.
+        host_mask, host_ids, host_edits = valid.cpu(), input_ids.cpu(), edit_mask.cpu()
+        rows: list[int] = []
+        columns: list[int] = []
+        sources: list[list[int]] = []
+        plans: list[list[tuple[int, int, int, int]]] = []
         for row in range(batch_size):
-            positions = valid[row].nonzero(as_tuple=True)[0]
-            source = input_ids[row][positions].tolist()
-            result, cursor, row_edits = [], 0, []
-            for start, end in contiguous_spans(edit_mask[row][positions].tolist()):
+            keep = host_mask[row]
+            positions = keep.nonzero(as_tuple=True)[0]
+            sources.append(host_ids[row][keep].tolist())
+            plan = []
+            for start, end in contiguous_spans(host_edits[row][keep].tolist()):
                 low, high = int(positions[start]), int(positions[end - 1]) + 1
-                frames = self.span_frames(hidden[row], low, high)
-                predicted = self._lm_logits(frames).argmax(dim=-1).tolist()
-                replacement = collapse_ctc(predicted, slot_id)
+                plan.append((start, end, len(columns) * factor, (high - low) * factor))
+                rows.extend([row] * (high - low))
+                columns.extend(range(low, high))
+            plans.append(plan)
+
+        predicted: list[int] = []
+        if columns:
+            states = hidden[
+                torch.tensor(rows, dtype=torch.long, device=hidden.device),
+                torch.tensor(columns, dtype=torch.long, device=hidden.device),
+            ]
+            # Chunk the source states so the transient logit tensor is bounded
+            # in frames, which is what the projection actually produces.
+            for chunk in states.split(max(1, DECODE_CHUNK_POSITIONS // factor)):
+                predicted.extend(
+                    self._lm_logits(self.expand_frames(chunk)).argmax(dim=-1).tolist()
+                )
+
+        outputs, edits = [], []
+        for source, plan in zip(sources, plans):
+            result, cursor, row_edits = [], 0, []
+            for start, end, offset, count in plan:
+                replacement = collapse_ctc(predicted[offset : offset + count], slot_id)
                 result.extend(source[cursor:start])
                 result.extend(replacement)
                 row_edits.append(
@@ -920,7 +903,6 @@ class ReGenModel(PreTrainedModel):
                 )
                 cursor = end
             result.extend(source[cursor:])
-            sources.append(source)
             outputs.append(result)
             edits.append(row_edits)
 
@@ -1050,14 +1032,11 @@ class ReGenModel(PreTrainedModel):
 
 
 __all__ = [
-    "EXPANDED_CTC_OBJECTIVE",
     "PROFILE_FIELDS",
-    "REPLACEMENT_OBJECTIVES",
-    "UPSAMPLED_CTC_OBJECTIVE",
+    "REPLACEMENT_OBJECTIVE",
     "ReGenConfig",
     "ReGenModel",
     "ReGenOutput",
     "collapse_ctc",
     "contiguous_spans",
-    "upsample",
 ]

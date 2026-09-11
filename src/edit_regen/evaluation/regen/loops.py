@@ -92,7 +92,9 @@ def evaluate_regen_copy_gate(
             vocab_size=int(vocab_size),
             copy_token_id=int(copy_token_id),
         )
-        pii_type_masks = _pii_type_masks(
+        # The off-target masks are the gate's false positives on PII outside
+        # the profile schema; the per-record artifact scores targeted types.
+        pii_type_masks, _ = _pii_type_masks(
             batch=batch,
             valid_mask=copy_mask | edit_mask,
             edit_mask=edit_mask,
@@ -190,7 +192,9 @@ def evaluate_profile_conditioned_regen(
             copy_token_id=copy_token_id,
         )
         valid = copy_mask | edit_mask
-        pii_type_masks = _pii_type_masks(
+        # The off-target masks are the gate's false positives on PII outside
+        # the profile schema; the per-record artifact scores targeted types.
+        pii_type_masks, _ = _pii_type_masks(
             batch=batch,
             valid_mask=valid,
             edit_mask=edit_mask,

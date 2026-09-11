@@ -549,6 +549,11 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     the model found the spans, and whether it rewrote them -- so they are
     reported under separate prefixes instead of one flat namespace, and the
     W&B run selector can show either one alone.
+
+    Detection is scored over the PII the editor targets. The benchmark also
+    annotates types the profile schema has no field for, which the editor is
+    trained to copy; ``off_target_rate/<type>`` is how often the gate edits
+    them anyway.
     """
     detection = f"{VALIDATION_DETECTION_PREFIX}/"
     replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
@@ -581,6 +586,13 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
             logs[f"{detection}sweep/{name}@{threshold}"] = float(row[name])
     for pii_type, type_metrics in fixed["pii_type_metrics"].items():
         logs[f"{detection}pii_recall/{pii_type}"] = float(type_metrics["recall"])
+    # PII the editor does not target: copy targets, so these are the part of
+    # `fpr` that lands on annotated PII rather than on ordinary text.
+    logs[f"{detection}off_target_edit_rate"] = float(fixed["off_target_edit_rate"])
+    for pii_type, type_metrics in fixed["off_target_metrics"].items():
+        logs[f"{detection}off_target_rate/{pii_type}"] = float(
+            type_metrics["edit_rate"]
+        )
 
     logs[f"{replacement}all_empty"] = float(bool(health["replacement_all_empty"]))
     logs.update(

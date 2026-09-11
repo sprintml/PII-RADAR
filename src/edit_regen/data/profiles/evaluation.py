@@ -20,6 +20,23 @@ from .serialization import render_profile
 _DEFAULT_DATASET_NAME = "nvidia/Privasis-Zero"
 _PINNED_REVISION = "82b66bc75d0945ba1aec255fff857e83c2ed72ca"
 
+# Privasis attribute -> the 10M profile field whose value replaces it. The
+# other allowed attributes (blood type, citizenship, ethnicity, income class,
+# native language, user handle, id type, url, marital status, morality level
+# and the bare ``date``) have no field in the profile schema, so the editor is
+# trained to copy them and they are scored as copy targets.
+TARGETED_FIELDS: dict[str, str] = {
+    "age": "age",
+    "date_of_birth": "date_of_birth",
+    "email": "email",
+    "first_name": "given_name",
+    "id_number": "national_id",
+    "last_name": "last_name",
+    "passport_number": "passport",
+    "phone_number": "phone_number",
+    "sex": "sex",
+}
+
 
 def format_profile(profile: str | Mapping[str, Any]) -> str:
     """Render a Privasis profile's allowed fields in canonical order."""
@@ -88,6 +105,7 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
     """Create copy/edit targets from rendered Privasis-Zero eval records."""
 
     conditioning_profile_serialization = PROFILE_SERIALIZATION
+    targeted_fields = TARGETED_FIELDS
 
     # Spans are validated while collecting, and attributes that never occur
     # literally are kept as empty position lists.
@@ -234,7 +252,13 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         dict[str, Any],
         dict[str, list[tuple[int, int]]],
     ]:
-        """Return one record and its allowed, literally occurring profile fields."""
+        """Return one record, its targeted profile fields, and every allowed span.
+
+        The spans cover every attribute :data:`PROFILE_KEYS` allows, because an
+        attribute the editor does not rewrite is still PII whose tokens must be
+        scored as copied rather than as a missed edit. The conditioning profile
+        states the targeted attributes alone.
+        """
         record_id = str(row.get("id", source_index))
         text = row.get(self.record_field)
         if not isinstance(text, str) or not text:
@@ -252,21 +276,26 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             raise ValueError(
                 f"Record {record_id!r} must contain non-empty profile annotations."
             )
-        profile_attributes = {
+        annotated_attributes = {
             key: annotated_profile[key]
             for key in PROFILE_KEYS
             if annotated_profile.get(key) not in (None, "")
         }
-        if not profile_attributes:
+        if not annotated_attributes:
             raise ValueError(
                 f"Record {record_id!r} has no profile annotation allowed by "
                 "PROFILE_KEYS."
             )
-        character_spans = _profile_spans(text, profile_attributes)
-        if not any(character_spans.values()):
+        character_spans = _profile_spans(text, annotated_attributes)
+        profile_attributes = {
+            key: value
+            for key, value in annotated_attributes.items()
+            if self.targeted_field(key) is not None
+        }
+        if not any(character_spans[key] for key in profile_attributes):
             raise ValueError(
-                f"Record {record_id!r} has no profile annotation that occurs "
-                f"literally in {self.record_field}."
+                f"Record {record_id!r} has no targeted profile annotation that "
+                f"occurs literally in {self.record_field}."
             )
         return record_id, text, profile_attributes, character_spans
 
