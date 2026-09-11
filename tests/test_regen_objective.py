@@ -293,16 +293,49 @@ def test_ctc_repeat_blank_and_variable_length_gradients():
     assert collapse_ctc([0, 1, 1, 0, 1, 2, 2, 0], 0) == [1, 1, 2]
     assert contiguous_spans([False, True, True, False, True]) == [(1, 3), (4, 5)]
     projection = torch.nn.Linear(5, 7, bias=False).requires_grad_(False)
-    hidden = torch.randn(8, 5, requires_grad=True)
-    loss = span_ctc_loss(hidden, [1, 1, 2], projection, 0)
+    hidden = torch.randn(2, 8, 5, requires_grad=True)
+    loss = span_ctc_loss(hidden, [(0, 0, 8, [1, 1, 2])], projection, 0)
     loss.backward()
     assert torch.isfinite(loss)
-    assert hidden.grad.abs().sum() > 0
+    assert hidden.grad[0, :8].abs().sum() > 0
+    assert hidden.grad[1].abs().sum() == 0
     assert projection.weight.grad is None
     with pytest.raises(ValueError, match="needs 4 slots"):
-        span_ctc_loss(hidden[:3], [1, 1, 2], projection, 0)
+        span_ctc_loss(hidden, [(0, 0, 3, [1, 1, 2])], projection, 0)
     with pytest.raises(ValueError, match="blank must not occur"):
-        span_ctc_loss(hidden, [1, 0], projection, 0)
+        span_ctc_loss(hidden, [(0, 0, 8, [1, 0])], projection, 0)
+    with pytest.raises(ValueError, match="at least one span"):
+        span_ctc_loss(hidden, [], projection, 0)
+
+
+def test_batched_ctc_matches_per_span_full_vocabulary_ctc():
+    """The reduced alphabet and the shared dynamic program change no value."""
+    torch.manual_seed(3)
+    projection = torch.nn.Linear(5, 11, bias=False).requires_grad_(False)
+    hidden = torch.randn(3, 12, 5, dtype=torch.float64, requires_grad=True)
+    projection.double()
+    spans = [(0, 0, 6, [1, 1, 2]), (2, 4, 12, [3, 4, 5, 6]), (1, 2, 5, [7])]
+
+    batched = span_ctc_loss(hidden, spans, projection, 0)
+    reference = hidden.new_zeros(())
+    for row, start, end, target in spans:
+        logits = projection(hidden[row, start:end])
+        reference = reference + torch.nn.functional.ctc_loss(
+            logits.log_softmax(-1).unsqueeze(1),
+            torch.tensor(target),
+            [end - start],
+            [len(target)],
+            blank=0,
+            reduction="sum",
+            zero_infinity=False,
+        )
+    assert torch.allclose(batched, reference, atol=1e-10)
+
+    batched.backward()
+    batched_grad = hidden.grad.clone()
+    hidden.grad = None
+    reference.backward()
+    assert torch.allclose(batched_grad, hidden.grad, atol=1e-10)
 
 
 def test_real_backbone_upsamples_and_exposes_token_states():

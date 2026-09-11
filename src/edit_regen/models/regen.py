@@ -51,6 +51,10 @@ from .profile_projector import ProfileProjector
 
 COPY_TOKEN = "[COPY]"
 
+# Positions per vocabulary projection while decoding, which bounds the
+# transient logit tensor on a document with very many detected spans.
+DECODE_CHUNK_POSITIONS = 1024
+
 
 class RegenTokenizer(AutoTokenizer):
     """Load a tokenizer with the tokenizer-only copy token registered."""
@@ -93,6 +97,18 @@ class RegenLMGenerationOutput(NamedTuple):
 
     sequences: list[list[int]]
     edit_mask: Tensor
+
+
+def upsampled_span_bounds(
+    positions: Tensor, source_start: int, source_end: int, factor: int
+) -> tuple[int, int]:
+    """Map a span in unpadded source coordinates onto upsampled padded positions."""
+    if not 0 <= source_start < source_end <= positions.numel():
+        raise ValueError("Source spans must be nonempty and in bounds")
+    return (
+        int(positions[source_start]) * factor,
+        (int(positions[source_end - 1]) + 1) * factor,
+    )
 
 
 def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
@@ -429,11 +445,12 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self, attention_mask_row: Tensor, source_start: int, source_end: int
     ) -> tuple[int, int]:
         """Map a span in unpadded source coordinates to upsampled padded positions."""
-        positions = attention_mask_row.nonzero(as_tuple=True)[0]
-        if not 0 <= source_start < source_end <= positions.numel():
-            raise ValueError("Source spans must be nonempty and in bounds")
-        factor = self.upsample_factor
-        return int(positions[source_start]) * factor, (int(positions[source_end - 1]) + 1) * factor
+        return upsampled_span_bounds(
+            attention_mask_row.nonzero(as_tuple=True)[0],
+            source_start,
+            source_end,
+            self.upsample_factor,
+        )
 
     def forward(
         self,
@@ -510,29 +527,38 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         No gate logic: the caller owns detection. Spans are read in source
         coordinates; the states supervising a span are its tokens' positions
         and their slots, so capacity is ``upsample_factor`` times its length.
+        Bounds are resolved against a host copy of the mask, so a batch of
+        spans costs one device synchronization rather than two per span.
         """
         if zero is None:
             zero = hidden.sum() * 0.0
-        unembedding = self.get_output_embeddings()
-        total = zero
+        spans: list[tuple[int, int, int, list[int]]] = []
         target_tokens = 0
-        for row, spans in enumerate(edit_spans):
-            for span in spans:
-                start, end = self.span_bounds(
-                    attention_mask[row], int(span["source_start"]), int(span["source_end"])
+        mask = attention_mask.cpu()
+        for row, row_spans in enumerate(edit_spans):
+            positions = mask[row].nonzero(as_tuple=True)[0]
+            for span in row_spans:
+                start, end = upsampled_span_bounds(
+                    positions,
+                    int(span["source_start"]),
+                    int(span["source_end"]),
+                    self.upsample_factor,
                 )
                 target = [int(token) for token in span["target_ids"]]
-
-                # Recompute the large vocabulary projection in backward, rather
-                # than keeping one [positions, vocab] float32 tensor per span.
-                def loss_fn(states, target=target):
-                    return span_ctc_loss(states, target, unembedding, self.slot_token_id)
-
-                total = total + checkpoint(
-                    loss_fn, hidden[row, start:end], use_reentrant=False
-                )
+                spans.append((row, start, end, target))
                 target_tokens += len(target)
-        return total / max(target_tokens, 1), target_tokens
+        if not spans:
+            return zero, 0
+
+        unembedding = self.get_output_embeddings()
+
+        # Recompute the large vocabulary projection in backward, rather than
+        # keeping one [slots, vocabulary] float32 tensor alive for the batch.
+        def loss_fn(states):
+            return span_ctc_loss(states, spans, unembedding, self.slot_token_id)
+
+        total = checkpoint(loss_fn, hidden, use_reentrant=False)
+        return zero + total / target_tokens, target_tokens
 
     @torch.no_grad()
     def generate(
@@ -566,16 +592,46 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         valid = attention_mask.bool()
         copy_probabilities = self.copy_gate(self.token_states(hidden)).squeeze(-1).sigmoid()
         edit_mask = copy_probabilities.lt(copy_threshold) & valid
-        unembedding = self.get_output_embeddings()
-        sequences = []
+
+        # Plan every detected span on the host first, so the decode is one
+        # projection over all of their slots rather than one per span.
+        mask, ids, edits = attention_mask.bool().cpu(), input_ids.cpu(), edit_mask.cpu()
+        rows: list[int] = []
+        columns: list[int] = []
+        sources: list[list[int]] = []
+        plans: list[list[tuple[int, int, int, int]]] = []
         for row in range(input_ids.shape[0]):
-            source = input_ids[row][valid[row]].tolist()
+            keep = mask[row]
+            positions = keep.nonzero(as_tuple=True)[0]
+            sources.append(ids[row][keep].tolist())
+            plan = []
+            for start, end in contiguous_spans(edits[row][keep].tolist()):
+                low, high = upsampled_span_bounds(
+                    positions, start, end, self.upsample_factor
+                )
+                plan.append((start, end, len(columns), high - low))
+                rows.extend([row] * (high - low))
+                columns.extend(range(low, high))
+            plans.append(plan)
+
+        predicted: list[int] = []
+        if columns:
+            unembedding = self.get_output_embeddings()
+            slots = hidden[
+                torch.tensor(rows, dtype=torch.long, device=hidden.device),
+                torch.tensor(columns, dtype=torch.long, device=hidden.device),
+            ]
+            for chunk in slots.split(DECODE_CHUNK_POSITIONS):
+                predicted.extend(unembedding(chunk).argmax(dim=-1).tolist())
+
+        sequences = []
+        for source, plan in zip(sources, plans, strict=True):
             result, cursor = [], 0
-            for start, end in contiguous_spans(edit_mask[row][valid[row]].tolist()):
-                low, high = self.span_bounds(attention_mask[row], start, end)
-                predicted = unembedding(hidden[row, low:high]).argmax(dim=-1).tolist()
+            for start, end, offset, count in plan:
                 result.extend(source[cursor:start])
-                result.extend(collapse_ctc(predicted, self.slot_token_id))
+                result.extend(
+                    collapse_ctc(predicted[offset : offset + count], self.slot_token_id)
+                )
                 cursor = end
             result.extend(source[cursor:])
             sequences.append(result)

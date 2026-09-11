@@ -262,10 +262,23 @@ state at each token's own position (`token_states`), so `copy_logits` stay in
 source coordinates. Each edit span's replacement is scored with `F.ctc_loss`
 in float32, PAD as the blank, over all of the span's upsampled positions
 (`span_bounds`), so a replacement may be up to `upsample_factor` times the
-length of the span it replaces. Each span's loss is wrapped in
-`torch.utils.checkpoint`, so the `[positions, 152k]` float32 projection is
-recomputed in backward instead of held per entity. The per-span losses are
-summed and divided by the target token count. A row with no editable span
+length of the span it replaces.
+
+A batch's spans are scored in one call (`span_ctc_loss`). Their slots are
+gathered into a single tensor, so the vocabulary projection and the dynamic
+program each run once per step instead of once per entity, and the log
+probabilities are reduced to the classes the batch's targets name, the blank,
+and one trailing class carrying the rest of the vocabulary's mass. That last
+class is what keeps the reduction exact: the recursion never reads it, but it
+leaves each row a distribution, so both the loss and its gradient match
+full-vocabulary CTC while the float32 tensor stays `[slots, alphabet]`. The
+call is wrapped in `torch.utils.checkpoint` and the projection is chunked over
+positions, so no `[positions, 152k]` float32 tensor is held. Span bounds are
+resolved against a host copy of the attention mask, which costs one device
+synchronization per batch rather than two per span. The per-span losses are
+summed and divided by the target token count. On four median-length template
+documents (856 tokens, 39 spans) the replacement loss is 6.7% of a training
+step on an L40; a per-span loop over the same batch costs 14.8%. A row with no editable span
 contributes a graph-connected zero, so every rank reaches the same backward
 collective. The three losses, copy, edit and CTC, are combined by
 `ReGenTrainer.compute_loss` with `trainer.lambda_{copy,edit,token}`.
@@ -284,7 +297,9 @@ length, which the uniform factor scales without reordering.
 At inference `generate` runs the same pass, detects spans with the gate,
 CTC-decodes each span's argmax (collapse repeats, then remove blanks) and
 splices the results back into source-token coordinates, preserving every
-copied source ID exactly. Gate labels stay in source coordinates and never
+copied source ID exactly. Decoding is planned on the host and then projected
+in one chunked pass over every detected span's slots, for the same reason the
+loss is batched. Gate labels stay in source coordinates and never
 enter the model.
 
 

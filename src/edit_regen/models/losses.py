@@ -58,28 +58,92 @@ def masked_gate_loss(
 
 def span_ctc_loss(
     hidden: Tensor,
-    target: Sequence[int],
+    spans: Sequence[tuple[int, int, int, Sequence[int]]],
     unembedding,
     blank_token_id: int,
+    chunk_positions: int = 256,
 ) -> Tensor:
-    """Float32 CTC, with explicit capacity errors instead of zeroed examples."""
-    if not target or ctc_minimum_length(target) > hidden.shape[0]:
-        raise ValueError(
-            f"CTC target needs {ctc_minimum_length(target)} slots, "
-            f"got {hidden.shape[0]}"
+    """Summed CTC over every span of a batch, in one dynamic program.
+
+    ``spans`` are ``(row, start, end, target)`` with the bounds in upsampled
+    positions. Two things keep this off the critical path. Every span's slots
+    are gathered into one flat tensor, so the vocabulary projection and the CTC
+    recursion each run once for the batch instead of once per span. And each
+    row is reduced to the classes the batch's targets name, the blank, and one
+    trailing class holding the rest of the vocabulary's mass -- which keeps the
+    float32 tensor at ``[slots, alphabet]`` and changes neither the loss nor
+    its gradient.
+
+    The log probabilities are accumulated in at least float32, whatever the
+    autocast dtype. Capacity and blank violations raise, rather than silently
+    zeroing a span.
+    """
+    if not spans:
+        raise ValueError("span_ctc_loss needs at least one span")
+    targets = [[int(token) for token in target] for *_, target in spans]
+    slot_counts = [end - start for _, start, end, _ in spans]
+    for target, capacity in zip(targets, slot_counts, strict=True):
+        if not target or ctc_minimum_length(target) > capacity:
+            raise ValueError(
+                f"CTC target needs {ctc_minimum_length(target)} slots, got {capacity}"
+            )
+        if blank_token_id in target:
+            raise ValueError("The CTC blank must not occur in a replacement target")
+
+    device = hidden.device
+    rows = torch.tensor(
+        [row for (row, _, _, _), count in zip(spans, slot_counts, strict=True)
+         for _ in range(count)],
+        dtype=torch.long, device=device,
+    )
+    columns = torch.tensor(
+        [position for _, start, end, _ in spans for position in range(start, end)],
+        dtype=torch.long, device=device,
+    )
+
+    alphabet = sorted({token for target in targets for token in target} | {blank_token_id})
+    blank = alphabet.index(blank_token_id)
+    classes = torch.tensor(alphabet, dtype=torch.long, device=device)
+    reduced = {token: index for index, token in enumerate(alphabet)}
+
+    # One projection for the batch, chunked over positions so the float32
+    # vocabulary tensor stays bounded however many spans a document carries.
+    # The recursion never reads the trailing class, but folding the rest of the
+    # vocabulary into it keeps every row a distribution. That is load bearing:
+    # the gradient PyTorch returns for CTC is in logit space and sums to zero
+    # over the classes it was given, so dropping the remaining mass would leave
+    # the loss right and the gradient quietly wrong.
+    chunks = []
+    accumulate = torch.promote_types(hidden.dtype, torch.float32)
+    for chunk in hidden[rows, columns].split(chunk_positions):
+        logits = unembedding(chunk).to(accumulate)
+        rest = logits.index_fill(-1, classes, -torch.inf).logsumexp(-1, keepdim=True)
+        chunks.append(
+            torch.cat((logits.index_select(-1, classes), rest), dim=-1)
+            - logits.logsumexp(-1, keepdim=True)
         )
-    if blank_token_id in target:
-        raise ValueError("The CTC blank must not occur in a replacement target")
-    logits = unembedding(hidden).float()
-    targets = torch.tensor(target, dtype=torch.long, device=hidden.device)
-    log_probs = logits.log_softmax(-1).unsqueeze(1)
-    # Native implementation supports the existing (nonzero) vocabulary blank.
+    log_probs = torch.cat(chunks)
+
+    slots = max(slot_counts)
+    length = max(len(target) for target in targets)
+    destination = torch.tensor(
+        [index * slots + slot
+         for index, count in enumerate(slot_counts) for slot in range(count)],
+        dtype=torch.long, device=device,
+    )
+    padded = log_probs.new_zeros(len(spans) * slots, log_probs.shape[-1]).index_copy(
+        0, destination, log_probs
+    )
     return F.ctc_loss(
-        log_probs,
-        targets,
-        [hidden.shape[0]],
-        [len(target)],
-        blank=int(blank_token_id),
+        padded.view(len(spans), slots, log_probs.shape[-1]).transpose(0, 1),
+        torch.tensor(
+            [[reduced[token] for token in target] + [0] * (length - len(target))
+             for target in targets],
+            dtype=torch.long, device=device,
+        ),
+        torch.tensor(slot_counts, dtype=torch.long),
+        torch.tensor([len(target) for target in targets], dtype=torch.long),
+        blank=blank,
         reduction="sum",
         zero_infinity=False,
     )
