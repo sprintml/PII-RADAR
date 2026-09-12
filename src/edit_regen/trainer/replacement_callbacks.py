@@ -84,10 +84,15 @@ class ReplacementValidationCallback(TrainerCallback):
         every: int,
         samples: int,
         diagnostic_samples: int = 32,
+        replacement: bool = True,
     ) -> None:
         if int(every) <= 0 or int(samples) <= 0:
             raise ValueError("Validation cadence and sample count must be positive")
         self.data_args = data_args
+        # A detection-only run leaves frame_expand at its identities, so the
+        # CTC diagnostic would score a head nothing trains -- and its empty-span
+        # collapse warning would fire on every validation for the whole run.
+        self.replacement = bool(replacement)
         self.every = int(every)
         self.samples = int(samples)
         self.diagnostic_samples = int(diagnostic_samples)
@@ -137,14 +142,15 @@ class ReplacementValidationCallback(TrainerCallback):
             device=args.device, batch_size=args.per_device_train_batch_size,
             thresholds=MONITOR_THRESHOLDS, show_progress=False,
         )
-        diagnostic = evaluate_gold_span_replacement(
-            model=model, dataset=self.paired_dataset,
-            collator=trainer.data_collator, device=args.device,
-            num_samples=self.diagnostic_samples,
-            batch_size=args.per_device_train_batch_size,
-        )
-        diagnostic_key = "ctc_diagnostic"
-        result[diagnostic_key] = diagnostic
+        diagnostic = None
+        if self.replacement:
+            diagnostic = evaluate_gold_span_replacement(
+                model=model, dataset=self.paired_dataset,
+                collator=trainer.data_collator, device=args.device,
+                num_samples=self.diagnostic_samples,
+                batch_size=args.per_device_train_batch_size,
+            )
+            result["ctc_diagnostic"] = diagnostic
         result.update(
             {"step": state.global_step, "epoch": state.epoch, "split": "validation"}
         )
@@ -157,7 +163,8 @@ class ReplacementValidationCallback(TrainerCallback):
             fixed["fpr"] >= DEGENERATE_FPR or fixed["recall"] <= DEGENERATE_RECALL
         )
         empty_replacements = (
-            diagnostic["empty_span_fraction"] >= EMPTY_REPLACEMENT_FRACTION
+            diagnostic is not None
+            and diagnostic["empty_span_fraction"] >= EMPTY_REPLACEMENT_FRACTION
         )
         self.last_health = {
             "step": state.global_step,
@@ -212,7 +219,9 @@ class ReplacementValidationCallback(TrainerCallback):
                 "epoch": state.epoch,
                 "reason": "persistent gate or empty replacement collapse",
                 "metrics": _compact(fixed),
-                "empty_span_fraction": diagnostic["empty_span_fraction"],
+                "empty_span_fraction": (
+                    None if diagnostic is None else diagnostic["empty_span_fraction"]
+                ),
             }
             self.quality_warnings.append(warning)
             with (root / "quality_warnings.jsonl").open("a") as handle:

@@ -239,17 +239,34 @@ alternative target profile. The projected profile is prepended as one Qwen
 embedding and is removed from the output sequence before the ordinary ReGen
 heads and losses run.
 
-`model.trainable.components` selects any of `encoder`, `projector`,
-`loras`, `full_decoder`, and `copy_gate`; the default is `[loras, copy_gate]`.
-`loras` and `full_decoder` are mutually exclusive. Full-decoder runs merge the
-imported LoRA updates into Qwen's dense projections before optimizing the whole
-LM. For example:
+`model.trainable.components` selects any of `encoder`, `projector`, `loras`,
+`fresh_loras`, `full_decoder`, `copy_gate`, and `frame_expand`; the default is
+`[loras, copy_gate, frame_expand]` (`model/trainable=loras_heads`). The three
+decoder treatments are mutually exclusive, since each claims the same weights:
+
+- `loras` keeps training the adapters imported from the reconstruction stage.
+- `fresh_loras` (`model/trainable=fresh_loras_heads`) materializes those
+  adapters into Qwen's dense projections and injects new ones, initialized from
+  scratch. The prior stage's update becomes part of the frozen base, so this
+  stage starts from an exact zero update instead of inheriting a
+  reconstruction-shaped direction it would have to unlearn first.
+- `full_decoder` (`model/trainable=full_decoder_heads`) merges the imported
+  adapters the same way and then optimizes the whole LM.
 
 ```bash
 bash bash_scripts/train.bash \
   preset=regen/base \
-  model/trainable=full_decoder_heads
+  model/trainable=fresh_loras_heads
 ```
+
+A `fresh_loras` checkpoint stores only the new adapters and the heads, as an
+ordinary LoRA run does; the merged base is reproduced at load time by replaying
+the merge from `model.architecture.initialization_ckpt_path`. That import
+therefore runs on every `fresh_loras` build -- training, resumption, and
+evaluation alike, even when `pretrained_ckpt_path` is set -- and the checkpoint
+records both `decoder_state: merged_prior_explicit_lora` and the source's
+SHA-256, so loading one against a different prior stage is refused rather than
+silently evaluating adapters on the wrong weights.
 
 The conditioned evaluator runs on the benchmark tasks in
 `config/tasks/regen_eval.yaml` and reports the normal copy/edit rates together

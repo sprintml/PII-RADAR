@@ -137,6 +137,7 @@ class TrainableComponentsConfig:
             "encoder",
             "projector",
             "loras",
+            "fresh_loras",
             "full_decoder",
             "copy_gate",
             "frame_expand",
@@ -146,8 +147,13 @@ class TrainableComponentsConfig:
             raise ValueError(f"Unknown trainable components: {unknown}")
         if len(set(self.components)) != len(self.components):
             raise ValueError("trainable components must not contain duplicates")
-        if "loras" in self.components and "full_decoder" in self.components:
-            raise ValueError("loras and full_decoder are mutually exclusive")
+        # Each of the three decoder treatments claims the same weights:
+        # ``loras`` keeps training the imported adapters, ``fresh_loras`` folds
+        # them into the base and starts new ones, ``full_decoder`` folds them in
+        # and trains everything.
+        decoder = sorted({"loras", "fresh_loras", "full_decoder"} & set(self.components))
+        if len(decoder) > 1:
+            raise ValueError(f"decoder treatments are mutually exclusive: {decoder}")
 
 
 @dataclass

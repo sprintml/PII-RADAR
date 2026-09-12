@@ -237,6 +237,24 @@ def test_forward_handles_entirely_negative_batch_with_a_graph_connected_zero():
     assert model.frame_expand.weight.grad.abs().sum() == 0
 
 
+def test_detection_only_forward_skips_the_frames_entirely():
+    """The detection stage: the gate is trained and no span is ever expanded."""
+    torch.manual_seed(11)
+    model = TinyConditionedModel()
+    # The detection trainable group: frame_expand stays at its identities.
+    model.frame_expand.requires_grad_(False)
+    batch = _tiny_batch()
+    outputs = model(**batch, compute_replacement_loss=False)
+
+    assert outputs.token_loss.item() == 0.0
+    assert outputs.target_tokens == 0
+    (outputs.copy_loss + outputs.edit_loss + outputs.token_loss).backward()
+    assert model.copy_gate.weight.grad.abs().sum() > 0
+    assert model.lora_A.grad.abs().sum() > 0
+    # Not merely zero: the CTC dynamic program was never run.
+    assert model.frame_expand.weight.grad is None
+
+
 def test_forward_without_labels_returns_only_gate_logits():
     model = TinyConditionedModel()
     batch = _tiny_batch()

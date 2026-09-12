@@ -1,0 +1,19 @@
+# @package _global_
+
+# The detection half of ReGen: the same profile-conditioned stack on the same
+# template data, trained on the gate alone. The CTC term is dropped and with it
+# the frame expansion, so the run learns only which source tokens are a
+# replacement. Its checkpoint is a warm start for the full objective:
+# `preset=regen/base model.architecture.pretrained_ckpt_path=<ckpt>` restores
+# the gate and the LoRAs, and frame_expand resumes from the identities this
+# stage left untouched.
+
+defaults:
+  - /preset/regen/base
+  - override /model/trainable: loras_copy_gate
+  - _self_
+
+experiment_name: regen_detection
+
+trainer:
+  lambda_token: 0.0

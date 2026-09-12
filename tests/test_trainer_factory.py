@@ -94,6 +94,39 @@ def test_conditioned_trainer_receives_the_loss_weights(monkeypatch):
     }
 
 
+def test_detection_only_run_refuses_a_trainable_frame_expansion():
+    """lambda_token=0 never reaches the frames, so training them would hang DDP."""
+    training_args = SimpleNamespace(
+        trainer_class="ProfileConditionedReGenTrainer",
+        lambda_copy=0.1,
+        lambda_edit=0.1,
+        lambda_token=0.0,
+    )
+    model = SimpleNamespace(trainable_components=("loras", "copy_gate", "frame_expand"))
+    with pytest.raises(ValueError, match="frame_expand"):
+        factory.get_trainer(model, None, None, training_args)
+
+
+def test_detection_only_run_passes_its_zero_token_weight_through(monkeypatch):
+    captured = {}
+
+    def fake_get_trainer(selected_class, *args, **kwargs):
+        captured.update(kwargs=kwargs)
+        return "trainer"
+
+    monkeypatch.setattr(factory, "_get_trainer", fake_get_trainer)
+    training_args = SimpleNamespace(
+        trainer_class="ProfileConditionedReGenTrainer",
+        lambda_copy=0.1,
+        lambda_edit=0.1,
+        lambda_token=0.0,
+    )
+    model = SimpleNamespace(trainable_components=("loras", "copy_gate"))
+
+    assert factory.get_trainer(model, None, None, training_args) == "trainer"
+    assert captured["kwargs"]["trainer_kwargs"]["lambda_token"] == 0.0
+
+
 def test_vae_beta_schedule_reaches_default_max_after_first_tenth():
     beta = VAEProfileEncodingTrainer.beta_for_step
     assert beta(0, 500, 0.1) == pytest.approx(0.0)

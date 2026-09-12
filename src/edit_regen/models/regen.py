@@ -55,6 +55,7 @@ from .checkpoints import (
 )
 from .lora import (
     LoRAInventory,
+    assert_fresh_lora,
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
@@ -219,6 +220,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.target_profile_fields = TARGET_PROFILE_FIELDS
         self.trainable_components = tuple(trainable_config.components)
         self.lora_merged = False
+        self.prior_lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
         self._attach_frame_expansion(upsample_factor, slot_token_id)
 
@@ -288,8 +290,31 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.posterior.eval()
         self.posterior_topology = dict(topology)
 
+    def _require_matching_merged_prior(self, metadata: Mapping) -> None:
+        """Refuse a fresh-LoRA checkpoint whose merged base we did not rebuild.
+
+        A ``fresh_loras`` checkpoint stores only the adapters; the decoder they
+        were trained against is this model's base plus the prior stage's merged
+        LoRA. Nothing in the state dict would reveal a different prior stage, so
+        the initialization checkpoint's hash is compared here.
+        """
+        ancestry = metadata.get("initialization_ancestry")
+        expected = (
+            ancestry.get("source_sha256") if isinstance(ancestry, Mapping) else None
+        )
+        actual = self.initialization_ancestry.get("source_sha256")
+        if not self.prior_lora_merged or expected is None or expected != actual:
+            raise ValueError(
+                "This checkpoint was trained on a decoder carrying the prior "
+                f"stage's merged LoRA (source_sha256={expected!r}); this model "
+                f"carries {actual!r}. Point model.architecture."
+                "initialization_ckpt_path at the checkpoint it was merged from."
+            )
+
     def prepare_checkpoint_load(self, metadata: Mapping) -> None:
         """Attach saved conditioning modules before canonical state-key checks."""
+        if metadata.get("decoder_state") == "merged_prior_explicit_lora":
+            self._require_matching_merged_prior(metadata)
         if metadata.get("checkpoint_type") == "profile_conditioned_regen" and metadata.get("format_version") == 3:
             if metadata.get("conditioning") != "posterior_mean":
                 raise ValueError("Conditioned ReGen v3 requires posterior-mean conditioning")
@@ -403,12 +428,53 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             self.initialization_ancestry["posterior_component_sha256"] = metadata["component_hashes"]["posterior"]
         return path
 
+    def _restart_decoder_lora(self) -> None:
+        """Fold the imported LoRA into the frozen base and inject fresh adapters.
+
+        The prior stage's update becomes part of the weights this stage sits
+        on, so the new adapters start from an exact zero update instead of
+        inheriting a reconstruction-shaped direction they would have to unlearn
+        first. The merged base is not written to the checkpoint: it is
+        reproduced at load time by replaying this merge from the recorded
+        initialization checkpoint, which is why ``fresh_loras`` needs that
+        checkpoint even when a trained one is selected.
+        """
+        if not self.initialization_ancestry:
+            raise RuntimeError(
+                "fresh_loras has no prior stage to merge: load a reconstruction "
+                "initialization before finalizing trainability"
+            )
+        imported = self.decoder_lora_inventory
+        merge_qwen_attention_lora(self)
+        self.decoder_lora_inventory = inject_qwen_attention_lora(
+            self,
+            rank=imported.rank,
+            alpha=imported.alpha,
+            dropout=imported.dropout,
+            targets=imported.targets,
+            # The topology was validated when the imported adapters were
+            # injected; the merge cannot have changed it, and the module names
+            # below prove it.
+            expected_layers=None,
+        )
+        if self.decoder_lora_inventory.module_names != imported.module_names:
+            raise RuntimeError(
+                "Re-initialized LoRA does not cover the merged projections"
+            )
+        assert_fresh_lora(self.decoder_lora_inventory, self)
+        self.prior_lora_merged = True
+        self.initialization_ancestry["decoder_lora_disposition"] = (
+            "merged_into_base_then_reinitialized"
+        )
+
     def finalize_trainability(self) -> None:
         """Optionally merge LoRA, then expose exactly the configured components."""
         components = set(self.trainable_components)
         if "full_decoder" in components:
             merge_qwen_attention_lora(self)
             self.lora_merged = True
+        if "fresh_loras" in components:
+            self._restart_decoder_lora()
 
         self.requires_grad_(False)
         if "encoder" in components:
@@ -419,7 +485,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             self.copy_gate.requires_grad_(True)
         if "frame_expand" in components:
             self.frame_expand.requires_grad_(True)
-        if "loras" in components:
+        if "loras" in components or "fresh_loras" in components:
             for name, parameter in self.named_parameters():
                 if name.endswith(".lora_A") or name.endswith(".lora_B"):
                     parameter.requires_grad_(True)
@@ -489,9 +555,15 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         labels=None,
         edit_spans=None,
         profile_code=None,
+        compute_replacement_loss=True,
         **kwargs,
     ) -> RegenLMOutput | dict[str, Tensor]:
-        """One pass: gate on the tokens, CTC on frames expanded from the spans."""
+        """One pass: gate on the tokens, CTC on frames expanded from the spans.
+
+        ``compute_replacement_loss=False`` is the detection-only objective: the
+        gate is trained and the frames are never read, so the CTC dynamic
+        program is skipped rather than run and weighted by zero.
+        """
         del kwargs
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids)
@@ -519,14 +591,17 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         gold_copy = ~gold_edit & valid
         copy_loss = masked_gate_loss(copy_logits, gold_copy, 1.0)
         edit_loss = masked_gate_loss(copy_logits, gold_edit, 0.0)
-        token_loss, target_tokens = self.replacement_loss(
-            hidden,
-            attention_mask,
-            edit_spans,
-            # A rank with no editable span still needs a graph-connected zero,
-            # so every rank reaches the same backward collective.
-            zero=copy_logits.sum() * 0.0,
-        )
+        if compute_replacement_loss:
+            token_loss, target_tokens = self.replacement_loss(
+                hidden,
+                attention_mask,
+                edit_spans,
+                # A rank with no editable span still needs a graph-connected
+                # zero, so every rank reaches the same backward collective.
+                zero=copy_logits.sum() * 0.0,
+            )
+        else:
+            token_loss, target_tokens = copy_logits.sum() * 0.0, 0
         prediction = copy_logits.sigmoid().lt(0.5) & valid
         counts = torch.stack((
             (prediction & gold_edit).sum(),
@@ -757,6 +832,17 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         ).last_hidden_state
         return hidden[:, self.encoder.output_slots :, :]
 
+    def _decoder_state(self) -> str:
+        """Name what the saved LoRA branches sit on top of.
+
+        ``merged_prior_explicit_lora`` is not ``explicit_lora``: the frozen base
+        under those branches carries the prior stage's merged update, so the two
+        are not interchangeable and the identity check must separate them.
+        """
+        if self.lora_merged:
+            return "merged_full"
+        return "merged_prior_explicit_lora" if self.prior_lora_merged else "explicit_lora"
+
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity and initialization metadata for conditioned checkpoints."""
         metadata = {
@@ -778,7 +864,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             },
             "target_profile_serialization": self.target_profile_serialization,
             "target_profile_fields": list(self.target_profile_fields),
-            "decoder_state": "merged_full" if self.lora_merged else "explicit_lora",
+            "decoder_state": self._decoder_state(),
             "lora_topology": {
                 "rank": self.decoder_lora_inventory.rank,
                 "alpha": self.decoder_lora_inventory.alpha,

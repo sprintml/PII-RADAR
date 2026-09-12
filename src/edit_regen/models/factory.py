@@ -390,13 +390,21 @@ def load_model_and_tokenizer(
                 "Profile-conditioned ReGen requires decoder_lora and "
                 "trainable_components configuration groups"
             )
-        if (
-            model_args.initialization_ckpt_path is None
-            and model_args.pretrained_ckpt_path is None
+        # ``fresh_loras`` merges the prior stage's LoRA into the frozen base
+        # and trains new adapters on top, so that merge is part of the base a
+        # trained checkpoint assumes: it has to be replayed here, not skipped
+        # because a trained checkpoint was selected.
+        merges_prior_lora = "fresh_loras" in tuple(
+            trainable_components_config.components
+        )
+        if model_args.initialization_ckpt_path is None and (
+            merges_prior_lora or model_args.pretrained_ckpt_path is None
         ):
             raise ValueError(
                 "Profile-conditioned ReGen requires initialization_ckpt_path "
-                "when no trained checkpoint is selected"
+                "when no trained checkpoint is selected, and every fresh_loras "
+                "run requires it: the prior stage's LoRA is merged into the "
+                "frozen decoder its checkpoint was trained against"
             )
         model.attach_profile_conditioning(
             encoder_model=encoder_model,
@@ -413,7 +421,7 @@ def load_model_and_tokenizer(
             # objective introduces no vocabulary of its own.
             slot_token_id=tokenizer.pad_token_id,
         )
-        if model_args.pretrained_ckpt_path is None:
+        if model_args.pretrained_ckpt_path is None or merges_prior_lora:
             initialized = model.load_reconstruction_initialization(
                 model_args.initialization_ckpt_path
             )

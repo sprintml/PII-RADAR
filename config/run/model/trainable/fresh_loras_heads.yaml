@@ -1,0 +1,10 @@
+# @package model.trainable
+
+# Start the decoder adapters over. The prior stage's LoRA is materialized into
+# Qwen's dense projections and the new adapters begin at an exact zero update,
+# so this stage does not inherit a reconstruction-shaped direction it would
+# have to unlearn first. The merged base is reproduced at load time from
+# model.architecture.initialization_ckpt_path, which every fresh_loras run --
+# training and evaluation alike -- therefore has to keep set.
+name: fresh_loras_heads
+components: [fresh_loras, copy_gate, frame_expand]

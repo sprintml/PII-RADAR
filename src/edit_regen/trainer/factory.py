@@ -158,6 +158,7 @@ def _attach_replacement_validation(
         paired_dataset=paired,
         every=int(training_args.replacement_eval_steps),
         samples=int(training_args.replacement_eval_samples),
+        replacement=bool(training_args.lambda_token),
     )
     callback.trainer = trainer
     trainer.add_callback(callback)
@@ -305,6 +306,16 @@ def get_profile_conditioned_regen_trainer(
     data_args,
     training_args,
 ) -> ProfileConditionedReGenTrainer:
+    if not training_args.lambda_token and "frame_expand" in tuple(
+        model.trainable_components
+    ):
+        raise ValueError(
+            "lambda_token=0 never reads the frames, so frame_expand would be a "
+            "trainable parameter that receives no gradient, which "
+            "ddp_find_unused_parameters=false refuses. Select a detection "
+            "trainable group (model/trainable=loras_copy_gate), as "
+            "preset=regen/detection does."
+        )
     return _get_trainer(
         ProfileConditionedReGenTrainer,
         model,

@@ -229,6 +229,112 @@ def test_merging_native_lora_preserves_qwen_outputs():
     assert not any(name.endswith((".lora_A", ".lora_B")) for name, _ in model.named_parameters())
 
 
+def _lora_regen_model(components):
+    """A one-layer conditioned ReGen with imported, already-trained adapters."""
+    model = ProfileConditionedQwen3RegenLM(_qwen_config()).eval()
+    model.encoder = nn.Identity()
+    model.encoder.output_dim = 8
+    model.encoder.output_slots = 1
+    model.projector = nn.Identity()
+    model.trainable_components = components
+    model.lora_merged = False
+    model.prior_lora_merged = False
+    model.initialization_ancestry = {"source_sha256": "a" * 64}
+    model._attach_frame_expansion(2, 0)
+    model.decoder_lora_inventory = inject_qwen_attention_lora(
+        model, rank=2, alpha=2, expected_layers=1
+    )
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            if name.endswith(".lora_B"):
+                parameter.normal_(std=0.01)
+    return model
+
+
+def test_fresh_loras_merges_the_prior_stage_and_restarts_from_zero():
+    """The decoder keeps the imported update; the new adapters start at zero.
+
+    That is the whole point of the stage: the reconstruction LoRA becomes part
+    of the frozen weights, so this run's adapters begin at an exact zero update
+    instead of inheriting a direction they would have to unlearn first.
+    """
+    torch.manual_seed(5)
+    model = _lora_regen_model(("fresh_loras", "copy_gate", "frame_expand"))
+    inputs = torch.tensor([[2, 3, 4]])
+    profile_code = torch.zeros(1, 1, 8)
+    before = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
+
+    model.finalize_trainability()
+
+    after = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
+    torch.testing.assert_close(before, after, rtol=2e-5, atol=2e-5)
+    updates = [
+        value for name, value in model.named_parameters() if name.endswith(".lora_B")
+    ]
+    assert updates and all(torch.count_nonzero(value).item() == 0 for value in updates)
+    assert model.prior_lora_merged and not model.lora_merged
+    assert model._decoder_state() == "merged_prior_explicit_lora"
+    trainable = {
+        name for name, value in model.named_parameters() if value.requires_grad
+    }
+    assert trainable and all(
+        name.endswith((".lora_A", ".lora_B"))
+        or name.startswith(("copy_gate.", "frame_expand."))
+        for name in trainable
+    )
+
+
+def test_fresh_loras_refuses_to_run_without_a_prior_stage():
+    """Nothing to materialize means the fresh adapters would sit on raw Qwen."""
+    model = _lora_regen_model(("fresh_loras", "copy_gate", "frame_expand"))
+    model.initialization_ancestry = {}
+    try:
+        model.finalize_trainability()
+    except RuntimeError as error:
+        assert "no prior stage to merge" in str(error)
+    else:
+        raise AssertionError("Expected fresh_loras without an import to fail")
+
+
+def test_a_fresh_lora_checkpoint_is_refused_on_a_different_prior_stage():
+    """The merged base is not in the state dict, so its source must be checked."""
+    model = _lora_regen_model(("fresh_loras", "copy_gate", "frame_expand"))
+    model.finalize_trainability()
+    metadata = {
+        "checkpoint_type": "profile_conditioned_regen",
+        "format_version": 2,
+        "decoder_state": "merged_prior_explicit_lora",
+        "initialization_ancestry": {"source_sha256": "a" * 64},
+    }
+    model.prepare_checkpoint_load(metadata)
+
+    metadata["initialization_ancestry"] = {"source_sha256": "b" * 64}
+    try:
+        model.prepare_checkpoint_load(metadata)
+    except ValueError as error:
+        assert "merged LoRA" in str(error)
+    else:
+        raise AssertionError("Expected a foreign prior stage to be refused")
+
+
+def test_fresh_loras_is_its_own_group_and_excludes_the_other_treatments():
+    config = compose_config(
+        overrides=["preset=regen/base", "model/trainable=fresh_loras_heads"]
+    )
+    assert tuple(config.model.trainable.components) == (
+        "fresh_loras",
+        "copy_gate",
+        "frame_expand",
+    )
+    for clash in (("loras", "fresh_loras"), ("fresh_loras", "full_decoder")):
+        try:
+            TrainableComponentsConfig(components=clash).validate()
+        except ValueError as error:
+            assert "mutually exclusive" in str(error)
+        else:
+            raise AssertionError(f"Expected {clash} to be refused")
+
+
 def test_conditioned_optimizer_gives_every_head_its_own_group():
     """Both ReGen heads are trained, so both need a classified parameter group.
 

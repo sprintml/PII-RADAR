@@ -53,6 +53,10 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     ):
         model_inputs = dict(inputs)
         model_inputs.pop("other_fields", None)
+        if not self.lambda_token:
+            # Detection only. Weighting the CTC term by zero would still walk
+            # its graph backwards every step; not asking for it does not.
+            model_inputs["compute_replacement_loss"] = False
         outputs = model(**model_inputs)
         get_loss = (
             outputs.__getitem__
@@ -64,7 +68,8 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         token_loss = get_loss("token_loss")
         loss = self.lambda_copy * copy_loss
         loss += self.lambda_edit * edit_loss
-        loss += self.lambda_token * token_loss
+        if self.lambda_token:
+            loss += self.lambda_token * token_loss
 
         if self._reporting_strategy.should_capture(trainer=self, model=model):
             self._reporting_strategy.capture(

@@ -561,7 +561,8 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     fixed = next(row for row in rows if row["copy_threshold"] == 0.5)
     best = max(rows, key=lambda row: row["f1"])
     health = result["health"]
-    diagnostic = result["ctc_diagnostic"]
+    # Absent on a detection-only run, which trains no frames to diagnose.
+    diagnostic = result.get("ctc_diagnostic")
 
     logs = {
         f"{detection}sample_count": float(result["sample_count"]),
@@ -594,10 +595,14 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
             type_metrics["edit_rate"]
         )
 
-    logs[f"{replacement}all_empty"] = float(bool(health["replacement_all_empty"]))
-    logs.update(
-        {f"{replacement}{name}": float(diagnostic[name]) for name in _REPLACEMENT_KEYS}
-    )
+    if diagnostic is not None:
+        logs[f"{replacement}all_empty"] = float(
+            bool(health["replacement_all_empty"])
+        )
+        logs.update({
+            f"{replacement}{name}": float(diagnostic[name])
+            for name in _REPLACEMENT_KEYS
+        })
     return logs
 
 
