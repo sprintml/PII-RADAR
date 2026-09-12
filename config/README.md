@@ -180,6 +180,31 @@ field needs a larger factor is dropped by the builder, the manifest records
 larger factor than the model has is rejected at startup rather than filtered
 or truncated.
 
+### Detection first, replacement after
+
+`preset=regen/detection` trains the same stack on the same data with the CTC
+term dropped (`trainer.lambda_token=0`) and `model/trainable=loras_copy_gate`:
+the gate and the decoder LoRAs learn which source tokens are a replacement, and
+nothing reads the frames, so `frame_expand` stays at the stacked identities it
+was initialized to and out of the optimizer. The CTC dynamic program is skipped
+rather than run and weighted by zero, and the in-loop replacement diagnostic is
+skipped with it -- only the `valid_detect` group is reported. A run with
+`lambda_token=0` that still selects a trainable `frame_expand` is refused:
+`ddp_find_unused_parameters: false` cannot tolerate a parameter that never
+receives a gradient.
+
+```bash
+bash bash_scripts/train.bash preset=regen/detection
+bash bash_scripts/train.bash preset=regen/base \
+  model.architecture.pretrained_ckpt_path=outputs/regen/regen_detection/best_validation
+```
+
+The second command is the full objective warm started from the first: a
+detection checkpoint carries every non-base component, `frame_expand` included
+at its untrained identities, so it restores into the full recipe without a key
+or metadata mismatch and the CTC head resumes from the same point a fresh run
+would start at.
+
 ### Template documents
 
 `data/conditioned=templates` trains the same recipe on the OpenPII and
@@ -313,7 +338,7 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/base.yaml
+│   │   ├── regen/{base,detection}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,modernbert,vae}.yaml
 │   ├── model/
