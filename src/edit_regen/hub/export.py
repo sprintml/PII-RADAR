@@ -33,7 +33,7 @@ from src.edit_regen.hub.modeling_regen import (
 
 # The released trio: the template-trained editor, and the prior and VAE it
 # shares a latent space with (one lineage, so no --allow-vae-mismatch).
-DEFAULT_REGEN = "outputs/regen/regen_ignore/model.pth"
+DEFAULT_REGEN = "outputs/regen/regen_new_addr/model.pth"
 DEFAULT_DDIM = "outputs/profile_ddim/ddim_10M_big_smooth/model.pth"
 VAE_ROOT = Path("outputs/profile_reconstruction")
 DEFAULT_POOL = (
@@ -515,14 +515,14 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     from src.edit_regen.config import args_from_config, compose_config
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
 
-    config = compose_config(
-        "evaluate",
-        [
-            "preset=regen/base",
-            f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
-            f"evaluation.target_ckpt_path={regen_path}",
-        ],
-    )
+    overrides = [
+        "preset=regen/base",
+        f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
+        f"evaluation.target_ckpt_path={regen_path}",
+    ]
+    if device.type == "cpu":
+        overrides += ["trainer.bf16=false", "+trainer.use_cpu=true"]
+    config = compose_config("evaluate", overrides)
     model_args, _, training_args = args_from_config(config)
     reference, _, _ = load_evaluation_model(
         config, model_args=model_args, training_args=training_args, target_ckpt_path=str(regen_path), seed=42
@@ -592,17 +592,17 @@ def verify_ddim(
     vae_path = Path(vae_path) if vae_path is not None else Path(provenance["vae_checkpoint"])
     if sha256_file(vae_path) != provenance["vae_sha256"]:
         raise ValueError(f"{vae_path} is not the VAE the exported encoder and DDIM come from")
-    config = compose_config(
-        "train",
-        [
-            "preset=ddim/vae",
-            f"model.architecture.vae_checkpoint_path={vae_path}",
-            f"model.architecture.pretrained_ckpt_path={ddim_path}",
-            f"model.ddim.latent_slots={exported.config.latent_slots}",
-            f"model.ddim.depth={exported.config.ddim_depth}",
-            f"model.ddim.model_width={exported.config.ddim_model_width}",
-        ],
-    )
+    overrides = [
+        "preset=ddim/vae",
+        f"model.architecture.vae_checkpoint_path={vae_path}",
+        f"model.architecture.pretrained_ckpt_path={ddim_path}",
+        f"model.ddim.latent_slots={exported.config.latent_slots}",
+        f"model.ddim.depth={exported.config.ddim_depth}",
+        f"model.ddim.model_width={exported.config.ddim_model_width}",
+    ]
+    if device.type == "cpu":
+        overrides += ["trainer.bf16=false", "+trainer.use_cpu=true"]
+    config = compose_config("train", overrides)
     model_args, _, training_args = args_from_config(config)
     reference, _ = models.load_model_and_tokenizer(
         model_args, training_args, profile_ddim_config=profile_ddim_config_from_config(config)
