@@ -83,12 +83,13 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
         checkpoint_type="profile_conditioned_regen",
         format_version=3,
         conditioning="posterior_mean",
-        decoder_state="explicit_lora",
         encoder_output_slots=4,
         qwen_attention_mode="bidirectional",
         encoder_kind="modernbert",
         objective=REPLACEMENT_OBJECTIVE,
     )
+    if metadata.get("decoder_state") not in ("explicit_lora", "merged_prior_explicit_lora"):
+        raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'explicit_lora' or 'merged_prior_explicit_lora')}}")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
         raise ValueError("the checkpoint does not record a usable CTC frame factor and blank")
     return metadata, state
@@ -158,6 +159,35 @@ def local_vae_path(ddim_metadata: dict[str, Any]) -> Path:
     if sha256_file(candidate) != ddim_metadata["source_vae_sha256"]:
         raise ValueError(f"{candidate} does not match the DDIM's source VAE sha256")
     return candidate
+
+
+def merge_prior_decoder_lora(vae_path: str | Path, ancestry: dict[str, Any]) -> dict[str, torch.Tensor]:
+    """Return the q/k/v/o weight deltas a ``merged_prior_explicit_lora`` checkpoint expects baked into the base.
+
+    That decoder_state means training started from a base with the prior
+    stage's LoRA folded in (regen.py's ``_restart_decoder_lora``), which is
+    never itself written to a checkpoint: it is reproduced by replaying the
+    merge from the recorded ancestry checkpoint, here the VAE's decoder LoRA.
+    """
+    metadata, state = load_envelope(vae_path)
+    if sha256_file(vae_path) != ancestry["source_sha256"]:
+        raise ValueError(
+            f"{vae_path} is not {ancestry['source_checkpoint']}, the checkpoint this ReGen "
+            "checkpoint's prior-stage LoRA was merged from"
+        )
+    topology = metadata["lora_topology"]
+    if tuple(topology["targets"]) != ("q_proj", "k_proj", "v_proj", "o_proj"):
+        raise ValueError("prior-stage LoRA targets must be exactly q/k/v/o")
+    scaling = float(topology["alpha"]) / int(topology["rank"])
+    layer_indices = sorted({int(name.split(".")[3]) for name in state if name.startswith("decoder.model.layers.")})
+    deltas: dict[str, torch.Tensor] = {}
+    for layer in layer_indices:
+        for target in topology["targets"]:
+            prefix = f"decoder.model.layers.{layer}.self_attn.{target}"
+            lora_a = state[f"{prefix}.lora_A"].float()
+            lora_b = state[f"{prefix}.lora_B"].float()
+            deltas[f"model.layers.{layer}.self_attn.{target}.weight"] = (lora_b @ lora_a) * scaling
+    return deltas
 
 
 # --------------------------------------------------------------------------
@@ -389,6 +419,10 @@ def export(
     qwen = Qwen3ForCausalLM.from_pretrained(qwen_repo, revision=qwen_revision, dtype=torch.bfloat16)
     qwen_state = {name: value.detach().clone() for name, value in qwen.state_dict().items()}
     del qwen
+    if regen_metadata.get("decoder_state") == "merged_prior_explicit_lora":
+        deltas = merge_prior_decoder_lora(vae_path, regen_metadata["initialization_ancestry"])
+        for name, delta in deltas.items():
+            qwen_state[name] = (qwen_state[name].float() + delta).to(qwen_state[name].dtype)
 
     provenance = {
         "regen_checkpoint": str(Path(regen_path).resolve()),
@@ -510,16 +544,30 @@ def _regeneration_report(
     }
 
 
-def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
+def verify_regen(
+    exported: ReGenModel, regen_path: str | Path, device: torch.device, *, local_vae_path: str | Path | None = None
+) -> dict[str, Any]:
     """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
     from src.edit_regen.config import args_from_config, compose_config
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
 
+    regen_metadata, _ = load_envelope(regen_path)
     overrides = [
         "preset=regen/base",
         f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
         f"evaluation.target_ckpt_path={regen_path}",
     ]
+    if regen_metadata.get("decoder_state") == "merged_prior_explicit_lora":
+        # A trained checkpoint normally skips replaying the fresh_loras merge (it
+        # already has weights); this decoder_state means the checkpoint's base
+        # assumes that merge, so evaluation must select a fresh_loras trainable
+        # group to have it replayed (see models/factory.py's merges_prior_lora).
+        overrides.append(f"model.architecture.initialization_ckpt_path={local_vae_path}")
+        trainable_group = {
+            ("fresh_loras", "copy_gate"): "fresh_loras_copy_gate",
+            ("fresh_loras", "copy_gate", "frame_expand"): "fresh_loras_heads",
+        }[tuple(regen_metadata["trainable_components"])]
+        overrides.append(f"model/trainable={trainable_group}")
     if device.type == "cpu":
         overrides += ["trainer.bf16=false", "+trainer.use_cpu=true"]
     config = compose_config("evaluate", overrides)
@@ -643,7 +691,10 @@ def verify_export(
     """Compare the exported model with the training-time implementation; raise on mismatch."""
     device = torch.device(device)
     exported = ReGenModel.from_pretrained(str(output)).to(device).eval()
-    report = verify_regen(exported, regen_path, device)
+    if vae_path is None:
+        ddim_metadata, _ = load_ddim(ddim_path)
+        vae_path = local_vae_path(ddim_metadata)
+    report = verify_regen(exported, regen_path, device, local_vae_path=vae_path)
     report.update(verify_ddim(exported, ddim_path, vae_path, device))
     return report
 
