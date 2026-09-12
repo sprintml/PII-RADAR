@@ -13,41 +13,122 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
 
-from ..contracts import PROFILE_KEYS
 from ..external_pii import ExternalPIIEvalDataset, ResolvedRecord
 
 _DEFAULT_DATASET_NAME = "nvidia/Privasis-Zero"
 _PINNED_REVISION = "82b66bc75d0945ba1aec255fff857e83c2ed72ca"
 
-# Privasis attribute -> the shared PII taxonomy type
-# (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`), so this task
-# reports its per-type metrics under the same names as every other one. The
-# types the taxonomy has no profile field for (blood type, nationality,
-# ethnicity, income class, native language, username, id type, url, marital
-# status, morality level and the bare date) are PII the editor is trained to
-# copy, and they are scored as copy targets.
-LABEL_TYPES: dict[str, str] = {
-    "age": "AGE",
-    "blood_type": "BLOOD_TYPE",
-    "citizenship": "NATIONALITY",
-    "date": "DATE",
-    "date_of_birth": "DOB",
-    "email": "EMAIL",
-    "ethnicity": "ETHNICITY",
-    "first_name": "GIVEN_NAME",
-    "id_number": "NATIONAL_ID",
-    "id_type": "ID_TYPE",
-    "income_class": "INCOME_CLASS",
-    "last_name": "SURNAME",
-    "marital_status": "MARITAL_STATUS",
-    "morality_level": "MORALITY_LEVEL",
-    "native_language": "NATIVE_LANGUAGE",
-    "passport_number": "PASSPORT",
-    "phone_number": "PHONE",
-    "sex": "SEX",
-    "url": "URL",
-    "user_handle": "USERNAME",
+# The annotation spellings this task scores, grouped by the taxonomy type
+# (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`) each is reported
+# and scored as, so a per-type number here means what it means on every other
+# task and on the templates the editor is trained on.
+#
+# Privasis-Zero records are generated from a fixed 20-field profile, but the
+# annotation is written per record in free text: 9,537 distinct attribute names
+# occur across the four eval splits, most of them once. A name is listed here
+# when it unambiguously names the *record subject's* own attribute and occurs in
+# at least ~0.2% of the records; the rest of the tail is left unscored. Two
+# exclusions carry the weight:
+#
+# * Role- and relation-qualified names -- `spouse_name`, `mother_name`,
+#   `employer_address`, `emergency_contact_phone`, `hospital_address`,
+#   `work_location` -- are somebody else's PII. The training templates keep
+#   third-party placeholders verbatim, so scoring them as edits would penalize
+#   the editor for copying exactly what it was taught to copy.
+# * Names whose value mixes types (`contact` holds a phone or an e-mail or
+#   both, `identification` holds a document type and its number) cannot be
+#   attributed to one taxonomy type at all.
+#
+# Attribute names are matched after :func:`_normalize_attribute`, which folds
+# the corpus' spelling variants (`DOB`, `Date of Birth`, `Passport No.`) onto
+# one name. Three taxonomy types the templates rewrite have no Privasis
+# spelling and so cannot be scored here: CREDIT_CARD and DRIVER_LICENSE are
+# never annotated, and a bare ADDRESS_STREET / ADDRESS_BUILDINGNUM is annotated
+# as part of the whole address instead.
+PII_TYPE_ATTRIBUTES: dict[str, tuple[str, ...]] = {
+    # Types the editor rewrites: the taxonomy backs each with a profile field.
+    "FULL_NAME": ("full_name", "name", "full_legal_name", "legal_name"),
+    "GIVEN_NAME": ("first_name", "given_name"),
+    "SURNAME": ("last_name", "surname", "family_name"),
+    "EMAIL": (
+        "email", "email_address", "contact_email", "primary_email",
+        "personal_email",
+    ),
+    "PHONE": (
+        "phone_number", "phone", "contact_number", "contact_phone",
+        "contact_phone_number", "primary_phone", "primary_phone_number",
+        "mobile", "mobile_number", "mobile_phone", "telephone",
+    ),
+    # The subject's postal address, whole. A value under one of these is
+    # sometimes only a city ("Hanoi") rather than a street address; the key
+    # cannot say which, and ADDRESS and ADDRESS_CITY are both rewritten, so only
+    # the per-type bucket differs, never whether the span is an edit.
+    "ADDRESS": (
+        "address", "residential_address", "residence_address",
+        "current_residential_address", "home_address", "permanent_address",
+        "mailing_address", "current_address", "primary_address", "residence",
+        "current_residence", "primary_residence",
+    ),
+    "ADDRESS_CITY": ("city", "current_city", "city_of_residence", "residence_city"),
+    "ADDRESS_STATE": ("state", "province"),
+    "ADDRESS_ZIPCODE": ("postal_code", "postcode", "zip_code"),
+    "ADDRESS_COUNTRY": ("country",),
+    "DOB": ("date_of_birth", "dob", "birth_date", "birthday"),
+    "AGE": ("age",),
+    "SEX": ("sex", "gender"),
+    # The corpus names a national ID by its document as often as generically.
+    "NATIONAL_ID": (
+        "id_number", "national_id", "national_id_number",
+        "national_id_card_number", "national_identity_card_number",
+        "national_identity_number", "national_identification_number",
+        "identification_number", "identity_number", "aadhaar", "aadhaar_number",
+        "aadhaar_card_number", "cnic", "bsn", "nin", "personnummer",
+    ),
+    "PASSPORT": ("passport_number", "passport", "passport_no"),
+    "TAX_ID": (
+        "tax_id", "tax_identification_number", "taxpayer_identification_number",
+        "tax_reference_number", "social_security_number", "pan",
+    ),
+    "IP_ADDRESS": ("ip_address",),
+    # Types the taxonomy has no profile field for. The training templates keep
+    # them verbatim, which is copy supervision, so they are copy targets here
+    # and reach the report as the off-target edit rate.
+    "NATIONALITY": ("citizenship", "nationality", "nationality_citizenship"),
+    "ETHNICITY": ("ethnicity",),
+    "BLOOD_TYPE": ("blood_type",),
+    "INCOME_CLASS": ("income_class",),
+    "NATIVE_LANGUAGE": ("native_language", "primary_language"),
+    "USERNAME": ("user_handle",),
+    "ID_TYPE": ("id_type", "identification_type", "national_id_type"),
+    "URL": ("url", "website", "linkedin", "linkedin_profile"),
+    "MARITAL_STATUS": ("marital_status",),
+    "MORALITY_LEVEL": ("morality_level",),
+    # A date is a birth date only where the annotation says so, exactly as the
+    # template build reads one (`templates.mapped_field`).
+    "DATE": ("date",),
 }
+
+# Normalized attribute -> the taxonomy type it is reported under. Also the
+# annotation scope: an attribute outside it is left unscored.
+LABEL_TYPES: dict[str, str] = {
+    attribute: pii_type
+    for pii_type, attributes in PII_TYPE_ATTRIBUTES.items()
+    for attribute in attributes
+}
+if len(LABEL_TYPES) != sum(len(names) for names in PII_TYPE_ATTRIBUTES.values()):
+    raise ValueError("An attribute is claimed by two taxonomy types")
+
+_ATTRIBUTE_SEPARATORS = re.compile(r"[^a-z0-9]+")
+
+
+def _normalize_attribute(name: str) -> str:
+    """Fold one annotation attribute name onto its :data:`LABEL_TYPES` spelling.
+
+    The same attribute is written `DOB`, `dob` and `Date of Birth` across the
+    corpus, and `Passport No.` for `passport_no`; case and punctuation are the
+    only difference, so they are normalized away rather than enumerated.
+    """
+    return _ATTRIBUTE_SEPARATORS.sub("_", str(name).lower()).strip("_")
 
 
 def _mapping_field(value: Any, *, field_name: str, record_id: str) -> Mapping:
@@ -98,8 +179,10 @@ def _profile_spans(
     """Locate every literal occurrence of the annotated profile values.
 
     Keyed by taxonomy type, which is what the spans are scored and reported as.
+    Several attributes can share a type -- every address synonym is ADDRESS --
+    so a span found twice is kept once.
     """
-    spans: dict[str, list[tuple[int, int]]] = {}
+    spans: dict[str, set[tuple[int, int]]] = {}
     for attribute, annotated_value in profile_attributes.items():
         attribute_spans = {
             match.span()
@@ -107,7 +190,7 @@ def _profile_spans(
             for match in _literal_value_pattern(value).finditer(text)
         }
         pii_type = PrivasisEvalDataset.canonical_type(attribute)
-        spans.setdefault(pii_type, []).extend(attribute_spans)
+        spans.setdefault(pii_type, set()).update(attribute_spans)
     return {pii_type: sorted(found) for pii_type, found in spans.items()}
 
 
@@ -208,7 +291,7 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
     ) -> tuple[str, str, dict[str, list[tuple[int, int]]]]:
         """Return one record and every span its annotation allows.
 
-        The spans cover every attribute :data:`PROFILE_KEYS` allows, because an
+        The spans cover every attribute :data:`LABEL_TYPES` names, because an
         attribute the editor does not rewrite is still PII whose tokens must be
         scored as copied rather than as a missed edit.
         """
@@ -229,11 +312,13 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
             raise ValueError(
                 f"Record {record_id!r} must contain a profile annotation mapping."
             )
-        annotated_attributes = {
-            key: annotated_profile[key]
-            for key in PROFILE_KEYS
-            if annotated_profile.get(key) not in (None, "")
-        }
+        # Two raw keys can normalize onto one attribute (`DOB` and `dob`), and
+        # they need not state the same value, so every value is kept.
+        annotated_attributes: dict[str, list[Any]] = {}
+        for raw_attribute, value in annotated_profile.items():
+            attribute = _normalize_attribute(raw_attribute)
+            if attribute in LABEL_TYPES and value not in (None, ""):
+                annotated_attributes.setdefault(attribute, []).append(value)
         # An empty annotation, or one whose targeted values never occur
         # literally, leaves nothing to rewrite. That is a document the editor
         # must copy unchanged, which is an evaluation record like any other and

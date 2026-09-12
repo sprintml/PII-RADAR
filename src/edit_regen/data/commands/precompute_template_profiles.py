@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
+import sys
 
 from ..profiles.pool import (
     DEFAULT_SOURCE_ROOT,
@@ -26,6 +28,11 @@ from ..templates import (
 
 
 DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v3"
+# The wrapper forwards `"$@"` unchanged, so the entrypoint plus this process's
+# own arguments is the command that rebuilds the cache. Recording the
+# arguments matters: `--single-persona`, `--ignore-personas` and `--output`
+# are what tell three otherwise identical manifests apart.
+ENTRYPOINT = "bash bash_scripts/regen/precompute_template_profiles.bash"
 
 
 def main() -> None:
@@ -126,6 +133,7 @@ def main() -> None:
         ignore_personas=args.ignore_personas,
         limit_per_source=args.limit_per_source,
         force=args.force,
+        build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
     )
     for split, statistics in manifest["statistics"].items():
         print(

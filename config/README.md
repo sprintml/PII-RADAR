@@ -256,8 +256,10 @@ Every corpus here keeps them. A record annotating no PII, or annotating only
 types the profile schema has no field for, is a document the editor must copy
 unchanged — and it is the only kind on which `fpr` and `off_target_edit_rate`
 mean anything, because a document that also holds a real edit has the gate
-already primed to rewrite. About 21% of the English AI4Privacy files and 12% of
-the Privasis-Zero validation subsets are such documents; SPY has almost none.
+already primed to rewrite. About 21% of the English AI4Privacy files are such
+documents; SPY has almost none, and so has Privasis-Zero (3%) now that it scores
+the whole training taxonomy — it annotates the subject's own name in nearly
+every record, and a name is a type the editor rewrites.
 
 They used to be dropped by AI4Privacy and SPY (and partly by Privasis), which
 made the reported false-positive and off-target rates optimistic on every one of

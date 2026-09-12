@@ -7,6 +7,7 @@ is rendered, whatever its length; the cache loads through the natural reader.
 
 import json
 import random
+import sys
 from collections import Counter
 
 import pyarrow as pa
@@ -397,3 +398,26 @@ def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     }))
     with pytest.raises(RuntimeError, match="algorithm"):
         CachedNaturalProfileDataset(cache_path=cache, split="train")
+
+
+def test_the_cli_records_the_arguments_that_rebuild_the_cache(monkeypatch):
+    """One entrypoint builds three caches; only its arguments tell them apart."""
+    from src.edit_regen.data.commands import precompute_template_profiles as command
+
+    recorded: dict = {}
+
+    def fake_build(**kwargs):
+        recorded.update(kwargs)
+        return {"statistics": {}, "max_required_upsample_factor": 1, "upsample_factor": 2,
+                "skipped": {}}
+
+    monkeypatch.setattr(command, "build_template_profile_cache", fake_build)
+    monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--workers", "8",
+                                      "--ignore-personas", "--output", "cache dir"])
+    command.main()
+
+    assert recorded["ignore_personas"] is True
+    assert recorded["build_command"] == (
+        "bash bash_scripts/regen/precompute_template_profiles.bash "
+        "--workers 8 --ignore-personas --output 'cache dir'"
+    )
