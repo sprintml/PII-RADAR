@@ -17,6 +17,7 @@ import pytest
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
     ADDRESS_SHAPES,
+    address_groups,
     address_shape,
     address_shapes,
     CachedTemplateProfileDataset,
@@ -45,7 +46,7 @@ def test_third_party_and_unmapped_placeholders_return_to_their_values():
     ]
     text, slots, counts = plan_template(template, spans, [])
     assert text == "Patient <FULL_NAME> saw Dr Bob Roy at 14:05."
-    assert slots == [Slot(8, 19, "name", "<FULL_NAME>")]
+    assert slots == [Slot(8, 19, "name", "Ann Lee")]
     assert counts["third_party_mapped"] == 1
     assert counts["unmapped_TIME"] == 1
 
@@ -75,6 +76,8 @@ def test_building_number_and_street_merge_into_one_address_slot():
     text, slots, counts = plan_template(template, spans, [])
     assert [slot.pii_type for slot in slots] == ["address", "city"]
     assert text[slots[0].start:slots[0].end] == "<ADDRESS_BUILDINGNUM> <ADDRESS_STREET>"
+    # The merged slot keeps both annotated values, not the placeholder run.
+    assert slots[0].original == "12 High St"
     # A lone building number has no pool field and stays verbatim.
     assert text.endswith("Unit 7.")
     assert counts["unmapped_ADDRESS_BUILDINGNUM"] == 1
@@ -131,6 +134,35 @@ def test_address_shape_is_drawn_once_and_shared_by_both_profiles():
     assert drawn <= {"{address}", "{address}, {city}"}
 
 
+def test_one_shape_is_drawn_per_annotated_address_not_per_slot():
+    """Privasis annotates one address in several surface variants, often adjacent."""
+    profile = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+                   postcode="LS1 1AA", country="United Kingdom")
+    slots = [Slot(0, 1, "full_address", "12 High St"),
+             Slot(2, 3, "full_address", "12 High St, Apt 4, Leeds, LS1 1AA"),
+             Slot(4, 5, "full_address", "12 high st"),
+             Slot(6, 7, "full_address", "9 Low Rd"),
+             Slot(8, 9, "email", "a@b.c")]
+    # The first three are one address -- equal once punctuation and case are
+    # flattened, or contained in one another -- and the fourth is another.
+    groups = address_groups(slots)
+    assert groups[0] == groups[1] == groups[2] != groups[3]
+    assert groups[4] is None
+    # An English Privasis record often writes its address in another script.
+    amharic = [Slot(0, 1, "full_address", "አዲስ አበባ"), Slot(2, 3, "full_address", "አዲስ አበባ"),
+               Slot(4, 5, "full_address", "ኢትዮጵያ")]
+    assert address_groups(amharic) == [0, 0, 2]
+
+    apart = 0
+    for seed in range(200):
+        shapes = address_shapes(random.Random(seed), slots, profile, profile)
+        assert shapes[0] == shapes[1] == shapes[2]
+        assert shapes[4] is None
+        apart += shapes[3] != shapes[0]
+    # The second address draws its own shape, so the two differ sometimes.
+    assert 0 < apart < 200
+
+
 def test_address_shapes_are_weighted_towards_the_bare_street():
     rich = dict(address="12 High St", city="Leeds", state="West Yorkshire",
                 postcode="LS1 1AA", country="United Kingdom")
@@ -171,7 +203,8 @@ def _profile(subset, index):
     address = (f"Rua {index}, {index + 1}, {postcode}, {city}, {country}" if subset == "profiles"
                else f"{index + 1} Street {index}")
     return dict(
-        profile_id=f"{subset[:2]}_{index:04d}", region="XX", sex=("male", "female", "non-binary")[index % 3],
+        profile_id=f"{subset[:2]}_{index:04d}", region="BR" if subset == "profiles" else "XX",
+        sex=("male", "female", "non-binary")[index % 3],
         given_name=f"Given{index}", last_name=f"Last{index}", email=f"user{index}@example.org",
         date_of_birth=f"1980-01-{index % 28 + 1:02d}", age=str(20 + index), city=city,
         state=None if subset != "profiles" and index % 2 else f"State{index}",
@@ -259,6 +292,7 @@ def test_build_and_load_miniature_cache(tmp_path):
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        anglophone_profiles=0,
     )
     assert manifest["split_counts"] == {"train": 3, "validation": 0}
     assert manifest["skipped"] == {"no_mapped_pii": 1}
@@ -289,7 +323,56 @@ def test_build_and_load_miniature_cache(tmp_path):
         assert spliced == row["target_input_ids"]
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
-        assert json.load(handle)["algorithm"] == "template-profile-independent-spans-v3"
+        recorded = json.load(handle)
+    assert recorded["algorithm"] == "template-profile-independent-spans-v4"
+
+    # The v3 generation loads through the same reader: it changed what the
+    # documents say, not the row layout or the upsampling contract, so a run
+    # can train on either cache.
+    def with_algorithm(algorithm):
+        (cache / "manifest.json").write_text(json.dumps({**recorded, "algorithm": algorithm}))
+        return CachedTemplateProfileDataset(cache_path=cache, split="train")
+
+    assert len(with_algorithm("template-profile-independent-spans-v3")) == 3
+    with pytest.raises(RuntimeError, match="algorithm"):
+        with_algorithm("natural-profile-independent-spans-v2")
+    with pytest.raises(RuntimeError, match="algorithm"):
+        with_algorithm("template-profile-independent-spans-v2")
+
+
+def test_generated_anglophone_profiles_are_drawn_alongside_the_pool(tmp_path):
+    """The pool is 1.35% anglophone; the English benchmarks are ~100% UK/US."""
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        anglophone_profiles=200,
+    )
+    generated = manifest["profiles"]["subsets"]["anglophone_profiles"]
+    assert generated["record_count"] == 200
+    assert generated["generator"] == "faker-anglophone-profiles-v1"
+    assert generated["row_normalizer"] is None
+    # The pool's own subset still records the render-time chain, which is the
+    # pool cache's normalizer plus the street resampling.
+    assert manifest["profiles"]["subsets"]["profiles"]["row_normalizer"] == \
+        "address-street-number-v1+address-street-resampled-v1"
+
+    statistics = manifest["statistics"]["train"]
+    drawn = {key: value for key, value in statistics.items() if key.startswith("source_profiles_")}
+    assert sum(drawn.values()) == statistics["documents"]
+    assert drawn.get("source_profiles_anglophone_profiles", 0) >= 1
+
+    dataset = CachedTemplateProfileDataset(cache_path=cache, split="train")
+    rows = [dataset[index] for index in range(len(dataset))]
+    assert any(row["user_id"].startswith("anglophone_profiles:ang_")
+               or row["label_user_id"].startswith("anglophone_profiles:ang_") for row in rows)
+    # No document keeps a street that is the pool row's own city.
+    assert not any("Rua 0," in row["source_text"] for row in rows)
 
 
 def test_position_cap_drops_documents_that_will_not_fit(tmp_path):
@@ -305,6 +388,7 @@ def test_position_cap_drops_documents_that_will_not_fit(tmp_path):
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        anglophone_profiles=0,
         max_document_tokens=2000,
     )
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
@@ -324,6 +408,7 @@ def test_replacement_longer_than_the_factor_allows_is_rejected(tmp_path):
             cache_path=cache, templates_root=templates_root, sources=("openpii",),
             profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
             validation_percent=0, workers=1, chunk_size=2, upsample_factor=upsample_factor,
+            anglophone_profiles=0,
         )
 
     # The miniature pool renders a composed `full_address` into a short slot,
@@ -350,6 +435,7 @@ def test_single_persona_build_keeps_only_the_templates_about_one_person(tmp_path
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        anglophone_profiles=0,
         single_persona=True,
     )
     # The form names a referee and the referral is a third party's entirely;
@@ -377,6 +463,7 @@ def test_ignoring_personas_turns_every_mapped_placeholder_into_an_edit(tmp_path)
         cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, upsample_factor=8,
+        anglophone_profiles=0,
         ignore_personas=True,
     )
     # The third-party referral is now an edit like the rest; nothing is copy-only.
@@ -393,7 +480,7 @@ def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "manifest.json").write_text(json.dumps({
-        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v3",
+        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v4",
         "split_counts": {"train": 0}, "max_required_upsample_factor": 1,
     }))
     with pytest.raises(RuntimeError, match="algorithm"):

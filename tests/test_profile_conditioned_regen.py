@@ -69,7 +69,7 @@ def test_conditioned_stack_materializes_training_arguments():
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.global_train_batch_size == 128
     assert training.per_device_train_batch_size == 8
-    assert training.gradient_checkpointing is False
+    assert training.gradient_checkpointing is True
     assert training.prediction_logging_steps is None
     assert training.replacement_eval_steps == 100
     assert model_args.upsample_factor == 2
@@ -333,6 +333,46 @@ def test_fresh_loras_is_its_own_group_and_excludes_the_other_treatments():
             assert "mutually exclusive" in str(error)
         else:
             raise AssertionError(f"Expected {clash} to be refused")
+
+
+def test_fresh_loras_detection_restarts_the_adapters_and_leaves_the_frames_alone():
+    """Detection from a zero update: the merge is replayed, frame_expand is not.
+
+    The stage trains the gate on restarted adapters, so the decoder must keep
+    the imported update while the adapters begin at zero -- and the frame
+    expansion, which no loss reaches here, must stay at its identities and out
+    of the optimizer.
+    """
+    torch.manual_seed(5)
+    config = compose_config(
+        overrides=[
+            "preset=regen/detection",
+            "model/trainable=fresh_loras_copy_gate",
+        ]
+    )
+    components = tuple(config.model.trainable.components)
+    assert components == ("fresh_loras", "copy_gate")
+    _, _, training = args_from_config(config)
+    assert training.lambda_token == 0.0
+
+    model = _lora_regen_model(components)
+    inputs = torch.tensor([[2, 3, 4]])
+    profile_code = torch.zeros(1, 1, 8)
+    before = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
+    identities = model.frame_expand.weight.detach().clone()
+
+    model.finalize_trainability()
+
+    after = model.forward_backbone(input_ids=inputs, profile_code=profile_code)
+    torch.testing.assert_close(before, after, rtol=2e-5, atol=2e-5)
+    updates = [
+        value for name, value in model.named_parameters() if name.endswith(".lora_B")
+    ]
+    assert updates and all(torch.count_nonzero(value).item() == 0 for value in updates)
+    assert model.prior_lora_merged and not model.lora_merged
+    assert model._decoder_state() == "merged_prior_explicit_lora"
+    assert not model.frame_expand.weight.requires_grad
+    assert torch.equal(model.frame_expand.weight, identities)
 
 
 def test_conditioned_optimizer_gives_every_head_its_own_group():

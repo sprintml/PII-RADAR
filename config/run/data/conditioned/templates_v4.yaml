@@ -1,0 +1,14 @@
+# @package data
+
+# `templates` rebuilt with the v4 render-time address fixes: generated
+# anglophone profiles drawn alongside the pool, `ours` streets redrawn from
+# their region's lexicon, one address layout per annotated address.
+name: template_profile_conditioned_v4
+tasks:
+  - template_profile_conditioned_v4_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_conditioned_v4_validation
+eval_num_samples: null

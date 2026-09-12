@@ -205,6 +205,24 @@ at its untrained identities, so it restores into the full recipe without a key
 or metadata mismatch and the CTC head resumes from the same point a fresh run
 would start at.
 
+`model/trainable=fresh_loras_copy_gate` is the same detection stage on restarted
+adapters: the reconstruction stage's LoRA is merged into Qwen's dense
+projections and detection begins at an exact zero update instead of inheriting a
+reconstruction-shaped direction. The merged base is not written to the
+checkpoint -- it is reproduced by replaying that merge -- so every run that
+continues from such a checkpoint keeps both `initialization_ckpt_path` and a
+`fresh_loras` group, and the trained adapters are loaded over the restarted ones
+afterwards. A fresh-LoRA checkpoint offered to a plain `loras` run is refused
+rather than loaded onto the base it was not trained against.
+
+```bash
+bash bash_scripts/train.bash preset=regen/detection \
+  model/trainable=fresh_loras_copy_gate experiment_name=regen_detection_fresh
+bash bash_scripts/train.bash preset=regen/base \
+  model/trainable=fresh_loras_heads \
+  model.architecture.pretrained_ckpt_path=outputs/regen/regen_detection_fresh/best_validation
+```
+
 ### Template documents
 
 `data/conditioned=templates` trains the same recipe on the OpenPII and
@@ -218,11 +236,30 @@ placeholder (third-party personas, `DATE` without a birth cue, a lone building
 number) gets its template value in both, so third-party PII is copy
 supervision. Documents are rendered whole with no length cap: Privasis rows run
 to thousands of tokens. The mapping, cue and split rules are recorded in the
-cache manifest under `templates`. Build it with:
+cache manifest under `templates`.
+
+The profiles are rewritten as they are drawn, never on disk
+(`src/edit_regen/data/profiles/synthesis.py`): 3.5M generated
+en_GB/en_US/en_CA/en_AU/en_IE profiles are drawn alongside the pool's 10.67M
+rows, which are 1.35% anglophone against English benchmarks that are ~100%
+UK/US (`--anglophone-profiles 0` draws none), and an `ours` street is redrawn
+from its region's Faker lexicon instead of repeating the row's own city, which
+it did in every row of that subset. An address layout is drawn once per
+annotated address per document rather than once per slot. What each subset
+contributed, and how many addresses the shapes were drawn for, is recorded
+under `profiles.subsets` and `statistics.*.address_values`. Build it with:
 
 ```bash
 bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 ```
+
+That is the v4 cache (`template-profile-independent-spans-v4`), which the
+`*_v4` tasks and the `templates_v4`, `templates_single_persona_v4`,
+`templates_ignore_personas_v4` and `natural_templates_v4` data groups read. The
+v3 caches stay trainable through the unsuffixed tasks and groups: v4 changed
+what the rendered documents say, not the row layout or the upsampling contract
+the reader checks, so `CachedTemplateProfileDataset` loads either generation
+and refuses every earlier one.
 
 Because there are no aligned token targets, the Hugging Face evaluation loop
 cannot score this recipe. `trainer/regen=base` instead runs

@@ -1,0 +1,398 @@
+"""Profiles fabricated when a sample is rendered, not when the pool was built.
+
+Two rewrites the template build applies to the profiles it draws. Neither
+touches the 10M parquet, and neither changes what
+:mod:`src.edit_regen.data.profiles.pool` caches, so the paired 10M cache and
+every evaluation that conditions on unmodified pool rows are unaffected.
+
+``resample_profile_street`` replaces the street of an ``ours`` address. Every
+row of that subset writes its address as ``<street-type word> <city>,
+<number>`` -- street-contains-city is 1.000 in all nine regions -- so after
+:func:`~.pool.prune_profile_address` the street part still carries the city and
+a model trained on it learns that a street is a type word followed by the city.
+The street is redrawn from Faker's per-locale street lexicon for the row's
+region; the building number, and every other field, is left alone.
+
+``AnglophoneProfiles`` is a virtual pool subset. The 10.67M pool is 1.35%
+anglophone (``profiles`` is BR/DE/FR/IT/ES/PL/SE/DK/NL only; ``mockaroo``
+adds CN/ID/RU/PH and 79k US, 6k GB rows), while the English benchmarks are
+~100% UK/US: their ZIPCODEs are UK alphanumeric or US ZIP+4, their STATEs are
+two- and three-letter codes, their COUNTRYs are ``GB``/``US``/``United
+Kingdom``/``United States``, none of which the pool ever states. Rather than
+rewrite an existing row's address -- which would leave its name, phone, email
+and national_id belonging to another country -- this generates whole
+consistent en_GB/en_US/en_CA/en_AU/en_IE profiles and the build draws them
+alongside the real subsets.
+
+Both are seeded from the row's ``profile_id``: a profile drawn into many
+documents, and drawn as both a source and a target, renders the same values
+every time, so ``input_profile_id``/``label_profile_id`` still determine what
+the cache says.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import random
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+import faker
+from faker import Faker
+
+from .pool import (
+    ADDRESS_STREET_NUMBER_NORMALIZER,
+    IDENTITY_COLUMN,
+    ROW_NORMALIZERS,
+    prune_profile_address,
+)
+
+
+# --------------------------------------------------------------------------
+# Street resampling for the `ours` subset
+# --------------------------------------------------------------------------
+
+STREET_RESAMPLE_NORMALIZER = "address-street-resampled-v1"
+# The nine regions the `profiles` subset covers, and the Faker locale whose
+# street lexicon replaces the city-derived one. A region outside this map keeps
+# its address unchanged rather than borrowing another language's streets.
+STREET_LOCALES: dict[str, str] = {
+    "BR": "pt_BR",
+    "DE": "de_DE",
+    "FR": "fr_FR",
+    "IT": "it_IT",
+    "ES": "es_ES",
+    "PL": "pl_PL",
+    "SE": "sv_SE",
+    "DK": "da_DK",
+    "NL": "nl_NL",
+}
+
+_FAKERS: dict[str, Faker] = {}
+
+
+def _faker(locale: str) -> Faker:
+    """One Faker per locale per process; seeded per row, never globally."""
+    instance = _FAKERS.get(locale)
+    if instance is None:
+        instance = _FAKERS[locale] = Faker(locale)
+    return instance
+
+
+def profile_seed(row: Mapping[str, Any], salt: str) -> int:
+    """A stable 64-bit seed for one pool row's fabricated values."""
+    identity = row.get(IDENTITY_COLUMN)
+    if identity in (None, ""):
+        raise ValueError(
+            f"a fabricated value is seeded from {IDENTITY_COLUMN}, which this row "
+            "does not carry; the pool must be materialized with its identity column"
+        )
+    digest = hashlib.blake2b(f"{salt}:{identity}".encode("utf-8"), digest_size=8)
+    return int.from_bytes(digest.digest(), "big")
+
+
+def resample_profile_street(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Redraw the street of a pruned ``street, number`` address from its locale.
+
+    Applied after :func:`~.pool.prune_profile_address`, which is what refuses a
+    row whose address does not carry the subset's ``postcode, city, country``
+    suffix; this only sees the ``street, number`` that survives it. An address
+    off that template, or a region with no street lexicon, is passed through.
+    """
+    address = row.get("address")
+    locale = STREET_LOCALES.get(str(row.get("region") or "").upper())
+    if address in (None, "") or locale is None:
+        return dict(row)
+    street, separator, number = str(address).rpartition(", ")
+    if not separator or not street or not number[:1].isdigit():
+        return dict(row)
+    generator = _faker(locale)
+    generator.seed_instance(profile_seed(row, STREET_RESAMPLE_NORMALIZER))
+    return {**row, "address": f"{generator.street_name()}, {number}"}
+
+
+def _prune_and_resample(row: Mapping[str, Any]) -> dict[str, Any]:
+    return resample_profile_street(prune_profile_address(row))
+
+
+# Per-subset rewrites the *sample* build applies, by the name its manifest
+# records. `pool.ROW_NORMALIZERS` stays the pool cache's contract -- changing
+# a name there invalidates the 10M paired cache -- so the render-time chain is
+# named separately and the template cache's algorithm string is what goes stale.
+RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
+    "profiles": (
+        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}",
+        _prune_and_resample,
+    ),
+}
+
+
+def render_row_normalizer(subset: str) -> tuple[str | None, Callable[[Mapping[str, Any]], dict[str, Any]] | None]:
+    """The rewrite one subset's rows go through before rendering, and its name."""
+    entry = RENDER_ROW_NORMALIZERS.get(subset) or ROW_NORMALIZERS.get(subset)
+    return (None, None) if entry is None else entry
+
+
+# --------------------------------------------------------------------------
+# Anglophone profiles
+# --------------------------------------------------------------------------
+
+ANGLOPHONE_SUBSET = "anglophone_profiles"
+ANGLOPHONE_GENERATOR = "faker-anglophone-profiles-v1"
+ANGLOPHONE_ID_PREFIX = "ang_"
+# Fixed, so the subset is the same pool of people whatever a build's document
+# seed is; the document seed still decides which of them a document draws.
+DEFAULT_ANGLOPHONE_SEED = 20260912
+# Ages are computed against a fixed date so a profile's age and date of birth
+# agree and neither moves with the wall clock.
+REFERENCE_DATE = date(2026, 9, 1)
+EMAIL_DOMAINS = ("gmail.com", "outlook.com", "yahoo.com", "hotmail.com", "icloud.com", "proton.me")
+EMAIL_PATTERNS = ("{given}.{last}", "{given}{last}", "{initial}{last}", "{last}.{given}",
+                  "{given}.{last}{digits}", "{given}_{last}", "{initial}{last}{digits}")
+NON_EMAIL = re.compile(r"[^a-z0-9]+")
+
+
+def _pick(rng: random.Random, choices: tuple[tuple[str, float], ...]) -> str:
+    return rng.choices([value for value, _ in choices], weights=[w for _, w in choices])[0]
+
+
+def _gb(generator: Faker, rng: random.Random) -> dict[str, str]:
+    postcode = generator.postcode()
+    return {
+        # The English benchmarks' STATE values are 96% two- and three-letter
+        # codes; the pool's are 100% full regional names.
+        "state": generator.administrative_unit() if rng.random() < 0.4
+        else rng.choice(("ENG", "SCT", "WLS", "NIR")),
+        "postcode": postcode if rng.random() < 0.7 else postcode.split(" ")[0],
+        "country": _pick(rng, (("United Kingdom", 0.4), ("GB", 0.4), ("UK", 0.2))),
+        "national_id": generator.ssn(),
+        "tax_id": generator.numerify("##########"),
+        "passport": generator.numerify("#########"),
+        "driver_license": generator.bothify("?????######?#??").upper(),
+        "phone_number": generator.numerify(rng.choice((
+            "07### ######", "+44 7### ######", "020 #### ####", "0161 ### ####",
+            "+44 20 #### ####", "01### ######",
+        ))),
+    }
+
+
+def _us(generator: Faker, rng: random.Random) -> dict[str, str]:
+    return {
+        "state": generator.state_abbr() if rng.random() < 0.6 else generator.state(),
+        "postcode": generator.postcode() if rng.random() < 0.8 else generator.zipcode_plus4(),
+        "country": _pick(rng, (("United States", 0.35), ("US", 0.45), ("USA", 0.2))),
+        "national_id": generator.ssn(),
+        "tax_id": generator.numerify("##-#######"),
+        "passport": generator.numerify("#########"),
+        "driver_license": generator.bothify("?########").upper(),
+        "phone_number": generator.numerify(rng.choice((
+            "(###) ###-####", "###-###-####", "+1 ###-###-####", "###.###.####",
+        ))),
+    }
+
+
+def _ca(generator: Faker, rng: random.Random) -> dict[str, str]:
+    return {
+        "state": generator.province_abbr() if rng.random() < 0.6 else generator.province(),
+        "postcode": generator.postcode(),
+        "country": _pick(rng, (("Canada", 0.6), ("CA", 0.4))),
+        "national_id": generator.ssn(),
+        "tax_id": generator.numerify("#########RC0001"),
+        "passport": generator.bothify("??######").upper(),
+        "driver_license": generator.bothify("?####-#####-#####").upper(),
+        "phone_number": generator.numerify(rng.choice((
+            "(###) ###-####", "###-###-####", "+1 ###-###-####",
+        ))),
+    }
+
+
+def _au(generator: Faker, rng: random.Random) -> dict[str, str]:
+    return {
+        "state": generator.state_abbr() if rng.random() < 0.6 else generator.state(),
+        "postcode": generator.postcode(),
+        "country": _pick(rng, (("Australia", 0.6), ("AU", 0.4))),
+        "national_id": generator.numerify("### ### ###"),
+        "tax_id": generator.numerify("## ### ### ###"),
+        "passport": generator.bothify("?#######").upper(),
+        "driver_license": generator.numerify("#########"),
+        "phone_number": generator.numerify(rng.choice((
+            "04## ### ###", "+61 4## ### ###", "(02) #### ####", "(03) #### ####",
+            "07 #### ####", "08 #### ####",
+        ))),
+    }
+
+
+def _ie(generator: Faker, rng: random.Random) -> dict[str, str]:
+    county = generator.county()
+    return {
+        "state": county if rng.random() < 0.6 else f"Co. {county}",
+        "postcode": generator.postcode(),
+        "country": _pick(rng, (("Ireland", 0.6), ("IE", 0.4))),
+        "national_id": generator.numerify("#######") + generator.bothify("??").upper(),
+        "tax_id": generator.numerify("#######") + generator.bothify("?").upper(),
+        "passport": generator.bothify("??#######").upper(),
+        "driver_license": generator.numerify("##########"),
+        "phone_number": generator.numerify(rng.choice((
+            "08# ### ####", "+353 8# ### ####", "01 ### ####", "+353 1 ### ####",
+            "021 ### ####",
+        ))),
+    }
+
+
+@dataclass(frozen=True)
+class AnglophoneLocale:
+    """One locale of the virtual subset: its Faker locale and what varies by it."""
+
+    locale: str
+    region: str
+    weight: float
+    day_first: bool
+    domains: tuple[str, ...]
+    fields: Callable[[Faker, random.Random], dict[str, str]]
+
+
+# Weighted towards the UK and the US, which is what the English benchmarks'
+# address spans are: GB/United Kingdom/US/United States are 88% of their
+# COUNTRY values.
+ANGLOPHONE_LOCALES: tuple[AnglophoneLocale, ...] = (
+    AnglophoneLocale("en_GB", "GB", 0.30, True, ("btinternet.com", "sky.com", "yahoo.co.uk"), _gb),
+    AnglophoneLocale("en_US", "US", 0.40, False, ("aol.com", "comcast.net", "verizon.net"), _us),
+    AnglophoneLocale("en_CA", "CA", 0.10, False, ("shaw.ca", "rogers.com", "sympatico.ca"), _ca),
+    AnglophoneLocale("en_AU", "AU", 0.10, True, ("bigpond.com", "optusnet.com.au"), _au),
+    AnglophoneLocale("en_IE", "IE", 0.10, True, ("eircom.net", "yahoo.ie"), _ie),
+)
+
+
+def _birth_date(rng: random.Random, *, day_first: bool) -> tuple[str, str]:
+    """A rendered date of birth and the age it implies on ``REFERENCE_DATE``."""
+    born = REFERENCE_DATE - timedelta(days=rng.randint(18 * 365, 90 * 365))
+    age = (REFERENCE_DATE.year - born.year
+           - ((REFERENCE_DATE.month, REFERENCE_DATE.day) < (born.month, born.day)))
+    numeric = (f"{born.day:02d}/{born.month:02d}/{born.year}" if day_first
+               else f"{born.month:02d}/{born.day:02d}/{born.year}")
+    rendered = rng.choices(
+        (numeric, f"{born.day} {born:%B} {born.year}", f"{born:%B} {born.day}, {born.year}",
+         born.isoformat()),
+        weights=(0.55, 0.20, 0.15, 0.10),
+    )[0]
+    return rendered, str(age)
+
+
+def _email(generator: Faker, rng: random.Random, spec: AnglophoneLocale,
+           given: str, last: str) -> str:
+    parts = {
+        "given": NON_EMAIL.sub("", given.casefold()),
+        "last": NON_EMAIL.sub("", last.casefold()),
+        "initial": NON_EMAIL.sub("", given.casefold())[:1],
+        "digits": str(rng.randint(1, 99)),
+    }
+    domain = rng.choice(EMAIL_DOMAINS + spec.domains + (generator.domain_name(),))
+    return f"{rng.choice(EMAIL_PATTERNS).format(**parts)}@{domain}"
+
+
+def _street_address(generator: Faker, rng: random.Random) -> str:
+    """``number street``, on one line, with an occasional unit.
+
+    Faker's own ``street_address`` writes a unit on a second line for some
+    locales; the pool's ``address`` is a single line and the address shapes
+    compose the rest of the parts around it.
+    """
+    address = f"{generator.building_number()} {generator.street_name()}"
+    if rng.random() < 0.12:
+        unit = rng.choice(("Flat", "Apt", "Apt.", "Unit", "Suite"))
+        return f"{unit} {rng.randint(1, 40)}{rng.choice(('', '', 'A', 'B', 'C'))}, {address}"
+    return address
+
+
+class AnglophoneProfiles:
+    """A generated pool subset, read like ``ArrowRows``: ``len()`` and ``[ordinal]``.
+
+    No row is stored. Ordinal ``i`` is generated from ``(seed, i)``, so every
+    worker of a build -- and every later build at the same seed -- sees the
+    same person at the same ordinal, and the train/validation split over the
+    ordinals means what it does for the real subsets.
+    """
+
+    subset = ANGLOPHONE_SUBSET
+    generator_name = ANGLOPHONE_GENERATOR
+
+    def __init__(self, record_count: int, *, seed: int = DEFAULT_ANGLOPHONE_SEED):
+        if int(record_count) < 0:
+            raise ValueError("record_count must be non-negative")
+        self._count = int(record_count)
+        self._seed = int(seed)
+
+    @property
+    def seed(self) -> int:
+        return self._seed
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __getitem__(self, ordinal: int) -> dict[str, Any]:
+        ordinal = int(ordinal)
+        if not 0 <= ordinal < self._count:
+            raise IndexError(f"ordinal {ordinal} outside {self._count} anglophone profiles")
+        rng = random.Random(f"{ANGLOPHONE_GENERATOR}:{self._seed}:{ordinal}")
+        spec = rng.choices(ANGLOPHONE_LOCALES,
+                           weights=[locale.weight for locale in ANGLOPHONE_LOCALES])[0]
+        generator = _faker(spec.locale)
+        generator.seed_instance(rng.getrandbits(64))
+
+        sex = rng.choice(("male", "female"))
+        given = generator.first_name_male() if sex == "male" else generator.first_name_female()
+        last = generator.last_name()
+        date_of_birth, age = _birth_date(rng, day_first=spec.day_first)
+        card = generator.credit_card_number()
+        return {
+            IDENTITY_COLUMN: f"{ANGLOPHONE_ID_PREFIX}{ordinal:08d}",
+            "region": spec.region,
+            "sex": sex,
+            "given_name": given,
+            "last_name": last,
+            "email": _email(generator, rng, spec, given, last),
+            "date_of_birth": date_of_birth,
+            "age": age,
+            "city": generator.city(),
+            "address": _street_address(generator, rng),
+            "credit_card_number": card,
+            "card_expiry": f"{rng.randint(1, 12):02d}/{rng.randint(27, 33)}",
+            "cvv": "".join(str(rng.randint(0, 9)) for _ in range(4 if card.startswith("3") else 3)),
+            "ip_address": ".".join((
+                str(rng.choice([octet for octet in range(1, 224) if octet not in (10, 127)])),
+                str(rng.randint(0, 255)), str(rng.randint(0, 255)), str(rng.randint(1, 254)),
+            )),
+            **spec.fields(generator, rng),
+        }
+
+
+def anglophone_manifest(profiles: AnglophoneProfiles) -> dict[str, Any]:
+    """What the cache records about the generated subset it drew from."""
+    return {
+        "record_count": len(profiles),
+        "generator": ANGLOPHONE_GENERATOR,
+        "seed": profiles.seed,
+        "faker_version": faker.VERSION,
+        "locales": {locale.region: locale.weight for locale in ANGLOPHONE_LOCALES},
+        "row_normalizer": None,
+    }
+
+
+__all__ = [
+    "ANGLOPHONE_GENERATOR",
+    "ANGLOPHONE_LOCALES",
+    "ANGLOPHONE_SUBSET",
+    "DEFAULT_ANGLOPHONE_SEED",
+    "RENDER_ROW_NORMALIZERS",
+    "REFERENCE_DATE",
+    "STREET_LOCALES",
+    "STREET_RESAMPLE_NORMALIZER",
+    "AnglophoneProfiles",
+    "anglophone_manifest",
+    "profile_seed",
+    "render_row_normalizer",
+    "resample_profile_street",
+]

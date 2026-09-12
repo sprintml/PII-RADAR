@@ -178,23 +178,30 @@ def natural_arrow_schema() -> pa.Schema:
 class CachedNaturalProfileDataset(Dataset):
     """Memory-mapped natural documents with source-side gates and variable edits."""
     carries_edit_spans = True
-    # The manifest algorithm a cache must declare. Caches that share this row
-    # layout but were built differently (src.edit_regen.data.templates) subclass
-    # and override it, so a foreign cache is still refused at load time.
+    # `algorithm` is what a fresh build writes; `readable_algorithms` is every
+    # generation this reader loads. Caches that share this row layout but were
+    # built differently (src.edit_regen.data.templates) subclass and override
+    # both, so a foreign cache is still refused at load time -- while an older
+    # generation of the same builder, which changed what the documents say and
+    # not the row contract, stays trainable beside the current one.
     algorithm = NATURAL_ALGORITHM
+    readable_algorithms: tuple[str, ...] = (NATURAL_ALGORITHM,)
 
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
                  encoder_tokenizer=None, split="train", num_samples=None, **kwargs):
         del args
         self.cache_path = Path(cache_path)
         self.manifest = read_cache_manifest(self.cache_path, fail=self._fail)
-        expected = dict(complete=True, schema_version=NATURAL_SCHEMA_VERSION, algorithm=self.algorithm)
+        expected = dict(complete=True, schema_version=NATURAL_SCHEMA_VERSION)
         tokenizer = qwen_tokenizer if qwen_tokenizer is not None else tokenizer
         if tokenizer is not None:
             expected["qwen_tokenizer_fingerprint"] = tokenizer_fingerprint(tokenizer)
         if encoder_tokenizer is not None:
             expected["encoder_tokenizer_fingerprint"] = tokenizer_fingerprint(encoder_tokenizer)
         require_manifest_values(self.manifest, expected, fail=self._fail)
+        if self.manifest.get("algorithm") not in self.readable_algorithms:
+            self._fail(f"manifest algorithm={self.manifest.get('algorithm')!r}, expected one of "
+                       f"{list(self.readable_algorithms)}")
         if "max_required_upsample_factor" not in self.manifest:
             self._fail("manifest predates the upsampling contract; rebuild the cache")
         self._rows = ArrowRows(self.cache_path / f"{split}.arrow")

@@ -23,6 +23,13 @@ field, needs more than ``upsample_factor`` CTC frames per source token (the
 model decodes a replacement from the frames its own span expands into), and
 one that would not fit Qwen3's 40,960 positions.
 
+The profiles are the pool's, rewritten as they are drawn
+(:mod:`src.edit_regen.data.profiles.synthesis`): an ``ours`` street is redrawn
+from its region's lexicon instead of repeating the city, and a generated
+anglophone subset is drawn alongside the two real ones, because the pool is
+1.35% anglophone and the English benchmarks are ~100% UK/US. Neither rewrite
+touches the 10M parquet or the paired pool cache.
+
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`); only the manifest algorithm differs.
 """
@@ -87,15 +94,26 @@ from .profiles.pool import (
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
     IDENTITY_COLUMN,
-    ROW_NORMALIZERS,
     bounded_imap,
     require_source_columns,
     subset_shards,
     validation_flags,
 )
 from .profiles.serialization import render_profile
+from .profiles.synthesis import (
+    ANGLOPHONE_SUBSET,
+    DEFAULT_ANGLOPHONE_SEED,
+    AnglophoneProfiles,
+    anglophone_manifest,
+    render_row_normalizer,
+)
 
-TEMPLATE_ALGORITHM = "template-profile-independent-spans-v3"
+TEMPLATE_ALGORITHM = "template-profile-independent-spans-v4"
+# Both generations load. v4 changed only what the rendered documents say -- the
+# profiles they draw and how their addresses are laid out -- so a v3 cache
+# still satisfies the row layout and the upsampling contract this reader
+# checks, and the two can be trained on side by side.
+TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3", TEMPLATE_ALGORITHM)
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
@@ -112,6 +130,10 @@ DEFAULT_UPSAMPLE_FACTOR = 2
 # longer than this is dropped (skipped.document_too_long) rather than aborting a
 # run hours in. No real template comes close. 0 disables.
 DEFAULT_MAX_DOCUMENT_TOKENS = 40_000
+# Generated anglophone profiles drawn alongside the pool's 10.67M rows, which
+# are 1.35% anglophone against English benchmarks that are ~100% UK/US. At this
+# size a quarter of the draws are en_GB/en_US/en_CA/en_AU/en_IE. 0 draws none.
+DEFAULT_ANGLOPHONE_PROFILES = 3_500_000
 DEFAULT_PROFILE_CACHE = (
     "data/10M_profiles/cache/"
     "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
@@ -162,8 +184,8 @@ ADDRESS_PARTS = frozenset({"ADDRESS_BUILDINGNUM", "ADDRESS_STREET"})
 # rendered every one of its 1.2M ADDRESS edits as `street, postcode, city,
 # country` (the last shape here), so the model only ever saw an address written
 # one way and scored 0.025 on an AI4Privacy benchmark whose addresses are
-# mostly a bare street. A shape is drawn per slot instead, weighted towards the
-# bare street the benchmarks actually carry.
+# mostly a bare street. A shape is drawn per address instead (see
+# `address_shapes`), weighted towards the bare street the benchmarks carry.
 #
 # A shape naming a field either profile leaves unstated is not drawn (the
 # mockaroo half of the pool states `state` for 16% of its rows and `postcode`
@@ -186,11 +208,22 @@ ADDRESS_SHAPE_FIELDS: dict[str, tuple[str, ...]] = {
 ADDRESS_SHAPE_INDEX: dict[str, int] = {
     shape: index for index, (shape, _) in enumerate(ADDRESS_SHAPES)
 }
+# Punctuation, case and whitespace are not what tells two annotated addresses
+# apart, so they are flattened before one value is looked for inside another.
+# Letters of any script survive: an English Privasis record quite often carries
+# its address in the subject's own alphabet.
+ADDRESS_VALUE_NOISE = re.compile(r"\W+")
 
 
 @dataclass(frozen=True)
 class Slot:
-    """One subject span to fill from a profile, in filled-template coordinates."""
+    """One subject span to fill from a profile, in filled-template coordinates.
+
+    ``original`` is the value the upstream annotation found there -- the
+    template itself holds a placeholder at ``start:end``. It is what the
+    surface form of a rendered `sex` is matched to, and what tells two
+    annotations of one address apart from two different addresses.
+    """
 
     start: int
     end: int
@@ -231,22 +264,60 @@ def address_shape(rng: random.Random, *profiles: Mapping[str, Any]) -> str:
                        weights=[weight for _, weight in eligible])[0]
 
 
+def address_groups(slots: Sequence[Slot]) -> list[int | None]:
+    """Group the ``full_address`` slots that annotate one address; ``None`` elsewhere.
+
+    Two annotations are the same address when their values normalize equal, or
+    when one contains the other: Privasis annotates a record's address in
+    several surface variants (`12 High St` and `12 High St, Apt 4, Leeds LS1
+    1AA` both marked ADDRESS, often back to back), and each would otherwise
+    draw its own layout. Every ``full_address`` slot in a document renders the
+    same profile's address anyway, so the grouping decides layout, never
+    content. The group is the index of its first slot.
+    """
+    indices = [index for index, slot in enumerate(slots) if slot.pii_type == "full_address"]
+    keys = {index: f" {ADDRESS_VALUE_NOISE.sub(' ', slots[index].original.casefold()).strip()} "
+            for index in indices}
+    parent = {index: index for index in indices}
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for position, index in enumerate(indices):
+        for other in indices[position + 1:]:
+            one, two = keys[index], keys[other]
+            if one.strip() and two.strip() and (one in two or two in one):
+                parent[find(other)] = find(index)
+    return [find(index) if index in parent else None for index in range(len(slots))]
+
+
 def address_shapes(rng: random.Random, slots: Sequence[Slot],
                    *profiles: Mapping[str, Any]) -> list[str | None]:
-    """One shape per ``full_address`` slot, ``None`` for every other slot.
+    """One shape per annotated address per document, ``None`` for every other slot.
 
-    Drawn once per slot and handed to both renderings: the source and the
-    target address differ in their values, never in their layout. A source
-    written as a bare street and a target as four comma-separated parts would
-    not fit the frame-expanded source span the CTC target decodes from, and
-    the document would be dropped (skipped.replacement_too_long) -- or, worse
-    where it did fit, teach the editor to reshape an address it cannot see the
-    shape of.
+    A shape is handed to both renderings of a slot: the source and the target
+    address differ in their values, never in their layout. A source written as
+    a bare street and a target as four comma-separated parts would not fit the
+    frame-expanded source span the CTC target decodes from, and the document
+    would be dropped (skipped.replacement_too_long) -- or, worse where it did
+    fit, teach the editor to reshape an address it cannot see the shape of.
+
+    It is drawn once per address rather than once per slot (`address_groups`),
+    so a record that annotates one address four times over does not render it
+    in four different layouts in a row.
     """
-    return [
-        address_shape(rng, *profiles) if slot.pii_type == "full_address" else None
-        for slot in slots
-    ]
+    shapes: list[str | None] = [None] * len(slots)
+    drawn: dict[int, str] = {}
+    for index, group in enumerate(address_groups(slots)):
+        if group is None:
+            continue
+        if group not in drawn:
+            drawn[group] = address_shape(rng, *profiles)
+        shapes[index] = drawn[group]
+    return shapes
 
 
 def slot_value(profile: Mapping[str, Any], slot: Slot, shape: str | None = None) -> str:
@@ -287,15 +358,16 @@ def _merge_address_parts(spans: list[dict], template: str, subject: int | None) 
     merged: list[dict] = []
     for span in spans:
         previous = merged[-1] if merged else None
+        gap = "" if previous is None else template[previous["end"]:span["start"]]
         if (
             previous is not None
             and span["persona"] == previous["persona"]
             and _is_subject(span["persona"], subject)
             and {span["type"], previous["type"]} == ADDRESS_PARTS
-            and ADDRESS_PART_GAP.match(template[previous["end"]:span["start"]])
+            and ADDRESS_PART_GAP.match(gap)
         ):
             merged[-1] = {**previous, "end": span["end"], "type": "ADDRESS_STREET",
-                          "value": template[previous["start"]:span["end"]]}
+                          "value": f"{previous['value']}{gap}{span['value']}"}
             continue
         merged.append(dict(span))
     return merged
@@ -339,7 +411,7 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
         field = mapped_field(span, template)
         if field is not None and _is_subject(span["persona"], subject):
             items.append((span["start"], span["end"], "slot", field,
-                          template[span["start"]:span["end"]]))
+                          str(span.get("value") or "")))
         else:
             items.append((span["start"], span["end"], "fill", span["value"], ""))
             if field is None:
@@ -376,19 +448,26 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
 
 class ProfilePool:
-    """Uniform draws from one split of the materialized pool, both subsets."""
+    """Uniform draws from one split of the materialized pool and its generated rows.
 
-    def __init__(self, paths: Mapping[str, Path], *, validation_size: int, split_seed: int):
-        self._rows = {subset: ArrowRows(path) for subset, path in sorted(paths.items())}
+    ``generated`` subsets (``AnglophoneProfiles``) are read like the
+    materialized ones -- a row count and a row per ordinal -- and are split
+    train/validation the same way, so a document never renders from a profile
+    the other split also renders from. A draw is uniform over every row of
+    every subset, so a generated subset's size is its share of the pool.
+    """
+
+    def __init__(self, paths: Mapping[str, Path], *, validation_size: int, split_seed: int,
+                 generated: Mapping[str, Any] | None = None):
+        self._rows: dict[str, Any] = {subset: ArrowRows(path)
+                                      for subset, path in sorted(paths.items())}
+        self._rows.update(sorted((generated or {}).items()))
         self._ordinals: dict[str, dict[str, Any]] = {split: {} for split in SPLITS}
         for subset, rows in self._rows.items():
             held_out = validation_flags(len(rows), validation_size, split_seed)
             self._ordinals["validation"][subset] = held_out.nonzero()[0]
             self._ordinals["train"][subset] = (~held_out).nonzero()[0]
-        self._normalizers = {
-            subset: ROW_NORMALIZERS[subset][1] if subset in ROW_NORMALIZERS else None
-            for subset in self._rows
-        }
+        self._normalizers = {subset: render_row_normalizer(subset)[1] for subset in self._rows}
 
     def row(self, subset: str, ordinal: int) -> tuple[str, dict[str, Any]]:
         row = self._rows[subset][int(ordinal)]
@@ -456,10 +535,13 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     encoder = AutoTokenizer.from_pretrained(
         MODERNBERT_REPOSITORY, revision=MODERNBERT_REVISION, use_fast=True, padding_side="right"
     )
+    anglophone = int(config["anglophone_profiles"])
     pool = ProfilePool(
         {subset: Path(path) for subset, path in config["pool_paths"].items()},
         validation_size=int(config["validation_size"]),
         split_seed=int(config["split_seed"]),
+        generated={ANGLOPHONE_SUBSET: AnglophoneProfiles(
+            anglophone, seed=int(config["anglophone_seed"]))} if anglophone else None,
     )
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
@@ -559,6 +641,11 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         counts[prefix + "source_tokens"] += len(pair["input_ids"])
         counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
         counts[prefix + "edit_spans"] += len(edits)
+        counts[prefix + f"source_profiles_{source_identity_.split(':', 1)[0]}"] += 1
+        counts[prefix + f"target_profiles_{target_identity.split(':', 1)[0]}"] += 1
+        groups = address_groups(slots)
+        counts[prefix + "address_slots"] += sum(group is not None for group in groups)
+        counts[prefix + "address_values"] += len({group for group in groups if group is not None})
         counts[prefix + "third_party_mapped_spans"] += plan_counts["third_party_mapped"]
         if len(pair["input_ids"]) != len(pair["target_input_ids"]):
             counts[prefix + "unequal_document_token_lengths"] += 1
@@ -666,6 +753,8 @@ def build_template_profile_cache(
     split_seed: int = DEFAULT_SPLIT_SEED,
     validation_percent: int = DEFAULT_VALIDATION_PERCENT,
     seed: int = DEFAULT_SEED,
+    anglophone_profiles: int = DEFAULT_ANGLOPHONE_PROFILES,
+    anglophone_seed: int = DEFAULT_ANGLOPHONE_SEED,
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
@@ -689,6 +778,8 @@ def build_template_profile_cache(
         raise ValueError("upsample_factor must be a positive integer")
     if int(max_document_tokens) < 0:
         raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
+    if int(anglophone_profiles) < 0:
+        raise ValueError("anglophone_profiles must be non-negative (0 draws none)")
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
@@ -721,6 +812,8 @@ def build_template_profile_cache(
             "max_document_tokens": int(max_document_tokens),
             "single_persona": bool(single_persona),
             "ignore_personas": bool(ignore_personas),
+            "anglophone_profiles": int(anglophone_profiles),
+            "anglophone_seed": int(anglophone_seed),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -808,6 +901,11 @@ def build_template_profile_cache(
                 "kept_fields": KEPT_FIELDS,
                 "address_shapes": [{"shape": shape, "weight": weight}
                                    for shape, weight in ADDRESS_SHAPES],
+                "address_shape_policy": (
+                    "one shape per annotated address per document (annotations whose "
+                    "values normalize equal, or contain one another, share it), drawn "
+                    "from the shapes both profiles state every field of"
+                ),
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
                 "single_persona": bool(single_persona),
                 "ignore_personas": bool(ignore_personas),
@@ -821,13 +919,18 @@ def build_template_profile_cache(
                 "root": str(profile_root),
                 "validation_size": int(validation_size),
                 "split_seed": int(split_seed),
-                "subsets": {subset: {"record_count": entry["record_count"], "shards": entry["shards"],
-                                     "row_normalizer": ROW_NORMALIZERS[subset][0] if subset in ROW_NORMALIZERS else None}
-                            for subset, entry in pool.items()},
+                "subsets": {
+                    **{subset: {"record_count": entry["record_count"], "shards": entry["shards"],
+                                "row_normalizer": render_row_normalizer(subset)[0]}
+                       for subset, entry in pool.items()},
+                    **({ANGLOPHONE_SUBSET: anglophone_manifest(
+                        AnglophoneProfiles(int(anglophone_profiles), seed=int(anglophone_seed)))}
+                       if anglophone_profiles else {}),
+                },
                 "cache_manifests": cache_manifests,
             },
             "profile_sampling": (
-                "independent uniform draws over both subsets of the pool split matching the "
+                "independent uniform draws over every subset of the pool split matching the "
                 "document's split, conditioned only on the required fields being stated; "
                 "distinct identities; no length filtering"
             ),
@@ -880,9 +983,10 @@ def build_template_profile_cache(
 
 
 class CachedTemplateProfileDataset(CachedNaturalProfileDataset):
-    """The natural reader over a template-built cache."""
+    """The natural reader over a template-built cache, of either generation."""
 
     algorithm = TEMPLATE_ALGORITHM
+    readable_algorithms = TEMPLATE_ALGORITHMS
 
     def __init__(self, *args, precompute_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash", **kwargs):
         self.precompute_command = precompute_command
@@ -906,6 +1010,7 @@ __all__ = [
     "SPAN_FIELDS",
     "SUBJECT_PERSONA",
     "TEMPLATE_ALGORITHM",
+    "TEMPLATE_ALGORITHMS",
     "CachedTemplateProfileDataset",
     "ProfilePool",
     "Slot",
@@ -914,6 +1019,7 @@ __all__ = [
     "document_split",
     "materialize_pool",
     "plan_template",
+    "address_groups",
     "address_shape",
     "address_shapes",
     "required_fields",

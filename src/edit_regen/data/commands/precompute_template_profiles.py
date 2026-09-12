@@ -14,6 +14,7 @@ from ..profiles.pool import (
     DEFAULT_VALIDATION_SIZE,
 )
 from ..templates import (
+    DEFAULT_ANGLOPHONE_PROFILES,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_DOCUMENT_TOKENS,
@@ -27,7 +28,7 @@ from ..templates import (
 )
 
 
-DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v3"
+DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v4"
 # The wrapper forwards `"$@"` unchanged, so the entrypoint plus this process's
 # own arguments is the command that rebuilds the cache. Recording the
 # arguments matters: `--single-persona`, `--ignore-personas` and `--output`
@@ -65,6 +66,11 @@ def main() -> None:
         help="Documents whose id hashes below this go to validation (default: %(default)s).",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--anglophone-profiles", type=int, default=DEFAULT_ANGLOPHONE_PROFILES,
+        help="Generated en_GB/en_US/en_CA/en_AU/en_IE profiles drawn alongside the pool's "
+             "10.67M rows, which are 1.35%% anglophone; 0 draws none (default: %(default)s).",
+    )
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
     parser.add_argument(
         "--workers", type=int, default=None,
@@ -108,6 +114,7 @@ def main() -> None:
         f"Building {args.output}\n  templates={list(sources)} language={args.language} "
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
+        f"anglophone_profiles={args.anglophone_profiles:,} "
         f"upsample_factor={args.upsample_factor} "
         f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
         f"personas={'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'}",
@@ -125,6 +132,7 @@ def main() -> None:
         split_seed=args.profile_split_seed,
         validation_percent=args.validation_percent,
         seed=args.seed,
+        anglophone_profiles=args.anglophone_profiles,
         workers=workers,
         chunk_size=args.batch_size,
         upsample_factor=args.upsample_factor,

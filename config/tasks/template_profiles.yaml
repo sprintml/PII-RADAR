@@ -4,13 +4,28 @@
 # placeholders keep their template value (copy supervision). Whole documents,
 # no length cap. Same row layout and upsampling contract as natural_profiles.
 #
-# v3 (algorithm template-profile-independent-spans-v3) draws each ADDRESS
-# placeholder's layout from `templates.ADDRESS_SHAPES` instead of rendering
-# every one as `street, postcode, city, country`, and makes the subject's own
-# OpenPII GENDER word and IPV4 address edits rather than copy supervision.
-# The v2 and v1 caches were rendered by an older algorithm the reader refuses.
+# Two generations are trainable side by side, because v4 changed only what the
+# rendered documents say and not the row contract the reader checks:
 #
-# Build the cache with:
+# * the unsuffixed tasks read the v3 caches (algorithm
+#   `template-profile-independent-spans-v3`), which draw the pool as it is and
+#   lay out each ADDRESS placeholder from `templates.ADDRESS_SHAPES` per slot;
+# * the `_v4` tasks read the rebuilt caches (algorithm
+#   `template-profile-independent-spans-v4`), which fix the address supervision
+#   three ways, all at render time -- the 10M parquet and the paired pool cache
+#   are untouched: 3.5M generated en_GB/en_US/en_CA/en_AU/en_IE profiles are
+#   drawn alongside the pool's 10.67M rows (a quarter of the draws), which are
+#   1.35% anglophone against English benchmarks that are ~100% UK/US, so UK and
+#   US postcodes, two- and three-letter state codes and GB/US country codes
+#   appear at all; an `ours` street is redrawn from its region's Faker lexicon
+#   instead of repeating the row's own city, which it did in every row of that
+#   subset; and an address shape is drawn once per annotated address per
+#   document instead of once per slot, so a record that annotates one address
+#   four times over no longer renders it in four different layouts in a row.
+#
+# The v1 and v2 caches were rendered by algorithms the reader still refuses.
+#
+# Build the v4 cache with:
 #   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 template_profile_conditioned_train:
   _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
@@ -24,12 +39,24 @@ template_profile_conditioned_validation:
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
+template_profile_conditioned_v4_train:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v4
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+
+template_profile_conditioned_v4_validation:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v4
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+
 # The same corpus restricted to templates that annotate nobody but the subject:
 # every placeholder is an edit and there is no third-party PII to copy.
 #
-# Build the cache with:
+# Build the v4 cache with:
 #   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
-#     --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
+#     --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
 template_profile_single_persona_train:
   _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
@@ -42,13 +69,25 @@ template_profile_single_persona_validation:
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
 
+template_profile_single_persona_v4_train:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
+
+template_profile_single_persona_v4_validation:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
+
 # The same corpus read as if every document were about one person: every mapped
 # placeholder is an edit, so personas the template tells apart share the source
 # profile's values in the input and the target profile's in the target.
 #
-# Build the cache with:
+# Build the v4 cache with:
 #   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
-#     --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
+#     --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
 template_profile_ignore_personas_train:
   _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
@@ -60,3 +99,15 @@ template_profile_ignore_personas_validation:
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
+
+template_profile_ignore_personas_v4_train:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
+
+template_profile_ignore_personas_v4_validation:
+  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
