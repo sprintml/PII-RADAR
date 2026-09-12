@@ -1,0 +1,12 @@
+# @package model.trainable
+
+# Detection from restarted adapters: the copy gate on decoder LoRAs that begin
+# at an exact zero update, with the reconstruction stage's adapters merged into
+# Qwen's dense projections first (see fresh_loras_heads). frame_expand stays at
+# its stacked identities and out of the optimizer, as in loras_copy_gate. The
+# merged base is reproduced at load time from
+# model.architecture.initialization_ckpt_path, so every run that continues from
+# this one -- the full objective included -- keeps both that path and a
+# fresh_loras trainable group.
+name: fresh_loras_copy_gate
+components: [fresh_loras, copy_gate]
