@@ -9,6 +9,7 @@ versa. End-to-end scoring lives in the paired evaluation, which drives
 from __future__ import annotations
 
 import json
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,22 @@ def token_edit_distance(predicted: Sequence[int], target: Sequence[int]) -> int:
 
 @torch.inference_mode()
 def evaluate_gold_span_replacement(*, model, dataset, collator, device,
-                                   num_samples=32, batch_size=8):
-    """Diagnose replacement learning given GOLD spans, separate from end-to-end eval."""
+                                   num_samples=32, batch_size=8, scorer=None):
+    """Diagnose replacement learning given GOLD spans, separate from end-to-end eval.
+
+    Besides the aggregate counters, every span is tallied under its
+    ``pii_type`` (a profile field in the training caches) in ``per_field``:
+    ``exact`` compares the decoded *text* to the target's, so a non-canonical
+    BPE segmentation of the right string is not an error; ``changed_spans`` and
+    ``exact_changed`` leave out spans whose target equals the source, which are
+    copy-through targets that read as solved from step one; ``length_match`` is
+    the decoded token count equalling the target's. With ``scorer`` (an
+    :class:`InventoryScorer`), every span of a field the inventory covers is
+    scored for mined-template validity twice -- the prediction as
+    ``format_valid`` (an empty prediction is invalid) and the gold value as
+    ``format_reference``, the inventory's coverage ceiling on this cohort.
+    ``ctc_loss`` is the cohort's mean-per-target-token replacement loss.
+    """
     from torch.utils.data import Subset
 
     blank_token_id = int(model.slot_token_id)
@@ -47,11 +62,17 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
     model.eval()
     counts = dict(spans=0, empty_spans=0, exact_spans=0, blank_slots=0,
                   slots=0, target_tokens=0, output_tokens=0, edit_distance=0)
+    per_field: dict[str, Counter] = defaultdict(Counter)
+    loss_total, loss_tokens = 0.0, 0
     examples = []
+    decode = collator.tokenizer.decode
     try:
         for batch in DataLoader(data, batch_size=batch_size, collate_fn=collator):
             inputs = {k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS}
             hidden = model.forward_backbone(**inputs)
+            loss, tokens = model.replacement_loss(hidden, inputs["attention_mask"], batch["edit_spans"])
+            loss_total += float(loss) * tokens
+            loss_tokens += tokens
             unembedding = model.get_output_embeddings()
             for row, spans in enumerate(batch["edit_spans"]):
                 for span in spans:
@@ -70,10 +91,25 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     counts["target_tokens"] += len(target)
                     counts["output_tokens"] += len(output)
                     counts["edit_distance"] += token_edit_distance(output, target)
+
+                    field = str(span["pii_type"])
+                    predicted_text, target_text = decode(output).strip(), decode(target).strip()
+                    changed = inputs["input_ids"][row, start:end].tolist() != target
+                    exact = predicted_text == target_text
+                    tally = per_field[field]
+                    tally["spans"] += 1
+                    tally["changed_spans"] += changed
+                    tally["exact"] += exact
+                    tally["exact_changed"] += exact and changed
+                    tally["length_match"] += len(output) == len(target)
+                    tally["output_tokens"] += len(output)
+                    tally["target_tokens"] += len(target)
+                    if scorer is not None and field in scorer.fields:
+                        tally["format_spans"] += 1
+                        tally["format_valid"] += bool(predicted_text) and scorer.template_seen(field, predicted_text)
+                        tally["format_reference"] += scorer.template_seen(field, target_text)
                     if len(examples) < 8:
-                        examples.append({"type": span["pii_type"],
-                                         "target": collator.tokenizer.decode(target),
-                                         "prediction": collator.tokenizer.decode(output)})
+                        examples.append({"type": field, "target": target_text, "prediction": predicted_text})
     finally:
         model.train(was_training)
     return {"scope": "gold-span-replacement-diagnostic", **counts,
@@ -82,6 +118,8 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
             "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
             "output_target_length_ratio": counts["output_tokens"] / max(counts["target_tokens"], 1),
             "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
+            "ctc_loss": loss_total / max(loss_tokens, 1),
+            "per_field": {field: dict(tally) for field, tally in sorted(per_field.items())},
             "examples": examples}
 
 

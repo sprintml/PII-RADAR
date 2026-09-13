@@ -1,0 +1,19 @@
+# @package _global_
+
+# The replacement warmup: the profile-conditioned ReGen stack on profile pairs
+# instead of documents. The source profile, rendered as `key: value; ` text,
+# is the document; the target profile is the conditioning; every value is an
+# edit span whose CTC target is the target profile's value. Only the decoder
+# LoRAs and frame_expand train, on the CTC term alone, so the head learns to
+# write a conditioned value into a span before the template documents ask it
+# to also find the span. Its final model.pth is what preset=regen/init_warmed_up
+# restores into the full objective.
+
+defaults:
+  - /preset/regen/base
+  - override /data/conditioned: replacement_warmup
+  - override /trainer/regen: replacement_warmup
+  - override /model/trainable: loras_frame_expand
+  - _self_
+
+experiment_name: regen_replacement_warmup

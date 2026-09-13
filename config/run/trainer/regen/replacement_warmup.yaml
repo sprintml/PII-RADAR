@@ -1,0 +1,28 @@
+# @package trainer
+
+# The replacement-warmup recipe: the base schedule with the gate terms off, so
+# the CTC term alone trains the LoRAs and frame_expand on profile pairs, and
+# the in-loop validation swapped for the pair diagnostic -- per-field exact
+# accuracy, mined-template format validity (with the gold values' own rate as
+# the ceiling) and token-length match over the first replacement_eval_samples
+# validation pairs every replacement_eval_steps steps, reported under `eval/`.
+# Rows are ~250 tokens, so the microbatch is wider and activation
+# recomputation is off.
+defaults:
+  - /trainer/regen/base
+  - _self_
+
+name: replacement_warmup
+
+lambda_copy: 0.0
+lambda_edit: 0.0
+
+per_device_train_batch_size: 32
+gradient_checkpointing: false
+
+replacement_validation: warmup
+replacement_eval_steps: 100
+replacement_eval_samples: 100
+replacement_format_inventories:
+  - data/format_inventory/ten_m_ours_1m.json
+  - data/format_inventory/ten_m_mockaroo_1m.json

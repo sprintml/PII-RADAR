@@ -133,9 +133,15 @@ def _get_trainer(
 def _attach_replacement_validation(
     trainer, *, data_args, training_args, encoder_tokenizer, model, tokenizer
 ):
-    """Validate detection on the paired split and select the saved checkpoint."""
+    """Attach the recipe's in-loop validation over the paired split.
+
+    ``detection`` scores the gate on the benchmark and selects the checkpoint;
+    ``warmup`` scores gold-span replacement per field, which is all a run with
+    a frozen gate can be judged on.
+    """
     from src.edit_regen.trainer.replacement_callbacks import (
         ReplacementValidationCallback,
+        ReplacementWarmupValidationCallback,
     )
 
     if data_args.eval_tasks is None:
@@ -153,13 +159,30 @@ def _attach_replacement_validation(
         encoder_tokenizer=encoder_tokenizer,
         upsample_factor=model.upsample_factor,
     ).dataset
-    callback = ReplacementValidationCallback(
-        data_args,
-        paired_dataset=paired,
-        every=int(training_args.replacement_eval_steps),
-        samples=int(training_args.replacement_eval_samples),
-        replacement=bool(training_args.lambda_token),
-    )
+    every = int(training_args.replacement_eval_steps)
+    samples = int(training_args.replacement_eval_samples)
+    if training_args.replacement_validation == "warmup":
+        inventories = training_args.replacement_format_inventories
+        if not inventories:
+            raise ValueError(
+                "replacement_validation=warmup scores format validity against mined "
+                "template inventories; set trainer.replacement_format_inventories "
+                "(trainer/regen=replacement_warmup does)"
+            )
+        callback = ReplacementWarmupValidationCallback(
+            paired_dataset=paired,
+            every=every,
+            samples=samples,
+            format_inventories=inventories,
+        )
+    else:
+        callback = ReplacementValidationCallback(
+            data_args,
+            paired_dataset=paired,
+            every=every,
+            samples=samples,
+            replacement=bool(training_args.lambda_token),
+        )
     callback.trainer = trainer
     trainer.add_callback(callback)
 
@@ -315,6 +338,23 @@ def get_profile_conditioned_regen_trainer(
             "ddp_find_unused_parameters=false refuses. Select a detection "
             "trainable group (model/trainable=loras_copy_gate), as "
             "preset=regen/detection does."
+        )
+    gate_supervised = bool(training_args.lambda_copy) or bool(training_args.lambda_edit)
+    if not gate_supervised and "copy_gate" in tuple(model.trainable_components):
+        # The gate stays graph-connected through the zero-weighted terms, so it
+        # would not hang DDP -- it would receive exact-zero gradients, sit in
+        # the optimizer untouched, and be recorded as a trained component.
+        raise ValueError(
+            "lambda_copy=0 and lambda_edit=0 send the copy gate no supervision, so "
+            "a trainable copy_gate would only be recorded as trained. Select a "
+            "replacement-only trainable group (model/trainable=loras_frame_expand), "
+            "as preset=regen/replacement_warmup does."
+        )
+    validation = getattr(training_args, "replacement_validation", "detection")
+    if validation == "warmup" and not training_args.lambda_token:
+        raise ValueError(
+            "replacement_validation=warmup scores the replacements, which "
+            "lambda_token=0 never trains"
         )
     return _get_trainer(
         ProfileConditionedReGenTrainer,

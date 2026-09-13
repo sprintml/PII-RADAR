@@ -1,0 +1,18 @@
+# @package _global_
+
+# The full ReGen objective warm started from the replacement warmup: the base
+# recipe, data and trainable set, with the LoRAs and frame_expand restored from
+# preset=regen/replacement_warmup's final checkpoint. That checkpoint carries
+# every non-base component, the copy gate included at the initialization the
+# warmup never trained, so it restores without a key or metadata mismatch and
+# the gate starts where a fresh run's would.
+
+defaults:
+  - /preset/regen/base
+  - _self_
+
+experiment_name: regen_init_warmed_up
+
+model:
+  architecture:
+    pretrained_ckpt_path: outputs/regen/regen_replacement_warmup/model.pth

@@ -107,6 +107,55 @@ def test_detection_only_run_refuses_a_trainable_frame_expansion():
         factory.get_trainer(model, None, None, training_args)
 
 
+def test_replacement_only_run_refuses_a_trainable_copy_gate():
+    """lambda_copy=lambda_edit=0 send the gate nothing; training it would only record it as trained."""
+    training_args = SimpleNamespace(
+        trainer_class="ProfileConditionedReGenTrainer",
+        lambda_copy=0.0,
+        lambda_edit=0.0,
+        lambda_token=1.0,
+    )
+    model = SimpleNamespace(trainable_components=("loras", "copy_gate", "frame_expand"))
+    with pytest.raises(ValueError, match="copy_gate"):
+        factory.get_trainer(model, None, None, training_args)
+
+
+def test_warmup_validation_needs_the_replacement_term(monkeypatch):
+    captured = {}
+
+    def fake_get_trainer(selected_class, *args, **kwargs):
+        captured.update(kwargs=kwargs)
+        return "trainer"
+
+    monkeypatch.setattr(factory, "_get_trainer", fake_get_trainer)
+    model = SimpleNamespace(trainable_components=("loras", "frame_expand"))
+    warmup = SimpleNamespace(
+        trainer_class="ProfileConditionedReGenTrainer",
+        lambda_copy=0.0,
+        lambda_edit=0.0,
+        lambda_token=1.0,
+        replacement_validation="warmup",
+    )
+    assert factory.get_trainer(model, None, None, warmup) == "trainer"
+    assert captured["kwargs"]["trainer_kwargs"] == {
+        "lambda_copy": 0.0,
+        "lambda_edit": 0.0,
+        "lambda_token": 1.0,
+    }
+    detection_only = SimpleNamespace(
+        trainer_class="ProfileConditionedReGenTrainer",
+        lambda_copy=0.1,
+        lambda_edit=0.1,
+        lambda_token=0.0,
+        replacement_validation="warmup",
+    )
+    with pytest.raises(ValueError, match="replacement_validation=warmup"):
+        factory.get_trainer(
+            SimpleNamespace(trainable_components=("loras", "copy_gate")),
+            None, None, detection_only,
+        )
+
+
 def test_detection_only_run_passes_its_zero_token_weight_through(monkeypatch):
     captured = {}
 

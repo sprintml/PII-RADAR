@@ -351,6 +351,8 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
         ("model.lora.rank", "set"),
         ("model.architecture.upsample_factor", "set"),
         ("trainer.replacement_eval_steps", "set"),
+        ("trainer.replacement_validation", "set"),
+        ("trainer.replacement_format_inventories", "needs +"),
         ("trainer.max_steps", "needs +"),
         ("data.canvas_max_length", "needs +"),
     ]:
@@ -368,7 +370,7 @@ def test_list_params_groups_match_the_config_tree():
 
     groups = group_options()
     assert {"regen/base", "ddim/vae"} <= set(groups["preset"])
-    assert groups["trainer/regen"] == ["base"]
+    assert groups["trainer/regen"] == ["base", "replacement_warmup"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups
     assert "scratch" in groups["model/encoder"]

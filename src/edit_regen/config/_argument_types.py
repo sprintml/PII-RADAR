@@ -395,9 +395,16 @@ class TextTrainingArguments(HFTrainingArguments):
     lambda_copy: float = 1.0
     lambda_edit: float = 1.0
     lambda_token: float = 1.0
-    # ReGen: the cadence and sample count of the in-loop detection validation.
+    # ReGen: the in-loop validation -- `detection` scores the gate on the
+    # AI4Privacy benchmark and selects the checkpoint; `warmup` scores gold-span
+    # replacement per field on the paired validation split (the replacement
+    # warmup, whose gate is frozen) -- and its cadence and sample count.
+    replacement_validation: str = "detection"
     replacement_eval_steps: int = 100
     replacement_eval_samples: int = 512
+    # Mined format inventories the warmup validation scores identifier values
+    # against (the union, since the pairs draw from both pool subsets).
+    replacement_format_inventories: list[str] | None = None
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
@@ -486,6 +493,20 @@ class TextTrainingArguments(HFTrainingArguments):
             if isinstance(value, bool) or int(value) <= 0:
                 raise ValueError(f"{name} must be a positive integer")
             setattr(self, name, int(value))
+        if self.replacement_validation not in {"detection", "warmup"}:
+            raise ValueError(
+                "replacement_validation must be 'detection' or 'warmup'; "
+                f"got {self.replacement_validation!r}"
+            )
+        if self.replacement_format_inventories is not None:
+            paths = self.replacement_format_inventories
+            if isinstance(paths, (str, bytes)) or not all(
+                isinstance(path, str) and path.strip() for path in paths
+            ):
+                raise ValueError(
+                    "replacement_format_inventories must be a list of non-empty paths"
+                )
+            self.replacement_format_inventories = [str(path) for path in paths]
         self.resolve_gradient_accumulation()
         for name in (
             "encoder_weight_decay",

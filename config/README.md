@@ -112,7 +112,8 @@ Did you mean 'trainer.num_train_epochs'?
 | posterior width | `model.vae.intermediate_dim` |
 | trainable parts | `model.trainable.components` |
 | CTC frames per source token (replacement capacity) | `model.architecture.upsample_factor` |
-| replacement validation cadence | `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
+| replacement validation kind and cadence | `trainer.replacement_validation` (`detection` / `warmup`), `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
+| format inventories the warmup validation scores against | `trainer.replacement_format_inventories` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
@@ -222,6 +223,60 @@ bash bash_scripts/train.bash preset=regen/base \
   model/trainable=fresh_loras_heads \
   model.architecture.pretrained_ckpt_path=outputs/regen/regen_detection_fresh/best_validation
 ```
+
+### Replacement warmup: a random profile as the document
+
+`preset=regen/replacement_warmup` trains the replacement half before any
+document is involved. Each row pairs two independently drawn 10M profiles: the
+*source* profile, rendered as `key: value; key: value` text, is the document;
+the *target* profile is the conditioning; every source value is an edit span
+whose CTC target is the target profile's value for that field, and the key
+tokens are copy supervision. The fields both profiles state are shuffled once
+per pair in the document, so a value's field has to be read off its key rather
+than its position; the encoder is not shuffled and reads the whole target
+profile in schema order, as the reconstruction stage trained it and as
+`regen/base` conditions on it. A target that agrees with the source on any
+shared field is redrawn (`sex` alone agrees on half of random pairs), so no
+span asks the head to write back its source. Only the decoder LoRAs and
+`frame_expand` train (`model/trainable=loras_frame_expand`); the gate terms are
+off (`trainer.lambda_copy=0`, `trainer.lambda_edit=0`), and a trainable
+`copy_gate` under those weights is refused, since nothing would supervise it.
+
+The document uses the spaced grammar on purpose: Qwen3's BPE merges the
+compact grammar's colon into an alphabetic value (`given_name:Maria` is
+`':M' 'aria'`), which would pull the colon into every such edit span, while
+`": "` starts the value on a token of its own. A field whose target value
+needs more than `model.architecture.upsample_factor` CTC frames per source
+token is dropped from both renderings and the pair kept (rejecting the pair
+instead would discard a third of them at factor 2); the manifest counts those
+under `skipped.field_<key>`. The encoder side keeps the pool's compact grammar.
+
+```bash
+bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+bash bash_scripts/train.bash preset=regen/replacement_warmup
+bash bash_scripts/train.bash preset=regen/init_warmed_up
+```
+
+The cache is 1,000,000 train and 10,000 validation pairs by default
+(`--train-pairs`, `--validation-pairs`); validation pairs draw only from the
+pool's held-out split, like the template cache's validation documents.
+
+The warmup's in-loop validation is `trainer.replacement_validation=warmup`:
+every `replacement_eval_steps` steps, rank zero decodes the gold spans of the
+first `replacement_eval_samples` validation pairs and reports, under `eval/`,
+`field_acc` and `field_acc/<field>` (exact decoded text), `field_acc_changed`
+(the same over spans whose target differs from the source, since two random
+profiles often agree on `sex` or `region`), `length` (decoded token count equal
+to the target's), `length_ratio`, `formatting` and `formatting/<field>`
+(mined-template validity of the predicted identifier values against
+`trainer.replacement_format_inventories`) next to `formatting_reference`, the
+same check on the gold values -- the inventory's coverage ceiling, not a
+constant one -- and `ctc_loss` over the cohort. Nothing is selected: the stage
+ends with its final `model.pth`, and `preset=regen/init_warmed_up` is
+`regen/base` with `model.architecture.pretrained_ckpt_path` pointing at it. The
+warmup checkpoint carries every non-base component, the copy gate included at
+the initialization it never trained, so it restores into `loras_heads` without
+a key or metadata mismatch, the way a detection checkpoint does.
 
 ### Template documents
 
@@ -375,7 +430,7 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/{base,detection}.yaml
+│   │   ├── regen/{base,detection,replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,modernbert,vae}.yaml
 │   ├── model/
@@ -389,16 +444,17 @@ config/
 │   │   └── trainable/          # which parts get gradients
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
-│   │   ├── regen/base.yaml
+│   │   ├── regen/{base,replacement_warmup}.yaml
 │   │   ├── profile/{base,autoencoder,vae}.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
-│       └── conditioned/{natural_500k,templates,natural_templates}.yaml
+│       └── conditioned/{natural_500k,templates,natural_templates,replacement_warmup}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
+    ├── replacement_warmup.yaml # 10M profile pairs, the source profile as the document
     ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
     └── privasis.yaml           # membership-inference text corpora
 ```

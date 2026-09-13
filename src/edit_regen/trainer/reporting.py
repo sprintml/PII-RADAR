@@ -606,6 +606,70 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     return logs
 
 
+VALIDATION_WARMUP_PREFIX = "eval"
+
+
+def warmup_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """Flatten one replacement-warmup validation into the ``eval/`` group.
+
+    The gate is frozen in that stage, so the run is judged on the gold-span
+    diagnostic alone, broken down by profile field: ``field_acc`` is exact
+    text match over every span and ``field_acc_changed`` over the spans whose
+    target differs from the source (a same-value span is a copy-through target,
+    and ``sex`` or ``region`` agree between two random profiles often);
+    ``length`` is the share of spans decoded to the target's token count;
+    ``formatting`` is mined-template validity of the predicted identifier
+    values, next to ``formatting_reference``, the same check on the gold values,
+    which is the inventory's coverage ceiling rather than a constant one.
+    """
+    prefix = f"{VALIDATION_WARMUP_PREFIX}/"
+    diagnostic = result["ctc_diagnostic"]
+    per_field = diagnostic["per_field"]
+    totals: dict[str, float] = {}
+    for tallies in per_field.values():
+        for name, value in tallies.items():
+            totals[name] = totals.get(name, 0.0) + float(value)
+
+    def rate(numerator: float, denominator: float) -> float:
+        return float(numerator) / max(float(denominator), 1.0)
+
+    logs = {
+        f"{prefix}ctc_loss": float(diagnostic["ctc_loss"]),
+        f"{prefix}sample_count": float(result["sample_count"]),
+        f"{prefix}elapsed_seconds": float(result["elapsed_seconds"]),
+        f"{prefix}spans": float(totals.get("spans", 0.0)),
+        f"{prefix}changed_spans": float(totals.get("changed_spans", 0.0)),
+        f"{prefix}field_acc": rate(totals.get("exact", 0.0), totals.get("spans", 0.0)),
+        f"{prefix}field_acc_changed": rate(
+            totals.get("exact_changed", 0.0), totals.get("changed_spans", 0.0)
+        ),
+        f"{prefix}length": rate(totals.get("length_match", 0.0), totals.get("spans", 0.0)),
+        f"{prefix}length_ratio": rate(
+            totals.get("output_tokens", 0.0), totals.get("target_tokens", 0.0)
+        ),
+        f"{prefix}empty_span_fraction": float(diagnostic["empty_span_fraction"]),
+        f"{prefix}token_error_rate": float(diagnostic["token_error_rate"]),
+    }
+    if totals.get("format_spans"):
+        logs[f"{prefix}formatting"] = rate(totals["format_valid"], totals["format_spans"])
+        logs[f"{prefix}formatting_reference"] = rate(
+            totals["format_reference"], totals["format_spans"]
+        )
+    for field, tally in sorted(per_field.items()):
+        logs[f"{prefix}field_acc/{field}"] = rate(tally["exact"], tally["spans"])
+        logs[f"{prefix}length/{field}"] = rate(tally["length_match"], tally["spans"])
+        if tally.get("changed_spans"):
+            logs[f"{prefix}field_acc_changed/{field}"] = rate(
+                tally["exact_changed"], tally["changed_spans"]
+            )
+        if tally.get("format_spans"):
+            logs[f"{prefix}formatting/{field}"] = rate(tally["format_valid"], tally["format_spans"])
+            logs[f"{prefix}formatting_reference/{field}"] = rate(
+                tally["format_reference"], tally["format_spans"]
+            )
+    return logs
+
+
 def log_validation_metrics(
     *,
     trainer,

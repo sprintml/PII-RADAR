@@ -48,6 +48,13 @@ python -m src.edit_regen.evaluate preset=regen/base \
 # replacement, so a replacement may be up to 2x its span's token length.
 bash bash_scripts/train.bash preset=regen/base
 
+# Or warm the replacement head up first on profile pairs (a random source
+# profile as the document, the target profile as the conditioning), then run
+# the full recipe from that checkpoint.
+bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+bash bash_scripts/train.bash preset=regen/replacement_warmup
+bash bash_scripts/train.bash preset=regen/init_warmed_up
+
 # Its detection/regeneration evaluation phases.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=gate \

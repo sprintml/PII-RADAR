@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 import torch
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
@@ -80,6 +81,57 @@ def test_conditioned_stack_materializes_training_arguments():
     )
     model_args, _, _ = args_from_config(wider)
     assert model_args.upsample_factor == 3
+
+
+def test_replacement_warmup_preset_trains_the_replacement_head_alone():
+    """Profile pairs, CTC term only, LoRAs + frame_expand, per-field validation."""
+    config = compose_config(overrides=["preset=regen/replacement_warmup"])
+    assert config.experiment_name == "regen_replacement_warmup"
+    assert config.data.tasks == ["replacement_warmup_train"]
+    assert config.data.eval_tasks == ["replacement_warmup_validation"]
+    assert list(config.model.trainable.components) == ["loras", "frame_expand"]
+    _, _, training = args_from_config(
+        compose_config(config_name="evaluate", overrides=["preset=regen/replacement_warmup"])
+    )
+    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.0, 0.0, 1.0)
+    assert training.replacement_validation == "warmup"
+    assert training.replacement_eval_steps == 100
+    assert training.replacement_eval_samples == 100
+    assert training.replacement_format_inventories == [
+        "data/format_inventory/ten_m_ours_1m.json",
+        "data/format_inventory/ten_m_mockaroo_1m.json",
+    ]
+    assert training.gradient_checkpointing is False
+    assert training.per_device_train_batch_size == 32
+
+    # The base recipe keeps the detection validation and the full head set.
+    base = compose_config(config_name="evaluate", overrides=["preset=regen/base"])
+    _, _, base_training = args_from_config(base)
+    assert base_training.replacement_validation == "detection"
+    assert base_training.replacement_format_inventories is None
+
+
+def test_init_warmed_up_is_the_base_recipe_restored_from_the_warmup():
+    config = compose_config(overrides=["preset=regen/init_warmed_up"])
+    base = compose_config(overrides=["preset=regen/base"])
+    assert config.experiment_name == "regen_init_warmed_up"
+    assert config.model.architecture.pretrained_ckpt_path == (
+        "outputs/regen/regen_replacement_warmup/model.pth"
+    )
+    assert config.model.architecture.initialization_ckpt_path == (
+        base.model.architecture.initialization_ckpt_path
+    )
+    assert list(config.model.trainable.components) == ["loras", "copy_gate", "frame_expand"]
+    assert config.data.tasks == base.data.tasks
+    assert config.trainer.name == "base"
+
+
+def test_replacement_validation_kind_is_validated():
+    with pytest.raises(ValueError, match="replacement_validation"):
+        args_from_config(compose_config(
+            config_name="evaluate",
+            overrides=["preset=regen/base", "trainer.replacement_validation=gate"],
+        ))
 
 
 def test_lora_and_full_decoder_are_mutually_exclusive():

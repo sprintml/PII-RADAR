@@ -23,5 +23,6 @@ lambda_edit: 0.1
 
 logging_steps: 25
 
+replacement_validation: detection
 replacement_eval_steps: 100
 replacement_eval_samples: 512

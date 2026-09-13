@@ -420,6 +420,71 @@ in one chunked pass over every detected span's slots, for the same reason the
 loss is batched. Gate labels stay in source coordinates and never
 enter the model.
 
+### Replacement warmup on profile pairs
+
+`preset=regen/replacement_warmup` (`data/conditioned=replacement_warmup`,
+`src/edit_regen/data/replacement_warmup.py`) trains the same stack on rows
+that pair two independently drawn 10M profiles instead of a document. The
+source profile is rendered as `key: value; key: value` text and is the
+document; the target profile is the conditioning, rendered for ModernBERT in
+the pool's compact grammar; every source value is an edit span whose
+`target_ids` are the target profile's value, so CTC is computed over value
+tokens only and key tokens are copy labels. The fields both profiles state are
+shuffled once per pair (its own seeded stream, separate from the profile draw)
+in the document only; the encoder reads the whole target profile in schema
+order, the presentation it was pretrained on and the one `regen/base` uses. A
+target that agrees with the source on any shared field is redrawn (`sex`
+agrees on half of random pairs, `region` and `country` on many more), so no
+edit span has its source as its target; a source with no admissible target in
+64 draws is dropped (`skipped.no_distinct_target`). The rows share the natural
+cache's Arrow layout, so the collator, the forward pass, `span_ctc_loss` and
+the sampler are the ones the template documents use; only the manifest
+algorithm (`replacement-warmup-profile-pairs-v2`) differs, and the reader
+refuses any other.
+
+The document grammar is the spaced `plain-key-value-v1`, not the pool's
+compact one, because of how Qwen3's BPE segments the two: `given_name: Maria`
+is `given _name : ĠMaria` and `age: 69` is `: Ġ 6 9`, so the value is the
+whole edit span and the colon and the space before a digit run stay copy
+anchors, whereas `given_name:Maria` is `:M aria` and the colon would join the
+span. Values are also space-prefixed tokens this way, which is how the same
+values tokenize inside the template documents. A field whose target value
+needs more than `upsample_factor` frames per source token is dropped from both
+renderings and the pair is re-rendered (`skipped.field_<key>` in the
+manifest); at factor 2 a third of the pairs have at least one such field
+(`postcode` 16%, `state` 12%, `last_name` 9%, `city` 8%, `given_name` 6%), so
+rejecting pairs would bias the corpus toward short values. A pair with no
+field left is dropped (`skipped.no_fields`). Rows run to ~250 tokens.
+
+Only the decoder LoRAs and `frame_expand` train
+(`model/trainable=loras_frame_expand`), on the CTC term alone
+(`lambda_copy = lambda_edit = 0`); the gate's terms keep it graph-connected,
+so a trainable `copy_gate` would receive exact-zero gradients and be recorded
+as trained, which the trainer factory refuses. `trainer.replacement_validation=warmup`
+replaces the detection validation with the gold-span diagnostic
+(`evaluate_gold_span_replacement`, now tallied per `pii_type`, i.e. per
+profile field) over the first `replacement_eval_samples` validation pairs
+every `replacement_eval_steps` steps, on rank zero, appended in full to
+`validation.jsonl` and sent to W&B as the `eval/` group: `field_acc` and
+`field_acc/<field>` compare the decoded *text* with the target's, so a
+non-canonical BPE segmentation of the right string is not an error;
+`field_acc_changed` leaves out spans whose target equals the source (a
+copy-through target, common for `sex`, `region`, `country`); `length` and
+`length/<field>` are the share of spans decoded to the target's token count,
+`length_ratio` the decoded-over-target token total; `formatting` and
+`formatting/<field>` are mined-template validity of the predicted identifier
+values (`InventoryScorer.template_seen` over `trainer.replacement_format_inventories`,
+the union of both subsets' inventories, an empty prediction counting as
+invalid), always read next to `formatting_reference`, the same check on the
+gold values of the same spans, which is the inventory's coverage ceiling on
+that cohort; `ctc_loss` is the cohort's mean-per-target-token replacement
+loss. Nothing is selected. The run ends with its final `model.pth`, which
+`preset=regen/init_warmed_up` restores through
+`model.architecture.pretrained_ckpt_path` into the full recipe: the checkpoint
+carries every non-base component including the untrained copy gate, the
+identity check ignores `trainable_components`, and `decoder_state` is
+`explicit_lora` on both sides.
+
 
 ## Standalone Hub model
 

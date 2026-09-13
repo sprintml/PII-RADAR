@@ -556,8 +556,14 @@ def document_split(document_id: str, validation_percent: int) -> str:
     return "validation" if int(digest, 16) % 100 < validation_percent else "train"
 
 
-def _encoder_ids(profile: Mapping[str, Any], encoder, keys) -> list[int]:
-    text, _ = render_profile(profile, keys)
+def encoder_profile_ids(profile: Mapping[str, Any], encoder, keys, *, grammar=None) -> list[int]:
+    """ModernBERT ids of ``profile`` rendered over ``keys`` in that order.
+
+    ``grammar`` defaults to the grammar of the schema owning ``keys``; a caller
+    rendering a subset or permutation of a schema's keys must name it, since
+    the lookup is by exact key tuple.
+    """
+    text, _ = render_profile(profile, keys, grammar=grammar)
     ids = [int(value) for value in encoder(text, add_special_tokens=True)["input_ids"]]
     if ids[0] != encoder.cls_token_id or ids[-1] != encoder.sep_token_id:
         raise RuntimeError("ModernBERT native special-token framing changed")
@@ -630,7 +636,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             "input_profile_id": source_identity_, "label_profile_id": target_identity,
             "length": pair["length"], "input_ids": pair["input_ids"], "labels": pair["labels"],
             "target_input_ids": pair["target_input_ids"],
-            "encoder_input_ids": _encoder_ids(target_profile, encoder, keys),
+            "encoder_input_ids": encoder_profile_ids(target_profile, encoder, keys),
             "pii_positions": list(pair["pii_positions"].items()),
             "edit_spans": edits, "char_spans": pair["char_spans"],
             "source_text": source_text, "target_text": target_text,
@@ -715,7 +721,7 @@ def _iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, lan
         yield chunk_index, pending
 
 
-def _profile_cache_manifests(profile_cache: Path | None, subsets: Sequence[str], *,
+def profile_cache_manifests(profile_cache: Path | None, subsets: Sequence[str], *,
                              validation_size: int, split_seed: int,
                              record_counts: Mapping[str, int]) -> dict[str, Any]:
     """Record, and check against, the paired 10M cache the profiles are split like."""
@@ -798,7 +804,7 @@ def build_template_profile_cache(
             tempfile.TemporaryDirectory(prefix=".pool-", dir=destination.parent) as pool_dir:
         print("Materializing the profile pool for random access ...", flush=True)
         pool = materialize_pool(profile_root, subsets, Path(pool_dir), schema.keys)
-        cache_manifests = _profile_cache_manifests(
+        cache_manifests = profile_cache_manifests(
             None if profile_cache is None else Path(profile_cache), subsets,
             validation_size=int(validation_size), split_seed=int(split_seed),
             record_counts={subset: entry["record_count"] for subset, entry in pool.items()},
@@ -1017,7 +1023,9 @@ __all__ = [
     "annotates_other_personas",
     "build_template_profile_cache",
     "document_split",
+    "encoder_profile_ids",
     "materialize_pool",
+    "profile_cache_manifests",
     "plan_template",
     "address_groups",
     "address_shape",
