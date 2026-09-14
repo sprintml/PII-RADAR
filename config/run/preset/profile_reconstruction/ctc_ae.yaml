@@ -25,5 +25,5 @@ experiment_name: 10M_ctc_ae
 
 model:
   encoder:
-    # The four slots regen/base conditions on.
-    pooling: windowed_mean
+    pooling: mean
+    # pooling: windowed_mean
