@@ -62,6 +62,26 @@ class GaussianProfileLatent(nn.Module):
             ),
         )
 
+    def topology(self, slots: int) -> dict[str, object]:
+        """The checkpoint identity of this posterior over ``slots`` profile slots.
+
+        Every model that saves or restores a posterior compares this dict, so
+        a CTC-trained posterior and a CE-trained one describe themselves alike.
+        """
+        return {
+            "input_dim": self.input_dim,
+            "slots": int(slots),
+            "intermediate_dim": self.config.intermediate_dim,
+            "output_dim": self.output_dim,
+            "activation": "SiLU",
+            "mean_parameterization": "residual_delta",
+            "scale_parameterization": "clamped_log_variance",
+            "log_variance_init": self.config.log_variance_init,
+            "min_log_variance": self.config.min_log_variance,
+            "max_log_variance": self.config.max_log_variance,
+            "prior": "standard_normal",
+        }
+
     def posterior_parameters(self, encoded_profiles: Tensor) -> tuple[Tensor, Tensor]:
         """Return FP32 posterior mean and clamped log-variance."""
         self._validate_encoded(encoded_profiles)

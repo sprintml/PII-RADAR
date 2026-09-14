@@ -400,26 +400,44 @@ def _result():
     }
 
 
-def test_warmup_logs_are_one_eval_group_broken_down_by_field():
+def test_warmup_logs_keep_aggregates_in_eval_and_give_each_field_family_a_section():
+    """W&B sections are the text before the first slash, so a hundred per-field
+    panels in one `eval` section become one section per metric family."""
     logs = warmup_validation_logs(_result())
-    assert all(name.startswith("eval/") for name in logs)
     assert all(isinstance(value, float) for value in logs.values())
+    aggregates = {name for name in logs if name.startswith("eval/")}
+    assert aggregates == {
+        "eval/ctc_loss", "eval/sample_count", "eval/elapsed_seconds", "eval/spans",
+        "eval/changed_spans", "eval/field_acc", "eval/field_acc_changed", "eval/length",
+        "eval/length_ratio", "eval/empty_span_fraction", "eval/token_error_rate",
+        "eval/formatting", "eval/formatting_reference",
+    }
     assert logs["eval/field_acc"] == pytest.approx(3 / 5)
     assert logs["eval/field_acc_changed"] == pytest.approx(2 / 4)
-    assert logs["eval/field_acc/email"] == pytest.approx(1 / 3)
-    assert logs["eval/field_acc/sex"] == pytest.approx(1.0)
-    assert logs["eval/field_acc_changed/sex"] == pytest.approx(1.0)
     assert logs["eval/length"] == pytest.approx(4 / 5)
-    assert logs["eval/length/email"] == pytest.approx(2 / 3)
     assert logs["eval/length_ratio"] == pytest.approx(9 / 8)
+    assert logs["eval/ctc_loss"] == pytest.approx(1.25)
+    assert logs["eval/spans"] == 5.0
+    # Per-field families, one section each.
+    assert logs["eval_field_acc/email"] == pytest.approx(1 / 3)
+    assert logs["eval_field_acc/sex"] == pytest.approx(1.0)
+    assert logs["eval_field_acc_changed/sex"] == pytest.approx(1.0)
+    assert logs["eval_length/email"] == pytest.approx(2 / 3)
     # Format validity is scored on identifier fields only, next to the gold
     # values' rate on the same spans.
     assert logs["eval/formatting"] == pytest.approx(2 / 3)
     assert logs["eval/formatting_reference"] == pytest.approx(1.0)
-    assert logs["eval/formatting/email"] == pytest.approx(2 / 3)
-    assert "eval/formatting/sex" not in logs
-    assert logs["eval/ctc_loss"] == pytest.approx(1.25)
-    assert logs["eval/spans"] == 5.0
+    assert logs["eval_formatting/email"] == pytest.approx(2 / 3)
+    assert logs["eval_formatting_reference/email"] == pytest.approx(1.0)
+    assert "eval_formatting/sex" not in logs
+    assert not any(name.count("/") > 1 for name in logs)
+    assert all(
+        name.split("/")[0] in {
+            "eval", "eval_field_acc", "eval_field_acc_changed", "eval_length",
+            "eval_formatting", "eval_formatting_reference",
+        }
+        for name in logs
+    )
     assert "eval/examples" not in logs
 
 

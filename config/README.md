@@ -14,7 +14,7 @@ picking a different
 preset is normally the whole command:
 
 ```bash
-bash bash_scripts/train.bash preset=profile_reconstruction/modernbert
+bash bash_scripts/train.bash preset=profile_reconstruction/autoencoder
 ```
 
 Every `profile_reconstruction` and `ddim` preset trains on the 10.67M-profile
@@ -114,6 +114,7 @@ Did you mean 'trainer.num_train_epochs'?
 | CTC frames per source token (replacement capacity) | `model.architecture.upsample_factor` |
 | replacement validation kind and cadence | `trainer.replacement_validation` (`detection` / `warmup`), `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
 | format inventories the warmup validation scores against | `trainer.replacement_format_inventories` |
+| what the CTC term is averaged over | `trainer.replacement_loss_reduction` (`target_tokens` / `profiles`) |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
@@ -147,7 +148,7 @@ startup rather than silently truncating the layout.
 
 `preset=ddim/deterministic` trains the same posterior-space denoiser
 architecture as `preset=ddim/vae` over the same pool, but against a frozen
-**deterministic** `profile_reconstruction/modernbert` checkpoint (no
+**deterministic** `profile_reconstruction/autoencoder` checkpoint (no
 VAE/posterior stage required). It ships with
 `model.architecture.deterministic_checkpoint_path: null`, so every run names
 its source checkpoint explicitly. The
@@ -189,7 +190,7 @@ the gate and the decoder LoRAs learn which source tokens are a replacement, and
 nothing reads the frames, so `frame_expand` stays at the stacked identities it
 was initialized to and out of the optimizer. The CTC dynamic program is skipped
 rather than run and weighted by zero, and the in-loop replacement diagnostic is
-skipped with it -- only the `valid_detect` group is reported. A run with
+skipped with it -- only the `valid_detect*` groups are reported. A run with
 `lambda_token=0` that still selects a trainable `frame_expand` is refused:
 `ddp_find_unused_parameters: false` cannot tolerate a parameter that never
 receives a gradient.
@@ -269,19 +270,58 @@ template cache's validation documents.
 The warmup's in-loop validation is `trainer.replacement_validation=warmup`:
 every `replacement_eval_steps` steps, rank zero decodes the gold spans of the
 first `replacement_eval_samples` validation pairs and reports, under `eval/`,
-`field_acc` and `field_acc/<field>` (exact decoded text), `field_acc_changed`
-(the same over spans whose target differs from the source, since two random
-profiles often agree on `sex` or `region`), `length` (decoded token count equal
-to the target's), `length_ratio`, `formatting` and `formatting/<field>`
-(mined-template validity of the predicted identifier values against
-`trainer.replacement_format_inventories`) next to `formatting_reference`, the
-same check on the gold values -- the inventory's coverage ceiling, not a
-constant one -- and `ctc_loss` over the cohort. Nothing is selected: the stage
+`field_acc` (exact decoded text), `field_acc_changed` (the same over spans
+whose target differs from the source, since two random profiles often agree on
+`sex` or `region`), `length` (decoded token count equal to the target's),
+`length_ratio`, `formatting` (mined-template validity of the predicted
+identifier values against `trainer.replacement_format_inventories`) next to
+`formatting_reference`, the same check on the gold values -- the inventory's
+coverage ceiling, not a constant one -- and `ctc_loss` over the cohort. The
+per-field breakdowns sit in W&B sections of their own, `eval_field_acc/<field>`,
+`eval_field_acc_changed/<field>`, `eval_length/<field>`,
+`eval_formatting/<field>` and `eval_formatting_reference/<field>`, since W&B
+groups panels by the text before the first slash. Nothing is selected: the stage
 ends with its final `model.pth`, and `preset=regen/init_warmed_up` is
 `regen/base` with `model.architecture.pretrained_ckpt_path` pointing at it. The
 warmup checkpoint carries every non-base component, the copy gate included at
 the initialization it never trained, so it restores into `loras_heads` without
 a key or metadata mismatch, the way a detection checkpoint does.
+
+### CTC reconstruction: the (V)AE trained on the pairs
+
+`preset=profile_reconstruction/ctc_ae` and `ctc_vae` train the reconstruction
+stack from scratch on the objective it will serve, instead of on the CE canvas
+decoder: the same `ProfileConditionedQwen3RegenLM`, with the pretrained
+ModernBERT encoder, a fresh projector, fresh rank-64 LoRAs and `frame_expand`
+all trainable (`model/trainable=ctc_ae`), reads `[projected latent | source
+profile]` over the replacement warmup's profile pairs and is scored with
+PAD-blank CTC on the value spans alone -- the targets are the conditioning
+profile's values, keys are never supervised, and there is no canvas
+embedding. `ctc_vae` adds `model/vae=base` and trains the posterior too
+(`model/trainable=ctc_vae`) on sampled latents, with the CE VAE's KL term and
+beta schedule. The recipes (`trainer/profile/ctc_ae`, `ctc_vae`) inherit the
+autoencoder's learning rates and output directory and set the VAE campaign's
+schedule (ten epochs, global batch 256, a checkpoint per epoch) plus
+`trainer.replacement_loss_reduction=profiles`: the CTC term is each profile's
+summed span NLL averaged over profiles, as the CE VAE's reconstruction term is,
+so `vae_kl_beta_max` means the same thing here. No `initialization_ckpt_path`
+is needed or read; the in-loop validation is the warmup's, under the `eval*`
+groups.
+
+```bash
+bash bash_scripts/train.bash preset=profile_reconstruction/ctc_vae
+bash bash_scripts/train.bash preset=regen/base \
+  model.architecture.pretrained_ckpt_path=outputs/profile_reconstruction/10M_ctc_vae/model.pth \
+  experiment_name=regen_init_ctc_vae
+```
+
+The second command is the handoff. The checkpoint is a
+`profile_conditioned_regen` checkpoint like the warmup's, so `regen/base`
+restores it through `pretrained_ckpt_path` (a `ctc_vae` checkpoint attaches its
+posterior frozen at load time and conditions on the mean; a `ctc_ae` one has
+none), and the `initialization_ckpt_path` the base preset names is ignored as
+it is for `regen/init_warmed_up`. The two-phase reconstruction evaluator does
+not apply to these runs: there is no canvas to decode.
 
 ### Template documents
 
@@ -437,7 +477,7 @@ config/
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen/{base,detection,replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
-│   │   └── profile_reconstruction/{base,modernbert,vae}.yaml
+│   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
 │   │   ├── backbone/           # pinned pretrained checkpoint
@@ -450,7 +490,7 @@ config/
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   ├── regen/{base,replacement_warmup}.yaml
-│   │   ├── profile/{base,autoencoder,vae}.yaml
+│   │   ├── profile/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
@@ -565,7 +605,7 @@ preset to produce four embeddings per profile:
 
 ```bash
 sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash \
-  preset=profile_reconstruction/modernbert \
+  preset=profile_reconstruction/autoencoder \
   model.encoder.pooling=windowed_mean \
   experiment_name=modernbert_windowed_mean
 ```

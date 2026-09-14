@@ -34,7 +34,8 @@ def test_args_from_config_and_cli_precedence(tmp_path):
     assert model.attn_implementation == "sdpa"
     assert data.tasks == ["ten_m_profiles_ours_train", "ten_m_profiles_mockaroo_train"]
     assert training.learning_rate == pytest.approx(1e-4)
-    assert training.warmup_steps == 25
+    # A fraction of the run: trainer/profile/base warms up over the first 3%.
+    assert training.warmup_steps == pytest.approx(0.03)
     assert training.gradient_accumulation_steps == 8
     assert training.trainer_class == "VAEProfileEncodingTrainer"
     assert training.vae_kl_beta_max == pytest.approx(0.001)
@@ -75,7 +76,7 @@ def test_automatic_trainer_class_uses_standard_trainer_for_non_regen_model():
     # The deterministic reconstruction recipe leaves trainer_class on `auto`.
     config = compose_config(
         overrides=[
-            "preset=profile_reconstruction/modernbert",
+            "preset=profile_reconstruction/autoencoder",
             "model.architecture.llm_name=qwen3",
         ]
     )
@@ -140,7 +141,7 @@ def test_profile_encoder_config_is_typed_and_opt_in():
 def test_profile_projector_config_and_profile_run_are_explicit():
     config = compose_config(
         overrides=[
-            "preset=profile_reconstruction/modernbert",
+            "preset=profile_reconstruction/autoencoder",
             "data/profile_pairs=ten_m_smoke",
             "model.projector.intermediate_dim=64",
         ]
@@ -155,7 +156,7 @@ def test_profile_projector_config_and_profile_run_are_explicit():
 
 
 @pytest.mark.parametrize(
-    "preset", ["profile_reconstruction/modernbert", "profile_reconstruction/vae"]
+    "preset", ["profile_reconstruction/autoencoder", "profile_reconstruction/vae"]
 )
 def test_windowed_mean_profile_config_composes(preset):
     config = compose_config(
@@ -173,7 +174,7 @@ def test_windowed_mean_profile_config_composes(preset):
 
 @pytest.mark.parametrize("pooling", ["unknown", "attention"])
 def test_incompatible_modernbert_pooling_config_is_rejected(pooling):
-    preset = "profile_reconstruction/modernbert"
+    preset = "profile_reconstruction/autoencoder"
     config = compose_config(
         overrides=[f"preset={preset}", f"model.encoder.pooling={pooling}"]
     )
@@ -249,7 +250,7 @@ def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):
 
 def test_bidirectional_deterministic_and_vae_reconstruction_stacks():
     deterministic = compose_config(
-        overrides=["preset=profile_reconstruction/modernbert"]
+        overrides=["preset=profile_reconstruction/autoencoder"]
     )
     assert profile_encoder_config_from_config(deterministic).decoder_is_causal is False
     assert profile_vae_config_from_config(deterministic) is None

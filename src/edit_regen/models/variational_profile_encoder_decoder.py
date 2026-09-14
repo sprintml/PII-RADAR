@@ -244,19 +244,7 @@ class VariationalProfileEncoderDecoder(ProfileEncoderDecoder):
             {
                 "checkpoint_type": "variational_profile_encoder_decoder_adapter",
                 "format_version": 2,
-                "posterior_topology": {
-                    "input_dim": self.posterior.input_dim,
-                    "slots": self.output_slots,
-                    "intermediate_dim": self.vae_config.intermediate_dim,
-                    "output_dim": self.posterior.output_dim,
-                    "activation": "SiLU",
-                    "mean_parameterization": "residual_delta",
-                    "scale_parameterization": "clamped_log_variance",
-                    "log_variance_init": self.vae_config.log_variance_init,
-                    "min_log_variance": self.vae_config.min_log_variance,
-                    "max_log_variance": self.vae_config.max_log_variance,
-                    "prior": "standard_normal",
-                },
+                "posterior_topology": self.posterior.topology(self.output_slots),
             }
         )
         return metadata

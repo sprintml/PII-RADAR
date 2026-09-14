@@ -1,0 +1,27 @@
+# @package trainer
+
+# The CTC reconstruction recipe: the autoencoder schedule and learning rates,
+# with the CE canvas objective replaced by the replacement warmup's. The model
+# reads [latent | source profile] and is scored with PAD-blank CTC on the value
+# spans alone (the gate terms are off, so no key token is supervised), averaged
+# per profile like the CE VAE's token-summed NLL rather than per target token.
+# The in-loop validation is the warmup's per-field diagnostic, under `eval/`.
+defaults:
+  - autoencoder
+  - _self_
+
+name: ctc_ae
+
+num_train_epochs: 10
+save_strategy: epoch
+
+lambda_copy: 0.0
+lambda_edit: 0.0
+replacement_loss_reduction: profiles
+
+replacement_validation: warmup
+replacement_eval_steps: 100
+replacement_eval_samples: 100
+replacement_format_inventories:
+  - data/format_inventory/ten_m_ours_1m.json
+  - data/format_inventory/ten_m_mockaroo_1m.json

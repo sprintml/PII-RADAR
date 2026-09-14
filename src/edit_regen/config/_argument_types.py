@@ -135,6 +135,7 @@ class TrainableComponentsConfig:
         self.components = tuple(self.components)
         allowed = {
             "encoder",
+            "posterior",
             "projector",
             "loras",
             "fresh_loras",
@@ -405,6 +406,11 @@ class TextTrainingArguments(HFTrainingArguments):
     # Mined format inventories the warmup validation scores identifier values
     # against (the union, since the pairs draw from both pool subsets).
     replacement_format_inventories: list[str] | None = None
+    # How the CTC term is averaged: over the batch's replacement target tokens
+    # (ReGen and the warmup) or over its profiles (the CTC reconstruction
+    # presets, whose objective is the CE VAE's per-profile ELBO with the
+    # token-summed NLL replaced by the profile's summed span CTC).
+    replacement_loss_reduction: str = "target_tokens"
     prediction_logging_steps: int | None = None
     encoder_learning_rate: float | None = None
     encoder_weight_decay: float = 0.01
@@ -497,6 +503,11 @@ class TextTrainingArguments(HFTrainingArguments):
             raise ValueError(
                 "replacement_validation must be 'detection' or 'warmup'; "
                 f"got {self.replacement_validation!r}"
+            )
+        if self.replacement_loss_reduction not in {"target_tokens", "profiles"}:
+            raise ValueError(
+                "replacement_loss_reduction must be 'target_tokens' or 'profiles'; "
+                f"got {self.replacement_loss_reduction!r}"
             )
         if self.replacement_format_inventories is not None:
             paths = self.replacement_format_inventories

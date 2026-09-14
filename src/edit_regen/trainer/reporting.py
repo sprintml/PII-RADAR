@@ -23,12 +23,17 @@ _VAE_ACTIVE_KL_THRESHOLD = 0.01
 
 @dataclass(frozen=True)
 class ReGenReportBatch:
-    """Model inputs and outputs needed by the ReGen reporting strategy."""
+    """Model inputs and outputs needed by the ReGen reporting strategy.
+
+    ``kl_beta`` is the coefficient the trainer applied this step, present only
+    when the model trains its own posterior and its outputs carry ``kl_loss``.
+    """
 
     model_inputs: Mapping[str, Any]
     outputs: object
     copy_token_id: int | None
     token_loss: Tensor | None = None
+    kl_beta: float | None = None
 
 
 @dataclass(frozen=True)
@@ -458,6 +463,9 @@ class ReGenReportingStrategy:
     def __init__(self) -> None:
         self._component_stats = _DistributedTensorAccumulator()
         self._gate_counts = _DistributedTensorAccumulator()
+        # Set on the first capture: a run either trains a posterior or not,
+        # and the KL terms are logged only for one that does.
+        self._variational: bool | None = None
 
     def should_capture(self, *, trainer, model) -> bool:
         # This does not check `report_to`: these three scalars and four
@@ -476,18 +484,36 @@ class ReGenReportingStrategy:
             if batch.token_loss is not None
             else _output_value(batch.outputs, "token_loss")
         )
+        outputs = batch.outputs
+        kl_loss = (
+            outputs.get("kl_loss")
+            if isinstance(outputs, Mapping)
+            else getattr(outputs, "kl_loss", None)
+        )
+        variational = kl_loss is not None
+        if self._variational is None:
+            self._variational = variational
+        elif self._variational != variational:
+            raise ValueError("ReGen outputs changed between variational and not")
+        if variational and batch.kl_beta is None:
+            raise ValueError("A KL loss needs the beta the trainer applied to it")
         component_losses = torch.stack(
             (
-                _output_value(batch.outputs, "copy_loss").detach().mean(),
-                _output_value(batch.outputs, "edit_loss").detach().mean(),
+                _output_value(outputs, "copy_loss").detach().mean(),
+                _output_value(outputs, "edit_loss").detach().mean(),
                 token_loss.detach().mean(),
+                kl_loss.detach().mean() if variational else token_loss.new_zeros(()),
+                _output_value(outputs, "posterior_std").detach().mean()
+                if variational
+                else token_loss.new_zeros(()),
+                token_loss.new_tensor(batch.kl_beta if variational else 0.0),
             )
         ).float()
         self._component_stats.add(
             torch.cat((component_losses, component_losses.new_ones(1)))
         )
         # [true edit, false edit, missed edit, true copy] at threshold 0.5.
-        self._gate_counts.add(_output_value(batch.outputs, "counts").float())
+        self._gate_counts.add(_output_value(outputs, "counts").float())
 
     def flush(self, *, trainer, logs: dict[str, float]) -> None:
         """Reduce pending ReGen values into one training log event."""
@@ -497,12 +523,18 @@ class ReGenReportingStrategy:
         component_stats = self._component_stats.reduce_and_reset(trainer)
         if component_stats is None:
             return
-        component_means = component_stats[:3] / component_stats[3]
+        component_means = component_stats[:6] / component_stats[6]
         logs.update({
             "copy_loss": component_means[0].item(),
             "edit_loss": component_means[1].item(),
             "ctc_loss": component_means[2].item(),
         })
+        if self._variational:
+            logs.update({
+                "kl_loss": component_means[3].item(),
+                "posterior_std": component_means[4].item(),
+                "kl_beta": component_means[5].item(),
+            })
 
         gate_counts = self._gate_counts.reduce_and_reset(trainer)
         if gate_counts is None:
@@ -515,7 +547,14 @@ class ReGenReportingStrategy:
         })
 
 
+# W&B lays panels out in sections named by the text before a metric's first
+# slash, so every per-threshold, per-type or per-field family gets a prefix of
+# its own and the aggregates keep the plain group name. One `eval/` group
+# holding a hundred per-field panels is what these prefixes replace.
 VALIDATION_DETECTION_PREFIX = "valid_detect"
+VALIDATION_DETECTION_SWEEP_PREFIX = "valid_detect_sweep"
+VALIDATION_DETECTION_PII_RECALL_PREFIX = "valid_detect_pii_recall"
+VALIDATION_DETECTION_OFF_TARGET_PREFIX = "valid_detect_off_target"
 VALIDATION_REPLACEMENT_PREFIX = "valid_replace"
 
 _GATE_RATE_KEYS = ("precision", "recall", "f1", "fpr")
@@ -543,19 +582,24 @@ _REPLACEMENT_KEYS = (
 
 
 def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
-    """Flatten one in-loop validation result into two selectable metric groups.
+    """Flatten one in-loop validation result into selectable metric groups.
 
     The gate sweep and the CTC diagnostic answer different questions -- whether
     the model found the spans, and whether it rewrote them -- so they are
     reported under separate prefixes instead of one flat namespace, and the
-    W&B run selector can show either one alone.
+    W&B run selector can show either one alone. The per-threshold sweep, the
+    per-type recall and the per-type off-target rates each get their own
+    section beside the ``valid_detect`` aggregates.
 
     Detection is scored over the PII the editor targets. The benchmark also
     annotates types the profile schema has no field for, which the editor is
-    trained to copy; ``off_target_rate/<type>`` is how often the gate edits
-    them anyway.
+    trained to copy; ``valid_detect_off_target/<type>`` is how often the gate
+    edits them anyway.
     """
     detection = f"{VALIDATION_DETECTION_PREFIX}/"
+    sweep = f"{VALIDATION_DETECTION_SWEEP_PREFIX}/"
+    pii_recall = f"{VALIDATION_DETECTION_PII_RECALL_PREFIX}/"
+    off_target = f"{VALIDATION_DETECTION_OFF_TARGET_PREFIX}/"
     replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
     rows = result["thresholds"]
     fixed = next(row for row in rows if row["copy_threshold"] == 0.5)
@@ -584,16 +628,14 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     for row in rows:
         threshold = f"{float(row['copy_threshold']):g}"
         for name in _GATE_RATE_KEYS:
-            logs[f"{detection}sweep/{name}@{threshold}"] = float(row[name])
+            logs[f"{sweep}{name}@{threshold}"] = float(row[name])
     for pii_type, type_metrics in fixed["pii_type_metrics"].items():
-        logs[f"{detection}pii_recall/{pii_type}"] = float(type_metrics["recall"])
+        logs[f"{pii_recall}{pii_type}"] = float(type_metrics["recall"])
     # PII the editor does not target: copy targets, so these are the part of
     # `fpr` that lands on annotated PII rather than on ordinary text.
     logs[f"{detection}off_target_edit_rate"] = float(fixed["off_target_edit_rate"])
     for pii_type, type_metrics in fixed["off_target_metrics"].items():
-        logs[f"{detection}off_target_rate/{pii_type}"] = float(
-            type_metrics["edit_rate"]
-        )
+        logs[f"{off_target}{pii_type}"] = float(type_metrics["edit_rate"])
 
     if diagnostic is not None:
         logs[f"{replacement}all_empty"] = float(
@@ -607,10 +649,18 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
 
 
 VALIDATION_WARMUP_PREFIX = "eval"
+# One section per per-field family, named `eval_<metric>/<field>`.
+VALIDATION_WARMUP_FIELD_METRICS = (
+    "field_acc",
+    "field_acc_changed",
+    "length",
+    "formatting",
+    "formatting_reference",
+)
 
 
 def warmup_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
-    """Flatten one replacement-warmup validation into the ``eval/`` group.
+    """Flatten one replacement-warmup validation into the ``eval*`` groups.
 
     The gate is frozen in that stage, so the run is judged on the gold-span
     diagnostic alone, broken down by profile field: ``field_acc`` is exact
@@ -621,8 +671,15 @@ def warmup_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     ``formatting`` is mined-template validity of the predicted identifier
     values, next to ``formatting_reference``, the same check on the gold values,
     which is the inventory's coverage ceiling rather than a constant one.
+
+    The aggregates land in ``eval/``; each per-field family is its own W&B
+    section, ``eval_field_acc/<field>``, ``eval_length/<field>`` and so on.
     """
     prefix = f"{VALIDATION_WARMUP_PREFIX}/"
+    per_field_prefix = {
+        name: f"{VALIDATION_WARMUP_PREFIX}_{name}/"
+        for name in VALIDATION_WARMUP_FIELD_METRICS
+    }
     diagnostic = result["ctc_diagnostic"]
     per_field = diagnostic["per_field"]
     totals: dict[str, float] = {}
@@ -656,15 +713,19 @@ def warmup_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
             totals["format_reference"], totals["format_spans"]
         )
     for field, tally in sorted(per_field.items()):
-        logs[f"{prefix}field_acc/{field}"] = rate(tally["exact"], tally["spans"])
-        logs[f"{prefix}length/{field}"] = rate(tally["length_match"], tally["spans"])
+        logs[f"{per_field_prefix['field_acc']}{field}"] = rate(tally["exact"], tally["spans"])
+        logs[f"{per_field_prefix['length']}{field}"] = rate(
+            tally["length_match"], tally["spans"]
+        )
         if tally.get("changed_spans"):
-            logs[f"{prefix}field_acc_changed/{field}"] = rate(
+            logs[f"{per_field_prefix['field_acc_changed']}{field}"] = rate(
                 tally["exact_changed"], tally["changed_spans"]
             )
         if tally.get("format_spans"):
-            logs[f"{prefix}formatting/{field}"] = rate(tally["format_valid"], tally["format_spans"])
-            logs[f"{prefix}formatting_reference/{field}"] = rate(
+            logs[f"{per_field_prefix['formatting']}{field}"] = rate(
+                tally["format_valid"], tally["format_spans"]
+            )
+            logs[f"{per_field_prefix['formatting_reference']}{field}"] = rate(
                 tally["format_reference"], tally["format_spans"]
             )
     return logs

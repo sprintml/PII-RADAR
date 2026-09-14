@@ -304,3 +304,26 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
         for module in regen_model.modules()
         if hasattr(module, "is_causal")
     )
+
+
+def test_conditioned_regen_needs_an_initialization_unless_it_trains_its_own_stack():
+    """fresh_loras always imports; a trained checkpoint never needs to; otherwise
+    only a run training both encoder and projector builds the stack from scratch."""
+    from src.edit_regen.models.factory import initialization_required
+
+    scratch = TextModelArguments(
+        model_name_or_path="qwen", llm_name="profile_conditioned_regen_qwen3"
+    )
+    assert initialization_required(scratch, ("loras", "copy_gate", "frame_expand"))
+    assert initialization_required(scratch, ("encoder", "loras", "frame_expand"))
+    assert not initialization_required(scratch, ("encoder", "projector", "loras", "frame_expand"))
+    assert not initialization_required(
+        scratch, ("encoder", "posterior", "projector", "loras", "frame_expand")
+    )
+    trained = TextModelArguments(
+        model_name_or_path="qwen",
+        llm_name="profile_conditioned_regen_qwen3",
+        pretrained_ckpt_path="outputs/profile_reconstruction/10M_ctc_vae/model.pth",
+    )
+    assert not initialization_required(trained, ("loras", "copy_gate", "frame_expand"))
+    assert initialization_required(trained, ("fresh_loras", "copy_gate", "frame_expand"))

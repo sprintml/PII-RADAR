@@ -104,6 +104,23 @@ def _load_modernbert_profile_encoder(
     return tokenizer, encoder_model, encoder_config
 
 
+def initialization_required(model_args: ModelArguments, components) -> bool:
+    """Whether a conditioned ReGen build must import a reconstruction adapter.
+
+    ``fresh_loras`` always must: the prior stage's LoRA is merged into the
+    frozen decoder its checkpoint was trained against. Otherwise a trained
+    checkpoint carries the whole stack, and a run that trains both the encoder
+    and the projector builds it from scratch -- pretrained ModernBERT, fresh
+    projector and LoRAs -- as the CTC reconstruction presets do.
+    """
+    components = set(components)
+    if "fresh_loras" in components:
+        return True
+    if model_args.pretrained_ckpt_path is not None:
+        return False
+    return not {"encoder", "projector"} <= components
+
+
 def load_model_and_tokenizer(
     model_args: ModelArguments,
     training_args: TrainingArguments,
@@ -257,13 +274,14 @@ def load_model_and_tokenizer(
             "profile_encoder/profile_projector settings require a "
             "profile-encoding architecture"
         )
-    if profile_vae_config is not None and not profile_encoding:
+    if profile_vae_config is not None and not uses_profile_stack:
         raise ValueError(
-            "profile_vae settings require the profile-encoding architecture"
+            "profile_vae settings require a profile-encoding or "
+            "profile-conditioned architecture"
         )
-    if (training_args.trainer_class == "VAEProfileEncodingTrainer") != (
-        profile_vae_config is not None
-    ):
+    if profile_encoding and (
+        training_args.trainer_class == "VAEProfileEncodingTrainer"
+    ) != (profile_vae_config is not None):
         raise ValueError(
             "A VAE profile trainer and profile_vae configuration must be "
             "selected together"
@@ -390,21 +408,17 @@ def load_model_and_tokenizer(
                 "Profile-conditioned ReGen requires decoder_lora and "
                 "trainable_components configuration groups"
             )
-        # ``fresh_loras`` merges the prior stage's LoRA into the frozen base
-        # and trains new adapters on top, so that merge is part of the base a
-        # trained checkpoint assumes: it has to be replayed here, not skipped
-        # because a trained checkpoint was selected.
-        merges_prior_lora = "fresh_loras" in tuple(
-            trainable_components_config.components
-        )
-        if model_args.initialization_ckpt_path is None and (
-            merges_prior_lora or model_args.pretrained_ckpt_path is None
+        components = tuple(trainable_components_config.components)
+        if model_args.initialization_ckpt_path is None and initialization_required(
+            model_args, components
         ):
             raise ValueError(
                 "Profile-conditioned ReGen requires initialization_ckpt_path "
-                "when no trained checkpoint is selected, and every fresh_loras "
-                "run requires it: the prior stage's LoRA is merged into the "
-                "frozen decoder its checkpoint was trained against"
+                "unless a trained checkpoint is selected or the run trains its "
+                "own encoder and projector (the CTC reconstruction presets), "
+                "and every fresh_loras run requires it: the prior stage's LoRA "
+                "is merged into the frozen decoder its checkpoint was trained "
+                "against"
             )
         model.attach_profile_conditioning(
             encoder_model=encoder_model,
@@ -420,8 +434,15 @@ def load_model_and_tokenizer(
             # PAD is both the batch padding and the CTC blank, so the
             # objective introduces no vocabulary of its own.
             slot_token_id=tokenizer.pad_token_id,
+            vae_config=profile_vae_config,
         )
-        if model_args.pretrained_ckpt_path is None or merges_prior_lora:
+        # ``fresh_loras`` merges the prior stage's LoRA into the frozen base
+        # and trains new adapters on top, so that merge is part of the base a
+        # trained checkpoint assumes: it has to be replayed here, not skipped
+        # because a trained checkpoint was selected.
+        if model_args.initialization_ckpt_path is not None and (
+            model_args.pretrained_ckpt_path is None or "fresh_loras" in components
+        ):
             initialized = model.load_reconstruction_initialization(
                 model_args.initialization_ckpt_path
             )

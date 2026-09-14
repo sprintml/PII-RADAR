@@ -1,0 +1,14 @@
+# @package _global_
+
+# ctc_ae with a diagonal-Gaussian posterior between encoder and projector,
+# trained on sampled latents with the CE VAE's KL term and beta schedule.
+# Inference, and regen/base after it, condition on the posterior mean.
+
+defaults:
+  - /preset/profile_reconstruction/ctc_ae
+  - /model/vae: base
+  - override /trainer/profile: ctc_vae
+  - override /model/trainable: ctc_vae
+  - _self_
+
+experiment_name: 10M_ctc_vae

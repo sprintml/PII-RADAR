@@ -54,15 +54,17 @@ class _Trainer:
         self.args = SimpleNamespace(report_to=[])
 
 
-def _batch(copy_loss, edit_loss, token_loss, counts):
+def _batch(copy_loss, edit_loss, token_loss, counts, kl_loss=None, posterior_std=None, kl_beta=None):
     outputs = SimpleNamespace(
         copy_loss=torch.tensor(copy_loss),
         edit_loss=torch.tensor(edit_loss),
         token_loss=torch.tensor(token_loss),
         counts=torch.tensor(counts),
+        kl_loss=None if kl_loss is None else torch.tensor(kl_loss),
+        posterior_std=None if posterior_std is None else torch.tensor(posterior_std),
     )
     return ReGenReportBatch(
-        model_inputs={}, outputs=outputs, copy_token_id=10, token_loss=None
+        model_inputs={}, outputs=outputs, copy_token_id=10, token_loss=None, kl_beta=kl_beta
     )
 
 
@@ -86,6 +88,35 @@ def test_reporting_logs_component_losses_and_gate_rates():
     second = {"loss": 15.0}
     strategy.flush(trainer=trainer, logs=second)
     assert "copy_loss" not in second
+    # Without a trainable posterior nothing variational is logged.
+    assert not {"kl_loss", "kl_beta", "posterior_std"} & set(logs)
+
+
+def test_reporting_logs_the_kl_terms_of_a_run_that_trains_its_posterior():
+    """The CTC-VAE stage: KL, its ramped beta and the posterior scale join the window."""
+    model = _Model()
+    trainer = _Trainer(model)
+    strategy = ReGenReportingStrategy()
+    strategy.capture(trainer=trainer, model=model, batch=_batch(
+        0.0, 0.0, 10.0, [0, 0, 8, 92], kl_loss=4.0, posterior_std=0.5, kl_beta=0.0002,
+    ))
+    strategy.capture(trainer=trainer, model=model, batch=_batch(
+        0.0, 0.0, 20.0, [0, 0, 8, 92], kl_loss=6.0, posterior_std=0.7, kl_beta=0.0004,
+    ))
+    logs = {"loss": 15.0}
+    strategy.flush(trainer=trainer, logs=logs)
+    assert logs["ctc_loss"] == pytest.approx(15.0)
+    assert logs["kl_loss"] == pytest.approx(5.0)
+    assert logs["posterior_std"] == pytest.approx(0.6)
+    assert logs["kl_beta"] == pytest.approx(0.0003)
+    # A KL term without the beta that weighed it is a reporting bug, not a window.
+    with pytest.raises(ValueError, match="beta"):
+        strategy.capture(trainer=trainer, model=model, batch=_batch(
+            0.0, 0.0, 1.0, [0, 0, 1, 1], kl_loss=1.0, posterior_std=0.1,
+        ))
+    # A run is variational or it is not; the two kinds never share a window.
+    with pytest.raises(ValueError, match="variational"):
+        strategy.capture(trainer=trainer, model=model, batch=_batch(0.0, 0.0, 1.0, [0, 0, 1, 1]))
 
 
 def test_reporting_is_independent_of_wandb_being_configured():
@@ -192,23 +223,26 @@ def _validation_result():
 
 
 def test_validation_logs_split_detection_from_replacement():
-    """The two questions -- found the span, rewrote it -- stay separately selectable."""
+    """The two questions -- found the span, rewrote it -- stay separately selectable,
+    and each per-threshold / per-type family is its own W&B section."""
     logs = replacement_validation_logs(_validation_result())
 
-    assert all(
-        name.startswith(("valid_detect/", "valid_replace/")) for name in logs
-    )
+    assert {name.split("/")[0] for name in logs} == {
+        "valid_detect", "valid_detect_sweep", "valid_detect_pii_recall",
+        "valid_detect_off_target", "valid_replace",
+    }
+    assert not any(name.count("/") > 1 for name in logs)
     # The headline gate rates are the fixed 0.5 threshold's, not the sweep's best.
     assert logs["valid_detect/f1"] == pytest.approx(0.6)
     assert logs["valid_detect/fpr"] == pytest.approx(0.02)
     assert logs["valid_detect/best_f1"] == pytest.approx(0.8)
     assert logs["valid_detect/best_copy_threshold"] == pytest.approx(0.75)
-    assert logs["valid_detect/sweep/f1@0.75"] == pytest.approx(0.8)
-    assert logs["valid_detect/pii_recall/EMAIL"] == pytest.approx(0.75)
+    assert logs["valid_detect_sweep/f1@0.75"] == pytest.approx(0.8)
+    assert logs["valid_detect_pii_recall/EMAIL"] == pytest.approx(0.75)
     # PII the editor never rewrites is a copy target, reported as an off-target
     # edit rate rather than as a missed detection.
-    assert "valid_detect/pii_recall/TIME" not in logs
-    assert logs["valid_detect/off_target_rate/TIME"] == pytest.approx(0.05)
+    assert "valid_detect_pii_recall/TIME" not in logs
+    assert logs["valid_detect_off_target/TIME"] == pytest.approx(0.05)
     assert logs["valid_detect/off_target_edit_rate"] == pytest.approx(0.05)
     assert logs["valid_detect/eligible_for_selection"] == 1.0
     assert logs["valid_replace/token_error_rate"] == pytest.approx(0.25)

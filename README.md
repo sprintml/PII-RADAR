@@ -55,6 +55,14 @@ bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
 bash bash_scripts/train.bash preset=regen/replacement_warmup
 bash bash_scripts/train.bash preset=regen/init_warmed_up
 
+# Or train the reconstruction (V)AE itself on those pairs with the CTC
+# objective -- [latent | source profile] in, the target's values out, no
+# canvas -- and start the full recipe from it.
+bash bash_scripts/train.bash preset=profile_reconstruction/ctc_vae   # or ctc_ae
+bash bash_scripts/train.bash preset=regen/base \
+  model.architecture.pretrained_ckpt_path=outputs/profile_reconstruction/10M_ctc_vae/model.pth \
+  experiment_name=regen_init_ctc_vae
+
 # Its detection/regeneration evaluation phases.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=gate \

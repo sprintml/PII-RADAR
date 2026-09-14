@@ -43,6 +43,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             return self.optimizer
         grouped: dict[str, list[torch.nn.Parameter]] = {
             "encoder": [],
+            "posterior": [],
             "projector": [],
             "decoder_lora": [],
             "full_decoder": [],
@@ -55,6 +56,8 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
                 continue
             if name.startswith("encoder."):
                 grouped["encoder"].append(parameter)
+            elif name.startswith("posterior."):
+                grouped["posterior"].append(parameter)
             elif name.startswith("projector."):
                 grouped["projector"].append(parameter)
             elif name.startswith("copy_gate."):
@@ -74,6 +77,10 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             "encoder": (
                 self.args.encoder_learning_rate or self.args.learning_rate,
                 self.args.encoder_weight_decay,
+            ),
+            "posterior": (
+                self.args.posterior_learning_rate,
+                self.args.posterior_weight_decay,
             ),
             "projector": (
                 self.args.projector_learning_rate or self.args.learning_rate,

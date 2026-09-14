@@ -120,11 +120,11 @@ autoencoder recipe:
 
 ```bash
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_reconstruction/modernbert
+  preset=profile_reconstruction/autoencoder
 
 # A bounded slice of the pool for wiring checks.
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_reconstruction/modernbert data/profile_pairs=ten_m_smoke
+  preset=profile_reconstruction/autoencoder data/profile_pairs=ten_m_smoke
 ```
 
 `ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
@@ -239,9 +239,10 @@ alternative target profile. The projected profile is prepended as one Qwen
 embedding and is removed from the output sequence before the ordinary ReGen
 heads and losses run.
 
-`model.trainable.components` selects any of `encoder`, `projector`, `loras`,
-`fresh_loras`, `full_decoder`, `copy_gate`, and `frame_expand`; the default is
-`[loras, copy_gate, frame_expand]` (`model/trainable=loras_heads`). The three
+`model.trainable.components` selects any of `encoder`, `posterior` (only with
+`model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
+`copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,
+frame_expand]` (`model/trainable=loras_heads`). The three
 decoder treatments are mutually exclusive, since each claims the same weights:
 
 - `loras` keeps training the adapters imported from the reconstruction stage.
@@ -470,25 +471,70 @@ replaces the detection validation with the gold-span diagnostic
 (`evaluate_gold_span_replacement`, now tallied per `pii_type`, i.e. per
 profile field) over the first `replacement_eval_samples` validation pairs
 every `replacement_eval_steps` steps, on rank zero, appended in full to
-`validation.jsonl` and sent to W&B as the `eval/` group: `field_acc` and
-`field_acc/<field>` compare the decoded *text* with the target's, so a
+`validation.jsonl` and sent to W&B with the aggregates in the `eval/` group
+and each per-field family in a section of its own -- `eval_field_acc/<field>`,
+`eval_field_acc_changed/<field>`, `eval_length/<field>`,
+`eval_formatting/<field>`, `eval_formatting_reference/<field>` -- because W&B
+sections are the text before a metric's first slash, and one `eval` section
+holding a hundred per-field panels is what those prefixes replace (the
+detection validation's `valid_detect_sweep/`, `valid_detect_pii_recall/` and
+`valid_detect_off_target/` are split off `valid_detect/` the same way).
+`field_acc` compares the decoded *text* with the target's, so a
 non-canonical BPE segmentation of the right string is not an error;
 `field_acc_changed` leaves out spans whose target equals the source (a
-copy-through target, common for `sex`, `region`, `country`); `length` and
-`length/<field>` are the share of spans decoded to the target's token count,
-`length_ratio` the decoded-over-target token total; `formatting` and
-`formatting/<field>` are mined-template validity of the predicted identifier
-values (`InventoryScorer.template_seen` over `trainer.replacement_format_inventories`,
-the union of both subsets' inventories, an empty prediction counting as
-invalid), always read next to `formatting_reference`, the same check on the
-gold values of the same spans, which is the inventory's coverage ceiling on
-that cohort; `ctc_loss` is the cohort's mean-per-target-token replacement
-loss. Nothing is selected. The run ends with its final `model.pth`, which
+copy-through target, common for `sex`, `region`, `country`); `length` is the
+share of spans decoded to the target's token count, `length_ratio` the
+decoded-over-target token total; `formatting` is mined-template validity of
+the predicted identifier values (`InventoryScorer.template_seen` over
+`trainer.replacement_format_inventories`, the union of both subsets'
+inventories, an empty prediction counting as invalid), always read next to
+`formatting_reference`, the same check on the gold values of the same spans,
+which is the inventory's coverage ceiling on that cohort; `ctc_loss` is the
+cohort's mean-per-target-token replacement loss. Nothing is selected. The run
+ends with its final `model.pth`, which
 `preset=regen/init_warmed_up` restores through
 `model.architecture.pretrained_ckpt_path` into the full recipe: the checkpoint
 carries every non-base component including the untrained copy gate, the
 identity check ignores `trainable_components`, and `decoder_state` is
 `explicit_lora` on both sides.
+
+### CTC reconstruction: the (V)AE trained on the pairs
+
+`preset=profile_reconstruction/ctc_ae` and `ctc_vae` train the reconstruction
+stack -- pretrained ModernBERT encoder, fresh projector and rank-64 LoRAs, and
+for the VAE the diagonal-Gaussian posterior -- from scratch on the same
+profile pairs, with the replacement objective in place of the CE canvas
+decoder. The model is `ProfileConditionedQwen3RegenLM` built without an
+`initialization_ckpt_path` (`initialization_required` in `models/factory.py`
+allows that for a run that trains both encoder and projector): it reads
+`[projected latent | source profile]` and is scored with PAD-blank CTC on the
+value spans alone, whose targets are the conditioning profile's values, so no
+key token is supervised (the gate terms are off) and there is no canvas
+embedding. Only the reduction differs from the warmup:
+`trainer.replacement_loss_reduction=profiles` turns the per-target-token CTC
+back into each profile's summed span NLL averaged over the batch's profiles,
+the CE VAE's convention, and `ctc_vae` adds `beta * KL(q(z|profile) || N(0, I))`
+per profile with the CE VAE's schedule (`vae_kl_warmup_ratio=0.2`,
+`vae_kl_beta_max=0.001`). The posterior samples while training and is read at
+its mean in evaluation and downstream. Training logs `ctc_loss` per target
+token whatever the trained reduction, so it stays comparable with the warmup
+and with `eval/ctc_loss`, plus `kl_loss`, `kl_beta` and `posterior_std` for the
+VAE. The in-loop validation and its `eval*` groups are the warmup's; the
+two-phase reconstruction evaluator does not apply, there being no canvas to
+decode. The recipes (`trainer/profile/ctc_ae`, `ctc_vae`) inherit the
+autoencoder's learning rates and output directory and the VAE campaign's
+schedule: ten epochs over the 10M pairs at a global batch of 256, saved every
+epoch.
+
+The checkpoint is a `profile_conditioned_regen` checkpoint, format 3 with the
+posterior (`conditioning: posterior_mean`) or 2 without, and
+`preset=regen/base model.architecture.pretrained_ckpt_path=<run>/model.pth`
+restores it the way `regen/init_warmed_up` restores the warmup: a v3
+checkpoint attaches the posterior frozen at load time, `trainable_components`
+is not an identity key, and the LoRAs, `frame_expand` and the untrained copy
+gate resume where the CTC stage left them. The Hub exporter still assumes a
+ReGen warm-started from a CE VAE (its `initialization_ancestry` and the
+DDIM's source VAE), so exporting a ReGen initialized this way is not wired up.
 
 
 ## Standalone Hub model

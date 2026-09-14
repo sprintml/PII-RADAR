@@ -45,7 +45,6 @@ BENCHMARK_TASKS = DETECTION_ELIGIBLE_TASKS
 
 
 def task_files(config: Mapping[str, Any]) -> list[str]:
-    """The repository files one task reads, named the way its loader names them."""
     if config.get("data_files"):
         return list(config["data_files"])
     if config.get("data_file"):
@@ -58,10 +57,15 @@ def task_files(config: Mapping[str, Any]) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true",
-                        help="every external corpus in the catalog, not just the "
-                             "detection benchmarks")
-    parser.add_argument("--dry-run", action="store_true", help="list what would be fetched")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="every external corpus in the catalog, not just the "
+        "detection benchmarks",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="list what would be fetched"
+    )
     args = parser.parse_args()
 
     catalog = load_task_catalog()
@@ -78,8 +82,12 @@ def main() -> None:
         for filename in sorted(files):
             print(f"data  {repository}@{revision[:8]}  {filename}")
             if not args.dry_run:
-                hf_hub_download(repo_id=repository, filename=filename,
-                                repo_type="dataset", revision=revision)
+                hf_hub_download(
+                    repo_id=repository,
+                    filename=filename,
+                    repo_type="dataset",
+                    revision=revision,
+                )
     for repository, revision in (
         (QWEN_REPOSITORY, QWEN_REVISION),
         (MODERNBERT_REPOSITORY, MODERNBERT_REVISION),

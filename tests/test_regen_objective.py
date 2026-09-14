@@ -44,6 +44,7 @@ class TinyConditionedModel(torch.nn.Module):
     copy_token_id = 10
 
     forward = ProfileConditionedQwen3RegenLM.forward
+    forward_backbone = ProfileConditionedQwen3RegenLM.forward_backbone
     replacement_loss = ProfileConditionedQwen3RegenLM.replacement_loss
     generate = ProfileConditionedQwen3RegenLM.generate
     expand_frames = ProfileConditionedQwen3RegenLM.expand_frames
@@ -72,19 +73,17 @@ class TinyConditionedModel(torch.nn.Module):
     def get_output_embeddings(self):
         return self.unembedding
 
-    def forward_backbone(
-        self,
-        input_ids,
-        attention_mask,
-        encoder_input_ids=None,
-        encoder_attention_mask=None,
-        profile_code=None,
+    def encode_profile(
+        self, encoder_input_ids=None, encoder_attention_mask=None, profile_code=None
     ):
         if profile_code is None:
             profile_code = self.encoder(encoder_input_ids, encoder_attention_mask)
+        return profile_code, None
+
+    def backbone_states(self, input_ids, attention_mask, latent):
         ids, mask = input_ids, attention_mask
         self.seen_backbone_inputs.append((ids.detach().clone(), mask.detach().clone()))
-        hidden = self.embedding(ids) + self.projector(profile_code)
+        hidden = self.embedding(ids) + self.projector(latent)
         context = (hidden * mask.unsqueeze(-1)).sum(1, keepdim=True)
         context = context / mask.sum(1, keepdim=True).unsqueeze(-1)
         hidden = hidden + context

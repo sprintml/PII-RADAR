@@ -367,5 +367,8 @@ def get_profile_conditioned_regen_trainer(
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,
             "lambda_token": training_args.lambda_token,
+            "replacement_loss_reduction": getattr(
+                training_args, "replacement_loss_reduction", "target_tokens"
+            ),
         },
     )

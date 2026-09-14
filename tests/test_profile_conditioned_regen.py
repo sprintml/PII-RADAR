@@ -9,19 +9,28 @@ from torch import nn
 from transformers import PreTrainedTokenizerFast, Qwen3Config
 
 from src.edit_regen.config import (
+    DecoderLoRAConfig,
+    ProfileProjectorConfig,
+    ProfileVAEConfig,
     TrainableComponentsConfig,
     args_from_config,
     compose_config,
 )
 from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
+from src.edit_regen.models.checkpoints import (
+    load_model_checkpoint,
+    save_model_checkpoint,
+)
 from src.edit_regen.models.lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
+from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM, RegenLMOutput
 from src.edit_regen.trainer.profile_conditioned_regen import (
     ProfileConditionedReGenTrainer,
 )
+from tests.test_deterministic_profile_ddim import _fresh_modernbert_encoder
+from tests.test_modernbert_profile_encoder import _profile_config
 
 
 def _tokenizer(padding_side):
@@ -456,6 +465,8 @@ def test_conditioned_optimizer_gives_every_head_its_own_group():
         frame_expand_weight_decay=0.0,
         full_decoder_learning_rate=None,
         full_decoder_weight_decay=0.01,
+        posterior_learning_rate=1e-4,
+        posterior_weight_decay=0.01,
         learning_rate=1e-3,
         adam_beta1=0.9,
         adam_beta2=0.999,
@@ -469,3 +480,211 @@ def test_conditioned_optimizer_gives_every_head_its_own_group():
     assert groups["frame_expand"]["lr"] == 2e-4
     assert groups["frame_expand"]["params"] == [model.frame_expand.weight]
     assert groups["copy_gate"]["lr"] == 1e-3
+
+
+# --------------------------------------------------------------------------
+# The CTC reconstruction presets: the stack from scratch, on the profile pairs.
+# --------------------------------------------------------------------------
+
+CTC_AE_COMPONENTS = ("encoder", "projector", "loras", "frame_expand")
+CTC_VAE_COMPONENTS = ("encoder", "posterior", "projector", "loras", "frame_expand")
+LORAS_HEADS = ("loras", "copy_gate", "frame_expand")
+
+
+@pytest.mark.parametrize(
+    "preset, variational",
+    [("profile_reconstruction/ctc_ae", False), ("profile_reconstruction/ctc_vae", True)],
+)
+def test_ctc_reconstruction_presets_train_the_stack_from_scratch_on_the_pairs(
+    preset, variational
+):
+    """The (V)AE trained on the objective it serves: [latent | source profile] in,
+    CTC on the value spans out, per-profile like the CE VAE, no canvas, no import."""
+    config = compose_config(overrides=[f"preset={preset}"])
+    assert config.model.architecture.name == "profile_conditioned_regen"
+    assert config.model.encoder.pooling == "windowed_mean"
+    assert config.data.tasks == ["replacement_warmup_train"]
+    assert config.data.eval_tasks == ["replacement_warmup_validation"]
+    assert tuple(config.model.trainable.components) == (
+        CTC_VAE_COMPONENTS if variational else CTC_AE_COMPONENTS
+    )
+    assert ("vae" in config.model) is variational
+    assert config.trainer.name == ("ctc_vae" if variational else "ctc_ae")
+
+    model_args, _, training = args_from_config(config)
+    assert model_args.initialization_ckpt_path is None
+    assert model_args.pretrained_ckpt_path is None
+    assert model_args.upsample_factor == 2
+    assert training.trainer_class == "ProfileConditionedReGenTrainer"
+    assert training.output_dir == f"outputs/profile_reconstruction/{config.experiment_name}"
+    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.0, 0.0, 1.0)
+    assert training.replacement_loss_reduction == "profiles"
+    assert training.replacement_validation == "warmup"
+    assert (training.replacement_eval_steps, training.replacement_eval_samples) == (100, 100)
+    assert len(training.replacement_format_inventories) == 2
+    # The VAE campaign's schedule and the autoencoder recipe's learning rates.
+    assert training.num_train_epochs == 10
+    assert training.save_strategy == "epoch"
+    assert training.global_train_batch_size == 256
+    assert training.per_device_train_batch_size == 32
+    assert training.encoder_learning_rate == pytest.approx(1e-6)
+    assert training.projector_learning_rate == pytest.approx(3e-4)
+    assert training.decoder_lora_learning_rate == pytest.approx(1e-4)
+    assert training.frame_expand_learning_rate is None and training.learning_rate == pytest.approx(1e-4)
+    assert training.gradient_checkpointing is False
+    if variational:
+        assert training.posterior_learning_rate == pytest.approx(1e-4)
+        assert training.vae_kl_warmup_ratio == pytest.approx(0.2)
+        assert training.vae_kl_beta_max == pytest.approx(0.001)
+
+
+def _ctc_model(components, *, variational, log_variance_init=0.0):
+    """A conditioned ReGen on the tiny Qwen with a tiny ModernBERT, built from scratch."""
+    model = ProfileConditionedQwen3RegenLM(_qwen_config())
+    model.attach_profile_conditioning(
+        encoder_model=_fresh_modernbert_encoder(),
+        encoder_config=_profile_config("windowed_mean"),
+        projector_config=ProfileProjectorConfig(intermediate_dim=10),
+        decoder_lora_config=DecoderLoRAConfig(rank=2),
+        trainable_config=TrainableComponentsConfig(components=components),
+        base_model_name_or_path="tiny-qwen",
+        qwen_revision=None,
+        tokenizer_fingerprint="f" * 64,
+        encoder_tokenizer_fingerprint="e" * 64,
+        slot_token_id=0,
+        vae_config=(
+            ProfileVAEConfig(intermediate_dim=12, log_variance_init=log_variance_init)
+            if variational
+            else None
+        ),
+    )
+    model.copy_token_id = 31
+    model.finalize_trainability()
+    return model
+
+
+def _pair_batch():
+    return {
+        "input_ids": torch.tensor([[0, 2, 3, 4]]),
+        "attention_mask": torch.tensor([[0, 1, 1, 1]]),
+        "encoder_input_ids": torch.tensor([[1, 4, 5, 6, 2]]),
+        "encoder_attention_mask": torch.ones((1, 5), dtype=torch.long),
+        "labels": torch.tensor([[-100, 31, 3, 31]]),
+        "edit_spans": [[{"source_start": 1, "source_end": 2, "target_ids": [5, 6]}]],
+    }
+
+
+def test_ctc_vae_trains_its_posterior_on_samples_and_conditions_on_the_mean_otherwise():
+    torch.manual_seed(1)
+    model = _ctc_model(CTC_VAE_COMPONENTS, variational=True)
+    assert model.posterior_trainable
+    trainable = {name for name, value in model.named_parameters() if value.requires_grad}
+    assert any(name.startswith("posterior.") for name in trainable)
+    assert any(name.startswith("encoder.") for name in trainable)
+    assert not any(name.startswith("copy_gate.") for name in trainable)
+
+    batch = _pair_batch()
+    model.train()
+    first, second = model(**batch), model(**batch)
+    assert isinstance(first, RegenLMOutput)
+    # A unit posterior scale: two training passes condition on different samples.
+    assert not torch.equal(first.copy_logits, second.copy_logits)
+    assert torch.isfinite(first.kl_loss) and first.kl_loss > 0
+    assert first.posterior_std.item() == pytest.approx(1.0, abs=1e-3)
+    assert first.target_tokens == 2
+    (first.token_loss + first.kl_loss).backward()
+    assert model.posterior.mean_projector[-1].weight.grad.abs().sum() > 0
+    assert model.encoder.model.get_input_embeddings().weight.grad is not None
+    assert model.frame_expand.weight.grad is not None
+
+    model.eval()
+    with torch.no_grad():
+        outputs = [model(**batch) for _ in range(2)]
+    torch.testing.assert_close(outputs[0].copy_logits, outputs[1].copy_logits)
+    assert outputs[0].kl_loss is not None  # still reported, beta_max applies
+
+
+def test_ctc_ae_has_no_posterior_and_reports_no_kl():
+    torch.manual_seed(2)
+    model = _ctc_model(CTC_AE_COMPONENTS, variational=False)
+    assert not hasattr(model, "posterior") and not model.posterior_trainable
+    outputs = model(**_pair_batch())
+    assert outputs.kl_loss is None and outputs.posterior_std is None
+    assert torch.isfinite(outputs.token_loss)
+    assert model.checkpoint_metadata()["format_version"] == 2
+
+
+def test_a_trainable_posterior_needs_a_vae_config():
+    with pytest.raises(ValueError, match="model/vae"):
+        _ctc_model(CTC_VAE_COMPONENTS, variational=False)
+    orphan = _lora_regen_model(("posterior", "loras"))
+    with pytest.raises(ValueError, match="model/vae"):
+        orphan.finalize_trainability()
+
+
+def test_ctc_optimizer_gives_the_posterior_its_own_group():
+    model = _ctc_model(CTC_VAE_COMPONENTS, variational=True)
+    trainer = object.__new__(ProfileConditionedReGenTrainer)
+    trainer.model = model
+    trainer.optimizer = None
+    trainer.args = SimpleNamespace(
+        encoder_learning_rate=1e-6, encoder_weight_decay=0.01,
+        projector_learning_rate=3e-4,
+        decoder_lora_learning_rate=1e-4, decoder_lora_weight_decay=0.01,
+        copy_gate_learning_rate=None, copy_gate_weight_decay=0.0,
+        frame_expand_learning_rate=None, frame_expand_weight_decay=0.0,
+        full_decoder_learning_rate=None, full_decoder_weight_decay=0.01,
+        posterior_learning_rate=2e-4, posterior_weight_decay=0.02,
+        learning_rate=1e-4, adam_beta1=0.9, adam_beta2=0.999, adam_epsilon=1e-8,
+    )
+    optimizer = ProfileConditionedReGenTrainer.create_optimizer(trainer)
+    groups = {group["name"]: group for group in optimizer.param_groups}
+    assert set(groups) == {"encoder", "posterior", "projector", "decoder_lora", "frame_expand"}
+    assert groups["posterior"]["lr"] == 2e-4 and groups["posterior"]["weight_decay"] == 0.02
+    assert set(map(id, groups["posterior"]["params"])) == set(map(id, model.posterior.parameters()))
+
+
+@pytest.mark.parametrize("variational", [True, False], ids=["ctc_vae", "ctc_ae"])
+def test_ctc_reconstruction_checkpoint_restores_into_the_regen_base_trainable_set(
+    tmp_path, variational
+):
+    """The handoff: `preset=regen/base model.architecture.pretrained_ckpt_path=<ctc run>`.
+
+    The regen model is built without model/vae; a v3 checkpoint attaches the
+    posterior frozen at load time, a v2 one attaches none, and both condition
+    on the same latent the CTC stage evaluated with.
+    """
+    torch.manual_seed(3)
+    source = _ctc_model(
+        CTC_VAE_COMPONENTS if variational else CTC_AE_COMPONENTS, variational=variational
+    )
+    checkpoint = save_model_checkpoint(source, tmp_path)
+    metadata = source.checkpoint_metadata()
+    assert metadata["format_version"] == (3 if variational else 2)
+    if variational:
+        assert metadata["conditioning"] == "posterior_mean"
+        assert metadata["posterior_topology"] == source.posterior.topology(4)
+        assert metadata["posterior_topology"]["slots"] == 4
+
+    # The frozen Qwen base is not part of the checkpoint (production reloads it
+    # from the hub), so the same seed gives both sides the same tiny base; every
+    # other component is restored from the checkpoint.
+    torch.manual_seed(3)
+    target = _ctc_model(LORAS_HEADS, variational=False)
+    load_model_checkpoint(target, checkpoint)
+    assert hasattr(target, "posterior") is variational
+    if variational:
+        assert not target.posterior_trainable
+        assert not any(value.requires_grad for value in target.posterior.parameters())
+    trainable = {name for name, value in target.named_parameters() if value.requires_grad}
+    assert trainable and all(
+        name.endswith((".lora_A", ".lora_B")) or name.startswith(("copy_gate.", "frame_expand."))
+        for name in trainable
+    )
+
+    source.eval(), target.eval()
+    inputs = {k: v for k, v in _pair_batch().items() if k not in {"labels", "edit_spans"}}
+    with torch.no_grad():
+        torch.testing.assert_close(
+            source.forward_backbone(**inputs), target.forward_backbone(**inputs)
+        )

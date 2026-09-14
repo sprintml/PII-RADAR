@@ -60,7 +60,11 @@ from .lora import (
     merge_qwen_attention_lora,
 )
 from .losses import LABEL_IGNORE_INDEX, masked_gate_loss, span_ctc_loss
-from .profile_encoder import GaussianProfileLatent, ModernBertProfileEncoder
+from .profile_encoder import (
+    GaussianProfileLatent,
+    GaussianProfilePosterior,
+    ModernBertProfileEncoder,
+)
 from .profile_projector import ProfileProjector
 
 COPY_TOKEN = "[COPY]"
@@ -96,6 +100,8 @@ class RegenLMOutput:
     ``edit_loss`` and ``token_loss`` by attribute and applies the configured
     coefficients. ``copy_logits`` are in source-token coordinates; ``counts``
     is ``[true edit, false edit, missed edit, true copy]`` at threshold 0.5.
+    ``kl_loss`` (mean per profile) and ``posterior_std`` are set only when the
+    model trains its own posterior, the CTC-VAE reconstruction stage.
     """
 
     copy_logits: Tensor
@@ -104,6 +110,8 @@ class RegenLMOutput:
     token_loss: Tensor
     counts: Tensor
     target_tokens: int
+    kl_loss: Tensor | None = None
+    posterior_std: Tensor | None = None
 
 
 class RegenLMGenerationOutput(NamedTuple):
@@ -185,14 +193,27 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         encoder_tokenizer_fingerprint: str,
         upsample_factor: int = 2,
         slot_token_id: int | None = None,
+        vae_config: ProfileVAEConfig | None = None,
     ) -> None:
-        """Attach the profile stack before importing its trained initialization."""
+        """Attach the profile stack before importing its trained initialization.
+
+        ``vae_config`` attaches a fresh diagonal-Gaussian posterior between the
+        encoder and the projector: the CTC-VAE reconstruction stage, which
+        trains it (``posterior`` in the trainable components) on sampled
+        latents with a KL term. Without it a posterior is attached only when
+        a variational checkpoint is imported, frozen, and read at its mean.
+        """
         if hasattr(self, "encoder"):
             raise RuntimeError("Profile conditioning is already attached")
         if encoder_config.kind != "modernbert":
             raise ValueError("Conditioned ReGen currently requires ModernBERT")
         decoder_lora_config.validate()
         trainable_config.validate()
+        if "posterior" in trainable_config.components and vae_config is None:
+            raise ValueError(
+                "A trainable posterior needs model/vae selected: nothing else "
+                "attaches one before the checkpoint is chosen"
+            )
 
         self.encoder = ModernBertProfileEncoder(encoder_model, encoder_config)
         self.projector = ProfileProjector(
@@ -222,7 +243,18 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.lora_merged = False
         self.prior_lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
+        if vae_config is not None:
+            vae_config.validate()
+            self.posterior = GaussianProfileLatent(self.encoder.output_dim, vae_config).to(
+                device=next(self.parameters()).device, dtype=torch.float32
+            )
+            self.posterior_topology = self.posterior.topology(self.encoder.output_slots)
         self._attach_frame_expansion(upsample_factor, slot_token_id)
+
+    @property
+    def posterior_trainable(self) -> bool:
+        """Whether this run trains the posterior, and so conditions on samples."""
+        return hasattr(self, "posterior") and "posterior" in self.trainable_components
 
     def _attach_frame_expansion(
         self, upsample_factor: int, slot_token_id: int | None
@@ -479,6 +511,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         self.requires_grad_(False)
         if "encoder" in components:
             self.encoder.requires_grad_(True)
+        if "posterior" in components:
+            if not hasattr(self, "posterior"):
+                raise ValueError("posterior is trainable only with model/vae selected")
+            self.posterior.requires_grad_(True)
         if "projector" in components:
             self.projector.requires_grad_(True)
         if "copy_gate" in components:
@@ -501,7 +537,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             self.encoder.eval()
         if hasattr(self, "projector") and "projector" not in self.trainable_components:
             self.projector.eval()
-        if hasattr(self, "posterior"):
+        if hasattr(self, "posterior") and not self.posterior_trainable:
             self.posterior.eval()
         return self
 
@@ -567,13 +603,10 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         del kwargs
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids)
-        hidden = self.forward_backbone(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            encoder_input_ids=encoder_input_ids,
-            encoder_attention_mask=encoder_attention_mask,
-            profile_code=profile_code,
+        latent, posterior = self.encode_profile(
+            encoder_input_ids, encoder_attention_mask, profile_code
         )
+        hidden = self.backbone_states(input_ids, attention_mask, latent)
         copy_logits = self.copy_gate(hidden).squeeze(-1)
         if labels is None:
             return {"copy_logits": copy_logits}
@@ -616,6 +649,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             token_loss=token_loss,
             counts=counts.detach(),
             target_tokens=target_tokens,
+            kl_loss=None if posterior is None else posterior.kl_per_profile.mean(),
+            posterior_std=(
+                None if posterior is None
+                else posterior.standard_deviation.mean().detach()
+            ),
         )
 
     def replacement_loss(
@@ -749,6 +787,44 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             sequences.append(result)
         return RegenLMGenerationOutput(sequences=sequences, edit_mask=edit_mask)
 
+    def encode_profile(
+        self,
+        encoder_input_ids=None,
+        encoder_attention_mask=None,
+        profile_code=None,
+    ) -> tuple[Tensor, GaussianProfilePosterior | None]:
+        """Return the conditioning latent, and the posterior when this run trains it.
+
+        ``profile_code`` is always the RAW encoder output; it is transformed
+        exactly once here so every caller conditions on the same latent. An
+        imported posterior is frozen and read at its mean. A posterior this run
+        trains conditions on a sample while training and on its mean otherwise,
+        and comes back so the KL term can join the loss.
+        """
+        if encoder_input_ids is None and profile_code is None:
+            raise ValueError(
+                "Profile-conditioned ReGen requires encoder_input_ids or profile_code"
+            )
+        if encoder_input_ids is not None and profile_code is not None:
+            raise ValueError("Pass either encoder_input_ids or profile_code, not both")
+        if profile_code is not None and profile_code.shape[1:] != (
+            self.encoder.output_slots,
+            self.encoder.output_dim,
+        ):
+            raise ValueError(
+                "profile_code must be shaped [batch, slots, encoder output width]"
+            )
+        pooled = (
+            self.encoder(encoder_input_ids, encoder_attention_mask)
+            if profile_code is None
+            else profile_code
+        )
+        if not hasattr(self, "posterior"):
+            return pooled, None
+        trainable = self.posterior_trainable
+        posterior = self.posterior(pooled, sample=self.training and trainable)
+        return posterior.latent, posterior if trainable else None
+
     def forward_backbone(
         self,
         input_ids=None,
@@ -764,41 +840,27 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         the CTC frames are made from these by :meth:`expand_frames`, not by
         carrying extra positions through the backbone.
         """
-        if encoder_input_ids is None and profile_code is None:
-            raise ValueError(
-                "Profile-conditioned ReGen requires encoder_input_ids or profile_code"
-            )
-        if encoder_input_ids is not None and profile_code is not None:
-            raise ValueError("Pass either encoder_input_ids or profile_code, not both")
+        latent, _ = self.encode_profile(
+            encoder_input_ids, encoder_attention_mask, profile_code
+        )
+        return self.backbone_states(input_ids, attention_mask, latent, **kwargs)
+
+    def backbone_states(
+        self, input_ids, attention_mask, latent: Tensor, **kwargs
+    ) -> Tensor:
+        """Run ``[projected latent | document]`` through Qwen; return the token states."""
         if input_ids is None or input_ids.ndim != 2:
             raise ValueError("Profile-conditioned ReGen requires story input_ids shaped [B, T]")
         batch_size, sequence_length = input_ids.shape
-        if encoder_input_ids is not None and encoder_input_ids.shape[0] != batch_size:
+        if latent.shape[0] != batch_size:
             raise ValueError("Profile and story batch sizes must match")
-        if profile_code is not None and profile_code.shape != (
-            batch_size,
-            self.encoder.output_slots,
-            self.encoder.output_dim,
-        ):
-            raise ValueError(
-                "profile_code must be shaped [batch, slots, encoder output width]"
-            )
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids)
         elif attention_mask.shape != (batch_size, sequence_length):
             raise ValueError("Story attention mask must match story inputs")
 
         inputs_embeds = self.get_input_embeddings()(input_ids)
-        pooled = (
-            self.encoder(encoder_input_ids, encoder_attention_mask)
-            if profile_code is None
-            else profile_code
-        )
-        # profile_code is always the RAW encoder output. Transform it exactly
-        # once here so every caller conditions on the same latent.
-        if hasattr(self, "posterior"):
-            pooled = self.posterior(pooled, sample=False).mean
-        projected = self.projector(pooled)
+        projected = self.projector(latent)
         if projected.shape != (
             batch_size,
             self.encoder.output_slots,

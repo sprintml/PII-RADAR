@@ -1,0 +1,14 @@
+# @package trainer
+
+# ctc_ae with the posterior trained beside it: the CE VAE's KL schedule (beta
+# ramped from zero to vae_kl_beta_max over the first fifth of the updates) on
+# the per-profile objective.
+defaults:
+  - ctc_ae
+  - _self_
+
+name: ctc_vae
+posterior_learning_rate: 1.0e-4
+posterior_weight_decay: 0.01
+vae_kl_warmup_ratio: 0.2
+vae_kl_beta_max: 0.001
