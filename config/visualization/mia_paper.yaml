@@ -1,4 +1,4 @@
-# Run: python -m src.edit_regen.visualization paper --visual mia_redaction --watch
+# Run: python -m src.edit_regen.visualization paper --visual mia_rmia_detection_relation --watch
 # Paths below are relative to plot_data/mia, whose directories are live symlinks.
 version: 1
 shared:
@@ -16,53 +16,8 @@ shared:
     labels: {}
 
 visuals:
-  mia_redaction:
-    csv: onion_w_benign/reference_pii_losses/smol_rmia_6refs_raw.csv
-    metric: TPR@5%FPR  # Scripts do not record the selected metric in older CSVs.
-    pii_types: all
-    strategies: all
-    pair_pooling: true
-    columns: 3
-    style: {height_in: 4.4}
-
-  mia_scrubbers:
-    csv: privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
-    metric: TPR@5%FPR
-    pii_types: all
-    strategies: all
-    pair_pooling: false
-    show_detection: true
-    style: {height_in: 3.3, annotate: true}
-
-  mia_loss_attack:
-    members_glob: privasis/reference_pii_losses/*/*_members.pkl
-    signal_column: pii_losses
-    metric: TPR@5%FPR
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    strategies: all
-    num_refs: 4
-    resamples: 100
-    sample_fraction: 0.95
-    seed: 42
-    exclude: {presidio: [public_ipv4]}  # Preserve scrub.ipynb cell 8's exclusion.
-    style: {height_in: 2.5, annotate: true}
-
-  mia_detection_relation:
-    members_glob: privasis/reference_pii_losses/*/*_members.pkl
-    signal_column: pii_losses
-    metric: AUC
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    strategies: all
-    num_refs: 4
-    resamples: 100
-    sample_fraction: 0.95
-    seed: 42
-    exclude: {presidio: [public_ipv4]}
-    panels: reference  # one panel per target model index, plus the pooled 'all'
-    error_scale: 1.0  # SD multiplier; these are not confidence intervals.
-    columns: 5
-    style: {height_in: 4.3}
-
+  # --- tag split: scrubbers that detect and mask PII ------------------------
+  # scrub.ipynb cell 8's loss attack, one panel per target model index.
   mia_detection_by_reference:
     members_globs:
       Scrubbers: privasis/reference_pii_losses/*/*_members.pkl
@@ -75,7 +30,7 @@ visuals:
     resamples: 100
     sample_fraction: 0.95
     seed: 42
-    exclude: {presidio: [public_ipv4]}
+    exclude: {presidio: [public_ipv4]}  # Preserve scrub.ipynb cell 8's exclusion.
     error_scale: 1.0
     columns: 2
     style:
@@ -84,18 +39,10 @@ visuals:
       sharey: false
 
   # new_mias.ipynb cells 16 and 19. Add more named CSVs for new treatments.
-  mia_rmia_comparison:
-    csvs: &rmia_comparisons
+  mia_rmia_detection_relation:
+    csvs: &tag_csvs
       Scrubbers: privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
       Random replacement: privasis_random/reference_pii_losses/privasis_rmia_4refs_raw.csv
-    metric: TPR@5%FPR
-    pii_types: all
-    strategies: all
-    pair_pooling: false
-    style: {height_in: 3.5, annotate: true}
-
-  mia_rmia_detection_relation:
-    csvs: *rmia_comparisons
     metric: TPR@5%FPR
     pii_types: all
     strategies: all
@@ -104,7 +51,7 @@ visuals:
     style: {height_in: 2.4, sharey: true}
 
   mia_rmia_detection_relation_by_metric:
-    csvs: *rmia_comparisons
+    csvs: *tag_csvs
     metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
     pii_types: all
     strategies: all
@@ -112,72 +59,58 @@ visuals:
     error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
     style: {height_in: 4.3, width_pt: 640, sharey: true}
 
-  # Cell 28: one full-cohort loss attack per reference, no resampling.
-  mia_loss_comparison:
+  # --- rewrite split: models that rewrite the document ----------------------
+  # PrivASIS rewrites as well, so it is pooled in from the scrubber CSV, which
+  # shares the same scenario0 baseline rows. Its detection rate is shown here
+  # and withheld from the tag split above.
+  mia_rewrite_detection_by_reference:
     members_globs:
-      Scrubbers: privasis/reference_pii_losses/*/*_members.pkl
-      Random replacement: privasis_random/reference_pii_losses/*/*_members.pkl
-    metric: TPR@5%FPR
+      Rewriters:
+        - privasis_rewritten/reference_pii_losses/*/*_members.pkl
+        - privasis/reference_pii_losses/olmo_privasis_privasis/*_members.pkl
     signal_column: pii_losses
+    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
+    pii_types: [credit_card|number, email, phone_number, public_ipv4]
+    strategies: all
+    # ReGen leaves one email instance unredacted; a single sample cannot carry an
+    # attack, so the group is excluded even while hide_regen withholds ReGen.
+    exclude: {regen: [email]}
+    hide_detection: []
+    hide_regen: true          # ReGen is attacked but not drawn; set false to render it.
     num_refs: 4
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    strategies: [openpipe, piiranha, presidio]
-    style: {height_in: 2.8, annotate: true}
-
-  # Cells 2–13 deliberately use only member files and mean token losses.
-  mia_language_losses:
-    cohorts:
-      P4Ms: onion_w_benign/reference_pii_losses/smol_text_pretrain/onion_text_pretrain_members.pkl
-      DE: onion_w_benign/reference_pii_losses/smol_text_pretrain/onion_de_members.pkl
-      JA: onion_w_benign/reference_pii_losses/smol_text_pretrain/onion_jap_members.pkl
-    value: out_token_mean
-    signal_column: pii_losses
-    pii_types: [birthdate, credit_card|number, email, phone_number, public_ipv4]
-    bandwidth_adjust: 1.0
-    grid_size: 200
+    resamples: 100
+    sample_fraction: 0.95
+    seed: 42
+    error_scale: 1.0
     columns: 3
-    style: {height_in: 4.4}
+    style:
+      height_in: 2.6
+      width_pt: 640
+      sharey: false
 
-  # Explicit files can also name one combined prepare_reference_losses pickle.
-  mia_scrubber_losses:
-    cohorts: &openpipe_losses
-      Scrubbed:
-        - privasis/reference_pii_losses/olmo_privasis_openpipe/privasis_openpipe_members.pkl
-        - privasis/reference_pii_losses/olmo_privasis_openpipe/privasis_openpipe_non_members.pkl
-      Random:
-        - privasis_random/reference_pii_losses/olmo_privasis_random_openpipe/privasis_random_openpipe_members.pkl
-        - privasis_random/reference_pii_losses/olmo_privasis_random_openpipe/privasis_random_openpipe_non_members.pkl
-    value: L_in  # Also L_out, LR_mean, LR_sum, out_token_mean.
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    columns: 2
-    style: {height_in: 4.4, title: OpenPipe loss distributions}
-
-  mia_membership_losses:
-    cohorts: *openpipe_losses
-    ref_idx: 0
+  mia_rewrite_detection_relation:
+    csvs: &rewrite_csvs
+      Rewriters:
+        - privasis_rewritten/reference_pii_losses/privasis_rmia_4refs_raw.csv
+        - privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: &rewrite_strategies [scenario0, privasis, openpipe_regen, anonymizer_4b, regen]
+    hide_detection: []
+    hide_regen: true          # ReGen is measured but not drawn; set false to render it.
+    panels: cohort            # One panel for the split, as in the tag relation.
     metric: TPR@5%FPR
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    columns: 2
-    style: {height_in: 4.8, title: 'OpenPipe: members and non-members'}
+    pii_types: all
+    pair_pooling: true
+    error_scale: 1.96
+    style: {height_in: 2.4, width_pt: 400, sharey: true}
 
-  # Cells 40–41: stable-ID intersections of the 0%, 50% and 95% cohorts.
-  mia_loss_differences:
-    cohorts:
-      '0%':
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain/onion_text_pretrain_members.pkl
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain/onion_text_pretrain_non_members.pkl
-      '50%':
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain_half/onion_text_pretrain_members_half_w_pii.pkl
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain_half/onion_text_pretrain_non_members_half_w_pii.pkl
-      '95%':
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain_95/onion_text_pretrain_members_95_w_pii.pkl
-        - onion_w_benign/reference_pii_losses/smol_text_pretrain_95/onion_text_pretrain_non_members_95_w_pii.pkl
-    comparisons:
-      '0% → 50%': ['0%', '50%']
-      '50% → 95%': ['50%', '95%']
-      '0% → 95%': ['0%', '95%']
-    pii_types: [birth_place|city, birthdate, credit_card|number, email, phone_number, public_ipv4]
-    matched: true
-    lr_reduction: sum  # Cell 41 uses sum; scrubber cells 21/36 use mean.
-    lr_direction: after_minus_before
-    style: {height_in: 3.2, annotate: true}
+  mia_rewrite_detection_relation_by_metric:
+    csvs: *rewrite_csvs
+    strategies: *rewrite_strategies
+    hide_detection: []
+    hide_regen: true
+    panels: pii_type
+    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
+    pii_types: all
+    pair_pooling: true
+    error_scale: 1.96
+    style: {height_in: 5.2, width_pt: 640}

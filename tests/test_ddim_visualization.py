@@ -217,7 +217,7 @@ def ddim_inputs(tmp_path):
 
 def test_family_routing_and_listing():
     assert family_of("ddim_fields").name == "ddim"
-    assert family_of("mia_scrubbers").name == "mia" and family_of("global_format").name == "vae"
+    assert family_of("mia_rewrite_detection_relation").name == "mia" and family_of("global_format").name == "vae"
     assert {*PLOTS} <= set(list_visuals()) and set(ALIASES) <= set(PLOTS)
 
 

@@ -17,7 +17,7 @@ python -m src.edit_regen.visualization report --audit-report
 python -m src.edit_regen.visualization compile --tex-engine .cache/paper_tools/tectonic   # optional table books
 python -m src.edit_regen.visualization paper --list-visuals
 python -m src.edit_regen.visualization paper --visual global_format --watch
-python -m src.edit_regen.visualization paper --visual mia_scrubbers --kind both --formats png pdf svg
+python -m src.edit_regen.visualization paper --visual mia_rmia_detection_relation --kind both --formats png pdf svg
 python -m src.edit_regen.visualization paper --visual ddim_fields --watch
 python -m pytest -q tests/test_visualization.py tests/test_paper_visualization.py tests/test_mia_visualization.py tests/test_ddim_visualization.py
 ```
@@ -111,39 +111,47 @@ run `validate --audit-report` after collecting new data.
 ### MIA visuals
 
 Ports of `multimodal_memorization/notebooks/scrub.ipynb` and `new_mias.ipynb`
-(cells 2–41) reading the outputs of `prepare_reference_losses.py` and the
+reading the outputs of `prepare_reference_losses.py` and the
 `eval_reference_pii_rmia*.py` scripts directly. `mia.yaml` sets the roots and the
 detection-rate file; `mia_paper.yaml` holds the recipes. Inputs are selected by
-recipe (`csv`, `csvs`, `members_glob`, `members_globs`, `cohorts`); new files under
-the live symlinks appear immediately, with no collection step.
+recipe (`csvs`, `members_glob`, `members_globs`); each of those may name one
+input or a list pooled into one panel, and new files under the live symlinks
+appear immediately, with no collection step. Every visual relates PII
+removal FNR (100 − detection TPR) to a membership-inference score.
+
+Two splits share these implementations. The **tag** split compares scrubbers that
+detect and mask PII with the same scrubbers followed by random replacement. The
+**rewrite** split compares models that rewrite the document: ReGen, OpenPipe +
+ReGen, Anonymizer 4B and PrivASIS, which rewrites as well and is therefore
+pooled in from the scrubber CSV. `hide_detection` withholds a strategy's
+detection rate from a visual without unloading it, and keeps PrivASIS out of the
+tag split's panels. `hide_regen` (true by default) withholds ReGen's rows from a
+rendered visual the same way; the rewrite recipes still attack and load them, so
+`hide_regen: false` draws ReGen without any other change.
 
 | Visual | Input and view |
 | --- | --- |
-| `mia_redaction` | RMIA CSV: mean ± SD versus protection percentage per PII type; optional adjacent-reference pair pooling |
-| `mia_scrubbers` | RMIA CSV: scrubber heatmap, optionally beside the transcribed detection TPRs |
-| `mia_loss_attack` | pickles: seeded 95% subsampled negative-summed-loss attack, summarized over draws |
-| `mia_detection_relation` | pickles: detection FNR versus loss attack per PII type or per reference (plus the pooled `all`); `members_globs` compares treatments, `metrics` adds one block per metric |
-| `mia_detection_by_reference` | a second recipe of `mia_detection_relation` |
-| `mia_rmia_comparison` | CSVs: scrubbers and random replacement side by side on one 0–100% scale |
-| `mia_rmia_detection_relation` | CSVs: detection FNR versus RMIA per treatment; `metrics` adds one column per metric |
-| `mia_rmia_detection_relation_by_metric` | a second recipe of `mia_rmia_detection_relation` |
-| `mia_loss_comparison` | pickles: full-cohort loss attacks per treatment, averaged across references |
-| `mia_language_losses`, `mia_scrubber_losses`, `mia_membership_losses` | pickles: KDEs (Scott bandwidth) of the selected loss statistic; also write `.density.csv` |
-| `mia_loss_differences` | pickles: L_in/L_out/signed-reference-loss changes between cohorts, matched by stored sample ID |
+| `mia_detection_by_reference` | pickles: detection FNR versus the loss attack, one panel per treatment and metric; `panels: reference` faces by target model index instead (plus the pooled `all`) |
+| `mia_rmia_detection_relation` | CSVs, tag split: detection FNR versus RMIA, one panel per treatment |
+| `mia_rmia_detection_relation_by_metric` | the same, one column per metric |
+| `mia_rewrite_detection_by_reference` | pickles, rewrite split: the same loss attack over the rewritten producers pooled with the PrivASIS cleaner |
+| `mia_rewrite_detection_relation` | CSVs, rewrite split: detection FNR versus RMIA in one panel, one series per PII type |
+| `mia_rewrite_detection_relation_by_metric` | the same data faceted by metric and PII type, one series per model (`panels: pii_type`) |
 
 Conventions the readers enforce: CSV scores stay in producer units (percent) and
 the recipe declares the `metric` because older CSVs omit it; pair pooling matches
 adjacent references by identity and draw, using writer order when `bootstrap_idx`
 is absent; SD summarizes reference/resampling draws and is not a confidence
-interval; different CSVs are never silently concatenated. Pickles may carry
-`pii_type` as a column or index level and `user_id`/`original_idx` identities;
-whole-text losses use `signal_column: all_token_losses`. Loss attacks sum tokens
-and treat `in_out == -1` as membership. Explicit `cohorts` list files exactly once
-(a pair, one split, or a combined pickle). Matched differences require unique IDs
-and identical reference masks; `lr_reduction`/`lr_direction` select the notebook
-cell's convention. Detection rates come from `mia_detection.yaml` (notebook cell
-5) and are joined by name; a known rate stays visible when the MIA measurement
-is absent. Correlations are descriptive; none of these plots supports a causal
+interval. A cohort may pool several CSVs that share a baseline: rows repeated
+verbatim are counted once, and the same identity carrying different scores is an
+error, never a silent average. Model labels lose their treatment prefix
+(`privasis_`, `privasis_random_`, `privasis_rewritten_`) so one scrubber joins
+its detection rate under one name. Pickles may carry `pii_type` as a column or
+index level; whole-text losses use `signal_column: all_token_losses`. Loss
+attacks sum tokens and treat `in_out == -1` as membership. Detection rates come
+from `mia_detection.yaml` and are joined by name; a known rate stays visible when
+the MIA measurement is absent, and a missing measurement stays N/A rather than
+zero. Correlations are descriptive; none of these plots supports a causal
 reading, and the random-replacement treatment has no measured removal rate of
 its own.
 
@@ -224,7 +232,7 @@ plot_data/
   bundle.json                      # destination hashes and original provenance
   vae/<stage directory>/{ours,mockaroo}/{manifest.json,metrics/*.csv}
   smaller_beta/                    # the superseded lineage's snapshot (smaller_beta.yaml)
-  mia/{onion_w_benign,onion_pretrain,privasis,privasis_random,scrub_txt} -> ../multimodal_memorization/out/...
+  mia/{privasis,privasis_random,privasis_rewritten,...} -> ../multimodal_memorization/out/...
   ddim/{outputs,evaluation} -> ../../{outputs/profile_ddim,evaluation_outputs}
 plots_out/
   README.md                        # start here

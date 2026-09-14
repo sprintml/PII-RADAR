@@ -2,8 +2,8 @@
 
 The input boundary is the output of prepare_reference_losses.py and the two
 eval_reference_pii_rmia scripts. No upstream imports, inference or raw text are
-needed. The cached pickle projection keeps numeric losses, membership masks and
-stable sample IDs for matched comparisons; source text is never retained.
+needed. The cached pickle projection keeps numeric losses and membership masks;
+source text is never retained.
 """
 
 from __future__ import annotations
@@ -36,23 +36,14 @@ def load_config(path=DEFAULT_CONFIG):
     return {**config, "config_path": path, "repository_root": root}
 
 
-def scenario(model, *, family):
-    """Parse producer labels without silently calling new strategies redaction."""
-    model = str(model).strip()
-    if family == "redaction":
-        if re.fullmatch(r"scenario\s*0", model):
-            return "scenario0", 0
-        match = re.fullmatch(r"_(half|\d+)(?:_(.+))?", model)
-        if match is None:
-            raise DataError(f"Unrecognized redaction model label: {model!r}")
-        level = 50 if match[1] == "half" else int(match[1])
-        if not 0 <= level <= 100:
-            raise DataError(f"Protection percentage outside [0, 100]: {model}")
-        return match[2] or "redacted", level
-    if family != "scrubber":
-        raise ValueError("family must be redaction or scrubber")
-    match = re.search(r"(?:^|_)privasis_(?:random_)?(.+)$", model)
-    return (match[1] if match else model), np.nan
+def scenario(model):
+    """The scrubber a producer's model label names, kept verbatim when unrecognized.
+
+    Treatment prefixes (random replacement, rewritten documents) are stripped so
+    the same scrubber joins its detection rate under one name.
+    """
+    match = re.search(r"(?:^|_)privasis_(?:random_|rewritten_)?(.+)$", str(model).strip())
+    return match[1] if match else str(model).strip()
 
 
 def _integers(series, what):
@@ -62,7 +53,7 @@ def _integers(series, what):
     return values.astype(int)
 
 
-def normalize_results(frame, *, metric, family):
+def normalize_results(frame, *, metric):
     if metric not in METRICS:
         raise ValueError(f"metric must be one of {METRICS}")
     frame = frame.copy()
@@ -96,9 +87,7 @@ def normalize_results(frame, *, metric, family):
         frame["bootstrap_alignment"] = "within-reference row order"
     if frame.duplicated([*IDENTITY, "ref_idx", "bootstrap_idx"]).any():
         raise DataError("Duplicate RMIA reference/resample identities")
-    lookup = {value: scenario(value, family=family) for value in frame.model.unique()}
-    frame["strategy"] = frame.model.map(lambda value: lookup[value][0])
-    frame["protection_pct"] = frame.model.map(lambda value: lookup[value][1])
+    frame["strategy"] = frame.model.map({value: scenario(value) for value in frame.model.unique()})
     return frame
 
 
@@ -109,9 +98,7 @@ def pool_pairs(frame):
     paired = frame.pivot(index=keys, columns="pair_side", values="score")
     if set(paired.columns) != {0, 1} or paired.isna().any().any():
         raise DataError("Pair pooling requires both adjacent references for every draw")
-    metadata = frame.drop_duplicates(IDENTITY)[
-        [*IDENTITY, "strategy", "protection_pct", "bootstrap_alignment"]
-    ]
+    metadata = frame.drop_duplicates(IDENTITY)[[*IDENTITY, "strategy", "bootstrap_alignment"]]
     paired["score"] = (paired[0] + paired[1]) / 2
     return paired[["score"]].reset_index().merge(metadata, on=IDENTITY, validate="many_to_one")
 
@@ -150,20 +137,12 @@ def _project_losses(raw, path, signal_column):
         raise DataError(f"Incomplete or invalid prepared pickle: {path}") from exc
     if not isinstance(frame, pd.DataFrame) or not {signal_column, "in_out"} <= set(frame):
         raise DataError(f"Expected prepared {signal_column}/in_out arrays: {path}")
-    identifiers = [None] * len(frame)
-    for key in ("user_id", "original_idx"):
-        if key in frame or key in frame.index.names:
-            values = frame[key] if key in frame else frame.index.get_level_values(key)
-            identifiers = [(key, value) if pd.notna(value) else None for value in values]
-            break
     if "pii_type" in frame.index.names and "pii_type" not in frame:
         frame = frame.reset_index("pii_type")
     if "pii_type" not in frame:
         frame = frame.assign(pii_type="all_tokens")
     rows = []
-    for pii, losses, labels, identifier in zip(
-        frame.pii_type, frame[signal_column], frame.in_out, identifiers, strict=True
-    ):
+    for pii, losses, labels in zip(frame.pii_type, frame[signal_column], frame.in_out, strict=True):
         losses, labels = np.asarray(losses), np.asarray(labels)
         if (
             losses.ndim != 2
@@ -176,23 +155,8 @@ def _project_losses(raw, path, signal_column):
             or not np.isin(labels, [-1, 1]).all()
         ):
             raise DataError(f"Malformed reference losses/membership arrays: {path}")
-        # Preserve the notebook's order of reductions: its language figure
-        # averages tokens; MIA scores sum them first.
-        summed = losses.sum(axis=1)
-        inside, outside = labels == -1, labels == 1
-        rows.append(
-            {
-                "sample_id": identifier,
-                "pii_type": pii,
-                "loss": summed,
-                "in_out": labels,
-                "L_in": summed[inside].mean() if inside.any() else np.nan,
-                "L_out": summed[outside].mean() if outside.any() else np.nan,
-                "LR_mean": (summed * labels).mean(),
-                "LR_sum": (summed * labels).sum(),
-                "out_token_mean": losses[outside].mean() if outside.any() else np.nan,
-            }
-        )
+        # MIA scores sum a sample's token losses before ranking.
+        rows.append({"pii_type": pii, "loss": losses.sum(axis=1), "in_out": labels})
     if not rows:
         raise DataError(f"Prepared pickle contains no samples: {path}")
     return pd.DataFrame(rows)
@@ -209,9 +173,9 @@ class MIAData(LiveFiles):
         self._trials = {}
         self._globs = set()
 
-    def results(self, csv, *, metric, family):
+    def results(self, csv, *, metric):
         frame = self.read(csv, lambda raw: pd.read_csv(io.BytesIO(raw)), kind="csv")
-        return normalize_results(frame, metric=metric, family=family)
+        return normalize_results(frame, metric=metric)
 
     def detection(self):
         def parse(raw):
@@ -235,21 +199,6 @@ class MIAData(LiveFiles):
         return self.read(
             path, lambda raw: _project_losses(raw, path, signal_column), kind=f"pickle:{signal_column}"
         ).copy()
-
-    def prepared(self, files, *, signal_column="pii_losses"):
-        """Load an explicit cohort: a pair, a single split, or a combined pickle.
-
-        Stable IDs are kept internally for matched comparisons; builders export
-        aggregate statistics only. No filename-based pairing is applied.
-        """
-        if isinstance(files, (str, Path)):
-            files = [files]
-        if not isinstance(files, (list, tuple)) or not files:
-            raise ValueError("files must be a path or a nonempty list of prepared pickle paths")
-        paths = [(self.root / path).resolve() for path in files]
-        if len(set(paths)) != len(paths):
-            raise DataError("A prepared cohort lists the same input more than once")
-        return pd.concat([self._losses(path, signal_column) for path in files], ignore_index=True)
 
     def loss_trials(
         self,
@@ -275,15 +224,23 @@ class MIAData(LiveFiles):
                 not isinstance(values, (list, tuple)) or not values or len(set(values)) != len(values)
             ):
                 raise ValueError(f"{name} must be 'all' or a nonempty unique list")
-        self._globs.add(members_glob)
-        members = sorted(p for p in self.root.glob(members_glob) if "_non_members" not in p.name)
+        patterns = [members_glob] if isinstance(members_glob, str) else list(members_glob or [])
+        if not patterns or len(set(patterns)) != len(patterns):
+            raise ValueError("members_glob must be one glob or a unique nonempty list of globs")
+        if any(not isinstance(pattern, str) or not pattern for pattern in patterns):
+            raise ValueError("Glob patterns must be nonempty strings")
+        self._globs.update(patterns)
+        # Several globs pool producers that live under different roots.
+        members = sorted(
+            {p for pattern in patterns for p in self.root.glob(pattern) if "_non_members" not in p.name}
+        )
         if not members:
             raise DataError(f"No prepared member pickles match {members_glob}")
         if any("_members" not in path.name for path in members):
             raise DataError("members_glob must select member splits; use explicit files for combined pickles")
         selections, available = [], set()
         for member in members:
-            strategy, _ = scenario(member.stem.replace("_members", ""), family="scrubber")
+            strategy = scenario(member.stem.replace("_members", ""))
             available.add(strategy)
             if strategies == "all" or strategy in strategies:
                 nonmember = member.with_name(member.name.replace("_members", "_non_members", 1))
@@ -307,8 +264,11 @@ class MIAData(LiveFiles):
         types = {pii for _, _, frame in frames for pii in frame.pii_type}
         if pii_types != "all" and (missing := set(pii_types) - types):
             raise DataError(f"Unavailable PII types: {sorted(missing)}")
+        # ``used`` accumulates over the session, so the selection itself is part
+        # of the key: a narrower glob must not reuse a wider call's trials.
         key = (
             tuple(sorted(self.used.items())),
+            tuple(sorted(str(member) for member in members)),
             signal_column,
             num_refs,
             resamples,

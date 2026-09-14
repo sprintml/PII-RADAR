@@ -17,15 +17,8 @@ pytest.importorskip("matplotlib")
 from src.edit_regen.visualization.data import DataError, load_config as load_vae_config
 from src.edit_regen.visualization.mia import (
     PLOTS,
-    gaussian_density,
     table_mia_detection_relation,
-    table_mia_language_losses,
-    table_mia_loss_comparison,
-    table_mia_loss_differences,
-    table_mia_membership_losses,
-    table_mia_redaction,
     table_mia_rmia_detection_relation,
-    table_mia_scrubbers,
 )
 from src.edit_regen.visualization.mia_data import (
     MIAData,
@@ -57,17 +50,20 @@ def mia_inputs(tmp_path):
     root = tmp_path / "plot_data"
     root.mkdir()
     (root / "live").symlink_to(source, target_is_directory=True)
-    _csv_rows(["scenario 0", "_half", "_95_de_regen", "_95_new_strategy"], explicit=False).to_csv(source / "onion.csv", index=False)
-    scrub = _csv_rows(["privasis_scenario0", "privasis_openpipe"])
+    scrub = _csv_rows(["privasis_scenario0", "privasis_openpipe", "privasis_privasis"])
     scrub = scrub[~((scrub.model == "privasis_openpipe") & (scrub.pii_type == "email"))]
     scrub.to_csv(source / "scrub.csv", index=False)
+    # The rewrite treatment repeats the baseline rows of the scrubber CSV verbatim.
+    rewritten = _csv_rows(["privasis_scenario0", "privasis_rewritten_regen",
+                           "privasis_rewritten_anonymizer_4b"])
+    rewritten.to_csv(source / "rewritten.csv", index=False)
     # One score column per metric: the layout multi-metric relations require.
-    scrub.assign(**{"AUC": scrub.score + 1, "TPR@5%FPR": scrub.score}).drop(columns="score").to_csv(
-        source / "scrub_wide.csv", index=False
-    )
-    for strategy in ("scenario0", "openpipe"):
-        directory = source / f"olmo_privasis_{strategy}"
-        directory.mkdir()
+    for frame, name in ((scrub, "scrub_wide.csv"), (rewritten, "rewritten_wide.csv")):
+        frame.assign(**{"AUC": frame.score + 1, "TPR@5%FPR": frame.score}).drop(columns="score").to_csv(
+            source / name, index=False
+        )
+    def _pickles(directory, strategy):
+        directory.mkdir(parents=True)
         for part in ("members", "non_members"):
             rows, index = [], []
             for pii in ("email", "phone_number"):
@@ -81,10 +77,16 @@ def mia_inputs(tmp_path):
             pd.DataFrame(rows, index=pd.MultiIndex.from_tuples(index, names=["user_id", "pii_type"])).to_pickle(
                 directory / f"privasis_{strategy}_{part}.pkl"
             )
+
+    for strategy in ("scenario0", "openpipe"):
+        _pickles(source / f"olmo_privasis_{strategy}", strategy)
+    # Nested, so the tag split's live/*/*_members.pkl leaves the rewriter alone.
+    _pickles(source / "rewritten" / "olmo_privasis_rewritten_regen", "rewritten_regen")
     detection = tmp_path / "detection.yaml"
     detection.write_text(yaml.safe_dump({
         "version": 1,
-        "rates": {pii: {"scenario0": 0.0, "openpipe": rate}
+        "rates": {pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95,
+                        "privasis_cleaner": 0.5, "regen": 0.99, "anonymizer_4b": 0.9}
                   for pii, rate in [("email", 0.96), ("phone_number", 0.69)]},
     }))
     config = tmp_path / "catalog.yaml"
@@ -92,35 +94,32 @@ def mia_inputs(tmp_path):
         data_root=str(root), output_root=str(tmp_path / "out"), detection_rates=str(detection))))
     loss = dict(members_glob="live/*/*_members.pkl", resamples=5, num_refs=4,
                 sample_fraction=0.95, seed=42)
-    cohorts = {label: [f"live/olmo_privasis_{strategy}/privasis_{strategy}_{part}.pkl"
-                      for part in ("members", "non_members")]
-               for label, strategy in (("Baseline", "scenario0"), ("Scrubbed", "openpipe"))}
     csvs = {"Scrubbers": "live/scrub.csv", "Random": "live/scrub.csv"}
+    rewrite = {"csvs": {"Rewriters": ["live/rewritten.csv", "live/scrub.csv"]},
+               "strategies": ["scenario0", "privasis", "regen", "anonymizer_4b"],
+               "hide_detection": [], "hide_regen": False, "panels": "pii_type", "pair_pooling": True}
+    rewrite_members = {"Rewriters": ["live/olmo_privasis_scenario0/*_members.pkl",
+                                     "live/rewritten/*/*_members.pkl"]}
     recipe = tmp_path / "recipe.yaml"
     recipe.write_text(yaml.safe_dump({
         "version": 1,
         "shared": {"formats": ["png"], "style": {"width_pt": 480, "dpi": 72, "annotate": True}},
         "visuals": {
-            "mia_redaction": {"csv": "live/onion.csv", "pii_types": ["email"], "strategies": ["de_regen"]},
-            "mia_scrubbers": {"csv": "live/scrub.csv"},
-            "mia_loss_attack": loss,
-            "mia_detection_relation": {**loss, "metric": "AUC"},
             "mia_detection_by_reference": {**loss, "metrics": ["AUC", "TPR@5%FPR"],
                                            "members_globs": {"Scrubbers": loss["members_glob"], "Random": loss["members_glob"]}},
-            "mia_rmia_comparison": {"csvs": csvs},
+            "mia_rewrite_detection_by_reference": {
+                **loss, "hide_detection": [], "members_globs": rewrite_members},
             "mia_rmia_detection_relation": {"csvs": csvs},
             "mia_rmia_detection_relation_by_metric": {"csvs": {"Scrubbers": "live/scrub_wide.csv", "Random": "live/scrub_wide.csv"},
                                                       "metrics": ["AUC", "TPR@5%FPR"]},
-            "mia_loss_comparison": {"members_globs": {"Scrubbers": loss["members_glob"], "Random": loss["members_glob"]},
-                                    "pii_types": "all", "strategies": "all"},
-            "mia_language_losses": {"cohorts": cohorts, "pii_types": "all", "grid_size": 32},
-            "mia_scrubber_losses": {"cohorts": cohorts, "grid_size": 32},
-            "mia_membership_losses": {"cohorts": cohorts, "grid_size": 32},
-            "mia_loss_differences": {"cohorts": cohorts, "comparisons": {"Change": ["Baseline", "Scrubbed"]}},
+            "mia_rewrite_detection_relation": rewrite,
+            "mia_rewrite_detection_relation_by_metric": {
+                **rewrite, "metrics": ["AUC", "TPR@5%FPR"],
+                "csvs": {"Rewriters": ["live/rewritten_wide.csv", "live/scrub_wide.csv"]}},
         },
     }))
-    return dict(config=config, recipe=recipe, source=source, root=root,
-                output=tmp_path / "out", loss=loss, cohorts=cohorts, csvs=csvs)
+    return dict(config=config, recipe=recipe, source=source, root=root, output=tmp_path / "out",
+                loss=loss, csvs=csvs, rewrite=rewrite, rewrite_members=rewrite_members)
 
 
 def test_default_mia_catalog_uses_shared_plot_data_root(monkeypatch, tmp_path):
@@ -130,11 +129,10 @@ def test_default_mia_catalog_uses_shared_plot_data_root(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("explicit", [False, True])
 def test_pair_pooling_matches_notebook_but_aligns_explicit_ids(explicit):
-    raw = _csv_rows(["_half"], explicit=explicit)
+    raw = _csv_rows(["privasis_openpipe"], explicit=explicit)
     if explicit:
         raw = raw.sample(frac=1, random_state=17)
-    normalized = normalize_results(raw, metric="TPR@5%FPR", family="redaction")
-    pooled = pool_pairs(normalized)
+    pooled = pool_pairs(normalize_results(raw, metric="TPR@5%FPR"))
     assert len(pooled) == 12
     for row in pooled.itertuples():
         assert row.score == 11 + 4 * row.pair_idx + row.bootstrap_idx
@@ -144,32 +142,31 @@ def test_pair_pooling_matches_notebook_but_aligns_explicit_ids(explicit):
 
 
 def test_missing_reference_draw_and_duplicate_ids_are_rejected():
-    raw = _csv_rows(["_half"])
+    raw = _csv_rows(["privasis_openpipe"])
     with pytest.raises(DataError, match="both adjacent references"):
-        pool_pairs(normalize_results(raw.iloc[1:], metric="AUC", family="redaction"))
+        pool_pairs(normalize_results(raw.iloc[1:], metric="AUC"))
     with pytest.raises(DataError, match="Duplicate"):
-        normalize_results(pd.concat([raw, raw.iloc[:1]]), metric="AUC", family="redaction")
+        normalize_results(pd.concat([raw, raw.iloc[:1]]), metric="AUC")
 
 
 @pytest.mark.parametrize("model,expected", [
-    ("scenario 0", ("scenario0", 0)), ("_half", ("redacted", 50)),
-    ("_95_jap_regen", ("jap_regen", 95)), ("_25_new_method", ("new_method", 25)),
+    ("privasis_scenario0", "scenario0"),
+    ("olmo_privasis_privacy_filter", "privacy_filter"),
+    ("privasis_random_privasis_cleaner", "privasis_cleaner"),
+    ("privasis_rewritten_anonymizer_4b", "anonymizer_4b"),
+    ("olmo_privasis_rewritten_regen", "regen"),
+    ("some_other_producer", "some_other_producer"),
 ])
-def test_redaction_labels_support_new_strategies(model, expected):
-    assert scenario(model, family="redaction") == expected
-
-
-def test_random_scrubber_names_are_not_conflated_with_other_methods():
-    assert scenario("privasis_random_privasis_cleaner", family="scrubber")[0] == "privasis_cleaner"
-    assert scenario("olmo_privasis_privacy_filter", family="scrubber")[0] == "privacy_filter"
+def test_treatment_prefixes_resolve_to_one_scrubber_name(model, expected):
+    assert scenario(model) == expected
 
 
 def test_score_units_and_declared_metric_are_validated():
-    raw = _csv_rows(["_half"])
+    raw = _csv_rows(["privasis_openpipe"])
     with pytest.raises(DataError, match="does not contain metric"):
-        normalize_results(raw.assign(metric="AUC"), metric="TPR@5%FPR", family="redaction")
+        normalize_results(raw.assign(metric="AUC"), metric="TPR@5%FPR")
     with pytest.raises(DataError, match="percent"):
-        normalize_results(raw.assign(score=101), metric="AUC", family="redaction")
+        normalize_results(raw.assign(score=101), metric="AUC")
 
 
 def test_roc_ties_and_interpolation_match_producer_definition():
@@ -184,20 +181,78 @@ def test_roc_ties_and_interpolation_match_producer_definition():
     assert all(np.isnan(v) for v in attack_metrics([1, 2], [1, 1]).values())
 
 
-def test_scrubber_detection_remains_known_when_mia_is_missing(mia_inputs):
+def test_privasis_detection_is_loaded_but_withheld_by_default(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    table = table_mia_scrubbers(data, csv="live/scrub.csv")
+    rates = data.detection().set_index(["strategy", "pii_type"])
+    assert rates.loc[("privasis", "email"), "detection_pct"] == 95
+    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub.csv"})
+    hidden = table.data
+    assert hidden.loc[hidden.strategy == "privasis", "detection_pct"].isna().all()
+    assert hidden.loc[hidden.strategy == "privasis", "mean_pct"].notna().all()
+    assert hidden.loc[hidden.strategy == "scenario0", "detection_pct"].eq(0).all()
+    shown = table_mia_rmia_detection_relation(
+        data, csvs={"Scrubbers": "live/scrub.csv"}, hide_detection=[]
+    )
+    assert shown.data.loc[shown.data.strategy == "privasis", "detection_pct"].eq(95).all()
+    assert "withheld from this visual: privasis" in table.caption
+    assert "withheld" not in shown.caption
+
+
+def test_detection_remains_known_when_a_measurement_is_missing(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub.csv"})
     row = table.data.set_index(["strategy", "pii_type"]).loc[("openpipe", "email")]
     assert np.isnan(row.mean_pct)
     assert row.detection_pct == 96.0
     assert row.valid_draws == 0
     assert "N/A" in table.latex()
-    selected = table_mia_scrubbers(
-        data, csv="live/scrub.csv", pii_types=["email"], strategies=["openpipe"]
-    )
-    assert len(selected.data) == 1
-    assert np.isnan(selected.data.iloc[0].mean_pct)
-    assert selected.data.iloc[0].detection_pct == 96
+
+
+def test_pooled_cohort_counts_a_shared_baseline_once(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    table = table_mia_rmia_detection_relation(data, **mia_inputs["rewrite"])
+    frame = table.data.set_index(["strategy", "pii_type"])
+    assert set(table.data.cohort) == {"Rewriters"}
+    # Both CSVs carry the same 12 baseline draws per PII type; pooling keeps 6 pairs.
+    assert frame.loc[("scenario0", "email"), "valid_draws"] == 6
+    assert frame.loc[("regen", "email"), "valid_draws"] == 6
+    assert frame.loc[("regen", "email"), "detection_pct"] == 99
+    assert frame.loc[("privasis", "email"), "detection_pct"] == 95
+    conflicting = pd.read_csv(mia_inputs["source"] / "rewritten.csv")
+    conflicting.loc[conflicting.model == "privasis_scenario0", "score"] += 1
+    conflicting.to_csv(mia_inputs["source"] / "conflict.csv", index=False)
+    with pytest.raises(DataError, match="disagree"):
+        table_mia_rmia_detection_relation(
+            data, csvs={"Rewriters": ["live/conflict.csv", "live/scrub.csv"]}
+        )
+
+
+def test_rewrite_panels_name_every_strategy_in_paper_order(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    plot = PLOTS["mia_rewrite_detection_relation"](data, **mia_inputs["rewrite"])
+    try:
+        assert [ax.get_title() for ax in plot.axes.flat] == ["Email", "Phone Number"]
+        labels = [text.get_text() for text in plot.figure.legends[0].get_texts()]
+        assert labels == ["No scrubbing", "ReGen", "PrivASIS", "Anonymizer 4B"]
+    finally:
+        plot.close()
+
+
+def test_regen_is_withheld_from_rewrite_visuals_but_still_loads(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    options = {k: v for k, v in mia_inputs["rewrite"].items() if k != "hide_regen"}
+    default = table_mia_rmia_detection_relation(data, **options)
+    assert "regen" not in set(default.data.strategy)
+    assert "ReGen is measured but withheld" in default.caption
+    assert data.results("live/rewritten.csv", metric="TPR@5%FPR").strategy.eq("regen").any()
+    shown = table_mia_rmia_detection_relation(data, **options, hide_regen=False)
+    assert shown.data.strategy.eq("regen").any()
+    assert "withheld" not in shown.caption
+    attack = dict(members_globs=mia_inputs["rewrite_members"], **mia_inputs["loss"])
+    assert set(table_mia_detection_relation(data, **attack).data.strategy) == {"scenario0"}
+    assert table_mia_detection_relation(data, **attack, hide_regen=False).data.strategy.eq("regen").any()
+    with pytest.raises(ValueError, match="hide_regen"):
+        table_mia_rmia_detection_relation(data, **options, hide_regen="yes")
 
 
 def test_pickle_membership_sign_and_resampling_are_reproducible(mia_inputs):
@@ -226,6 +281,26 @@ def test_pickle_membership_sign_and_resampling_are_reproducible(mia_inputs):
                 & (first.ref_idx == 0) & (first.bootstrap_idx == 0)].iloc[0]
     for key, value in expected.items():
         assert row[key] == value
+
+
+def test_member_globs_pool_producers_without_reusing_a_cached_selection(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    both = data.loss_trials(**mia_inputs["loss"])
+    assert set(both.strategy) == {"scenario0", "openpipe"}
+    one = data.loss_trials(
+        **{**mia_inputs["loss"], "members_glob": ["live/olmo_privasis_openpipe/*_members.pkl"]}
+    )
+    assert set(one.strategy) == {"openpipe"}
+    pd.testing.assert_frame_equal(
+        one.reset_index(drop=True), both[both.strategy == "openpipe"].reset_index(drop=True)
+    )
+    pooled = data.loss_trials(
+        **{**mia_inputs["loss"],
+           "members_glob": [f"live/olmo_privasis_{s}/*_members.pkl" for s in ("scenario0", "openpipe")]}
+    )
+    pd.testing.assert_frame_equal(pooled, both)
+    with pytest.raises(ValueError, match="unique nonempty list"):
+        data.loss_trials(**{**mia_inputs["loss"], "members_glob": []})
 
 
 def test_loss_exclusions_and_detection_joins_use_names(mia_inputs):
@@ -270,19 +345,21 @@ def test_unknown_loss_selection_does_not_silently_drop_requested_data(mia_inputs
 
 def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    before = table_mia_redaction(data, csv="live/onion.csv")
+    options = dict(csvs={"Scrubbers": "live/scrub.csv"}, pair_pooling=False)
+    before = table_mia_rmia_detection_relation(data, **options)
     stamp = data.watch_stamp()
-    path = mia_inputs["source"] / "onion.csv"
+    path = mia_inputs["source"] / "scrub.csv"
     frame = pd.read_csv(path)
     frame["score"] += 5
     frame.to_csv(path, index=False)
     assert stamp != data.watch_stamp()
-    after = table_mia_redaction(data, csv="live/onion.csv")
-    assert np.allclose(after.data.mean_pct, before.data.mean_pct + 5)
+    after = table_mia_rmia_detection_relation(data, **options)
+    measured = after.data.mean_pct.notna()
+    assert np.allclose(after.data.mean_pct[measured], before.data.mean_pct[measured] + 5)
     assert before.sources != after.sources
     assert data.csv_reads == 2
     assert data.pickle_reads == 0
-    table_mia_redaction(data, csv="live/onion.csv")
+    table_mia_rmia_detection_relation(data, **options)
     assert data.csv_reads == 2
 
 
@@ -304,7 +381,7 @@ def test_mia_figures_and_tables_export_without_vae_snapshot(mia_inputs, name):
 
 def test_detection_relation_can_facet_by_reference(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    plot = PLOTS["mia_detection_relation"](data, **mia_inputs["loss"], panels="reference", columns=3)
+    plot = PLOTS["mia_detection_by_reference"](data, **mia_inputs["loss"], panels="reference", columns=3)
     try:
         # Four references plus the pooled row, wrapped into the requested columns.
         assert plot.axes.shape == (2, 3)
@@ -336,7 +413,7 @@ def test_detection_relation_compares_treatments_per_metric(mia_inputs):
 def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs):
     log = mia_inputs["output"].parent / "watch.log"
     command = [sys.executable, "-m", "src.edit_regen.visualization", "paper",
-               "--visual", "mia_redaction", "--config", str(mia_inputs["config"]),
+               "--visual", "mia_rmia_detection_relation", "--config", str(mia_inputs["config"]),
                "--recipe", str(mia_inputs["recipe"]), "--output", str(mia_inputs["output"]), "--watch"]
     with log.open("w") as stdout:
         process = subprocess.Popen(command, stdout=stdout, stderr=subprocess.STDOUT)
@@ -349,7 +426,7 @@ def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs
                 time.sleep(0.1)
             pytest.fail(log.read_text())
         try:
-            image = mia_inputs["output"] / "mia_redaction.png"
+            image = mia_inputs["output"] / "mia_rmia_detection_relation.png"
             wait_for(image.exists)
             recipe = mia_inputs["recipe"].read_text()
             mia_inputs["recipe"].write_text("version: [")
@@ -358,7 +435,7 @@ def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs
             mia_inputs["recipe"].write_text(recipe)
             wait_for(lambda: image.stat().st_mtime_ns != old)
             old = image.stat().st_mtime_ns
-            path = mia_inputs["source"] / "onion.csv"
+            path = mia_inputs["source"] / "scrub.csv"
             frame = pd.read_csv(path)
             frame["score"] += 7
             frame.to_csv(path, index=False)
@@ -372,68 +449,6 @@ def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs
                 process.wait()
 
 
-def _raw_cohort(inputs, label):
-    return pd.concat([pd.read_pickle(inputs["root"] / path) for path in inputs["cohorts"][label]])
-
-
-def test_explicit_prepared_cohorts_support_combined_files_and_token_mean(mia_inputs):
-    data = MIAData(mia_inputs["config"])
-    raw = _raw_cohort(mia_inputs, "Baseline")
-    combined = mia_inputs["source"] / "combined.pkl"
-    raw.to_pickle(combined)
-    projected = data.prepared("live/combined.pkl")
-    assert len(projected) == len(raw)
-    assert projected.sample_id.notna().all()
-    assert "conversation" not in projected
-    np.testing.assert_allclose(projected.out_token_mean, raw.apply(lambda r: r.pii_losses[r.in_out == 1].mean(), axis=1))
-    np.testing.assert_allclose(projected.L_out, raw.apply(lambda r: r.pii_losses.sum(axis=1)[r.in_out == 1].mean(), axis=1))
-    table = table_mia_language_losses(data, cohorts={"Combined": "live/combined.pkl"}, pii_types="all")
-    assert table.data.samples.sum() == len(raw)
-    assert not {"sample_id", "user_id", "conversation"} & set(table.data)
-    with pytest.raises(DataError, match="same input"):
-        data.prepared(["live/combined.pkl", combined])
-    with pytest.raises(DataError, match="member splits"):
-        data.loss_trials(members_glob="live/combined.pkl")
-    combined.write_bytes(b"\x80\x05")
-    with pytest.raises(DataError, match="Incomplete or invalid"):
-        data.prepared("live/combined.pkl")
-
-
-def test_gaussian_kde_normalizes_and_uses_scott_bandwidth():
-    values = np.array([-2.0, -1.0, 0.0, 1.0, 2.0])
-    grid, density, bandwidth = gaussian_density(values, grid_size=2001, cut=6)
-    assert bandwidth == pytest.approx(np.sqrt(2.5) * 5 ** (-0.2))
-    assert np.trapezoid(density, grid) == pytest.approx(1.0, abs=1e-8)
-    np.testing.assert_allclose(density, density[::-1], atol=1e-14)
-    assert gaussian_density(values, bandwidth_adjust=2)[2] == pytest.approx(2 * bandwidth)
-    assert not len(gaussian_density([3, 3, 3])[0])
-    with pytest.raises(ValueError, match="KDE"):
-        gaussian_density(values, bandwidth_adjust=0)
-
-
-def test_full_cohort_loss_attack_and_reference_membership_distributions(mia_inputs):
-    data = MIAData(mia_inputs["config"])
-    raw = _raw_cohort(mia_inputs, "Scrubbed")
-    group = raw.loc[raw.index.get_level_values("pii_type") == "email"]
-    losses = np.stack(group.pii_losses.apply(lambda a: a.sum(axis=1)))
-    labels = np.stack(group.in_out)
-    scores = [attack_metrics(-losses[:, ref], labels[:, ref] == -1)["TPR@5%FPR"] for ref in range(4)]
-    comparison = table_mia_loss_comparison(data, members_globs={"Scrubbers": mia_inputs["loss"]["members_glob"]},
-                                         pii_types="all", strategies=["openpipe"])
-    row = comparison.data[comparison.data.pii_type == "email"].iloc[0]
-    assert row.mean_pct == pytest.approx(np.mean(scores))
-    assert row.std_pct == pytest.approx(np.std(scores, ddof=1))
-    assert row.valid_draws == 4
-    table = table_mia_membership_losses(data, cohorts={"Scrubbed": mia_inputs["cohorts"]["Scrubbed"]}, ref_idx=2)
-    rows = table.data[table.data.pii_type == "email"].set_index("membership")
-    assert rows.loc["Members", "samples"] == int((labels[:, 2] == -1).sum())
-    assert rows.loc["Members", "mean"] == pytest.approx(losses[labels[:, 2] == -1, 2].mean())
-    assert rows.attack_pct.eq(scores[2]).all()
-    assert set(table.extra[".density.csv"]) == {"cohort", "pii_type", "membership", "loss", "density"}
-    with pytest.raises(DataError, match="Reference 4"):
-        table_mia_membership_losses(data, cohorts=mia_inputs["cohorts"], ref_idx=4)
-
-
 def test_rmia_detection_comparisons_join_named_strategies(mia_inputs):
     raw = _csv_rows(["privasis_random_openpipe", "privasis_random_privasis_cleaner"])
     raw.sample(frac=1, random_state=7).to_csv(mia_inputs["source"] / "random.csv", index=False)
@@ -445,61 +460,3 @@ def test_rmia_detection_comparisons_join_named_strategies(mia_inputs):
     assert frame.loc[(frame.cohort == "Scrubbers") & (frame.strategy == "privasis_cleaner"), "mean_pct"].isna().all()
     assert len(table.sources) == 3  # Both CSVs and measured detection YAML.
     assert table.parameters["error_scale"] == 1.96
-
-
-@pytest.mark.parametrize("reduction", ["mean", "sum"])
-def test_matched_loss_changes_use_ids_and_not_row_order(mia_inputs, reduction):
-    # Give every sample a different change, drop some rows, and shuffle both
-    # splits so positional subtraction or cohort-mean subtraction is wrong.
-    for path in mia_inputs["cohorts"]["Scrubbed"]:
-        path = mia_inputs["root"] / path
-        frame = pd.read_pickle(path).iloc[3:]
-        for i in range(len(frame)):
-            frame.iat[i, frame.columns.get_loc("pii_losses")] = frame.iloc[i].pii_losses + np.array([[i / 7], [0.5], [0.2], [1.3]])
-        frame.sample(frac=1, random_state=11).to_pickle(path)
-    before, after = [_raw_cohort(mia_inputs, name) for name in ("Baseline", "Scrubbed")]
-    def reduced(frame):
-        return pd.DataFrame({
-            "L_in": frame.apply(lambda r: r.pii_losses.sum(axis=1)[r.in_out == -1].mean(), axis=1),
-            "L_out": frame.apply(lambda r: r.pii_losses.sum(axis=1)[r.in_out == 1].mean(), axis=1),
-            "LR": frame.apply(lambda r: getattr(r.pii_losses.sum(axis=1) * r.in_out, reduction)(), axis=1),
-        })
-    matched = reduced(before).join(reduced(after), how="inner", lsuffix="_before", rsuffix="_after")
-    table = table_mia_loss_differences(MIAData(mia_inputs["config"]), cohorts=mia_inputs["cohorts"],
-                                     comparisons={"Change": ["Baseline", "Scrubbed"]}, lr_reduction=reduction)
-    for row in table.data.itertuples():
-        group = matched.loc[matched.index.get_level_values("pii_type") == row.pii_type]
-        expected = group[f"{row.statistic}_before"] - group[f"{row.statistic}_after"]
-        if row.statistic == "LR":
-            expected = -expected
-        assert row.mean == pytest.approx(expected.mean())
-        assert row.std == pytest.approx(expected.std())
-        assert row.matched_samples == len(group)
-    assert not {"sample_id", "user_id", "conversation"} & set(table.data)
-
-
-def test_matched_comparisons_reject_ambiguous_ids_and_reference_masks(mia_inputs):
-    data = MIAData(mia_inputs["config"])
-    options = dict(cohorts=mia_inputs["cohorts"], comparisons={"Change": ["Baseline", "Scrubbed"]})
-    path = mia_inputs["root"] / mia_inputs["cohorts"]["Scrubbed"][0]
-    raw = pd.read_pickle(path)
-    pd.concat([raw, raw.iloc[:1]]).to_pickle(path)
-    with pytest.raises(DataError, match="Duplicate sample"):
-        table_mia_loss_differences(data, **options)
-    raw.iat[0, raw.columns.get_loc("in_out")] = -raw.iloc[0].in_out
-    raw.to_pickle(path)
-    with pytest.raises(DataError, match="membership/order differs"):
-        table_mia_loss_differences(data, **options)
-    raw.reset_index().drop(columns="user_id").to_pickle(path)
-    with pytest.raises(DataError, match="require user_id or original_idx"):
-        table_mia_loss_differences(data, **options)
-
-
-def test_unmatched_loss_changes_report_difference_of_means(mia_inputs):
-    data = MIAData(mia_inputs["config"])
-    table = table_mia_loss_differences(data, cohorts=mia_inputs["cohorts"],
-                                     comparisons={"Change": ["Baseline", "Scrubbed"]}, matched=False,
-                                     lr_reduction="mean", lr_direction="before_minus_after")
-    assert table.data["mean"].eq(0).all()
-    assert table.data["std"].isna().all()
-    assert table.data.matched_samples.isna().all()
