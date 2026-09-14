@@ -424,23 +424,28 @@ enter the model.
 
 `preset=regen/replacement_warmup` (`data/conditioned=replacement_warmup`,
 `src/edit_regen/data/replacement_warmup.py`) trains the same stack on rows
-that pair two independently drawn 10M profiles instead of a document. The
-source profile is rendered as `key: value; key: value` text and is the
-document; the target profile is the conditioning, rendered for ModernBERT in
-the pool's compact grammar; every source value is an edit span whose
-`target_ids` are the target profile's value, so CTC is computed over value
-tokens only and key tokens are copy labels. The fields both profiles state are
-shuffled once per pair (its own seeded stream, separate from the profile draw)
+that pair two 10M profiles instead of a document. The source profile is
+rendered as `key: value; key: value` text and is the document; the target
+profile is the conditioning, rendered for ModernBERT in the pool's compact
+grammar; every source value is an edit span whose `target_ids` are the target
+profile's value, so CTC is computed over value tokens only and key tokens are
+copy labels. Every target is a distinct profile: pair `i` of a split
+conditions on the `i`-th entry of a seeded permutation of that pool split
+(`profile_split_sizes` in the manifest bounds the pair counts, and the build
+refuses a cache whose distinct `label_profile_id` count differs from its row
+count). Sources are uniform draws with replacement, so a source may recur
+(`statistics.<split>.distinct_sources`). The fields both profiles state are
+shuffled once per pair (its own seeded stream, separate from the source draw)
 in the document only; the encoder reads the whole target profile in schema
 order, the presentation it was pretrained on and the one `regen/base` uses. A
-target that agrees with the source on any shared field is redrawn (`sex`
+source that agrees with the target on any shared field is redrawn (`sex`
 agrees on half of random pairs, `region` and `country` on many more), so no
-edit span has its source as its target; a source with no admissible target in
-64 draws is dropped (`skipped.no_distinct_target`). The rows share the natural
+edit span has its source as its target; a target with no admissible source in
+64 draws is dropped (`skipped.no_distinct_source`). The rows share the natural
 cache's Arrow layout, so the collator, the forward pass, `span_ctc_loss` and
 the sampler are the ones the template documents use; only the manifest
-algorithm (`replacement-warmup-profile-pairs-v2`) differs, and the reader
-refuses any other.
+algorithm (`replacement-warmup-profile-pairs-v3`; v2, whose targets could
+recur, stays loadable) differs, and the reader refuses any other.
 
 The document grammar is the spaced `plain-key-value-v1`, not the pool's
 compact one, because of how Qwen3's BPE segments the two: `given_name: Maria`

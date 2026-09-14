@@ -1,13 +1,19 @@
 """Profile pairs as replacement documents: the warmup stage before ReGen proper.
 
-One row pairs two independently drawn 10M-pool profiles. The *source* profile,
-rendered as ``key: value; key: value`` text, is the document; the *target*
-profile is the conditioning, and every source value is an edit span whose CTC
-target is the target profile's value for that field. Key tokens are copy
-supervision. A run on this cache trains the decoder LoRAs and ``frame_expand``
-to write a conditioned value into a span before the template documents ask it
-to also find the span; nothing about the row contract differs from the natural
-and template caches, so the same reader, collator, model and loss consume it.
+One row pairs two 10M-pool profiles. The *source* profile, rendered as
+``key: value; key: value`` text, is the document; the *target* profile is the
+conditioning, and every source value is an edit span whose CTC target is the
+target profile's value for that field. Key tokens are copy supervision. A run
+on this cache trains the decoder LoRAs and ``frame_expand`` to write a
+conditioned value into a span before the template documents ask it to also
+find the span; nothing about the row contract differs from the natural and
+template caches, so the same reader, collator, model and loss consume it.
+
+Every target is a different profile: pair ``i`` of a split conditions on the
+``i``-th profile of a seeded permutation of that split of the pool, so a split
+of ``n`` pairs shows the head ``n`` distinct values per field to write. Sources
+are uniform draws with replacement and may repeat; what the head reads from
+the document is cheap to see twice, what it has to write is not.
 
 Three rendering rules are load-bearing:
 
@@ -22,7 +28,7 @@ Three rendering rules are load-bearing:
   off the key. The encoder is not shuffled: it reads the whole target profile
   in schema order and in the pool's compact grammar, exactly as the
   reconstruction stage trained it and as ``regen/base`` conditions on it.
-* A target that agrees with the source on any shared field is redrawn. ``sex``
+* A source that agrees with the target on any shared field is redrawn. ``sex``
   agrees on half of all random pairs, ``region`` and ``country`` on many more,
   and a span whose target equals its source rewards copying, the one thing
   this stage must not teach the replacement head.
@@ -49,7 +55,9 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 from tqdm.auto import tqdm
 from transformers import AutoTokenizer
 
@@ -106,15 +114,20 @@ from .templates import (
     profile_cache_manifests,
 )
 
-WARMUP_ALGORITHM = "replacement-warmup-profile-pairs-v2"
-DEFAULT_TRAIN_PAIRS = 1_000_000
+WARMUP_ALGORITHM = "replacement-warmup-profile-pairs-v3"
+# v2 paired a fresh source draw with a redrawn target, so a target could recur;
+# its rows obey the same contract and stay loadable beside v3.
+WARMUP_ALGORITHM_V2 = "replacement-warmup-profile-pairs-v2"
+# One pair per train profile of the pool, near enough: the pool split holds
+# ~14M profiles and every target is used once.
+DEFAULT_TRAIN_PAIRS = 10_000_000
 DEFAULT_VALIDATION_PAIRS = 10_000
 DEFAULT_SEED = 20260913
 DEFAULT_CHUNK_SIZE = 512
-# Target draws per source before the pair is given up; acceptance is ~45% per
-# draw on the 10M pool, so exhausting this is a source no profile differs from.
-MAX_TARGET_DRAWS = 64
-DEFAULT_OUTPUT = "data/replacement_warmup/ten_m_pairs_v2"
+# Source draws per target before the pair is given up; acceptance is ~45% per
+# draw on the 10M pool, so exhausting this is a target no profile differs from.
+MAX_SOURCE_DRAWS = 64
+DEFAULT_OUTPUT = "data/replacement_warmup/ten_m_pairs_v3"
 DEFAULT_PRECOMPUTE_COMMAND = "bash bash_scripts/regen/precompute_replacement_warmup.bash"
 # The document grammar: see the module docstring for why it is the spaced one.
 DOCUMENT_GRAMMAR = PROFILE_GRAMMARS[PROFILE_SERIALIZATION]
@@ -136,6 +149,18 @@ def stated_fields(source: Mapping[str, Any], target: Mapping[str, Any],
 def shared_values(source: Mapping[str, Any], target: Mapping[str, Any], keys: Sequence[str]) -> list[str]:
     """The fields of ``keys`` on which both profiles hold the same string."""
     return [key for key in keys if str(source[key]) == str(target[key])]
+
+
+def target_order(size: int, split: str, seed: int) -> np.ndarray:
+    """The split's profiles in the order the pairs condition on them.
+
+    A seeded permutation of ``range(size)``: pair ``ordinal`` of the split
+    takes the profile at position ``ordinal``, so ``n`` pairs use ``n``
+    distinct targets and the same seed rebuilds the same pairing. The stream
+    is the split's own, so changing the validation count never moves a train
+    target.
+    """
+    return np.random.default_rng([int(seed), SPLITS.index(split)]).permutation(int(size))
 
 
 def render_pair_documents(source: Mapping[str, Any], target: Mapping[str, Any],
@@ -181,6 +206,18 @@ def _over_capacity(edits: Sequence[Mapping[str, Any]], upsample_factor: int) -> 
 _WORKER: dict[str, Any] = {}
 
 
+def open_pool(config: Mapping[str, Any]) -> ProfilePool:
+    """The pool a worker config describes: materialized subsets plus generated rows."""
+    anglophone = int(config["anglophone_profiles"])
+    return ProfilePool(
+        {subset: Path(path) for subset, path in config["pool_paths"].items()},
+        validation_size=int(config["validation_size"]),
+        split_seed=int(config["split_seed"]),
+        generated={ANGLOPHONE_SUBSET: AnglophoneProfiles(
+            anglophone, seed=int(config["anglophone_seed"]))} if anglophone else None,
+    )
+
+
 def _init_worker(config: Mapping[str, Any]) -> None:
     from src.edit_regen.models.regen import RegenTokenizer
 
@@ -189,41 +226,38 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     encoder = AutoTokenizer.from_pretrained(
         MODERNBERT_REPOSITORY, revision=MODERNBERT_REVISION, use_fast=True, padding_side="right"
     )
-    anglophone = int(config["anglophone_profiles"])
-    pool = ProfilePool(
-        {subset: Path(path) for subset, path in config["pool_paths"].items()},
-        validation_size=int(config["validation_size"]),
-        split_seed=int(config["split_seed"]),
-        generated={ANGLOPHONE_SUBSET: AnglophoneProfiles(
-            anglophone, seed=int(config["anglophone_seed"]))} if anglophone else None,
-    )
-    _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
-                   seed=int(config["seed"]), upsample_factor=int(config["upsample_factor"]))
+    pool = open_pool(config)
+    seed = int(config["seed"])
+    _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]), seed=seed,
+                   targets={split: target_order(pool.split_size(split), split, seed) for split in SPLITS},
+                   upsample_factor=int(config["upsample_factor"]))
 
 
-def render_pair(split: str, ordinal: int, *, pool: ProfilePool, qwen, encoder, keys: Sequence[str],
-                seed: int, upsample_factor: int,
-                max_target_draws: int = MAX_TARGET_DRAWS) -> tuple[dict[str, Any] | None, Counter]:
-    """Draw, shuffle, render and tokenize one pair; ``None`` when it is skipped.
+def render_pair(split: str, ordinal: int, *, pool: ProfilePool, targets: Mapping[str, Sequence[int]],
+                qwen, encoder, keys: Sequence[str], seed: int, upsample_factor: int,
+                max_source_draws: int = MAX_SOURCE_DRAWS) -> tuple[dict[str, Any] | None, Counter]:
+    """Look up the target, draw a source, shuffle, render and tokenize one pair.
 
-    The source is one draw; the target is redrawn until it states a field the
-    source states and differs from it on every such field, so no edit span has
-    its source as its target. The draws and the field order come from separate
-    streams keyed by the pair id, so dropping an over-capacity field and
-    re-rendering never changes which two profiles were paired, and the same
-    seed rebuilds the same cache pair for pair.
+    The target is ``pool.nth(split, targets[split][ordinal])``, the pair's own
+    entry of the split's permutation; the source is redrawn until it states a
+    field the target states and differs from it on every such field, so no
+    edit span has its source as its target. ``None`` when the draws run out.
+    The draws and the field order come from separate streams keyed by the pair
+    id, so dropping an over-capacity field and re-rendering never changes which
+    two profiles were paired, and the same seed rebuilds the same cache pair
+    for pair.
     """
     counts: Counter = Counter()
     pair_id = f"{split}:{ordinal}"
     rng = random.Random(f"{seed}:{pair_id}")
-    source_identity, source = pool.sample(rng, split, ())
-    for redraws in range(max_target_draws):
-        target_identity, target = pool.sample(rng, split, (), exclude=source_identity)
+    target_identity, target = pool.nth(split, targets[split][ordinal])
+    for redraws in range(max_source_draws):
+        source_identity, source = pool.sample(rng, split, (), exclude=target_identity)
         fields = stated_fields(source, target, keys)
         if fields and not shared_values(source, target, fields):
             break
     else:
-        counts["skipped_no_distinct_target"] += 1
+        counts["skipped_no_distinct_source"] += 1
         return None, counts
     random.Random(f"{seed}:{pair_id}:order").shuffle(fields)
     while fields:
@@ -257,7 +291,7 @@ def render_pair(split: str, ordinal: int, *, pool: ProfilePool, qwen, encoder, k
     }
     prefix = f"{split}/"
     counts[prefix + "pairs"] += 1
-    counts[prefix + "target_redraws"] += redraws
+    counts[prefix + "source_redraws"] += redraws
     counts[prefix + "fields"] += len(fields)
     counts[prefix + "edit_spans"] += len(pair["edit_spans"])
     counts[prefix + "source_tokens"] += len(pair["input_ids"])
@@ -283,8 +317,9 @@ def _render_chunk(payload: tuple[int, list[tuple[str, int]]]):
 
     for split, ordinal in items:
         record, pair_counts = render_pair(
-            split, ordinal, pool=_WORKER["pool"], qwen=_WORKER["qwen"], encoder=_WORKER["encoder"],
-            keys=_WORKER["keys"], seed=_WORKER["seed"], upsample_factor=_WORKER["upsample_factor"],
+            split, ordinal, pool=_WORKER["pool"], targets=_WORKER["targets"], qwen=_WORKER["qwen"],
+            encoder=_WORKER["encoder"], keys=_WORKER["keys"], seed=_WORKER["seed"],
+            upsample_factor=_WORKER["upsample_factor"],
         )
         counts.update(pair_counts)
         if record is None:
@@ -376,6 +411,15 @@ def build_replacement_warmup_cache(
             "anglophone_profiles": int(anglophone_profiles),
             "anglophone_seed": int(anglophone_seed),
         }
+        # Every pair conditions on its own profile, so a split cannot ask for
+        # more pairs than the pool split has profiles.
+        split_sizes = {split: open_pool(worker_config).split_size(split) for split in SPLITS}
+        for split in SPLITS:
+            if pairs[split] > split_sizes[split]:
+                raise ValueError(
+                    f"{split}_pairs {pairs[split]:,} exceeds the {split_sizes[split]:,} {split} profiles "
+                    f"of the pool, and every pair conditions on a distinct target"
+                )
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
         written = {split: 0 for split in SPLITS}
@@ -399,7 +443,7 @@ def build_replacement_warmup_cache(
                         written[split] += len(records[split])
                 bar.update(sum(len(records[split]) for split in SPLITS)
                            + chunk_counts["skipped_no_fields"] + chunk_counts["skipped_token_alignment"]
-                           + chunk_counts["skipped_no_distinct_target"])
+                           + chunk_counts["skipped_no_distinct_source"])
 
         chunks = _iter_pair_chunks(pairs, int(chunk_size))
         try:
@@ -425,15 +469,27 @@ def build_replacement_warmup_cache(
                 writers[split].close()
                 sinks[split].close()
 
+        distinct = {}
         for split in SPLITS:
-            if len(ArrowRows(staging / f"{split}.arrow")) != written[split]:
+            rows = ArrowRows(staging / f"{split}.arrow")
+            if len(rows) != written[split]:
                 raise RuntimeError(f"{split}: Arrow row count changed after reopening")
+            distinct[split] = {
+                "distinct_targets": int(pc.count_distinct(rows._table["label_profile_id"]).as_py()),
+                "distinct_sources": int(pc.count_distinct(rows._table["input_profile_id"]).as_py()),
+            }
+            if distinct[split]["distinct_targets"] != written[split]:
+                raise RuntimeError(
+                    f"{split}: {distinct[split]['distinct_targets']:,} distinct targets over "
+                    f"{written[split]:,} pairs; every pair must condition on its own profile"
+                )
 
         statistics = {
             split: {
                 **{key[len(split) + 1:]: int(value) for key, value in sorted(counts.items())
                    if key.startswith(f"{split}/")},
                 **maxima[split],
+                **distinct[split],
             }
             for split in SPLITS
         }
@@ -455,8 +511,8 @@ def build_replacement_warmup_cache(
             "profile_keys": list(schema.keys),
             "document_serialization": DOCUMENT_GRAMMAR.name,
             "encoder_serialization": schema.serialization,
-            "pair_id": "<split>:<ordinal>; validation pairs draw from the pool's held-out split",
-            "source_index": "the pair's ordinal within its split",
+            "pair_id": "<split>:<ordinal>; validation pairs use the pool's held-out split only",
+            "source_index": "the pair's ordinal within its split, its position in the target permutation",
             "field_policy": (
                 "every field of the schema both profiles state, minus fields whose target "
                 "needs more than upsample_factor CTC frames per source token "
@@ -483,14 +539,17 @@ def build_replacement_warmup_cache(
                 "cache_manifests": cache_manifests,
             },
             "profile_sampling": (
-                "one uniform draw for the source over every subset of the pool split matching "
-                "the pair's split; the target is redrawn (statistics.<split>.target_redraws) "
-                "until it is a distinct identity that states a field the source states and "
-                "differs from it on every shared field, so no edit span has its source as its "
-                "target; a source with no such target in max_target_draws draws is dropped "
-                "(skipped.no_distinct_target)"
+                "every target is a different profile: pair <ordinal> of a split conditions on "
+                "element <ordinal> of a seeded permutation (numpy default_rng([seed, split "
+                "index])) of that pool split's profiles, subsets in name order "
+                "(profile_split_sizes); the source is a uniform draw with replacement over the "
+                "same split, redrawn (statistics.<split>.source_redraws) until it is a distinct "
+                "identity that states a field the target states and differs from it on every "
+                "shared field, so no edit span has its source as its target; a target with no "
+                "such source in max_source_draws draws is dropped (skipped.no_distinct_source)"
             ),
-            "max_target_draws": MAX_TARGET_DRAWS,
+            "profile_split_sizes": split_sizes,
+            "max_source_draws": MAX_SOURCE_DRAWS,
             "upsampling": {
                 "factor": int(upsample_factor),
                 "policy": (
@@ -525,7 +584,7 @@ class CachedReplacementWarmupDataset(CachedNaturalProfileDataset):
     """The natural reader over a profile-pair warmup cache."""
 
     algorithm = WARMUP_ALGORITHM
-    readable_algorithms = (WARMUP_ALGORITHM,)
+    readable_algorithms = (WARMUP_ALGORITHM_V2, WARMUP_ALGORITHM)
 
     def __init__(self, *args, precompute_command: str = DEFAULT_PRECOMPUTE_COMMAND, **kwargs):
         self.precompute_command = precompute_command
@@ -545,12 +604,15 @@ __all__ = [
     "DEFAULT_TRAIN_PAIRS",
     "DEFAULT_VALIDATION_PAIRS",
     "DOCUMENT_GRAMMAR",
-    "MAX_TARGET_DRAWS",
+    "MAX_SOURCE_DRAWS",
     "WARMUP_ALGORITHM",
+    "WARMUP_ALGORITHM_V2",
     "CachedReplacementWarmupDataset",
     "build_replacement_warmup_cache",
+    "open_pool",
     "render_pair",
     "render_pair_documents",
     "shared_values",
     "stated_fields",
+    "target_order",
 ]

@@ -1,9 +1,10 @@
 """Contract of the replacement-warmup stage: profile pairs as documents.
 
 The source profile is the document, the target profile the conditioning, every
-value an edit span whose CTC target is the target's value; the document's
+value an edit span whose CTC target is the target's value; every target is a
+distinct profile of the pool split while sources may recur; the document's
 fields are shuffled once per pair while the encoder reads the whole target
-profile in schema order; a target agreeing with the source on any shared field
+profile in schema order; a source agreeing with the target on any shared field
 is redrawn; a field the frames cannot hold is dropped from both renderings; the
 cache loads through the natural reader; the in-loop validation reports per
 field under ``eval/``.
@@ -24,13 +25,16 @@ from src.edit_regen.data.natural import required_upsample_factor
 from src.edit_regen.data.replacement_warmup import (
     DOCUMENT_GRAMMAR,
     WARMUP_ALGORITHM,
+    WARMUP_ALGORITHM_V2,
     CachedReplacementWarmupDataset,
     build_replacement_warmup_cache,
     render_pair,
     render_pair_documents,
     shared_values,
     stated_fields,
+    target_order,
 )
+from src.edit_regen.data.templates import ProfilePool, materialize_pool
 from src.edit_regen.evaluation.regen.replacement import evaluate_gold_span_replacement
 from src.edit_regen.trainer import replacement_callbacks
 from src.edit_regen.trainer.replacement_callbacks import ReplacementWarmupValidationCallback
@@ -102,11 +106,17 @@ def test_pair_documents_render_one_value_span_per_field_in_the_given_order():
 
 
 class _Pool:
-    """Two fixed profiles per split, in the shape ``ProfilePool.sample`` returns."""
+    """A few fixed profiles, in the shape ``ProfilePool`` hands out."""
 
     def __init__(self, profiles):
         self.profiles = profiles
         self.calls = 0
+
+    def split_size(self, split):
+        return len(self.profiles)
+
+    def nth(self, split, index):
+        return self.profiles[index]
 
     def sample(self, rng, split, required, *, exclude=None, attempts=1000):
         self.calls += 1
@@ -116,17 +126,21 @@ class _Pool:
                 return identity, profile
 
 
-def _render(pool, qwen, encoder, *, seed=1, ordinal=0, upsample_factor=2):
-    return render_pair("train", ordinal, pool=pool, qwen=qwen, encoder=encoder,
+def _render(pool, qwen, encoder, *, seed=1, ordinal=0, upsample_factor=2, targets=None):
+    # Pair `n` conditions on profile `n` of the pool (wrapping, so a two-profile
+    # pool serves many ordinals); the real build uses a permutation instead.
+    targets = targets or {"train": [n % len(pool.profiles) for n in range(64)]}
+    return render_pair("train", ordinal, pool=pool, targets=targets, qwen=qwen, encoder=encoder,
                        keys=TEN_M_PROFILE_SCHEMA.keys, seed=seed, upsample_factor=upsample_factor)
 
 
 def test_spaced_grammar_keeps_the_edit_on_the_value_tokens():
     """`': ' ' Maria'` -- the colon stays a copy anchor, and so does the space before digits."""
     qwen, encoder = _qwen(), _encoder()
-    pool = _Pool([("profiles:a", SOURCE), ("profiles:b", TARGET)])
+    pool = _Pool([("profiles:b", TARGET), ("profiles:a", SOURCE)])
     record, counts = _render(pool, qwen, encoder)
     assert record is not None and counts["train/pairs"] == 1
+    assert (record["input_profile_id"], record["label_profile_id"]) == ("profiles:a", "profiles:b")
     fields = [span["pii_type"] for span in record["char_spans"]]
     assert sorted(fields) == sorted(stated_fields(SOURCE, TARGET))
     assert fields != stated_fields(SOURCE, TARGET) or len(fields) < 3  # shuffled
@@ -164,12 +178,11 @@ def test_spaced_grammar_keeps_the_edit_on_the_value_tokens():
     assert "state:West Yorkshire" in text and "state" not in record["source_text"]
     assert record["encoder_input_ids"][0] == encoder.cls_token_id
     assert record["document_id"] == "pair:train:0"
-    assert record["input_profile_id"] != record["label_profile_id"]
 
 
 def test_field_order_is_seeded_per_pair_and_independent_of_the_profile_draw():
     qwen, encoder = _qwen(), _encoder()
-    pool = _Pool([("profiles:a", SOURCE), ("profiles:b", TARGET)])
+    pool = _Pool([("profiles:b", TARGET), ("profiles:a", SOURCE)])
     first, _ = _render(pool, qwen, encoder, seed=3, ordinal=5)
     again, _ = _render(pool, qwen, encoder, seed=3, ordinal=5)
     assert first == again
@@ -178,27 +191,49 @@ def test_field_order_is_seeded_per_pair_and_independent_of_the_profile_draw():
     assert len(orders) > 1
 
 
-def test_a_target_sharing_a_value_with_the_source_is_redrawn():
+def test_a_source_sharing_a_value_with_the_target_is_redrawn():
     qwen, encoder = _qwen(), _encoder()
     # `b` agrees with `a` on `city` and with `c` on `last_name` (and more), so
-    # the only admissible pair is {a, c}; a source `b` finds no target at all.
+    # `a` and `c` pair only with each other, and target `b` has no source at all.
     same_city = {**TARGET, "given_name": "Ana", "city": SOURCE["city"]}
     pool = _Pool([("profiles:a", SOURCE), ("profiles:b", same_city), ("profiles:c", TARGET)])
-    rendered = [_render(pool, qwen, encoder, seed=7, ordinal=n) for n in range(16)]
-    accepted = [(record, counts) for record, counts in rendered if record is not None]
-    assert accepted
-    for record, counts in accepted:
+    rendered = {name: _render(pool, qwen, encoder, seed=7, ordinal=n, targets={"train": [0, 1, 2]})
+                for n, name in enumerate("abc")}
+    for name in "ac":
+        record, counts = rendered[name]
+        assert record is not None and record["label_profile_id"] == f"profiles:{name}"
         assert {record["input_profile_id"], record["label_profile_id"]} == {"profiles:a", "profiles:c"}
         assert counts["train/unchanged_spans"] == 0
         for edit in record["edit_spans"]:
             assert list(edit["target_ids"]) != record["input_ids"][edit["source_start"]:edit["source_end"]]
-    assert sum(counts["train/target_redraws"] for _, counts in accepted) > 0
-    for record, counts in rendered:
-        assert (record is None) == (counts["skipped_no_distinct_target"] == 1)
-    # Two profiles that share a value never pair: the draws run out and the
-    # pair is dropped rather than written with a copy-through span.
+    # The target is fixed; only the source is redrawn, and the draws run out
+    # for `b` rather than writing a copy-through span.
+    record, counts = rendered["b"]
+    assert record is None and counts["skipped_no_distinct_source"] == 1
+    assert pool.calls >= 2 + 64
     record, counts = _render(_Pool([("profiles:a", SOURCE), ("profiles:b", same_city)]), qwen, encoder)
-    assert record is None and counts["skipped_no_distinct_target"] == 1
+    assert record is None and counts["skipped_no_distinct_source"] == 1
+
+
+def test_pool_enumeration_visits_every_profile_of_a_split_once(tmp_path):
+    pool_root = tmp_path / "pool"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    materialized = materialize_pool(pool_root, ("profiles", "mockaroo_profiles"), tmp_path, TEN_M_PROFILE_SCHEMA.keys)
+    pool = ProfilePool({subset: entry["path"] for subset, entry in materialized.items()},
+                       validation_size=4, split_seed=1)
+    assert pool.split_size("train") == 72 and pool.split_size("validation") == 8
+    identities = {split: [pool.nth(split, index)[0] for index in range(pool.split_size(split))]
+                  for split in ("train", "validation")}
+    assert len(set(identities["train"])) == 72 and len(set(identities["validation"])) == 8
+    assert not set(identities["train"]) & set(identities["validation"])
+    with pytest.raises(IndexError):
+        pool.nth("train", 72)
+    # The target order is a seeded permutation, the split's own.
+    order = target_order(72, "train", seed=5).tolist()
+    assert sorted(order) == list(range(72)) and order != list(range(72))
+    assert order == target_order(72, "train", seed=5).tolist()
+    assert order != target_order(72, "validation", seed=5).tolist()
 
 
 def test_over_capacity_field_is_dropped_from_both_sides_and_the_pair_kept():
@@ -206,7 +241,7 @@ def test_over_capacity_field_is_dropped_from_both_sides_and_the_pair_kept():
     # One-token source name against a many-token target name needs more than
     # two frames per token.
     wide = {**TARGET, "given_name": "Wolfeschlegelsteinhausenbergerdorff"}
-    pool = _Pool([("profiles:a", SOURCE), ("profiles:b", wide)])
+    pool = _Pool([("profiles:b", wide), ("profiles:a", SOURCE)])
     record, counts = _render(pool, qwen, encoder)
     assert record is not None
     assert counts["skipped_field_given_name"] == 1
@@ -219,7 +254,7 @@ def test_over_capacity_field_is_dropped_from_both_sides_and_the_pair_kept():
     text = encoder.decode(record["encoder_input_ids"], skip_special_tokens=True)
     assert "given_name:Wolfeschlegelsteinhausenbergerdorff" in text and "city:Leeds" in text
     # The draw is decided before any field is dropped, so it is unchanged.
-    plain, _ = _render(_Pool([("profiles:a", SOURCE), ("profiles:b", TARGET)]), qwen, encoder)
+    plain, _ = _render(_Pool([("profiles:b", TARGET), ("profiles:a", SOURCE)]), qwen, encoder)
     assert (record["input_profile_id"], record["label_profile_id"]) == (plain["input_profile_id"], plain["label_profile_id"])
 
     # Every field over capacity: the pair is dropped, not written with no span.
@@ -248,7 +283,12 @@ def test_build_and_load_miniature_cache(tmp_path):
     assert manifest["requested_pairs"] == {"train": 12, "validation": 4}
     assert manifest["statistics"]["train"]["pairs"] == manifest["split_counts"]["train"]
     assert manifest["statistics"]["train"].get("unchanged_spans", 0) == 0
-    assert manifest["max_target_draws"] == 64
+    assert manifest["max_source_draws"] == 64
+    assert manifest["profile_split_sizes"] == {"train": 72, "validation": 8}
+    for split in ("train", "validation"):
+        statistics = manifest["statistics"][split]
+        assert statistics["distinct_targets"] == manifest["split_counts"][split]
+        assert 1 <= statistics["distinct_sources"] <= manifest["split_counts"][split]
 
     tokenizer = _qwen()
     for split in ("train", "validation"):
@@ -256,6 +296,8 @@ def test_build_and_load_miniature_cache(tmp_path):
         assert dataset.carries_edit_spans
         assert len(dataset) == manifest["split_counts"][split]
         dataset.validate_upsample_factor(2)
+        targets = [dataset[index]["label_user_id"] for index in range(len(dataset))]
+        assert len(set(targets)) == len(targets)
         for index in range(len(dataset)):
             row = dataset[index]
             assert row["document_id"] == f"pair:{split}:{row['source_index']}"
@@ -279,6 +321,16 @@ def test_build_and_load_miniature_cache(tmp_path):
     (cache / "manifest.json").write_text(json.dumps({**recorded, "algorithm": "template-profile-independent-spans-v4"}))
     with pytest.raises(RuntimeError, match=r"(?s)algorithm.*precompute_replacement_warmup"):
         CachedReplacementWarmupDataset(cache_path=cache, split="train")
+    # The previous generation, whose targets could recur, still loads.
+    (cache / "manifest.json").write_text(json.dumps({**recorded, "algorithm": WARMUP_ALGORITHM_V2}))
+    assert len(CachedReplacementWarmupDataset(cache_path=cache, split="train")) == manifest["split_counts"]["train"]
+
+    # A split cannot hold more pairs than the pool split has profiles.
+    with pytest.raises(ValueError, match="73 exceeds the 72 train profiles"):
+        build_replacement_warmup_cache(
+            cache_path=tmp_path / "too_many", train_pairs=73, validation_pairs=1, profile_root=pool_root,
+            profile_cache=None, validation_size=4, split_seed=1, workers=1, anglophone_profiles=0,
+        )
 
 
 # --------------------------------------------------------------------------

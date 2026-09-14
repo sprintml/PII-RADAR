@@ -476,6 +476,26 @@ class ProfilePool:
             row = normalize(row)
         return f"{subset}:{row[IDENTITY_COLUMN]}", row
 
+    def split_size(self, split: str) -> int:
+        """How many profiles the split holds over every subset."""
+        return sum(len(ordinals) for ordinals in self._ordinals[split].values())
+
+    def nth(self, split: str, index: int) -> tuple[str, dict[str, Any]]:
+        """The ``index``-th profile of the split, subsets in name order.
+
+        Enumerating ``range(split_size(split))`` visits every profile of the
+        split exactly once, which is what a caller drawing *without*
+        replacement needs and :meth:`sample` cannot give.
+        """
+        remaining = int(index)
+        if remaining < 0:
+            raise IndexError(index)
+        for subset, ordinals in self._ordinals[split].items():
+            if remaining < len(ordinals):
+                return self.row(subset, ordinals[remaining])
+            remaining -= len(ordinals)
+        raise IndexError(f"index {int(index)} outside the {self.split_size(split)} {split} profiles")
+
     def sample(self, rng: random.Random, split: str, required: Sequence[str], *,
                exclude: str | None = None, attempts: int = 1000) -> tuple[str, dict[str, Any]]:
         """Draw a profile stating every required field, distinct from ``exclude``."""

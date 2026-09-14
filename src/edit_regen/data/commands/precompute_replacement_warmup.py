@@ -32,12 +32,16 @@ from ..templates import (
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Pair independently sampled 10M profiles: the source profile rendered as a "
-            "`key: value; ` document, the target profile as the conditioning, every value a "
-            "variable-length replacement."
+            "Pair 10M profiles: the source profile rendered as a `key: value; ` document, the "
+            "target profile as the conditioning, every value a variable-length replacement. "
+            "Every target is a distinct profile of the pool split; sources are drawn with "
+            "replacement and redrawn while they share a value with the target."
         )
     )
-    parser.add_argument("--train-pairs", type=int, default=DEFAULT_TRAIN_PAIRS)
+    parser.add_argument(
+        "--train-pairs", type=int, default=DEFAULT_TRAIN_PAIRS,
+        help="At most the pool's train profiles, ~14M with the anglophone rows (default: %(default)s).",
+    )
     parser.add_argument("--validation-pairs", type=int, default=DEFAULT_VALIDATION_PAIRS)
     parser.add_argument("--profile-root", default=DEFAULT_SOURCE_ROOT)
     parser.add_argument(

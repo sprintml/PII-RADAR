@@ -2,21 +2,23 @@
 # `key: value; ` document, the target profile as the conditioning, every value
 # an edit span whose CTC target is the target profile's value. Fields both
 # profiles state, shuffled once per pair in the document; the encoder reads the
-# whole target profile in schema order. A target agreeing with the source on
-# any shared field is redrawn. Same row layout and upsampling contract as
-# natural_profiles; only the manifest algorithm differs, so the reader refuses
-# every other cache.
+# whole target profile in schema order. Every target is a distinct profile
+# (10M train pairs, 10k validation); the source is drawn with replacement and
+# redrawn while it agrees with the target on any shared field. Same row layout
+# and upsampling contract as natural_profiles; only the manifest algorithm
+# differs, so the reader refuses every other cache.
 #
-# Build it with:
-#   bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+# The cache is ~6.7 kB per pair, 67 GB for the default size; the path below is
+# a symlink onto /storage3 because /storage1 cannot hold it. Build it with:
+#   bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64
 replacement_warmup_train:
   _target_: src.edit_regen.data.replacement_warmup.CachedReplacementWarmupDataset
-  cache_path: data/replacement_warmup/ten_m_pairs_v2
+  cache_path: data/replacement_warmup/ten_m_pairs_v3
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+  precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64
 
 replacement_warmup_validation:
   _target_: src.edit_regen.data.replacement_warmup.CachedReplacementWarmupDataset
-  cache_path: data/replacement_warmup/ten_m_pairs_v2
+  cache_path: data/replacement_warmup/ten_m_pairs_v3
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+  precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64

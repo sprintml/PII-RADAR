@@ -227,15 +227,18 @@ bash bash_scripts/train.bash preset=regen/base \
 ### Replacement warmup: a random profile as the document
 
 `preset=regen/replacement_warmup` trains the replacement half before any
-document is involved. Each row pairs two independently drawn 10M profiles: the
-*source* profile, rendered as `key: value; key: value` text, is the document;
-the *target* profile is the conditioning; every source value is an edit span
-whose CTC target is the target profile's value for that field, and the key
-tokens are copy supervision. The fields both profiles state are shuffled once
+document is involved. Each row pairs two 10M profiles: the *source* profile,
+rendered as `key: value; key: value` text, is the document; the *target*
+profile is the conditioning; every source value is an edit span whose CTC
+target is the target profile's value for that field, and the key tokens are
+copy supervision. Every target is a distinct profile (pair `i` conditions on
+the `i`-th entry of a seeded permutation of the pool split), while sources are
+drawn with replacement and may recur: what the head has to write is seen once,
+what it reads may repeat. The fields both profiles state are shuffled once
 per pair in the document, so a value's field has to be read off its key rather
 than its position; the encoder is not shuffled and reads the whole target
 profile in schema order, as the reconstruction stage trained it and as
-`regen/base` conditions on it. A target that agrees with the source on any
+`regen/base` conditions on it. A source that agrees with the target on any
 shared field is redrawn (`sex` alone agrees on half of random pairs), so no
 span asks the head to write back its source. Only the decoder LoRAs and
 `frame_expand` train (`model/trainable=loras_frame_expand`); the gate terms are
@@ -252,14 +255,16 @@ instead would discard a third of them at factor 2); the manifest counts those
 under `skipped.field_<key>`. The encoder side keeps the pool's compact grammar.
 
 ```bash
-bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
+bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64
 bash bash_scripts/train.bash preset=regen/replacement_warmup
 bash bash_scripts/train.bash preset=regen/init_warmed_up
 ```
 
-The cache is 1,000,000 train and 10,000 validation pairs by default
-(`--train-pairs`, `--validation-pairs`); validation pairs draw only from the
-pool's held-out split, like the template cache's validation documents.
+The cache is 10,000,000 train and 10,000 validation pairs by default
+(`--train-pairs`, `--validation-pairs`), about 6.7 kB per pair; a split cannot
+ask for more pairs than the pool split has profiles (~14M train with the
+anglophone rows). Validation pairs use only the pool's held-out split, like the
+template cache's validation documents.
 
 The warmup's in-loop validation is `trainer.replacement_validation=warmup`:
 every `replacement_eval_steps` steps, rank zero decodes the gold spans of the
