@@ -15,6 +15,7 @@ from .checkpoints import (
 from .factory import (
     PROFILE_ENCODING_LLM_NAMES,
     PROFILE_CONDITIONED_REGEN_LLM_NAMES,
+    NON_CONDITIONED_REGEN_LLM_NAMES,
     VAE_PROFILE_DDIM_LLM_NAMES,
     DETERMINISTIC_PROFILE_DDIM_LLM_NAMES,
     STANDARD_LLM_NAMES,
@@ -62,6 +63,7 @@ from .vae_profile_ddim import (
 from .deterministic_profile_ddim import DeterministicProfileDDIM
 from .regen import (
     COPY_TOKEN,
+    NonConditionedQwen3RegenLM,
     ProfileConditionedQwen3RegenLM,
     RegenLMGenerationOutput,
     RegenLMOutput,
@@ -80,12 +82,14 @@ __all__ = [
     "LoRALinear",
     "PROFILE_ENCODING_LLM_NAMES",
     "PROFILE_CONDITIONED_REGEN_LLM_NAMES",
+    "NON_CONDITIONED_REGEN_LLM_NAMES",
     "ProfileDecodeOutput",
     "ModernBertProfileEncoder",
     "GaussianProfileLatent",
     "GaussianProfilePosterior",
     "ProfileEncoder",
     "ProfileEncoderDecoder",
+    "NonConditionedQwen3RegenLM",
     "ProfileConditionedQwen3RegenLM",
     "ProfileProjector",
     "VariationalProfileEncoderDecoder",

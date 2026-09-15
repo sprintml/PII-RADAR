@@ -100,3 +100,23 @@ def test_detection_benchmarks_need_no_capacity_check(monkeypatch):
         upsample_factor=2,
     )
     assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
+
+
+def test_conditioned_mode_without_an_encoder_tokenizer_is_the_non_conditioned_regen(monkeypatch):
+    """The naive ReGen trains on the same paired caches; the bundle still checks
+    the capacity bound and its collator emits no encoder keys."""
+    rows = _PairedRows()
+    _install(monkeypatch, rows)
+    bundle = factory.build_data_bundle(
+        SimpleNamespace(),
+        tokenizer=_tokenizer(),
+        mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
+        upsample_factor=2,
+    )
+    assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
+    assert bundle.collator.encoder_tokenizer is None
+    assert rows.validated == [2]
+    batch = bundle.collator(
+        [{"input_ids": [2], "labels": [2], "encoder_input_ids": [2], "edit_spans": []}]
+    )
+    assert set(batch) == {"input_ids", "attention_mask", "labels", "edit_spans"}

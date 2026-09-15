@@ -1,0 +1,13 @@
+# Bidirectional ReGen with no profile conditioning: the ablation of
+# profile_conditioned_regen_qwen3 that reads the document alone. There is no
+# encoder, projector or posterior, so no initialization_ckpt_path either.
+name: non_conditioned_regen
+llm_name: non_conditioned_regen_qwen3
+attn_implementation: sdpa
+pretrained_ckpt_path: null
+trust_remote_code: false
+
+# CTC frames per source token, as for the conditioned architecture: the
+# caches are built to this bound and a cache needing a larger factor is
+# refused at startup. PAD is the CTC blank.
+upsample_factor: 2

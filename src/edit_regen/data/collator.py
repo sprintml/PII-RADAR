@@ -145,6 +145,10 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
     per edited span, in source coordinates. The list is ragged, so it stays a
     plain Python list beside the padded tensors, and it is a *model* input.
     Detection benchmarks have no spans and collate without them.
+
+    Without an encoder tokenizer the collation is for a non-conditioned ReGen:
+    the encoder fields are dropped, never padded, and the batch carries no
+    profile at all.
     """
 
     _ENCODER_FIELDS = ("encoder_input_ids", "encoder_attention_mask")
@@ -152,7 +156,7 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
 
     def __init__(self, *args, encoder_tokenizer=None, **kwargs):
         super().__init__(*args, **kwargs)
-        if encoder_tokenizer is None or encoder_tokenizer.pad_token_id is None:
+        if encoder_tokenizer is not None and encoder_tokenizer.pad_token_id is None:
             raise ValueError("Conditioned ReGen requires an encoder tokenizer with PAD")
         self.encoder_tokenizer = encoder_tokenizer
 
@@ -163,15 +167,17 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
         for feature in features:
             if not isinstance(feature, Mapping):
                 raise TypeError("Conditioned ReGen features must be mappings")
-            try:
-                encoder_ids = list(feature["encoder_input_ids"])
-            except KeyError as error:
-                raise ValueError("Feature is missing encoder_input_ids") from error
-            encoder_mask = list(
-                feature.get("encoder_attention_mask", [1] * len(encoder_ids))
-            )
-            if not encoder_ids or len(encoder_ids) != len(encoder_mask):
-                raise ValueError("Encoder IDs and mask must be non-empty and aligned")
+            if self.encoder_tokenizer is not None:
+                try:
+                    encoder_ids = list(feature["encoder_input_ids"])
+                except KeyError as error:
+                    raise ValueError("Feature is missing encoder_input_ids") from error
+                encoder_mask = list(
+                    feature.get("encoder_attention_mask", [1] * len(encoder_ids))
+                )
+                if not encoder_ids or len(encoder_ids) != len(encoder_mask):
+                    raise ValueError("Encoder IDs and mask must be non-empty and aligned")
+                encoder_features.append((encoder_ids, encoder_mask))
             if self._SPAN_FIELD in feature:
                 spans.append(list(feature[self._SPAN_FIELD]))
             normalized.append(
@@ -181,19 +187,19 @@ class ProfileConditionedRegenDataCollator(RegenTextDocumentDataCollator):
                     if key not in (*self._ENCODER_FIELDS, self._SPAN_FIELD)
                 }
             )
-            encoder_features.append((encoder_ids, encoder_mask))
         if spans and len(spans) != len(features):
             raise ValueError("Either every feature carries edit_spans or none does")
 
         batch = super().__call__(normalized)
-        encoder_ids_batch, encoder_mask_batch = _pad_aligned_sequences(
-            [values for values, _ in encoder_features],
-            masks=[mask for _, mask in encoder_features],
-            pad_token_id=int(self.encoder_tokenizer.pad_token_id),
-            padding_side=self.encoder_tokenizer.padding_side,
-        )
-        batch["encoder_input_ids"] = encoder_ids_batch
-        batch["encoder_attention_mask"] = encoder_mask_batch
+        if self.encoder_tokenizer is not None:
+            encoder_ids_batch, encoder_mask_batch = _pad_aligned_sequences(
+                [values for values, _ in encoder_features],
+                masks=[mask for _, mask in encoder_features],
+                pad_token_id=int(self.encoder_tokenizer.pad_token_id),
+                padding_side=self.encoder_tokenizer.padding_side,
+            )
+            batch["encoder_input_ids"] = encoder_ids_batch
+            batch["encoder_attention_mask"] = encoder_mask_batch
         if spans:
             batch[self._SPAN_FIELD] = spans
         return batch

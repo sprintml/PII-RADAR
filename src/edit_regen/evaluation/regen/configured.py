@@ -62,10 +62,12 @@ def load_evaluation_model(
             "evaluation.allow_untrained_initialization=true to mean it."
         )
 
-    conditioned = str(model_args.llm_name).startswith("profile_conditioned_regen_")
+    regen_heads = str(model_args.llm_name).startswith(
+        ("profile_conditioned_regen_", "non_conditioned_regen_")
+    )
     set_seed(int(seed))
     model_kwargs = {}
-    if conditioned:
+    if regen_heads:
         model_kwargs = {
             "profile_encoder_config": profile_encoder_config_from_config(config),
             "profile_projector_config": profile_projector_config_from_config(config),

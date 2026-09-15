@@ -11,7 +11,10 @@ from src.edit_regen.config import (
     TextTrainingArguments,
 )
 from src.edit_regen.data.contracts import PROFILE_SERIALIZATION
-from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM
+from src.edit_regen.models.regen import (
+    NonConditionedQwen3RegenLM,
+    ProfileConditionedQwen3RegenLM,
+)
 
 
 class FakeTokenizer:
@@ -92,6 +95,90 @@ def test_only_the_profile_conditioned_regen_is_registered():
     assert not any(
         name.startswith("regen_") for name in models.model_to_llm_for_causal_cls
     )
+    # The unconditioned ablation is the same family: its own architecture,
+    # the same tokenizer.
+    assert (
+        models.model_to_llm_for_causal_cls["non_conditioned_regen_qwen3"]
+        is NonConditionedQwen3RegenLM
+    )
+    assert models.model_to_tokenizer["non_conditioned_regen_qwen3"] is models.RegenTokenizer
+    assert models.NON_CONDITIONED_REGEN_LLM_NAMES == {"non_conditioned_regen_qwen3"}
+
+
+class FakeRegenTokenizer(FakeProfileTokenizer):
+    pad_token_id = 0
+    copy_token_id = 9
+
+
+class FakeNonConditionedRegen:
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        del cls, source, kwargs
+        return NonConditionedQwen3RegenLM(
+            Qwen3Config(
+                vocab_size=64, hidden_size=12, intermediate_size=24,
+                num_hidden_layers=1, num_attention_heads=3, num_key_value_heads=1,
+                head_dim=4, max_position_embeddings=32, tie_word_embeddings=True,
+                use_cache=False,
+            )
+        )
+
+
+def test_non_conditioned_regen_builds_without_a_stack_and_refuses_an_initialization(
+    monkeypatch, tmp_path
+):
+    """No ModernBERT, no projector, no encoder tokenizer: the heads sit on the
+    bare decoder, and a reconstruction adapter has nothing to initialize."""
+    from src.edit_regen.config import DecoderLoRAConfig, TrainableComponentsConfig
+
+    monkeypatch.setitem(
+        models.model_to_tokenizer, "non_conditioned_regen_qwen3", FakeRegenTokenizer
+    )
+    monkeypatch.setitem(
+        models.model_to_llm_for_causal_cls,
+        "non_conditioned_regen_qwen3",
+        FakeNonConditionedRegen,
+    )
+    training_args = TextTrainingArguments(output_dir=str(tmp_path), report_to="none")
+    components = {
+        "decoder_lora_config": DecoderLoRAConfig(rank=2),
+        "trainable_components_config": TrainableComponentsConfig(
+            components=("loras", "copy_gate", "frame_expand")
+        ),
+    }
+    model, tokenizer = models.load_model_and_tokenizer(
+        TextModelArguments(model_name_or_path="fake", llm_name="non_conditioned_regen_qwen3"),
+        training_args,
+        **components,
+    )
+    assert isinstance(model, NonConditionedQwen3RegenLM)
+    assert model.encoder_tokenizer is None
+    assert not hasattr(model, "encoder") and not hasattr(model, "projector")
+    assert model.copy_token_id == 9 and model.slot_token_id == tokenizer.pad_token_id == 0
+    assert model.trainable_components == ("loras", "copy_gate", "frame_expand")
+    assert model.checkpoint_metadata()["checkpoint_type"] == "non_conditioned_regen"
+
+    with pytest.raises(ValueError, match="no conditioning stack to initialize"):
+        models.load_model_and_tokenizer(
+            TextModelArguments(
+                model_name_or_path="fake",
+                llm_name="non_conditioned_regen_qwen3",
+                initialization_ckpt_path="outputs/profile_reconstruction/10M_vae_fin/model.pth",
+            ),
+            training_args,
+            **components,
+        )
+    with pytest.raises(ValueError, match="profile_encoder/profile_projector settings"):
+        models.load_model_and_tokenizer(
+            TextModelArguments(model_name_or_path="fake", llm_name="non_conditioned_regen_qwen3"),
+            training_args,
+            profile_encoder_config=ProfileEncoderConfig(
+                hidden_dim=8, depth=1, num_attention_heads=2, feedforward_dim=16,
+                max_position_embeddings=16,
+            ),
+            profile_projector_config=ProfileProjectorConfig(intermediate_dim=10),
+            **components,
+        )
 
 
 def test_public_auto_model_selection_and_v5_dtype(monkeypatch, tmp_path):

@@ -48,6 +48,9 @@ python -m src.edit_regen.evaluate preset=regen/base \
 # replacement, so a replacement may be up to 2x its span's token length.
 bash bash_scripts/train.bash preset=regen/base
 
+# The same objective with no profile conditioning (the ablation).
+bash bash_scripts/train.bash preset=regen/naive_ctc
+
 # Or warm the replacement head up first on profile pairs (a random source
 # profile as the document, the target profile as the conditioning), then run
 # the full recipe from that checkpoint.

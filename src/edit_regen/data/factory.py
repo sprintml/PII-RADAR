@@ -135,14 +135,10 @@ def build_data_bundle(
         mode = DataMode(mode)
     except ValueError as error:
         raise ValueError(f"Unknown data mode {mode!r}") from error
-    if mode in {
-        DataMode.PROFILE_RECONSTRUCTION,
-        DataMode.PROFILE_CONDITIONED_REGEN,
-    } and encoder_tokenizer is None:
-        # Scratch profile reconstruction deliberately uses Qwen inputs for both
-        # sides, but conditioned ReGen always requires a native encoder tokenizer.
-        if mode is not DataMode.PROFILE_RECONSTRUCTION:
-            raise ValueError("Profile-conditioned ReGen requires encoder_tokenizer")
+    # Scratch profile reconstruction deliberately uses Qwen inputs for both
+    # sides, and a non-conditioned ReGen reads the caches' encoder column not at
+    # all, so neither mode needs an encoder tokenizer; the collators drop or
+    # mirror the encoder fields accordingly.
     if mode is DataMode.VAE_PROFILE_DDIM and encoder_tokenizer is None:
         raise ValueError("Profile DDIM requires encoder_tokenizer")
     dataset = build_dataset(

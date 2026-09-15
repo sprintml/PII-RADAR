@@ -116,6 +116,14 @@ def resolve_model_checkpoint(checkpoint_path: str | Path) -> Path:
     return candidate
 
 
+def load_checkpoint_metadata(checkpoint_path: str | Path) -> dict[str, object]:
+    """Return an adapter checkpoint's metadata without reading its tensors."""
+    path = resolve_model_checkpoint(checkpoint_path)
+    payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    metadata = payload.get("metadata") if isinstance(payload, dict) else None
+    return dict(metadata) if isinstance(metadata, Mapping) else {}
+
+
 def save_model_checkpoint(model, output_dir: str | Path) -> Path:
     """Atomically save a full model or an adapter-aware checkpoint."""
     destination = Path(output_dir) / MODEL_CHECKPOINT_FILENAME
@@ -135,7 +143,10 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
             and metadata.get("format_version") in {1, 2}
         ):
             metadata["component_hashes"] = checkpoint_component_hashes(state_dict)
-        if metadata.get("checkpoint_type") == "profile_conditioned_regen":
+        if metadata.get("checkpoint_type") in {
+            "profile_conditioned_regen",
+            "non_conditioned_regen",
+        }:
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         if metadata.get("checkpoint_type") == "vae_profile_ddim":
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
@@ -252,6 +263,19 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                     )
                     comparison_metadata.setdefault("encoder_kind", "modernbert")
                     comparison_metadata.setdefault("encoder_output_slots", 1)
+                identity_keys = tuple(
+                    key
+                    for key in expected_metadata
+                    if key not in {
+                        "initialization_ancestry",
+                        "trainable_components",
+                        "state_dict_sha256",
+                    }
+                )
+            elif checkpoint_type == "non_conditioned_regen" and version == 1:
+                actual_hash = state_dict_sha256(state_dict)
+                if comparison_metadata.get("state_dict_sha256") != actual_hash:
+                    raise ValueError("Non-conditioned ReGen checkpoint hash is invalid")
                 identity_keys = tuple(
                     key
                     for key in expected_metadata

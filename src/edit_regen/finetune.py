@@ -14,16 +14,6 @@ from src.edit_regen.runtime import (
 )
 from src.edit_regen.trainer import get_trainer
 
-# The adapter stack the profile models take together. Any one of the first three
-# being selected means the model is a profile model.
-_ADAPTER_ARGS = (
-    "profile_encoder_config",
-    "profile_projector_config",
-    "profile_vae_config",
-    "decoder_lora_config",
-    "trainable_components_config",
-)
-_ADAPTER_TRIGGERS = _ADAPTER_ARGS[:3]
 
 
 def train(config: DictConfig) -> None:
@@ -32,16 +22,17 @@ def train(config: DictConfig) -> None:
     set_seed(training_args.seed)
     if training_args.gradient_checkpointing:
         training_args.gradient_checkpointing_kwargs = {"use_reentrant": False}
-    components = component_configs_from_config(config)
-    profile_kwargs: dict[str, object] = {}
-    if any(components[name] is not None for name in _ADAPTER_TRIGGERS):
-        profile_kwargs = {name: components[name] for name in _ADAPTER_ARGS}
-    if components["profile_ddim_config"] is not None:
-        profile_kwargs["profile_ddim_config"] = components["profile_ddim_config"]
+    # Every component group the preset selects reaches the factory, which owns
+    # the rules for what each architecture may combine (a non-conditioned ReGen
+    # takes the LoRA and trainable groups with no profile stack).
     model, tokenizer = models.load_model_and_tokenizer(
         model_args,
         training_args,
-        **profile_kwargs,
+        **{
+            name: value
+            for name, value in component_configs_from_config(config).items()
+            if value is not None
+        },
     )
     model.config.use_cache = False
     if training_args.process_index == 0:

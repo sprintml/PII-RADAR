@@ -14,6 +14,7 @@ from src.edit_regen.config import (
     ProfileVAEConfig,
     TrainableComponentsConfig,
     args_from_config,
+    component_configs_from_config,
     compose_config,
 )
 from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
@@ -25,7 +26,11 @@ from src.edit_regen.models.lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from src.edit_regen.models.regen import ProfileConditionedQwen3RegenLM, RegenLMOutput
+from src.edit_regen.models.regen import (
+    NonConditionedQwen3RegenLM,
+    ProfileConditionedQwen3RegenLM,
+    RegenLMOutput,
+)
 from src.edit_regen.trainer.profile_conditioned_regen import (
     ProfileConditionedReGenTrainer,
 )
@@ -489,6 +494,7 @@ def test_conditioned_optimizer_gives_every_head_its_own_group():
 CTC_AE_COMPONENTS = ("encoder", "projector", "loras", "frame_expand")
 CTC_VAE_COMPONENTS = ("encoder", "posterior", "projector", "loras", "frame_expand")
 LORAS_HEADS = ("loras", "copy_gate", "frame_expand")
+FULL_DECODER_HEADS = ("full_decoder", "copy_gate", "frame_expand")
 
 
 @pytest.mark.parametrize(
@@ -502,7 +508,8 @@ def test_ctc_reconstruction_presets_train_the_stack_from_scratch_on_the_pairs(
     CTC on the value spans out, per-profile like the CE VAE, no canvas, no import."""
     config = compose_config(overrides=[f"preset={preset}"])
     assert config.model.architecture.name == "profile_conditioned_regen"
-    assert config.model.encoder.pooling == "windowed_mean"
+    # One mean slot since e449b07 ("adjust cfg for new ae"), windowed_mean before.
+    assert config.model.encoder.pooling == "mean"
     assert config.data.tasks == ["replacement_warmup_train"]
     assert config.data.eval_tasks == ["replacement_warmup_validation"]
     assert tuple(config.model.trainable.components) == (
@@ -522,14 +529,15 @@ def test_ctc_reconstruction_presets_train_the_stack_from_scratch_on_the_pairs(
     assert training.replacement_validation == "warmup"
     assert (training.replacement_eval_steps, training.replacement_eval_samples) == (100, 100)
     assert len(training.replacement_format_inventories) == 2
-    # The VAE campaign's schedule and the autoencoder recipe's learning rates.
+    # The VAE campaign's schedule and the autoencoder recipe's learning rates
+    # (the rates of the original VAE campaign again since 8d9cc76).
     assert training.num_train_epochs == 10
     assert training.save_strategy == "epoch"
     assert training.global_train_batch_size == 256
     assert training.per_device_train_batch_size == 32
-    assert training.encoder_learning_rate == pytest.approx(1e-6)
-    assert training.projector_learning_rate == pytest.approx(3e-4)
-    assert training.decoder_lora_learning_rate == pytest.approx(1e-4)
+    assert training.encoder_learning_rate == pytest.approx(5e-5)
+    assert training.projector_learning_rate == pytest.approx(1e-3)
+    assert training.decoder_lora_learning_rate == pytest.approx(3e-4)
     assert training.frame_expand_learning_rate is None and training.learning_rate == pytest.approx(1e-4)
     assert training.gradient_checkpointing is False
     if variational:
@@ -538,7 +546,7 @@ def test_ctc_reconstruction_presets_train_the_stack_from_scratch_on_the_pairs(
         assert training.vae_kl_beta_max == pytest.approx(0.001)
 
 
-def _ctc_model(components, *, variational, log_variance_init=0.0):
+def _ctc_model(components, *, variational, log_variance_init=0.0, finalize=True):
     """A conditioned ReGen on the tiny Qwen with a tiny ModernBERT, built from scratch."""
     model = ProfileConditionedQwen3RegenLM(_qwen_config())
     model.attach_profile_conditioning(
@@ -559,7 +567,8 @@ def _ctc_model(components, *, variational, log_variance_init=0.0):
         ),
     )
     model.copy_token_id = 31
-    model.finalize_trainability()
+    if finalize:
+        model.finalize_trainability()
     return model
 
 
@@ -688,3 +697,235 @@ def test_ctc_reconstruction_checkpoint_restores_into_the_regen_base_trainable_se
         torch.testing.assert_close(
             source.forward_backbone(**inputs), target.forward_backbone(**inputs)
         )
+
+
+def test_full_decoder_folds_a_trained_lora_checkpoint_before_training_the_dense_weights(
+    tmp_path,
+):
+    """The warmup extended to full fine-tuning: `preset=regen/init_warmed_up
+    model/trainable=full_decoder_heads`.
+
+    The factory restores an explicit-LoRA checkpoint before the fold, so the
+    trained adapters -- not fresh zeros -- become part of the dense weights, the
+    way `preset=regen/base` folds the reconstruction import. The dense run's own
+    checkpoint restores after the fold, as a resume or an evaluation builds it.
+    """
+    from src.edit_regen.models.factory import trained_adapters_fold
+
+    torch.manual_seed(3)
+    source = _ctc_model(LORAS_HEADS, variational=False)
+    with torch.no_grad():
+        for name, parameter in source.named_parameters():
+            if name.endswith(".lora_B"):
+                parameter.normal_(std=0.01)
+    warmup = save_model_checkpoint(source, tmp_path / "warmup")
+    assert source.checkpoint_metadata()["decoder_state"] == "explicit_lora"
+    assert trained_adapters_fold(SimpleNamespace(pretrained_ckpt_path=str(warmup)), FULL_DECODER_HEADS)
+    assert not trained_adapters_fold(SimpleNamespace(pretrained_ckpt_path=str(warmup)), LORAS_HEADS)
+    assert not trained_adapters_fold(SimpleNamespace(pretrained_ckpt_path=None), FULL_DECODER_HEADS)
+
+    torch.manual_seed(3)
+    target = _ctc_model(FULL_DECODER_HEADS, variational=False, finalize=False)
+    load_model_checkpoint(target, warmup)
+    target.finalize_trainability()
+    assert target._decoder_state() == "merged_full"
+    assert not any(name.endswith((".lora_A", ".lora_B")) for name, _ in target.named_parameters())
+    trainable = {name for name, value in target.named_parameters() if value.requires_grad}
+    assert any(name.startswith("model.layers.") for name in trainable)
+    assert not any(name.startswith(("encoder.", "projector.")) for name in trainable)
+
+    source.eval(), target.eval()
+    inputs = {k: v for k, v in _pair_batch().items() if k not in {"labels", "edit_spans"}}
+    with torch.no_grad():
+        torch.testing.assert_close(
+            source.forward_backbone(**inputs), target.forward_backbone(**inputs), rtol=2e-5, atol=2e-5
+        )
+
+    dense = save_model_checkpoint(target, tmp_path / "dense")
+    assert not trained_adapters_fold(SimpleNamespace(pretrained_ckpt_path=str(dense)), FULL_DECODER_HEADS)
+    torch.manual_seed(3)
+    resumed = _ctc_model(FULL_DECODER_HEADS, variational=False)
+    load_model_checkpoint(resumed, dense)
+    resumed.eval()
+    with torch.no_grad():
+        torch.testing.assert_close(target.forward_backbone(**inputs), resumed.forward_backbone(**inputs))
+
+
+# --------------------------------------------------------------------------
+# The non-conditioned ablation: the same heads and objective, no profile stack.
+# --------------------------------------------------------------------------
+
+
+def test_naive_ctc_preset_is_the_base_recipe_without_a_profile_stack():
+    """Same v4 template data, objective and trainables as regen/base; no encoder,
+    projector, prefix or reconstruction adapter."""
+    config = compose_config(overrides=["preset=regen/naive_ctc"])
+    assert config.experiment_name == "regen_naive_ctc"
+    assert config.model.architecture.name == "non_conditioned_regen"
+    assert config.model.architecture.llm_name == "non_conditioned_regen_qwen3"
+    assert "encoder" not in config.model and "projector" not in config.model
+    assert "initialization_ckpt_path" not in config.model.architecture
+    assert config.data.tasks == ["template_profile_ignore_personas_v4_train"]
+    assert config.data.eval_tasks == ["template_profile_ignore_personas_v4_validation"]
+    assert tuple(config.model.trainable.components) == LORAS_HEADS
+    assert config.model.lora.rank == 64
+    assert config.trainer.name == "base"
+
+    model_args, _, training = args_from_config(config)
+    assert model_args.initialization_ckpt_path is None
+    assert model_args.upsample_factor == 2
+    assert training.trainer_class == "ProfileConditionedReGenTrainer"
+    assert training.output_dir == "outputs/regen/regen_naive_ctc"
+    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 0.1, 1.0)
+    assert training.replacement_validation == "detection"
+
+    components = component_configs_from_config(config)
+    assert components["profile_encoder_config"] is None
+    assert components["profile_projector_config"] is None
+    assert components["profile_vae_config"] is None
+    assert components["decoder_lora_config"].rank == 64
+    assert tuple(components["trainable_components_config"].components) == LORAS_HEADS
+
+
+def _naive_model(components=LORAS_HEADS):
+    model = NonConditionedQwen3RegenLM(_qwen_config())
+    model.attach_regen_heads(
+        decoder_lora_config=DecoderLoRAConfig(rank=2),
+        trainable_config=TrainableComponentsConfig(components=components),
+        base_model_name_or_path="tiny-qwen",
+        qwen_revision=None,
+        tokenizer_fingerprint="f" * 64,
+        slot_token_id=0,
+    )
+    model.copy_token_id = 31
+    model.finalize_trainability()
+    return model
+
+
+def _document_batch():
+    return {k: v for k, v in _pair_batch().items() if not k.startswith("encoder_")}
+
+
+def test_non_conditioned_regen_reads_the_document_alone():
+    torch.manual_seed(2)
+    model = _naive_model()
+    assert model.encoder_tokenizer is None
+    assert not hasattr(model, "encoder") and not hasattr(model, "projector")
+    trainable = {name for name, value in model.named_parameters() if value.requires_grad}
+    assert trainable and all(
+        name.endswith((".lora_A", ".lora_B")) or name.startswith(("copy_gate.", "frame_expand."))
+        for name in trainable
+    )
+
+    batch = _document_batch()
+    model.train()
+    output = model(**batch)
+    assert isinstance(output, RegenLMOutput)
+    assert output.copy_logits.shape == batch["input_ids"].shape
+    assert output.target_tokens == 2 and output.kl_loss is None
+    (output.copy_loss + output.edit_loss + output.token_loss).backward()
+    assert model.frame_expand.weight.grad is not None
+    assert model.copy_gate.weight.grad is not None
+
+    model.eval()
+    with torch.no_grad():
+        states = model.forward_backbone(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]
+        )
+        # No prefix: one state per source token, straight off the decoder with
+        # the conditioned pass's position convention (cumsum of the mask).
+        assert states.shape == (*batch["input_ids"].shape, model.config.hidden_size)
+        positions = batch["attention_mask"].cumsum(dim=1) - 1
+        positions.masked_fill_(~batch["attention_mask"].bool(), 0)
+        direct = model.get_decoder()(
+            inputs_embeds=model.get_input_embeddings()(batch["input_ids"]),
+            attention_mask=batch["attention_mask"],
+            position_ids=positions,
+            use_cache=False,
+            return_dict=True,
+        ).last_hidden_state
+        torch.testing.assert_close(states, direct)
+        # Left padding is invisible to the valid tokens.
+        unpadded = model.forward_backbone(
+            input_ids=batch["input_ids"][:, 1:], attention_mask=batch["attention_mask"][:, 1:]
+        )
+        torch.testing.assert_close(states[:, 1:], unpadded, rtol=1e-4, atol=1e-5)
+
+        generation = model.generate(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]
+        )
+    assert generation.edit_mask.shape == batch["input_ids"].shape
+    assert len(generation.sequences) == 1
+
+
+def test_non_conditioned_regen_refuses_profile_inputs_and_stack_components():
+    model = _naive_model()
+    with pytest.raises(ValueError, match="conditions on nothing"):
+        model(**_pair_batch())
+    with pytest.raises(ValueError, match="conditions on nothing"):
+        model.forward_backbone(input_ids=torch.tensor([[2, 3]]), profile_code=torch.zeros(1, 1, 8))
+    with pytest.raises(RuntimeError, match="no profile stack"):
+        model.attach_profile_conditioning(encoder_model=None)
+    for components in (
+        ("encoder", "loras", "frame_expand"),
+        ("posterior", "loras", "copy_gate", "frame_expand"),
+        ("fresh_loras", "copy_gate", "frame_expand"),
+    ):
+        with pytest.raises(ValueError, match="need a profile stack"):
+            _naive_model(components)
+
+
+def test_non_conditioned_optimizer_has_exactly_the_head_groups():
+    model = _naive_model()
+    trainer = object.__new__(ProfileConditionedReGenTrainer)
+    trainer.model = model
+    trainer.optimizer = None
+    trainer.args = SimpleNamespace(
+        encoder_learning_rate=None, projector_learning_rate=None,
+        decoder_lora_learning_rate=3e-4, encoder_weight_decay=0.01,
+        decoder_lora_weight_decay=0.01, copy_gate_learning_rate=None,
+        copy_gate_weight_decay=0.0, frame_expand_learning_rate=None,
+        frame_expand_weight_decay=0.0, full_decoder_learning_rate=None,
+        full_decoder_weight_decay=0.01, posterior_learning_rate=1e-4,
+        posterior_weight_decay=0.01, learning_rate=1e-4,
+        adam_beta1=0.9, adam_beta2=0.999, adam_epsilon=1e-8,
+    )
+    optimizer = ProfileConditionedReGenTrainer.create_optimizer(trainer)
+    groups = {group["name"] for group in optimizer.param_groups}
+    assert groups == {"decoder_lora", "copy_gate", "frame_expand"}
+
+
+def test_non_conditioned_checkpoint_round_trips_and_never_crosses_the_conditioned_one(tmp_path):
+    torch.manual_seed(4)
+    source = _naive_model()
+    metadata = source.checkpoint_metadata()
+    assert metadata["checkpoint_type"] == "non_conditioned_regen"
+    assert metadata["format_version"] == 1
+    assert not any(key.startswith(("encoder", "projector", "posterior")) for key in metadata)
+    assert "conditioning" not in metadata
+    checkpoint = save_model_checkpoint(source, tmp_path / "naive")
+    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    assert len(saved["metadata"]["state_dict_sha256"]) == 64
+    assert all(
+        name.startswith(("copy_gate.", "frame_expand.")) or name.endswith((".lora_A", ".lora_B"))
+        for name in saved["state_dict"]
+    )
+
+    torch.manual_seed(4)
+    target = _naive_model()
+    load_model_checkpoint(target, checkpoint)
+    inputs = {k: v for k, v in _document_batch().items() if k not in {"labels", "edit_spans"}}
+    source.eval(), target.eval()
+    with torch.no_grad():
+        torch.testing.assert_close(
+            source.forward_backbone(**inputs), target.forward_backbone(**inputs)
+        )
+
+    # A conditioned model refuses the naive checkpoint, and the naive model
+    # refuses a conditioned one, before any weight is touched.
+    conditioned = _ctc_model(LORAS_HEADS, variational=False)
+    with pytest.raises(ValueError, match="does not match the selected model"):
+        load_model_checkpoint(conditioned, checkpoint)
+    conditioned_checkpoint = save_model_checkpoint(conditioned, tmp_path / "conditioned")
+    with pytest.raises(ValueError, match="restores only non_conditioned_regen"):
+        load_model_checkpoint(_naive_model(), conditioned_checkpoint)

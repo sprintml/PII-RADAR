@@ -337,3 +337,29 @@ def test_conditioned_collator_omits_spans_for_detection_benchmarks():
     del rows[1]["edit_spans"]
     with pytest.raises(ValueError, match="every feature carries edit_spans"):
         collator(rows)
+
+
+def test_conditioned_collator_without_an_encoder_tokenizer_carries_no_profile():
+    """A non-conditioned ReGen: the cached encoder column is dropped, never
+    padded, and the batch is the story, its labels and the ragged spans."""
+    tokenizer = _tokenizer()
+    naive = ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False)
+    conditioned = ProfileConditionedRegenDataCollator(
+        tokenizer=tokenizer, encoder_tokenizer=tokenizer, mlm=False
+    )
+    rows = _replacement_rows()
+    batch = naive(rows)
+    reference = conditioned(rows)
+
+    assert not any(key.startswith("encoder_") for key in batch)
+    assert "encoder_input_ids" not in batch["other_fields"]
+    assert batch["edit_spans"] == reference["edit_spans"]
+    for key in ("input_ids", "attention_mask", "labels"):
+        assert torch.equal(batch[key], reference[key])
+    assert batch["other_fields"] == reference["other_fields"]
+    # Rows without the column collate the same way; with an encoder tokenizer
+    # the column stays mandatory.
+    stripped = [{k: v for k, v in row.items() if k != "encoder_input_ids"} for row in rows]
+    assert torch.equal(naive(stripped)["input_ids"], batch["input_ids"])
+    with pytest.raises(ValueError, match="missing encoder_input_ids"):
+        conditioned(stripped)

@@ -48,7 +48,7 @@ def test_training_entrypoint_always_ends_accelerator(monkeypatch):
     monkeypatch.setattr(
         finetune,
         "component_configs_from_config",
-        lambda config: dict.fromkeys(finetune._ADAPTER_ARGS + ("profile_ddim_config",)),
+        lambda config: {"profile_encoder_config": None, "profile_ddim_config": None},
     )
     monkeypatch.setattr(
         finetune.models,

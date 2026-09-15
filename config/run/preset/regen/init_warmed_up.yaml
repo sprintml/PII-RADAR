@@ -5,7 +5,9 @@
 # preset=regen/replacement_warmup's final checkpoint. That checkpoint carries
 # every non-base component, the copy gate included at the initialization the
 # warmup never trained, so it restores without a key or metadata mismatch and
-# the gate starts where a fresh run's would.
+# the gate starts where a fresh run's would. Adding
+# model/trainable=full_decoder_heads extends the warmup to full fine-tuning: the
+# checkpoint restores before its LoRAs are folded into the dense weights.
 
 defaults:
   - /preset/regen/base

@@ -239,6 +239,17 @@ alternative target profile. The projected profile is prepended as one Qwen
 embedding and is removed from the output sequence before the ordinary ReGen
 heads and losses run.
 
+`preset=regen/naive_ctc` is the same recipe with no conditioning at all:
+`model/architecture=non_conditioned_regen_qwen3` builds
+`NonConditionedQwen3RegenLM`, a subclass that attaches only the LoRAs and the
+two heads (`attach_regen_heads`), runs the decoder on the document alone with
+the same position convention, refuses any `encoder_input_ids`, and writes a
+`non_conditioned_regen` checkpoint that restores only into itself. The preset
+carries no `model/encoder` or `model/projector` group and no
+`initialization_ckpt_path`; its collator drops the caches' encoder column, so no
+profile reaches the model in any form. It trains on
+`data/conditioned=templates_ignore_personas_v4` with `loras_heads`.
+
 `model.trainable.components` selects any of `encoder`, `posterior` (only with
 `model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
 `copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,
@@ -252,7 +263,12 @@ decoder treatments are mutually exclusive, since each claims the same weights:
   stage starts from an exact zero update instead of inheriting a
   reconstruction-shaped direction it would have to unlearn first.
 - `full_decoder` (`model/trainable=full_decoder_heads`) merges the imported
-  adapters the same way and then optimizes the whole LM.
+  adapters the same way and then optimizes the whole LM. When
+  `pretrained_ckpt_path` names a finished LoRA stage (`decoder_state:
+  explicit_lora`, the replacement warmup for one), that checkpoint restores
+  first and its adapters are what gets folded, so a LoRA stage extends to full
+  fine-tuning by the same merge; the dense run's own checkpoint
+  (`decoder_state: merged_full`) restores after the fold.
 
 ```bash
 bash bash_scripts/train.bash \
@@ -496,7 +512,10 @@ ends with its final `model.pth`, which
 `model.architecture.pretrained_ckpt_path` into the full recipe: the checkpoint
 carries every non-base component including the untrained copy gate, the
 identity check ignores `trainable_components`, and `decoder_state` is
-`explicit_lora` on both sides.
+`explicit_lora` on both sides. With `model/trainable=full_decoder_heads` the
+same handoff extends the warmup to full fine-tuning: the checkpoint restores
+before `full_decoder` folds the adapters into the dense projections, so the
+fold takes the warmup's LoRA rather than fresh zeros.
 
 ### CTC reconstruction: the (V)AE trained on the pairs
 

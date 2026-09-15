@@ -1,0 +1,19 @@
+# @package _global_
+
+# ReGen without profile conditioning: the same Qwen3 stack, heads, CTC
+# objective, trainables and template data as regen/base, but no encoder,
+# projector or projected-profile prefix -- the decoder reads only the
+# document. The ablation cannot know the target values; it learns detection
+# and the marginal of the replacements. Its checkpoint restores only into this
+# architecture.
+
+defaults:
+  - /model/architecture: non_conditioned_regen_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/conditioned: templates_ignore_personas_v4
+  - /trainer/regen: base
+  - /model/lora: rank64
+  - /model/trainable: loras_heads
+  - _self_
+
+experiment_name: regen_naive_ctc

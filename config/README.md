@@ -285,7 +285,10 @@ ends with its final `model.pth`, and `preset=regen/init_warmed_up` is
 `regen/base` with `model.architecture.pretrained_ckpt_path` pointing at it. The
 warmup checkpoint carries every non-base component, the copy gate included at
 the initialization it never trained, so it restores into `loras_heads` without
-a key or metadata mismatch, the way a detection checkpoint does.
+a key or metadata mismatch, the way a detection checkpoint does. Adding
+`model/trainable=full_decoder_heads` extends it to full fine-tuning instead:
+the warmup's adapters are restored first and then folded into the dense
+projections, the way `regen/base` folds the reconstruction import.
 
 ### CTC reconstruction: the (V)AE trained on the pairs
 
@@ -322,6 +325,27 @@ posterior frozen at load time and conditions on the mean; a `ctc_ae` one has
 none), and the `initialization_ckpt_path` the base preset names is ignored as
 it is for `regen/init_warmed_up`. The two-phase reconstruction evaluator does
 not apply to these runs: there is no canvas to decode.
+
+### Naive baseline: no profile at all
+
+`preset=regen/naive_ctc` is the ablation of the conditioning. It selects
+`model/architecture=non_conditioned_regen_qwen3` (`NonConditionedQwen3RegenLM`,
+a subclass of the conditioned model) with the same backbone, LoRA rank,
+trainable heads (`loras_heads`), recipe (`trainer/regen=base`) and data
+(`data/conditioned=templates_ignore_personas_v4`), but no `model/encoder`,
+`model/projector` or `initialization_ckpt_path`: the decoder reads the document
+alone, nothing is prepended, and the batch carries no encoder tensors (the
+caches' encoder column is dropped at collation). Without the target profile the
+replacement head can only learn the marginal of the values, so the run measures
+what detection and replacement owe to the conditioning. Its checkpoint is a
+`non_conditioned_regen` checkpoint that restores only into this architecture,
+and the same evaluation commands apply with `preset=regen/naive_ctc`.
+
+```bash
+bash bash_scripts/train.bash preset=regen/naive_ctc
+python -m src.edit_regen.evaluate preset=regen/naive_ctc evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/regen_naive_ctc/best_validation/model.pth
+```
 
 ### Template documents
 
@@ -475,7 +499,7 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/{base,detection,replacement_warmup,init_warmed_up}.yaml
+│   │   ├── regen/{base,detection,ignore,naive_ctc,replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
 │   ├── model/
@@ -494,7 +518,8 @@ config/
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
-│       └── conditioned/{natural_500k,templates,natural_templates,replacement_warmup}.yaml
+│       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
+│                        natural_templates,replacement_warmup,replacement_one_m}.yaml (+ *_v4 siblings)
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
@@ -506,7 +531,9 @@ config/
 
 The distinction between neighbours: a `model/backbone` config identifies a
 pretrained checkpoint, `model/architecture` selects the Python implementation in
-`src/edit_regen/models/`, a `data/` config selects training data and sampling
+`src/edit_regen/models/` (`profile_conditioned_regen_qwen3` and its
+unconditioned subclass `non_conditioned_regen_qwen3` are two architectures on
+one backbone), a `data/` config selects training data and sampling
 policy, and `tasks/` holds the paths and constructor settings for individually
 loadable tasks. The pool cache is built by
 `bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by

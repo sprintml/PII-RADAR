@@ -329,6 +329,16 @@ def test_component_configs_are_none_when_the_preset_omits_them():
     assert vae["decoder_lora_config"].rank == 64
     assert vae["profile_ddim_config"] is None
 
+    # The non-conditioned ReGen keeps only the decoder groups.
+    naive = component_configs_from_config(compose_config(overrides=["preset=regen/naive_ctc"]))
+    assert naive["decoder_lora_config"].rank == 64
+    assert naive["trainable_components_config"] is not None
+    assert all(
+        value is None
+        for key, value in naive.items()
+        if key not in {"decoder_lora_config", "trainable_components_config"}
+    )
+
 
 def test_list_params_marks_exactly_the_keys_needing_a_plus():
     from hydra.errors import ConfigCompositionException

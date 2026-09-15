@@ -19,6 +19,7 @@ from src.edit_regen.config import (
 )
 
 from .checkpoints import (
+    load_checkpoint_metadata,
     load_model_checkpoint,
     warm_start_variational_model_checkpoint,
 )
@@ -26,7 +27,11 @@ from .profile_encoder_decoder import ProfileEncoderDecoder
 from .variational_profile_encoder_decoder import VariationalProfileEncoderDecoder
 from .vae_profile_ddim import VAEProfileDDIM
 from .deterministic_profile_ddim import DeterministicProfileDDIM
-from .regen import ProfileConditionedQwen3RegenLM, RegenTokenizer
+from .regen import (
+    NonConditionedQwen3RegenLM,
+    ProfileConditionedQwen3RegenLM,
+    RegenTokenizer,
+)
 
 STANDARD_LLM_NAMES = {
     "causal_lm",
@@ -38,6 +43,7 @@ STANDARD_LLM_NAMES = {
 }
 PROFILE_ENCODING_LLM_NAMES = {"profile_encoding_qwen3"}
 PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"profile_conditioned_regen_qwen3"}
+NON_CONDITIONED_REGEN_LLM_NAMES = {"non_conditioned_regen_qwen3"}
 VAE_PROFILE_DDIM_LLM_NAMES = {"vae_profile_ddim"}
 DETERMINISTIC_PROFILE_DDIM_LLM_NAMES = {"deterministic_profile_ddim"}
 
@@ -47,17 +53,20 @@ model_to_cfg = {
         STANDARD_LLM_NAMES
         | PROFILE_ENCODING_LLM_NAMES
         | PROFILE_CONDITIONED_REGEN_LLM_NAMES
+        | NON_CONDITIONED_REGEN_LLM_NAMES
     )
 }
 model_to_llm_for_causal_cls = {
     **{name: AutoModelForCausalLM for name in STANDARD_LLM_NAMES},
     **{name: AutoModelForCausalLM for name in PROFILE_ENCODING_LLM_NAMES},
     "profile_conditioned_regen_qwen3": ProfileConditionedQwen3RegenLM,
+    "non_conditioned_regen_qwen3": NonConditionedQwen3RegenLM,
 }
 model_to_tokenizer = {
     **{name: AutoTokenizer for name in STANDARD_LLM_NAMES},
     **{name: AutoTokenizer for name in PROFILE_ENCODING_LLM_NAMES},
     **{name: RegenTokenizer for name in PROFILE_CONDITIONED_REGEN_LLM_NAMES},
+    **{name: RegenTokenizer for name in NON_CONDITIONED_REGEN_LLM_NAMES},
 }
 
 
@@ -119,6 +128,25 @@ def initialization_required(model_args: ModelArguments, components) -> bool:
     if model_args.pretrained_ckpt_path is not None:
         return False
     return not {"encoder", "projector"} <= components
+
+
+def trained_adapters_fold(model_args: ModelArguments, components) -> bool:
+    """Whether the trained checkpoint restores before ``full_decoder`` folds the LoRA.
+
+    ``full_decoder`` folds whatever adapters the decoder carries into its dense
+    projections and then trains the whole LM. A trained checkpoint that still
+    holds explicit adapters -- the replacement warmup, or any finished LoRA
+    stage -- is therefore restored first, so extending it to full fine-tuning
+    folds its adapters exactly as ``preset=regen/base`` folds the
+    reconstruction import. A dense (``merged_full``) checkpoint restores after
+    the fold, into the dense keys it carries. A ``fresh_loras`` checkpoint's
+    adapters sit on a merged prior this treatment does not rebuild, so it is
+    left to the identity check to refuse.
+    """
+    if model_args.pretrained_ckpt_path is None or "full_decoder" not in set(components):
+        return False
+    metadata = load_checkpoint_metadata(model_args.pretrained_ckpt_path)
+    return metadata.get("decoder_state") == "explicit_lora"
 
 
 def load_model_and_tokenizer(
@@ -262,6 +290,7 @@ def load_model_and_tokenizer(
     }
     profile_encoding = llm_name in PROFILE_ENCODING_LLM_NAMES
     profile_conditioned_regen = llm_name in PROFILE_CONDITIONED_REGEN_LLM_NAMES
+    non_conditioned_regen = llm_name in NON_CONDITIONED_REGEN_LLM_NAMES
     uses_profile_stack = profile_encoding or profile_conditioned_regen
     if uses_profile_stack:
         if profile_encoder_config is None or profile_projector_config is None:
@@ -371,6 +400,7 @@ def load_model_and_tokenizer(
     model = model_cls.from_pretrained(model_args.model_name_or_path, **model_kwargs)
     if hasattr(tokenizer, "copy_token_id"):
         model.copy_token_id = int(tokenizer.copy_token_id)
+    checkpoint_restored = False
     if profile_encoding:
         profile_model_cls = (
             VariationalProfileEncoderDecoder
@@ -447,10 +477,42 @@ def load_model_and_tokenizer(
                 model_args.initialization_ckpt_path
             )
             model_args.initialization_ckpt_path = str(initialized)
+        if trained_adapters_fold(model_args, components):
+            restored = load_model_checkpoint(model, model_args.pretrained_ckpt_path)
+            model_args.pretrained_ckpt_path = str(restored)
+            checkpoint_restored = True
         model.finalize_trainability()
         model.encoder_tokenizer = encoder_tokenizer
+    elif non_conditioned_regen:
+        if decoder_lora_config is None or trainable_components_config is None:
+            raise ValueError(
+                "Non-conditioned ReGen requires decoder_lora and "
+                "trainable_components configuration groups"
+            )
+        if model_args.initialization_ckpt_path is not None:
+            raise ValueError(
+                "Non-conditioned ReGen has no conditioning stack to initialize; "
+                "drop initialization_ckpt_path (a trained run restores through "
+                "pretrained_ckpt_path)"
+            )
+        from src.edit_regen.data.cache_utils import tokenizer_fingerprint
+
+        model.attach_regen_heads(
+            decoder_lora_config=decoder_lora_config,
+            trainable_config=trainable_components_config,
+            base_model_name_or_path=model_args.model_name_or_path,
+            qwen_revision=model_args.revision,
+            tokenizer_fingerprint=tokenizer_fingerprint(tokenizer),
+            upsample_factor=model_args.upsample_factor,
+            slot_token_id=tokenizer.pad_token_id,
+        )
+        if trained_adapters_fold(model_args, trainable_components_config.components):
+            restored = load_model_checkpoint(model, model_args.pretrained_ckpt_path)
+            model_args.pretrained_ckpt_path = str(restored)
+            checkpoint_restored = True
+        model.finalize_trainability()
     print(f"Initialized model from {model_args.model_name_or_path}.")
-    if model_args.pretrained_ckpt_path is not None:
+    if model_args.pretrained_ckpt_path is not None and not checkpoint_restored:
         checkpoint_path = load_model_checkpoint(
             model,
             model_args.pretrained_ckpt_path,

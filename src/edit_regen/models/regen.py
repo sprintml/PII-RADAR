@@ -1,4 +1,4 @@
-"""Profile-conditioned bidirectional ReGen on Qwen3, and its tokenizer.
+"""Profile-conditioned bidirectional ReGen on Qwen3, its unconditioned ablation, and the tokenizer.
 
 One pass, one position per source token. The bidirectional decoder reads
 ``[profile prefix | document]`` once; the copy gate scores each token's state.
@@ -964,3 +964,145 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
             if include:
                 selected[name] = value
         return selected
+
+
+class NonConditionedQwen3RegenLM(ProfileConditionedQwen3RegenLM):
+    """The same ReGen heads and objective with no profile stack: an ablation.
+
+    The decoder reads the document alone; there is no encoder, projector or
+    posterior, so no projected-profile prefix and nothing to warm start from a
+    reconstruction adapter. Without the target profile the replacement head
+    can only learn the marginal of the values, so the run measures what
+    detection and replacement owe to the conditioning. Everything else --
+    LoRAs, copy gate, ``frame_expand``, the PAD-blank CTC, ``generate`` -- is
+    inherited unchanged.
+    """
+
+    # Every training and evaluation entry point reads this off the model.
+    encoder_tokenizer = None
+
+    def attach_regen_heads(
+        self,
+        *,
+        decoder_lora_config: DecoderLoRAConfig,
+        trainable_config: TrainableComponentsConfig,
+        base_model_name_or_path: str,
+        qwen_revision: str | None,
+        tokenizer_fingerprint: str,
+        upsample_factor: int = 2,
+        slot_token_id: int | None = None,
+    ) -> None:
+        """Attach the decoder LoRAs and the frame expansion; no conditioning stack."""
+        if hasattr(self, "decoder_lora_inventory"):
+            raise RuntimeError("ReGen heads are already attached")
+        decoder_lora_config.validate()
+        trainable_config.validate()
+        needs_stack = {"encoder", "projector", "posterior", "fresh_loras"} & set(
+            trainable_config.components
+        )
+        if needs_stack:
+            raise ValueError(
+                f"{sorted(needs_stack)} need a profile stack; a non-conditioned "
+                "ReGen has none"
+            )
+        self.decoder_lora_inventory: LoRAInventory = inject_qwen_attention_lora(
+            self,
+            rank=decoder_lora_config.rank,
+            alpha=decoder_lora_config.alpha,
+            dropout=decoder_lora_config.dropout,
+            targets=decoder_lora_config.targets,
+            expected_layers=(
+                28
+                if str(base_model_name_or_path).rstrip("/").endswith("Qwen3-0.6B")
+                else None
+            ),
+        )
+        self.base_model_name_or_path = str(base_model_name_or_path)
+        self.qwen_revision = qwen_revision
+        self.tokenizer_fingerprint = tokenizer_fingerprint
+        self.trainable_components = tuple(trainable_config.components)
+        self.lora_merged = False
+        self.prior_lora_merged = False
+        self.initialization_ancestry: dict[str, object] = {}
+        self._attach_frame_expansion(upsample_factor, slot_token_id)
+
+    def attach_profile_conditioning(self, **kwargs) -> None:
+        del kwargs
+        raise RuntimeError("A non-conditioned ReGen has no profile stack to attach")
+
+    def encode_profile(
+        self,
+        encoder_input_ids=None,
+        encoder_attention_mask=None,
+        profile_code=None,
+    ) -> tuple[None, None]:
+        """There is no latent: refuse profile inputs rather than drop them."""
+        if encoder_input_ids is not None or profile_code is not None:
+            raise ValueError(
+                "Non-conditioned ReGen conditions on nothing; it takes no "
+                "encoder_input_ids or profile_code"
+            )
+        del encoder_attention_mask
+        return None, None
+
+    def backbone_states(
+        self, input_ids, attention_mask, latent: Tensor | None, **kwargs
+    ) -> Tensor:
+        """Run the document alone through Qwen; return the token states."""
+        if latent is not None:
+            raise ValueError("Non-conditioned ReGen takes no profile latent")
+        if input_ids is None or input_ids.ndim != 2:
+            raise ValueError("ReGen requires story input_ids shaped [B, T]")
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids)
+        elif attention_mask.shape != input_ids.shape:
+            raise ValueError("Story attention mask must match story inputs")
+        # The same left-padding convention as the conditioned pass, minus the prefix.
+        position_ids = attention_mask.long().cumsum(dim=1) - 1
+        position_ids.masked_fill_(~attention_mask.bool(), 0)
+        limit = getattr(self.config, "max_position_embeddings", None)
+        if limit is not None and int(attention_mask.sum(dim=1).max()) > int(limit):
+            raise ValueError("Sequence exceeds Qwen position limit")
+
+        kwargs.pop("return_dict", None)
+        kwargs.pop("use_cache", None)
+        return self.get_decoder()(
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            inputs_embeds=self.get_input_embeddings()(input_ids),
+            use_cache=False,
+            return_dict=True,
+            **kwargs,
+        ).last_hidden_state
+
+    def prepare_checkpoint_load(self, metadata: Mapping) -> None:
+        """Only a non-conditioned checkpoint fits: a conditioned one carries a stack."""
+        if metadata.get("checkpoint_type") != "non_conditioned_regen":
+            raise ValueError(
+                "Non-conditioned ReGen restores only non_conditioned_regen "
+                f"checkpoints, not {metadata.get('checkpoint_type')!r}"
+            )
+
+    def checkpoint_metadata(self) -> dict[str, object]:
+        """Return identity metadata: the conditioned set minus every stack key."""
+        return {
+            "checkpoint_type": "non_conditioned_regen",
+            "format_version": 1,
+            "base_model_name_or_path": self.base_model_name_or_path,
+            "qwen_revision": self.qwen_revision,
+            "qwen_attention_mode": "bidirectional",
+            "tokenizer_fingerprint": self.tokenizer_fingerprint,
+            "decoder_state": self._decoder_state(),
+            "lora_topology": {
+                "rank": self.decoder_lora_inventory.rank,
+                "alpha": self.decoder_lora_inventory.alpha,
+                "dropout": self.decoder_lora_inventory.dropout,
+                "targets": list(self.decoder_lora_inventory.targets),
+                "modules": len(self.decoder_lora_inventory.module_names),
+            },
+            "trainable_components": list(self.trainable_components),
+            "initialization_ancestry": dict(self.initialization_ancestry),
+            "objective": "single-pass-expanded-ctc-v1",
+            "upsample_factor": int(self.upsample_factor),
+            "slot_token_id": self.slot_token_id,
+        }
