@@ -1,0 +1,14 @@
+# @package data
+
+# Profile pairs: a random source profile as the document, the target profile
+# as the conditioning, every value a replacement. The warmup before the
+# template documents; same variable-length contract as templates.
+name: replacement_warmup_one_m
+tasks:
+  - replacement_warmup_train
+num_samples: 1000000
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - replacement_warmup_validation
+eval_num_samples: null
