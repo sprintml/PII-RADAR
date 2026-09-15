@@ -31,6 +31,7 @@ from .regen import (
     NonConditionedQwen3RegenLM,
     ProfileConditionedQwen3RegenLM,
     RegenTokenizer,
+    TextProfileConditionedQwen3RegenLM,
 )
 
 STANDARD_LLM_NAMES = {
@@ -44,6 +45,7 @@ STANDARD_LLM_NAMES = {
 PROFILE_ENCODING_LLM_NAMES = {"profile_encoding_qwen3"}
 PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"profile_conditioned_regen_qwen3"}
 NON_CONDITIONED_REGEN_LLM_NAMES = {"non_conditioned_regen_qwen3"}
+TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"text_profile_conditioned_regen_qwen3"}
 VAE_PROFILE_DDIM_LLM_NAMES = {"vae_profile_ddim"}
 DETERMINISTIC_PROFILE_DDIM_LLM_NAMES = {"deterministic_profile_ddim"}
 
@@ -54,6 +56,7 @@ model_to_cfg = {
         | PROFILE_ENCODING_LLM_NAMES
         | PROFILE_CONDITIONED_REGEN_LLM_NAMES
         | NON_CONDITIONED_REGEN_LLM_NAMES
+        | TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
     )
 }
 model_to_llm_for_causal_cls = {
@@ -61,12 +64,14 @@ model_to_llm_for_causal_cls = {
     **{name: AutoModelForCausalLM for name in PROFILE_ENCODING_LLM_NAMES},
     "profile_conditioned_regen_qwen3": ProfileConditionedQwen3RegenLM,
     "non_conditioned_regen_qwen3": NonConditionedQwen3RegenLM,
+    "text_profile_conditioned_regen_qwen3": TextProfileConditionedQwen3RegenLM,
 }
 model_to_tokenizer = {
     **{name: AutoTokenizer for name in STANDARD_LLM_NAMES},
     **{name: AutoTokenizer for name in PROFILE_ENCODING_LLM_NAMES},
     **{name: RegenTokenizer for name in PROFILE_CONDITIONED_REGEN_LLM_NAMES},
     **{name: RegenTokenizer for name in NON_CONDITIONED_REGEN_LLM_NAMES},
+    **{name: RegenTokenizer for name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES},
 }
 
 
@@ -291,6 +296,7 @@ def load_model_and_tokenizer(
     profile_encoding = llm_name in PROFILE_ENCODING_LLM_NAMES
     profile_conditioned_regen = llm_name in PROFILE_CONDITIONED_REGEN_LLM_NAMES
     non_conditioned_regen = llm_name in NON_CONDITIONED_REGEN_LLM_NAMES
+    text_profile_conditioned_regen = llm_name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
     uses_profile_stack = profile_encoding or profile_conditioned_regen
     if uses_profile_stack:
         if profile_encoder_config is None or profile_projector_config is None:
@@ -483,16 +489,19 @@ def load_model_and_tokenizer(
             checkpoint_restored = True
         model.finalize_trainability()
         model.encoder_tokenizer = encoder_tokenizer
-    elif non_conditioned_regen:
+    elif non_conditioned_regen or text_profile_conditioned_regen:
+        # Neither has a profile stack: the non-conditioned ablation reads the
+        # document alone, the text-conditioned variant reads the profile as
+        # tokens of the same row, closed by EOS.
         if decoder_lora_config is None or trainable_components_config is None:
             raise ValueError(
-                "Non-conditioned ReGen requires decoder_lora and "
+                "A ReGen without a profile stack requires decoder_lora and "
                 "trainable_components configuration groups"
             )
         if model_args.initialization_ckpt_path is not None:
             raise ValueError(
-                "Non-conditioned ReGen has no conditioning stack to initialize; "
-                "drop initialization_ckpt_path (a trained run restores through "
+                "A ReGen without a profile stack has nothing to initialize; drop "
+                "initialization_ckpt_path (a trained run restores through "
                 "pretrained_ckpt_path)"
             )
         from src.edit_regen.data.cache_utils import tokenizer_fingerprint
@@ -505,6 +514,11 @@ def load_model_and_tokenizer(
             tokenizer_fingerprint=tokenizer_fingerprint(tokenizer),
             upsample_factor=model_args.upsample_factor,
             slot_token_id=tokenizer.pad_token_id,
+            **(
+                {"profile_separator_id": tokenizer.eos_token_id}
+                if text_profile_conditioned_regen
+                else {}
+            ),
         )
         if trained_adapters_fold(model_args, trainable_components_config.components):
             restored = load_model_checkpoint(model, model_args.pretrained_ckpt_path)

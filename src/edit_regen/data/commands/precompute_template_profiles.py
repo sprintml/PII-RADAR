@@ -98,6 +98,11 @@ def main() -> None:
              "the personas a template tells apart share the source and target profile.",
     )
     parser.add_argument(
+        "--text-profile", action="store_true",
+        help="Write the text-conditioned generation: the target profile in Qwen tokens, closed "
+             "by EOS, before each document in input_ids, and no ModernBERT column.",
+    )
+    parser.add_argument(
         "--limit-per-source", type=int, default=None,
         help="Cap matching templates per source; for smoke builds.",
     )
@@ -117,7 +122,8 @@ def main() -> None:
         f"anglophone_profiles={args.anglophone_profiles:,} "
         f"upsample_factor={args.upsample_factor} "
         f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
-        f"personas={'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'}",
+        f"personas={'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'} "
+        f"profile={'text prefix' if args.text_profile else 'ModernBERT column'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
@@ -139,6 +145,7 @@ def main() -> None:
         max_document_tokens=args.max_document_tokens,
         single_persona=args.single_persona,
         ignore_personas=args.ignore_personas,
+        text_profile=args.text_profile,
         limit_per_source=args.limit_per_source,
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),

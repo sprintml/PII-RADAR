@@ -201,6 +201,7 @@ def evaluate_detection_phase(
         dataset, collator = load_gate_dataset(
             data_args, tokenizer, model.encoder_tokenizer, task=task,
             num_samples=num_samples,
+            profile_prefix=bool(getattr(model, "profile_prefix", False)),
         )
         if task == HOLDOUT_TASK:
             # The manifest can be rebuilt; the holdout's headline claim -- that
@@ -254,8 +255,16 @@ def evaluate_detection_phase(
         if phase == "paired":
             from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
             from src.edit_regen.data.natural import CachedNaturalProfileDataset
+            from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
 
-            paired = CachedNaturalProfileDataset(
+            # The text-conditioned ReGen pairs with the cache that carries the
+            # profile inside the rows; each reader refuses the other's cache.
+            reader = (
+                CachedTextProfileTemplateDataset
+                if getattr(model, "profile_prefix", False)
+                else CachedNaturalProfileDataset
+            )
+            paired = reader(
                 cache_path=paired_cache, split="validation", tokenizer=tokenizer,
                 encoder_tokenizer=model.encoder_tokenizer,
             )

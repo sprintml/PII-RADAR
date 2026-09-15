@@ -146,6 +146,7 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
         if metadata.get("checkpoint_type") in {
             "profile_conditioned_regen",
             "non_conditioned_regen",
+            "text_profile_conditioned_regen",
         }:
             metadata["state_dict_sha256"] = state_dict_sha256(state_dict)
         if metadata.get("checkpoint_type") == "vae_profile_ddim":
@@ -272,10 +273,15 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                         "state_dict_sha256",
                     }
                 )
-            elif checkpoint_type == "non_conditioned_regen" and version == 1:
+            elif checkpoint_type in {
+                "non_conditioned_regen",
+                "text_profile_conditioned_regen",
+            } and version == 1:
+                # The two stack-free ReGens share one envelope; checkpoint_type
+                # is an identity key, so neither restores into the other.
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
-                    raise ValueError("Non-conditioned ReGen checkpoint hash is invalid")
+                    raise ValueError("Stack-free ReGen checkpoint hash is invalid")
                 identity_keys = tuple(
                     key
                     for key in expected_metadata

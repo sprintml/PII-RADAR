@@ -125,8 +125,13 @@ def instantiate_task(
     encoder_tokenizer=None,
     num_samples: int | None = None,
     registry: Mapping[str, Mapping[str, Any]] | None = None,
+    profile_prefix: bool = False,
 ):
-    """Instantiate one configured task with explicit sample-count precedence."""
+    """Instantiate one configured task with explicit sample-count precedence.
+
+    ``profile_prefix`` asks a conditioned benchmark to prepend the drawn profile
+    to the document in decoder tokens (the text-conditioned ReGen's layout).
+    """
     registry = TASKS if registry is None else registry
     if task_name not in registry:
         raise KeyError(f"Unknown dataset task {task_name!r}")
@@ -145,6 +150,8 @@ def instantiate_task(
         config["tokenizer"] = tokenizer
     if encoder_tokenizer is not None:
         config["encoder_tokenizer"] = encoder_tokenizer
+    if profile_prefix:
+        config["profile_prefix"] = True
     return resolve_target(target)(args=args, **config)
 
 

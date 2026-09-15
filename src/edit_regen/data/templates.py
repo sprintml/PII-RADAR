@@ -84,6 +84,7 @@ from .natural import (
     CachedNaturalProfileDataset,
     Replacement,
     natural_arrow_schema,
+    normalize_pii_positions,
     render_replacements,
     required_upsample_factor,
     tokenize_pair,
@@ -114,6 +115,10 @@ TEMPLATE_ALGORITHM = "template-profile-independent-spans-v4"
 # still satisfies the row layout and the upsampling contract this reader
 # checks, and the two can be trained on side by side.
 TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3", TEMPLATE_ALGORITHM)
+# The text-conditioned generation renders the same documents, but every row is
+# ``[target profile in Qwen tokens, EOS, document, EOS]`` with labels -100 over
+# the profile. Its row layout differs, so only its own reader loads it.
+TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v1"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
@@ -552,7 +557,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
 
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, use_fast=True)
-    encoder = AutoTokenizer.from_pretrained(
+    encoder = None if config["text_profile"] else AutoTokenizer.from_pretrained(
         MODERNBERT_REPOSITORY, revision=MODERNBERT_REVISION, use_fast=True, padding_side="right"
     )
     anglophone = int(config["anglophone_profiles"])
@@ -568,12 +573,47 @@ def _init_worker(config: Mapping[str, Any]) -> None:
                    upsample_factor=int(config["upsample_factor"]),
                    max_document_tokens=int(config["max_document_tokens"]),
                    single_persona=bool(config["single_persona"]),
+                   text_profile=bool(config["text_profile"]),
                    subject=None if config["ignore_personas"] else SUBJECT_PERSONA)
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
     digest = hashlib.sha256(document_id.encode("utf-8")).hexdigest()
     return "validation" if int(digest, 16) % 100 < validation_percent else "train"
+
+
+def text_profile_arrow_schema() -> pa.Schema:
+    """The natural row layout with the profile inside the sequence.
+
+    ``labels`` is signed so ``-100`` can mark the profile, ``encoder_input_ids``
+    is gone (the profile is in ``input_ids``) and ``profile_length`` records
+    where the document starts. ``edit_spans`` and ``pii_positions`` stay in
+    document coordinates: the model resolves them against the columns after
+    the profile's EOS, and the gate evaluators measure their padding offset
+    from the label masks, which exclude the profile.
+    """
+    fields = []
+    for field in natural_arrow_schema():
+        if field.name == "labels":
+            fields.append(pa.field("labels", pa.list_(pa.int32())))
+        elif field.name == "encoder_input_ids":
+            fields.append(pa.field("profile_length", pa.uint32()))
+        else:
+            fields.append(field)
+    return pa.schema(fields)
+
+
+def qwen_profile_ids(profile: Mapping[str, Any], qwen, keys, *, grammar=None) -> list[int]:
+    """Qwen ids of ``profile`` rendered over ``keys`` in that order, closed by EOS.
+
+    Built exactly as the 10M pool cache builds its ``input_ids``, so a pool row
+    can stand in for this prefix when a benchmark is conditioned at evaluation.
+    """
+    if qwen.eos_token_id is None:
+        raise RuntimeError("The Qwen tokenizer must define an EOS token")
+    text, _ = render_profile(profile, keys, grammar=grammar)
+    ids = [int(value) for value in qwen(text, add_special_tokens=False)["input_ids"]]
+    return [*ids, int(qwen.eos_token_id)]
 
 
 def encoder_profile_ids(profile: Mapping[str, Any], encoder, keys, *, grammar=None) -> list[int]:
@@ -643,7 +683,10 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts["skipped_token_alignment"] += 1
             continue
         edits = pair["edit_spans"]
-        document_tokens = len(pair["input_ids"])
+        # The text-conditioned row carries the target profile before the
+        # document, so the position cap counts both.
+        profile_ids = qwen_profile_ids(target_profile, qwen, keys) if _WORKER["text_profile"] else []
+        document_tokens = len(profile_ids) + len(pair["input_ids"])
         if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
             counts["skipped_document_too_long"] += 1
             continue
@@ -651,18 +694,32 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         if required_factor > _WORKER["upsample_factor"]:
             counts["skipped_replacement_too_long"] += 1
             continue
-        records[split].append({
+        record = {
             "source_index": int(row["_source_index"]), "document_id": document_id,
             "input_profile_id": source_identity_, "label_profile_id": target_identity,
             "length": pair["length"], "input_ids": pair["input_ids"], "labels": pair["labels"],
             "target_input_ids": pair["target_input_ids"],
-            "encoder_input_ids": encoder_profile_ids(target_profile, encoder, keys),
             "pii_positions": list(pair["pii_positions"].items()),
             "edit_spans": edits, "char_spans": pair["char_spans"],
             "source_text": source_text, "target_text": target_text,
-        })
+        }
+        if _WORKER["text_profile"]:
+            # -100 is the ignore index: the profile is context, never a gate
+            # target. Spans and positions keep their document coordinates.
+            record.update(
+                input_ids=[*profile_ids, *pair["input_ids"]],
+                labels=[-100] * len(profile_ids) + pair["labels"],
+                length=len(profile_ids) + pair["length"],
+                profile_length=len(profile_ids),
+            )
+        else:
+            record["encoder_input_ids"] = encoder_profile_ids(target_profile, encoder, keys)
+        records[split].append(record)
         prefix = f"{split}/"
         counts[prefix + "documents"] += 1
+        if profile_ids:
+            counts[prefix + "profile_tokens"] += len(profile_ids)
+            bump(split, "max_profile_tokens", len(profile_ids))
         counts[prefix + f"documents_{row['source']}"] += 1
         counts[prefix + "source_tokens"] += len(pair["input_ids"])
         counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
@@ -787,11 +844,17 @@ def build_template_profile_cache(
     max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
     single_persona: bool = False,
     ignore_personas: bool = False,
+    text_profile: bool = False,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
 ) -> dict[str, Any]:
-    """Build the template-profile cache and publish it atomically."""
+    """Build the template-profile cache and publish it atomically.
+
+    ``text_profile`` writes the text-conditioned generation: the target profile
+    in Qwen tokens, closed by EOS, before each document in ``input_ids``, with
+    no ModernBERT column (see :func:`text_profile_arrow_schema`).
+    """
     from src.edit_regen.models.regen import RegenTokenizer
 
     if not sources or not subsets:
@@ -813,11 +876,11 @@ def build_template_profile_cache(
     workers = max(1, int(workers))
 
     qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, use_fast=True)
-    encoder = AutoTokenizer.from_pretrained(
+    encoder = None if text_profile else AutoTokenizer.from_pretrained(
         MODERNBERT_REPOSITORY, revision=MODERNBERT_REVISION, use_fast=True, padding_side="right"
     )
     shards_by_source = {source: template_shards(templates_root, source) for source in sources}
-    arrow_schema = natural_arrow_schema()
+    arrow_schema = text_profile_arrow_schema() if text_profile else natural_arrow_schema()
     started = time.monotonic()
 
     with atomic_cache_directory(destination, force=force) as staging, \
@@ -838,6 +901,7 @@ def build_template_profile_cache(
             "max_document_tokens": int(max_document_tokens),
             "single_persona": bool(single_persona),
             "ignore_personas": bool(ignore_personas),
+            "text_profile": bool(text_profile),
             "anglophone_profiles": int(anglophone_profiles),
             "anglophone_seed": int(anglophone_seed),
         }
@@ -905,16 +969,28 @@ def build_template_profile_cache(
         manifest = {
             "complete": True,
             "schema_version": NATURAL_SCHEMA_VERSION,
-            "algorithm": TEMPLATE_ALGORITHM,
+            "algorithm": TEXT_PROFILE_TEMPLATE_ALGORITHM if text_profile else TEMPLATE_ALGORITHM,
             "build_command": build_command,
             "split_counts": dict(written),
             "seed": int(seed),
             "qwen_repository": QWEN_REPOSITORY,
             "qwen_revision": QWEN_REVISION,
             "qwen_tokenizer_fingerprint": tokenizer_fingerprint(qwen),
-            "encoder_repository": MODERNBERT_REPOSITORY,
-            "encoder_revision": MODERNBERT_REVISION,
-            "encoder_tokenizer_fingerprint": tokenizer_fingerprint(encoder),
+            **(
+                {
+                    "profile_tokenizer": "qwen",
+                    "profile_separator_id": int(qwen.eos_token_id),
+                    "input_layout": (
+                        "profile EOS document EOS; labels -100 over the profile and its "
+                        "EOS; edit_spans and pii_positions in document coordinates"
+                    ),
+                }
+                if text_profile else {
+                    "encoder_repository": MODERNBERT_REPOSITORY,
+                    "encoder_revision": MODERNBERT_REVISION,
+                    "encoder_tokenizer_fingerprint": tokenizer_fingerprint(encoder),
+                }
+            ),
             "profile_schema": schema.name,
             "profile_keys": list(schema.keys),
             "profile_serialization": schema.serialization,
@@ -935,6 +1011,7 @@ def build_template_profile_cache(
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
                 "single_persona": bool(single_persona),
                 "ignore_personas": bool(ignore_personas),
+                "text_profile": bool(text_profile),
                 "birth_cue": BIRTH_CUE.pattern,
                 "birth_cue_window": BIRTH_CUE_WINDOW,
                 "limit_per_source": limit_per_source,
@@ -1024,6 +1101,25 @@ class CachedTemplateProfileDataset(CachedNaturalProfileDataset):
         )
 
 
+class CachedTextProfileTemplateDataset(CachedTemplateProfileDataset):
+    """The reader over a text-conditioned template cache: the profile is in the row.
+
+    Only the text-conditioned ReGen reads these rows correctly, and it reads no
+    other cache: the model and this reader both declare ``profile_prefix`` and
+    the data bundle refuses a mismatch.
+    """
+
+    algorithm = TEXT_PROFILE_TEMPLATE_ALGORITHM
+    readable_algorithms = (TEXT_PROFILE_TEMPLATE_ALGORITHM,)
+    arrow_schema = staticmethod(text_profile_arrow_schema)
+    profile_prefix = True
+
+    def __getitem__(self, index):
+        row = self._rows[self._index.resolve(index)]
+        return {**row, "user_id": row["input_profile_id"], "label_user_id": row["label_profile_id"],
+                "pii_positions": normalize_pii_positions(row["pii_positions"])}
+
+
 __all__ = [
     "ADDRESS_SHAPES",
     "ADDRESS_SHAPE_FIELDS",
@@ -1037,7 +1133,9 @@ __all__ = [
     "SUBJECT_PERSONA",
     "TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHMS",
+    "TEXT_PROFILE_TEMPLATE_ALGORITHM",
     "CachedTemplateProfileDataset",
+    "CachedTextProfileTemplateDataset",
     "ProfilePool",
     "Slot",
     "annotates_other_personas",
@@ -1045,6 +1143,8 @@ __all__ = [
     "document_split",
     "encoder_profile_ids",
     "materialize_pool",
+    "qwen_profile_ids",
+    "text_profile_arrow_schema",
     "profile_cache_manifests",
     "plan_template",
     "address_groups",

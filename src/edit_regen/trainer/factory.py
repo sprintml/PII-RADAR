@@ -75,6 +75,9 @@ def _get_trainer(
         }
         else None
     )
+    # The text-conditioned ReGen reads the profile as tokens of the row; its
+    # caches are built that way and no other model may read them.
+    profile_prefix = bool(getattr(model, "profile_prefix", False))
     bundle = build_data_bundle(
         data_args=data_args,
         tokenizer=tokenizer,
@@ -83,6 +86,7 @@ def _get_trainer(
         # The model already validated and resolved this from config; reading it
         # back keeps one source of truth for the cache capacity check.
         upsample_factor=getattr(model, "upsample_factor", None),
+        profile_prefix=profile_prefix,
     )
     eval_dataset = None
     if data_mode is DataMode.VAE_PROFILE_DDIM:
@@ -158,6 +162,7 @@ def _attach_replacement_validation(
         mode=DataMode.PROFILE_CONDITIONED_REGEN,
         encoder_tokenizer=encoder_tokenizer,
         upsample_factor=model.upsample_factor,
+        profile_prefix=bool(getattr(model, "profile_prefix", False)),
     ).dataset
     every = int(training_args.replacement_eval_steps)
     samples = int(training_args.replacement_eval_samples)

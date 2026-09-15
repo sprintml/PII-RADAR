@@ -347,6 +347,41 @@ python -m src.edit_regen.evaluate preset=regen/naive_ctc evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/regen_naive_ctc/best_validation/model.pth
 ```
 
+### Text-profile conditioning: the profile in the row
+
+`preset=regen/text_profile_ctc` conditions without an encoder: it selects
+`model/architecture=text_profile_conditioned_regen_qwen3`
+(`TextProfileConditionedQwen3RegenLM`, a subclass of the conditioned model) with
+the same backbone, LoRA rank, `loras_heads` and `trainer/regen=base`, and the
+target profile is rendered as text -- the 10M pool's rendering, 21 fields in
+schema order, `key:value; key:value` -- tokenized by the decoder's own tokenizer
+and placed before the document in the same row, closed by EOS:
+`[profile tokens, EOS, document tokens, EOS]`. The bidirectional decoder reads
+the whole row; the copy gate, its losses, the counts and `generate` read only the
+positions after the row's first EOS, so the profile is context and never a
+target, `generate` returns the document alone, and `edit_spans`/`pii_positions`
+keep their document coordinates. No `model/encoder`, `model/projector` or
+`initialization_ckpt_path`.
+
+This layout needs its own cache generation,
+`data/conditioned=templates_ignore_personas_v4_text_profile` (the v4
+ignore-personas documents and profiles, rebuilt with `--text-profile`): rows carry
+the prefix inside `input_ids`, `-100` labels over it, `profile_length`, and no
+ModernBERT column, and only `CachedTextProfileTemplateDataset` reads them (the
+data bundle refuses a text cache under any other ReGen, and vice versa). At
+evaluation the detection benchmarks prepend the drawn 10M pool profile's stored
+Qwen ids the same way. Its checkpoint is a `text_profile_conditioned_regen`
+checkpoint that restores only into this architecture; the matched/shuffled
+conditioning control does not apply (there are no encoder tensors to swap).
+
+```bash
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas \
+  --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
+bash bash_scripts/train.bash preset=regen/text_profile_ctc
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/best_validation/model.pth
+```
+
 ### Template documents
 
 `data/conditioned=templates` trains the same recipe on the OpenPII and
@@ -499,7 +534,7 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/{base,detection,ignore,naive_ctc,replacement_warmup,init_warmed_up}.yaml
+│   │   ├── regen/{base,detection,ignore,naive_ctc,text_profile_ctc,replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
 │   ├── model/
@@ -519,7 +554,8 @@ config/
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
 │       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
-│                        natural_templates,replacement_warmup,replacement_one_m}.yaml (+ *_v4 siblings)
+│                        natural_templates,replacement_warmup,replacement_one_m}.yaml
+│                       (+ *_v4 siblings and templates_ignore_personas_v4_text_profile)
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
@@ -531,9 +567,10 @@ config/
 
 The distinction between neighbours: a `model/backbone` config identifies a
 pretrained checkpoint, `model/architecture` selects the Python implementation in
-`src/edit_regen/models/` (`profile_conditioned_regen_qwen3` and its
-unconditioned subclass `non_conditioned_regen_qwen3` are two architectures on
-one backbone), a `data/` config selects training data and sampling
+`src/edit_regen/models/` (`profile_conditioned_regen_qwen3` and its two
+stack-free subclasses `non_conditioned_regen_qwen3` and
+`text_profile_conditioned_regen_qwen3` are three architectures on one
+backbone), a `data/` config selects training data and sampling
 policy, and `tasks/` holds the paths and constructor settings for individually
 loadable tasks. The pool cache is built by
 `bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by

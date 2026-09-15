@@ -51,6 +51,9 @@ bash bash_scripts/train.bash preset=regen/base
 # The same objective with no profile conditioning (the ablation).
 bash bash_scripts/train.bash preset=regen/naive_ctc
 
+# The profile as text before the document, no encoder (needs the --text-profile cache).
+bash bash_scripts/train.bash preset=regen/text_profile_ctc
+
 # Or warm the replacement head up first on profile pairs (a random source
 # profile as the document, the target profile as the conditioning), then run
 # the full recipe from that checkpoint.

@@ -240,12 +240,15 @@ def evaluate_gate_model(
 
 def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
                       task: str = VALIDATION_TASK,
-                      num_samples: int | None = None):
+                      num_samples: int | None = None,
+                      profile_prefix: bool = False):
     """Use the existing pinned parser, tokenizer offsets, and source labels.
 
     Takes data arguments rather than a composed config: constructing
     ``TrainingArguments`` here would reset Accelerate's shared state and break
-    an active trainer after its first validation callback.
+    an active trainer after its first validation callback. ``profile_prefix``
+    is the text-conditioned ReGen's layout: the drawn profile goes before the
+    document in decoder tokens instead of into ``encoder_input_ids``.
     """
     from dataclasses import replace
 
@@ -257,6 +260,7 @@ def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
     dataset = instantiate_task(
         task, args=benchmark_args, tokenizer=tokenizer,
         encoder_tokenizer=encoder_tokenizer, num_samples=num_samples,
+        profile_prefix=profile_prefix,
     )
     collator = ProfileConditionedRegenDataCollator(
         tokenizer=tokenizer, encoder_tokenizer=encoder_tokenizer, mlm=False

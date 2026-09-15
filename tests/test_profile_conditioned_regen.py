@@ -30,6 +30,7 @@ from src.edit_regen.models.regen import (
     NonConditionedQwen3RegenLM,
     ProfileConditionedQwen3RegenLM,
     RegenLMOutput,
+    TextProfileConditionedQwen3RegenLM,
 )
 from src.edit_regen.trainer.profile_conditioned_regen import (
     ProfileConditionedReGenTrainer,
@@ -929,3 +930,281 @@ def test_non_conditioned_checkpoint_round_trips_and_never_crosses_the_conditione
     conditioned_checkpoint = save_model_checkpoint(conditioned, tmp_path / "conditioned")
     with pytest.raises(ValueError, match="restores only non_conditioned_regen"):
         load_model_checkpoint(_naive_model(), conditioned_checkpoint)
+
+
+# --------------------------------------------------------------------------
+# The text-conditioned variant: the profile as tokens of the row, before the document.
+# --------------------------------------------------------------------------
+
+# The tiny vocabulary's EOS stand-in; PAD is 0.
+SEPARATOR = 1
+
+
+def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row():
+    """Same objective and trainables as regen/base; the profile rides in input_ids,
+    so no encoder, projector or reconstruction adapter, and its own cache."""
+    from src.edit_regen.data.registry import TASKS
+
+    config = compose_config(overrides=["preset=regen/text_profile_ctc"])
+    assert config.experiment_name == "regen_text_profile_ctc"
+    assert config.model.architecture.name == "text_profile_conditioned_regen"
+    assert config.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"
+    assert "encoder" not in config.model and "projector" not in config.model
+    assert "initialization_ckpt_path" not in config.model.architecture
+    assert config.data.tasks == ["template_profile_ignore_personas_v4_text_profile_train"]
+    assert config.data.eval_tasks == [
+        "template_profile_ignore_personas_v4_text_profile_validation"
+    ]
+    assert tuple(config.model.trainable.components) == LORAS_HEADS
+    assert config.model.lora.rank == 64
+    assert config.trainer.name == "base"
+
+    model_args, _, training = args_from_config(config)
+    assert model_args.initialization_ckpt_path is None
+    assert model_args.upsample_factor == 2
+    assert training.trainer_class == "ProfileConditionedReGenTrainer"
+    assert training.output_dir == "outputs/regen/regen_text_profile_ctc"
+    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 0.1, 1.0)
+    assert training.replacement_validation == "detection"
+
+    components = component_configs_from_config(config)
+    assert components["profile_encoder_config"] is None
+    assert components["profile_projector_config"] is None
+    assert components["decoder_lora_config"].rank == 64
+    assert tuple(components["trainable_components_config"].components) == LORAS_HEADS
+
+    for task in (*config.data.tasks, *config.data.eval_tasks):
+        assert TASKS[task]["_target_"].endswith(".CachedTextProfileTemplateDataset")
+        assert "--ignore-personas --text-profile" in TASKS[task]["precompute_command"]
+
+
+def _text_model(components=LORAS_HEADS, separator=SEPARATOR):
+    model = TextProfileConditionedQwen3RegenLM(_qwen_config())
+    model.attach_regen_heads(
+        decoder_lora_config=DecoderLoRAConfig(rank=2),
+        trainable_config=TrainableComponentsConfig(components=components),
+        base_model_name_or_path="tiny-qwen",
+        qwen_revision=None,
+        tokenizer_fingerprint="f" * 64,
+        slot_token_id=0,
+        profile_separator_id=separator,
+    )
+    model.copy_token_id = 31
+    model.finalize_trainability()
+    return model
+
+
+def _text_batch():
+    """Two left-padded rows of ``[profile, EOS, document, EOS]``.
+
+    Row 0: profile ``[4, 5]``, document ``[2, 3, 6]``; row 1: profile ``[6]``,
+    document ``[3, 2]``. Labels ignore the profile; labels, spans and positions
+    are in document coordinates.
+    """
+    return {
+        "input_ids": torch.tensor([[4, 5, 1, 2, 3, 6, 1], [0, 0, 6, 1, 3, 2, 1]]),
+        "attention_mask": torch.tensor([[1, 1, 1, 1, 1, 1, 1], [0, 0, 1, 1, 1, 1, 1]]),
+        "labels": torch.tensor([
+            [-100, -100, -100, 31, 3, 31, 31],
+            [-100, -100, -100, -100, 3, 31, 31],
+        ]),
+        "edit_spans": [
+            [{"source_start": 1, "source_end": 2, "target_ids": [5, 6], "pii_type": "name"}],
+            [{"source_start": 0, "source_end": 1, "target_ids": [4], "pii_type": "email"}],
+        ],
+    }
+
+
+TEXT_DOCUMENT = [[False] * 3 + [True] * 4, [False] * 4 + [True] * 3]
+
+
+def test_text_conditioned_regen_reads_the_document_after_the_profile():
+    torch.manual_seed(3)
+    model = _text_model()
+    assert model.encoder_tokenizer is None and model.profile_prefix is True
+    assert model.profile_separator_id == SEPARATOR
+    assert not hasattr(model, "encoder") and not hasattr(model, "projector")
+    trainable = {name for name, value in model.named_parameters() if value.requires_grad}
+    assert trainable and all(
+        name.endswith((".lora_A", ".lora_B")) or name.startswith(("copy_gate.", "frame_expand."))
+        for name in trainable
+    )
+
+    batch = _text_batch()
+    document = model.document_mask(batch["input_ids"], batch["attention_mask"])
+    assert document.tolist() == TEXT_DOCUMENT
+
+    model.train()
+    output = model(**batch)
+    assert isinstance(output, RegenLMOutput)
+    assert output.copy_logits.shape == batch["input_ids"].shape
+    assert output.target_tokens == 3 and output.kl_loss is None
+    # The gate confusion covers the document tokens only: 4 + 3.
+    assert int(output.counts.sum()) == 7
+    (output.copy_loss + output.edit_loss + output.token_loss).backward()
+    assert model.frame_expand.weight.grad is not None
+    assert model.copy_gate.weight.grad is not None
+
+    model.eval()
+    with torch.no_grad():
+        states = model.forward_backbone(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]
+        )
+        # The whole row goes through the decoder once, one state per token,
+        # with the conditioned pass's position convention.
+        positions = batch["attention_mask"].cumsum(dim=1) - 1
+        positions.masked_fill_(~batch["attention_mask"].bool(), 0)
+        direct = model.get_decoder()(
+            inputs_embeds=model.get_input_embeddings()(batch["input_ids"]),
+            attention_mask=batch["attention_mask"],
+            position_ids=positions,
+            use_cache=False,
+            return_dict=True,
+        ).last_hidden_state
+        torch.testing.assert_close(states, direct)
+        # Left padding is invisible; the profile is not.
+        unpadded = model.forward_backbone(
+            input_ids=batch["input_ids"][1:, 2:], attention_mask=batch["attention_mask"][1:, 2:]
+        )
+        torch.testing.assert_close(states[1:, 2:], unpadded, rtol=1e-4, atol=1e-5)
+        other_profile = batch["input_ids"].clone()
+        other_profile[0, 0] = 6
+        moved = model.forward_backbone(
+            input_ids=other_profile, attention_mask=batch["attention_mask"]
+        )
+        assert not torch.allclose(moved[0, 3:], states[0, 3:])
+
+        nothing = model.generate(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"],
+            copy_threshold=0.0,
+        )
+        everything = model.generate(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"],
+            copy_threshold=1.0,
+        )
+    # generate returns the document alone and never marks the profile.
+    assert nothing.edit_mask.shape == batch["input_ids"].shape
+    assert not nothing.edit_mask.any()
+    assert nothing.sequences == [[2, 3, 6, 1], [3, 2, 1]]
+    assert everything.edit_mask.tolist() == TEXT_DOCUMENT
+    assert len(everything.sequences) == 2
+
+
+def test_text_conditioned_regen_refuses_rows_without_a_profile_and_stack_inputs():
+    model = _text_model()
+    batch = _text_batch()
+    without_separator = batch["input_ids"].clone()
+    without_separator[without_separator == SEPARATOR] = 2
+    with pytest.raises(ValueError, match="closed by EOS"):
+        model.document_mask(without_separator, batch["attention_mask"])
+    # A document-only row ends in EOS and has nothing after it: never scored silently.
+    with pytest.raises(ValueError, match="no document after its EOS"):
+        model.generate(input_ids=torch.tensor([[2, 3, 1]]))
+    with pytest.raises(ValueError, match="reads the profile from input_ids"):
+        model(**batch, encoder_input_ids=torch.tensor([[1, 4], [1, 4]]))
+    with pytest.raises(ValueError, match="reads the profile from input_ids"):
+        model.forward_backbone(input_ids=batch["input_ids"], profile_code=torch.zeros(2, 1, 8))
+    with pytest.raises(RuntimeError, match="no profile stack"):
+        model.attach_profile_conditioning(encoder_model=None)
+    for components in (
+        ("encoder", "loras", "frame_expand"),
+        ("fresh_loras", "copy_gate", "frame_expand"),
+    ):
+        with pytest.raises(ValueError, match="need a profile stack"):
+            _text_model(components)
+    with pytest.raises(ValueError, match="differ from PAD"):
+        _text_model(separator=0)
+    with pytest.raises(ValueError, match="existing token"):
+        _text_model(separator=32)
+
+
+def test_text_conditioned_optimizer_has_exactly_the_head_groups():
+    trainer = object.__new__(ProfileConditionedReGenTrainer)
+    trainer.model = _text_model()
+    trainer.optimizer = None
+    trainer.args = SimpleNamespace(
+        encoder_learning_rate=None, projector_learning_rate=None,
+        decoder_lora_learning_rate=3e-4, encoder_weight_decay=0.01,
+        decoder_lora_weight_decay=0.01, copy_gate_learning_rate=None,
+        copy_gate_weight_decay=0.0, frame_expand_learning_rate=None,
+        frame_expand_weight_decay=0.0, full_decoder_learning_rate=None,
+        full_decoder_weight_decay=0.01, posterior_learning_rate=1e-4,
+        posterior_weight_decay=0.01, learning_rate=1e-4,
+        adam_beta1=0.9, adam_beta2=0.999, adam_epsilon=1e-8,
+    )
+    optimizer = ProfileConditionedReGenTrainer.create_optimizer(trainer)
+    assert {group["name"] for group in optimizer.param_groups} == {
+        "decoder_lora", "copy_gate", "frame_expand"
+    }
+
+
+def test_span_evaluators_measure_the_text_conditioned_document():
+    """Gold spans resolve against the document mask, and the regeneration
+    length counter measures the document, not the row."""
+    from src.edit_regen.evaluation.regen.replacement import (
+        evaluate_gold_span_replacement,
+        evaluate_regeneration_model,
+    )
+
+    torch.manual_seed(6)
+    model = _text_model()
+    batch = _text_batch()
+    # Row 0's target is one token longer than its document; row 1's is not.
+    batch["other_fields"] = {"target_input_ids": [[2, 5, 6, 6, 1], [4, 2, 1]]}
+
+    def collator(items):
+        return batch
+
+    collator.tokenizer = SimpleNamespace(decode=lambda ids: " ".join(map(str, ids)))
+    diagnostic = evaluate_gold_span_replacement(
+        model=model, dataset=[None, None], collator=collator, device="cpu",
+        num_samples=2, batch_size=2,
+    )
+    assert diagnostic["spans"] == 2 and diagnostic["target_tokens"] == 3
+    # Both spans differ from their source, read at the document's columns.
+    assert diagnostic["per_field"]["name"]["changed_spans"] == 1
+    assert diagnostic["per_field"]["email"]["changed_spans"] == 1
+    regeneration = evaluate_regeneration_model(
+        model=model, dataset=[None, None], collator=collator, device="cpu",
+        batch_size=2, num_samples=2, copy_threshold=0.0,
+    )
+    assert regeneration["sample_count"] == 2
+    assert regeneration["source_target_length_mismatch_count"] == 1
+    assert regeneration["predicted_token_count"] == 7
+
+
+def test_text_conditioned_checkpoint_round_trips_and_never_crosses_the_other_regens(tmp_path):
+    torch.manual_seed(5)
+    source = _text_model()
+    metadata = source.checkpoint_metadata()
+    assert metadata["checkpoint_type"] == "text_profile_conditioned_regen"
+    assert metadata["format_version"] == 1
+    assert metadata["profile_separator_id"] == SEPARATOR
+    assert metadata["input_layout"] == "text-profile-prefix-v1"
+    assert not any(key.startswith(("encoder", "projector", "posterior")) for key in metadata)
+    checkpoint = save_model_checkpoint(source, tmp_path / "text")
+    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    assert len(saved["metadata"]["state_dict_sha256"]) == 64
+    assert all(
+        name.startswith(("copy_gate.", "frame_expand.")) or name.endswith((".lora_A", ".lora_B"))
+        for name in saved["state_dict"]
+    )
+
+    torch.manual_seed(5)
+    target = _text_model()
+    load_model_checkpoint(target, checkpoint)
+    inputs = {k: v for k, v in _text_batch().items() if k in {"input_ids", "attention_mask"}}
+    source.eval(), target.eval()
+    with torch.no_grad():
+        torch.testing.assert_close(
+            source.forward_backbone(**inputs), target.forward_backbone(**inputs)
+        )
+
+    # Neither of the other two ReGens restores it, nor it theirs.
+    with pytest.raises(ValueError, match="restores only non_conditioned_regen"):
+        load_model_checkpoint(_naive_model(), checkpoint)
+    with pytest.raises(ValueError, match="does not match the selected model"):
+        load_model_checkpoint(_ctc_model(LORAS_HEADS, variational=False), checkpoint)
+    naive_checkpoint = save_model_checkpoint(_naive_model(), tmp_path / "naive")
+    with pytest.raises(ValueError, match="restores only text_profile_conditioned_regen"):
+        load_model_checkpoint(_text_model(), naive_checkpoint)

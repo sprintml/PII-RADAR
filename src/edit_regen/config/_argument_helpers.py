@@ -208,7 +208,11 @@ def _validate_and_constrain(
     data_args.pack_conversations = False
     if training_args.trainer_class == "auto":
         llm_name = str(model_args.llm_name or "")
-        if llm_name.startswith(("profile_conditioned_regen_", "non_conditioned_regen_")):
+        if llm_name.startswith((
+            "profile_conditioned_regen_",
+            "non_conditioned_regen_",
+            "text_profile_conditioned_regen_",
+        )):
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
         elif llm_name == "vae_profile_ddim":
             training_args.trainer_class = "VAEProfileDDIMTrainer"

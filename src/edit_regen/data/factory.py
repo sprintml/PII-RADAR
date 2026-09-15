@@ -123,12 +123,16 @@ def build_data_bundle(
     encoder_tokenizer=None,
     catalog=None,
     upsample_factor: int | None = None,
+    profile_prefix: bool = False,
 ) -> DataBundle:
     """Build a configured dataset and the collator for its explicit contract.
 
     A cache that stores variable-length replacement targets beside its
     detection labels is checked against the model's ``upsample_factor``: the
-    cache records the widest factor any of its edits needs.
+    cache records the widest factor any of its edits needs. ``profile_prefix``
+    is whether the model reads the target profile as tokens of the row itself;
+    a paired cache must have been built the same way, or the profile would be
+    trained as document (or the document read as profile).
     """
     catalog = TASKS if catalog is None else catalog
     try:
@@ -161,6 +165,15 @@ def build_data_bundle(
     if upsample_factor is not None:
         for child in edit_span_children:
             child.validate_upsample_factor(upsample_factor)
+    for child in edit_span_children:
+        if bool(getattr(child, "profile_prefix", False)) != bool(profile_prefix):
+            raise ValueError(
+                f"{type(child).__name__} at {getattr(child, 'cache_path', '?')} "
+                f"{'carries' if not profile_prefix else 'does not carry'} the target "
+                "profile inside input_ids, but the model "
+                f"{'does not read' if not profile_prefix else 'reads'} it there; "
+                "select the cache built for this architecture"
+            )
     if mode is DataMode.VAE_PROFILE_DDIM:
         return DataBundle(
             dataset=dataset,

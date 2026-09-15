@@ -13,6 +13,7 @@ from src.edit_regen.config import (
 from src.edit_regen.data.contracts import PROFILE_SERIALIZATION
 from src.edit_regen.models.regen import (
     NonConditionedQwen3RegenLM,
+    TextProfileConditionedQwen3RegenLM,
     ProfileConditionedQwen3RegenLM,
 )
 
@@ -103,10 +104,23 @@ def test_only_the_profile_conditioned_regen_is_registered():
     )
     assert models.model_to_tokenizer["non_conditioned_regen_qwen3"] is models.RegenTokenizer
     assert models.NON_CONDITIONED_REGEN_LLM_NAMES == {"non_conditioned_regen_qwen3"}
+    # So is the text-conditioned variant: the profile rides in the decoder's tokens.
+    assert (
+        models.model_to_llm_for_causal_cls["text_profile_conditioned_regen_qwen3"]
+        is TextProfileConditionedQwen3RegenLM
+    )
+    assert (
+        models.model_to_tokenizer["text_profile_conditioned_regen_qwen3"]
+        is models.RegenTokenizer
+    )
+    assert models.TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES == {
+        "text_profile_conditioned_regen_qwen3"
+    }
 
 
 class FakeRegenTokenizer(FakeProfileTokenizer):
     pad_token_id = 0
+    eos_token_id = 1
     copy_token_id = 9
 
 
@@ -158,7 +172,7 @@ def test_non_conditioned_regen_builds_without_a_stack_and_refuses_an_initializat
     assert model.trainable_components == ("loras", "copy_gate", "frame_expand")
     assert model.checkpoint_metadata()["checkpoint_type"] == "non_conditioned_regen"
 
-    with pytest.raises(ValueError, match="no conditioning stack to initialize"):
+    with pytest.raises(ValueError, match="nothing to initialize"):
         models.load_model_and_tokenizer(
             TextModelArguments(
                 model_name_or_path="fake",
@@ -177,6 +191,62 @@ def test_non_conditioned_regen_builds_without_a_stack_and_refuses_an_initializat
                 max_position_embeddings=16,
             ),
             profile_projector_config=ProfileProjectorConfig(intermediate_dim=10),
+            **components,
+        )
+
+
+class FakeTextProfileRegen(FakeNonConditionedRegen):
+    @classmethod
+    def from_pretrained(cls, source, **kwargs):
+        del source, kwargs
+        return TextProfileConditionedQwen3RegenLM(
+            FakeNonConditionedRegen.from_pretrained("fake").config
+        )
+
+
+def test_text_conditioned_regen_builds_without_a_stack_and_reads_eos_as_the_separator(
+    monkeypatch, tmp_path
+):
+    from src.edit_regen.config import DecoderLoRAConfig, TrainableComponentsConfig
+
+    monkeypatch.setitem(
+        models.model_to_tokenizer, "text_profile_conditioned_regen_qwen3", FakeRegenTokenizer
+    )
+    monkeypatch.setitem(
+        models.model_to_llm_for_causal_cls,
+        "text_profile_conditioned_regen_qwen3",
+        FakeTextProfileRegen,
+    )
+    training_args = TextTrainingArguments(output_dir=str(tmp_path), report_to="none")
+    components = {
+        "decoder_lora_config": DecoderLoRAConfig(rank=2),
+        "trainable_components_config": TrainableComponentsConfig(
+            components=("loras", "copy_gate", "frame_expand")
+        ),
+    }
+    model, tokenizer = models.load_model_and_tokenizer(
+        TextModelArguments(
+            model_name_or_path="fake", llm_name="text_profile_conditioned_regen_qwen3"
+        ),
+        training_args,
+        **components,
+    )
+    assert isinstance(model, TextProfileConditionedQwen3RegenLM)
+    assert model.encoder_tokenizer is None and model.profile_prefix is True
+    assert not hasattr(model, "encoder") and not hasattr(model, "projector")
+    assert model.profile_separator_id == tokenizer.eos_token_id == 1
+    assert model.slot_token_id == tokenizer.pad_token_id == 0
+    assert model.trainable_components == ("loras", "copy_gate", "frame_expand")
+    assert model.checkpoint_metadata()["checkpoint_type"] == "text_profile_conditioned_regen"
+
+    with pytest.raises(ValueError, match="nothing to initialize"):
+        models.load_model_and_tokenizer(
+            TextModelArguments(
+                model_name_or_path="fake",
+                llm_name="text_profile_conditioned_regen_qwen3",
+                initialization_ckpt_path="outputs/profile_reconstruction/10M_vae_fin/model.pth",
+            ),
+            training_args,
             **components,
         )
 

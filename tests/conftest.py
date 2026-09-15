@@ -11,7 +11,8 @@ from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
 FIXTURE_PROFILE = {
     "source_index": 0,
     "source_id": "profiles:fixture-1",
-    "input_ids": [7, 8, 9],
+    # Closed by EOS (id 2 in the test tokenizers), as the pool cache closes its rows.
+    "input_ids": [7, 8, 2],
     "profile_token_roles": [1, 2, 1],
     "profile_field_ids": list(range(len(TEN_M_PROFILE_SCHEMA.keys))),
     "encoder_input_ids": [101, 17, 102],

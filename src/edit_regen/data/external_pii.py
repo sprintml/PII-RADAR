@@ -152,6 +152,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         tokenizer: PreTrainedTokenizer,
         *,
         encoder_tokenizer: PreTrainedTokenizerBase | None = None,
+        profile_prefix: bool = False,
         dataset_name: str,
         revision: str | None,
         canonical_dataset_name: str | None = None,
@@ -183,8 +184,17 @@ class ExternalPIIEvalDataset(TaskDataset):
                 f"{canonical_dataset_name} must use revision {pinned_revision}"
             )
 
+        if profile_prefix and encoder_tokenizer is not None:
+            raise ValueError(
+                f"{name} conditions either through an encoder tokenizer or by "
+                "prefixing the profile in decoder tokens, not both"
+            )
         self.tokenizer = tokenizer
         self.encoder_tokenizer = encoder_tokenizer
+        # The text-conditioned ReGen reads ``[profile, EOS, document, EOS]``:
+        # the drawn pool row's Qwen ids go before the document, labels ignore
+        # them, and pii_positions stay in document coordinates.
+        self.profile_prefix = bool(profile_prefix)
         self.copy_token_id = int(copy_token_id)
         self.dataset_name = str(dataset_name)
         self.revision = revision
@@ -257,6 +267,8 @@ class ExternalPIIEvalDataset(TaskDataset):
 
             # The pool is the conditioning source, never the sample budget, so
             # the task's own `num_samples` must not reach it.
+            # A prefix reads the pool's Qwen column, so no ModernBERT
+            # fingerprint is checked; the pool manifest pins the Qwen tokenizer.
             self._profile_splits = [
                 instantiate_task(
                     task,
@@ -396,17 +408,27 @@ class ExternalPIIEvalDataset(TaskDataset):
             "pii_positions": pii_positions,
         }
         sample.update(record.extra)
-        if self.encoder_tokenizer is not None:
+        if self.encoder_tokenizer is not None or self.profile_prefix:
             profile = self._draw_profile(
                 record.record_id, self._required_fields(record.spans_by_type)
             )
-            sample.update(
-                {
-                    "profile_id": profile["source_id"],
-                    "encoder_input_ids": profile["encoder_input_ids"],
-                    "encoder_attention_mask": profile["encoder_attention_mask"],
-                }
-            )
+            sample["profile_id"] = profile["source_id"]
+            if self.profile_prefix:
+                prefix = [int(value) for value in profile["input_ids"]]
+                if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
+                    raise ValueError(
+                        f"Pool profile {profile['source_id']!r} does not end in EOS, "
+                        "which closes the profile before the document"
+                    )
+                sample["input_ids"] = [*prefix, *input_ids]
+                sample["labels"] = [-100] * len(prefix) + labels
+            else:
+                sample.update(
+                    {
+                        "encoder_input_ids": profile["encoder_input_ids"],
+                        "encoder_attention_mask": profile["encoder_attention_mask"],
+                    }
+                )
         return sample
 
 

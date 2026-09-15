@@ -111,3 +111,19 @@ template_profile_ignore_personas_v4_validation:
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
+
+# The text-conditioned generation of the v4 ignore-personas cache: the target
+# profile in Qwen tokens, closed by EOS, before each document in input_ids;
+# labels -100 over the profile; no ModernBERT column. Only
+# CachedTextProfileTemplateDataset reads it.
+template_profile_ignore_personas_v4_text_profile_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
+
+template_profile_ignore_personas_v4_text_profile_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile

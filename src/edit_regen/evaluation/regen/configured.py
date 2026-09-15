@@ -62,9 +62,11 @@ def load_evaluation_model(
             "evaluation.allow_untrained_initialization=true to mean it."
         )
 
-    regen_heads = str(model_args.llm_name).startswith(
-        ("profile_conditioned_regen_", "non_conditioned_regen_")
-    )
+    regen_heads = str(model_args.llm_name).startswith((
+        "profile_conditioned_regen_",
+        "non_conditioned_regen_",
+        "text_profile_conditioned_regen_",
+    ))
     set_seed(int(seed))
     model_kwargs = {}
     if regen_heads:
@@ -128,10 +130,16 @@ def evaluate_configured_regen(
     from src.edit_regen.runtime import model_device, set_seed
 
     model_args, data_args, training_args = args_from_config(config)
-    conditioned = str(model_args.llm_name).startswith("profile_conditioned_regen_")
-    if matched_shuffled_conditioning and not conditioned:
+    # Two conditioned layouts: the ModernBERT stack reads the profile from
+    # encoder_input_ids, the text-conditioned ReGen from a prefix of input_ids.
+    text_prefix = str(model_args.llm_name).startswith("text_profile_conditioned_regen_")
+    conditioned = text_prefix or str(model_args.llm_name).startswith(
+        "profile_conditioned_regen_"
+    )
+    if matched_shuffled_conditioning and (not conditioned or text_prefix):
         raise ValueError(
-            "Matched/shuffled conditioning requires a profile-conditioned ReGen model"
+            "Matched/shuffled conditioning swaps encoder_input_ids between records, "
+            "which only the ModernBERT-conditioned ReGen carries"
         )
     configured_experiment = experiment_name(config)
     seed = int(seed)
@@ -157,6 +165,7 @@ def evaluate_configured_regen(
         tokenizer=tokenizer,
         encoder_tokenizer=(model.encoder_tokenizer if conditioned else None),
         num_samples=num_samples,
+        profile_prefix=text_prefix,
     )
     dataset_metadata = {
         "task": dataset_task,

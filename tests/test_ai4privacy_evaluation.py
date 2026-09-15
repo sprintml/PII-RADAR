@@ -388,3 +388,39 @@ def test_ai4privacy_evaluation_tasks_are_pinned():
         for name, task in tasks.items()
         if name.startswith("ai4privacy")
     )
+
+
+def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
+    monkeypatch, tmp_path, fixture_profile_pool
+):
+    """profile_prefix: the drawn pool row's Qwen ids (closed by EOS) go before the
+    document, labels ignore them, positions stay in document coordinates, and
+    nothing is tokenized for an encoder."""
+    fixture_path = tmp_path / "validation.jsonl"
+    _write_fixture(fixture_path)
+    monkeypatch.setattr(
+        pii_masking, "hf_hub_download", lambda **kwargs: str(fixture_path)
+    )
+    shared = dict(
+        args=SimpleNamespace(), tokenizer=_regen_tokenizer(),
+        dataset_name="fixture/ai4privacy", revision="fixture-revision",
+        split="validation", data_file="validation.jsonl", language="English",
+    )
+    plain = pii_masking.AI4PrivacyEvalDataset(**shared)
+    dataset = pii_masking.AI4PrivacyEvalDataset(profile_prefix=True, **shared)
+    assert dataset.profile_prefix and not plain.profile_prefix
+
+    reference, sample = plain[0], dataset[0]
+    prefix = fixture_profile_pool["input_ids"]
+    assert prefix[-1] == dataset.tokenizer.eos_token_id
+    assert sample["input_ids"] == [*prefix, *reference["input_ids"]]
+    assert sample["labels"] == [-100] * len(prefix) + reference["labels"]
+    assert sample["pii_positions"] == reference["pii_positions"]
+    assert sample["profile_id"] == fixture_profile_pool["source_id"]
+    assert not any(key.startswith("encoder_") for key in sample)
+    assert "profile_id" not in reference
+
+    with pytest.raises(ValueError, match="not both"):
+        pii_masking.AI4PrivacyEvalDataset(
+            profile_prefix=True, encoder_tokenizer=_EncoderTokenizer(), **shared
+        )

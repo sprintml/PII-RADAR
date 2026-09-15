@@ -1,0 +1,20 @@
+# @package _global_
+
+# ReGen conditioned on the target profile as text: the same Qwen3 stack, heads,
+# CTC objective, trainables and template documents as regen/base, but the
+# profile is rendered as the 10M pool renders it, tokenized by the decoder's own
+# tokenizer and placed before the document in the same row, closed by EOS. No
+# encoder or projector; the decoder attends over the profile as ordinary
+# context, and the gate, its losses and generate read only the document after
+# it. Its cache and checkpoint restore only into this architecture.
+
+defaults:
+  - /model/architecture: text_profile_conditioned_regen_qwen3
+  - /model/backbone: qwen3_0_6b
+  - /data/conditioned: templates_ignore_personas_v4_text_profile
+  - /trainer/regen: base
+  - /model/lora: rank64
+  - /model/trainable: loras_heads
+  - _self_
+
+experiment_name: regen_text_profile_ctc

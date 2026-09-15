@@ -363,3 +363,26 @@ def test_conditioned_collator_without_an_encoder_tokenizer_carries_no_profile():
     assert torch.equal(naive(stripped)["input_ids"], batch["input_ids"])
     with pytest.raises(ValueError, match="missing encoder_input_ids"):
         conditioned(stripped)
+
+
+def test_conditioned_collator_keeps_the_text_profile_row_intact():
+    """A text-conditioned row: the profile is already in input_ids, its labels
+    are -100, and the collator pads the row as one sequence with no encoder keys."""
+    tokenizer = _tokenizer()
+    tokenizer.padding_side = "left"
+    collator = ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False)
+    rows = [
+        {"input_ids": [2, 3, 1, 2, 3, 1], "labels": [-100, -100, -100, 9, 3, 9],
+         "profile_length": 3, "pii_positions": {"name": [1]},
+         "edit_spans": [{"source_start": 1, "source_end": 2, "target_ids": [3, 3],
+                         "pii_type": "name"}]},
+        {"input_ids": [3, 1, 2, 1], "labels": [-100, -100, 9, 9], "profile_length": 2,
+         "pii_positions": {}, "edit_spans": []},
+    ]
+    batch = collator(rows)
+    assert batch["input_ids"].tolist() == [[2, 3, 1, 2, 3, 1], [0, 0, 3, 1, 2, 1]]
+    assert batch["labels"].tolist() == [[-100, -100, -100, 9, 3, 9], [-100, -100, -100, -100, 9, 9]]
+    assert batch["attention_mask"].tolist() == [[1] * 6, [0, 0, 1, 1, 1, 1]]
+    assert batch["edit_spans"] == [rows[0]["edit_spans"], []]
+    assert not any(key.startswith("encoder_") for key in batch)
+    assert batch["other_fields"]["profile_length"] == [3, 2]

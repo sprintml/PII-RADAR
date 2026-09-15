@@ -9,6 +9,7 @@ import json
 import random
 import sys
 from collections import Counter
+from types import SimpleNamespace
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -16,6 +17,7 @@ import pytest
 
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
+    CachedTextProfileTemplateDataset,
     ADDRESS_SHAPES,
     address_groups,
     address_shape,
@@ -500,11 +502,113 @@ def test_the_cli_records_the_arguments_that_rebuild_the_cache(monkeypatch):
 
     monkeypatch.setattr(command, "build_template_profile_cache", fake_build)
     monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--workers", "8",
-                                      "--ignore-personas", "--output", "cache dir"])
+                                      "--ignore-personas", "--text-profile", "--output", "cache dir"])
     command.main()
 
     assert recorded["ignore_personas"] is True
+    assert recorded["text_profile"] is True
     assert recorded["build_command"] == (
         "bash bash_scripts/regen/precompute_template_profiles.bash "
-        "--workers 8 --ignore-personas --output 'cache dir'"
+        "--workers 8 --ignore-personas --text-profile --output 'cache dir'"
     )
+
+
+def test_build_and_load_text_profile_cache(tmp_path):
+    """The text-conditioned generation: the same documents as the plain build,
+    each row prefixed with the target profile in Qwen tokens and EOS, labels
+    ignoring the prefix, spans and positions still in document coordinates."""
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.data.factory import DataMode, build_data_bundle
+    from src.edit_regen.data.natural import CachedNaturalProfileDataset
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+    shared = dict(
+        templates_root=templates_root, sources=("openpii",), profile_root=pool_root,
+        profile_cache=None, validation_size=4, split_seed=1, validation_percent=0,
+        workers=1, chunk_size=2, upsample_factor=8, anglophone_profiles=0,
+        ignore_personas=True,
+    )
+    plain = build_template_profile_cache(cache_path=tmp_path / "plain", **shared)
+    manifest = build_template_profile_cache(
+        cache_path=tmp_path / "text", text_profile=True, **shared
+    )
+    assert manifest["split_counts"] == plain["split_counts"] == {"train": 3, "validation": 0}
+    assert manifest["algorithm"] == "template-profile-text-prefix-v1"
+    assert manifest["profile_tokenizer"] == "qwen"
+    assert "encoder_tokenizer_fingerprint" not in manifest
+    assert manifest["templates"]["text_profile"] is True
+    assert manifest["statistics"]["train"]["profile_tokens"] > 0
+    assert manifest["statistics"]["train"]["max_profile_tokens"] > 0
+
+    tokenizer = RegenTokenizer.from_pretrained(
+        QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True
+    )
+    assert manifest["profile_separator_id"] == tokenizer.eos_token_id
+    text = CachedTextProfileTemplateDataset(
+        cache_path=tmp_path / "text", split="train", tokenizer=tokenizer
+    )
+    reference = CachedTemplateProfileDataset(
+        cache_path=tmp_path / "plain", split="train", tokenizer=tokenizer
+    )
+    assert text.profile_prefix and not getattr(reference, "profile_prefix", False)
+    by_document = {row["document_id"]: row for row in (text[index] for index in range(3))}
+    for index in range(3):
+        plain_row = reference[index]
+        row = by_document[plain_row["document_id"]]
+        prefix = row["profile_length"]
+        assert row["input_ids"][prefix - 1] == tokenizer.eos_token_id
+        assert row["input_ids"][:prefix - 1] == tokenizer(
+            tokenizer.decode(row["input_ids"][:prefix - 1]), add_special_tokens=False
+        )["input_ids"]
+        assert tokenizer.eos_token_id not in row["input_ids"][:prefix - 1]
+        assert row["input_ids"][prefix:] == plain_row["input_ids"]
+        assert row["labels"] == [-100] * prefix + plain_row["labels"]
+        assert row["length"] == prefix + plain_row["length"] == len(row["input_ids"])
+        assert row["edit_spans"] == plain_row["edit_spans"]
+        assert row["pii_positions"] == plain_row["pii_positions"]
+        assert row["target_input_ids"] == plain_row["target_input_ids"]
+        assert "encoder_input_ids" not in row and "encoder_attention_mask" not in row
+        # The profile is the label profile, rendered like the pool renders it.
+        assert row["label_user_id"] == plain_row["label_user_id"]
+        assert "given_name:" in tokenizer.decode(row["input_ids"][:prefix - 1])
+        spliced, cursor = [], 0
+        document = row["input_ids"][prefix:]
+        for edit in row["edit_spans"]:
+            spliced.extend(document[cursor:edit["source_start"]])
+            spliced.extend(edit["target_ids"])
+            cursor = edit["source_end"]
+        spliced.extend(document[cursor:])
+        assert spliced == row["target_input_ids"]
+
+    # Each reader refuses the other generation's cache, and the bundle refuses
+    # the pairing of a text cache with a model that reads the document alone.
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedTemplateProfileDataset(cache_path=tmp_path / "text", split="train")
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedNaturalProfileDataset(cache_path=tmp_path / "text", split="train")
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedTextProfileTemplateDataset(cache_path=tmp_path / "plain", split="train")
+    catalog = {
+        "text": {"_target_": "src.edit_regen.data.templates.CachedTextProfileTemplateDataset",
+                 "cache_path": str(tmp_path / "text"), "split": "train"},
+        "plain": {"_target_": "src.edit_regen.data.templates.CachedTemplateProfileDataset",
+                  "cache_path": str(tmp_path / "plain"), "split": "train"},
+    }
+    args = SimpleNamespace(tasks=["text"], num_samples=None, canvas_max_length=None)
+    with pytest.raises(ValueError, match="carries the target profile inside input_ids"):
+        build_data_bundle(args, tokenizer, mode=DataMode.PROFILE_CONDITIONED_REGEN,
+                          catalog=catalog, upsample_factor=8)
+    with pytest.raises(ValueError, match="does not carry the target profile"):
+        build_data_bundle(SimpleNamespace(tasks=["plain"], num_samples=None, canvas_max_length=None),
+                          tokenizer, mode=DataMode.PROFILE_CONDITIONED_REGEN,
+                          catalog=catalog, upsample_factor=8, profile_prefix=True)
+    bundle = build_data_bundle(args, tokenizer, mode=DataMode.PROFILE_CONDITIONED_REGEN,
+                               catalog=catalog, upsample_factor=8, profile_prefix=True)
+    batch = bundle.collator([text[0], text[1]])
+    assert set(batch) >= {"input_ids", "attention_mask", "labels", "edit_spans"}
+    assert not any(key.startswith("encoder_") for key in batch)
+    assert (batch["labels"] == -100).sum() >= text[0]["profile_length"] + text[1]["profile_length"]

@@ -250,6 +250,21 @@ carries no `model/encoder` or `model/projector` group and no
 profile reaches the model in any form. It trains on
 `data/conditioned=templates_ignore_personas_v4` with `loras_heads`.
 
+`preset=regen/text_profile_ctc` conditions without an encoder:
+`model/architecture=text_profile_conditioned_regen_qwen3` builds
+`TextProfileConditionedQwen3RegenLM`, the same stack-free heads with the target
+profile rendered as the 10M pool renders it, tokenized by the decoder's own
+tokenizer and placed before the document in the same row, closed by EOS. The
+decoder reads the whole row; the gate, its losses, the counts and `generate`
+read only the positions after the row's first EOS (`document_mask`), so the
+profile is context and never a target and `generate` returns the document
+alone. It trains on `data/conditioned=templates_ignore_personas_v4_text_profile`,
+a cache built with `--text-profile` whose rows carry the prefix in `input_ids`
+and `-100` labels over it; `edit_spans` and `pii_positions` stay in document
+coordinates, and the data bundle refuses that cache under any other ReGen. Its
+checkpoint is a `text_profile_conditioned_regen` checkpoint that restores only
+into itself.
+
 `model.trainable.components` selects any of `encoder`, `posterior` (only with
 `model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
 `copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,

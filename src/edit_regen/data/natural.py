@@ -186,6 +186,9 @@ class CachedNaturalProfileDataset(Dataset):
     # not the row contract, stays trainable beside the current one.
     algorithm = NATURAL_ALGORITHM
     readable_algorithms: tuple[str, ...] = (NATURAL_ALGORITHM,)
+    # The row layout a cache must match exactly; a generation that changes it
+    # (the text-conditioned templates) subclasses and overrides this too.
+    arrow_schema = staticmethod(natural_arrow_schema)
 
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
                  encoder_tokenizer=None, split="train", num_samples=None, **kwargs):
@@ -207,7 +210,7 @@ class CachedNaturalProfileDataset(Dataset):
         self._rows = ArrowRows(self.cache_path / f"{split}.arrow")
         if len(self._rows) != self.manifest["split_counts"][split]:
             self._fail("Incorrect record count")
-        if not self._rows._table.schema.equals(natural_arrow_schema()):
+        if not self._rows._table.schema.equals(self.arrow_schema()):
             self._fail("Incorrect Arrow schema")
         self._index = DatasetIndex.create(len(self._rows), num_samples=num_samples, n_duplicates=kwargs.get("n_duplicates"))
         self.sequence_lengths = self._index.repeat(self._rows.column_values("length", self._index.base_length))

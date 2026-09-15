@@ -22,6 +22,18 @@ from src.edit_regen.models.regen import collapse_ctc
 from .gate import MODEL_INPUT_KEYS
 
 
+def source_mask(model, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+    """The columns of the source document, which spans and lengths are measured in.
+
+    The text-conditioned ReGen carries the profile in the same row and marks the
+    document itself; every other ReGen's row is the document.
+    """
+    document_mask = getattr(model, "document_mask", None)
+    if callable(document_mask):
+        return document_mask(inputs["input_ids"], inputs["attention_mask"])
+    return inputs["attention_mask"]
+
+
 def token_edit_distance(predicted: Sequence[int], target: Sequence[int]) -> int:
     """Exact Levenshtein distance with O(min(lengths)) auxiliary memory."""
     if len(predicted) < len(target):
@@ -70,14 +82,15 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
         for batch in DataLoader(data, batch_size=batch_size, collate_fn=collator):
             inputs = {k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS}
             hidden = model.forward_backbone(**inputs)
-            loss, tokens = model.replacement_loss(hidden, inputs["attention_mask"], batch["edit_spans"])
+            source = source_mask(model, inputs)
+            loss, tokens = model.replacement_loss(hidden, source, batch["edit_spans"])
             loss_total += float(loss) * tokens
             loss_tokens += tokens
             unembedding = model.get_output_embeddings()
             for row, spans in enumerate(batch["edit_spans"]):
                 for span in spans:
                     start, end = model.span_bounds(
-                        inputs["attention_mask"][row], int(span["source_start"]), int(span["source_end"])
+                        source[row], int(span["source_start"]), int(span["source_end"])
                     )
                     frames = model.expand_frames(hidden[row, start:end])
                     slots = unembedding(frames).argmax(-1).tolist()
@@ -201,7 +214,7 @@ def evaluate_regeneration_model(
                 raise ValueError(
                     "Regeneration must return one prediction per reference"
                 )
-            source_lengths = inputs["attention_mask"].sum(dim=1).tolist()
+            source_lengths = source_mask(model, inputs).sum(dim=1).tolist()
             for p, t, source_len in zip(
                 predicted, references, source_lengths, strict=True
             ):

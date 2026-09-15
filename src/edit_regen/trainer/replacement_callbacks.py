@@ -163,6 +163,7 @@ class ReplacementValidationCallback(_PeriodicValidationCallback):
                 model.encoder_tokenizer,
                 task=VALIDATION_TASK,
                 num_samples=self.samples,
+                profile_prefix=bool(getattr(model, "profile_prefix", False)),
             )
         result = evaluate_gate_model(
             model=model, dataset=self.dataset, collator=self.collator,
