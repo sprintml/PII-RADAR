@@ -41,7 +41,12 @@ STANDARD_LLM_NAMES = {
     "default_gemma",
     "default_falcon",
     "smol",
+    "profile_lm_smollm",
 }
+# The autoregressive profile LM is a stock causal LM; it needs its own name
+# only so `trainer_class: auto` can reach ProfileLMTrainer and the tokenizer
+# can be right-padded (see below).
+PROFILE_LM_LLM_NAMES = {"profile_lm_smollm"}
 PROFILE_ENCODING_LLM_NAMES = {"profile_encoding_qwen3"}
 PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"profile_conditioned_regen_qwen3"}
 NON_CONDITIONED_REGEN_LLM_NAMES = {"non_conditioned_regen_qwen3"}
@@ -349,9 +354,15 @@ def load_model_and_tokenizer(
         )
 
     tokenizer_cls: Type = model_to_tokenizer[llm_name]
+    # Left padding everywhere else: those stacks build their own position ids
+    # for it, and generation wants it. Teacher-forced causal-LM training does
+    # not -- Llama takes positions from `cache_position` rather than from the
+    # attention mask, so a left-padded row would train every real token at the
+    # wrong position.
+    padding_side = "right" if llm_name in PROFILE_LM_LLM_NAMES else "left"
     tokenizer = tokenizer_cls.from_pretrained(
         model_args.model_name_or_path,
-        padding_side="left",
+        padding_side=padding_side,
         use_fast=True,
         **shared_kwargs,
     )

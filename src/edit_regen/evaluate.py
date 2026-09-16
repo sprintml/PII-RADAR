@@ -23,6 +23,64 @@ from src.edit_regen.evaluation.regen.detection import evaluate_detection_phase
 _DETECTION_PHASES = ("gate", "paired", "detection")
 
 
+def _evaluate_profile_lm(config: DictConfig, options, *, checkpoint: str | None) -> Path:
+    """Sample a trained profile LM, score the cohort, and persist its metrics."""
+    from src.edit_regen.evaluation.profile_lm import evaluate_configured_profile_lm
+
+    settings = options.get("profile_lm") or {}
+
+    def setting(name: str, default):
+        value = settings.get(name, default)
+        return default if value is None else value
+
+    inventories = setting("format_inventories", None)
+    result = evaluate_configured_profile_lm(
+        config=config,
+        target_ckpt_path=checkpoint,
+        seed=int(options.seed),
+        num_samples=int(setting("num_samples", 50000)),
+        batch_size=int(setting("batch_size", 256)),
+        reference_profiles=int(setting("reference_profiles", 100000)),
+        max_new_tokens=int(setting("max_new_tokens", 384)),
+        temperature=float(setting("temperature", 1.0)),
+        top_p=float(setting("top_p", 1.0)),
+        top_k=int(setting("top_k", 0)),
+        shard_index=int(setting("shard_index", 0)),
+        shard_count=int(setting("shard_count", 1)),
+        format_inventories=(
+            [str(path) for path in inventories] if inventories else None
+        ),
+    )
+    validity = result["generation"]["validity"]
+    collisions = result["generation"]["collisions"]
+    print(
+        " ".join(
+            (
+                f"samples={result['sample_count']}",
+                "unordered_strict_valid="
+                f"{validity['unordered_strict_generation_valid']['rate']:.6f}",
+                f"ordered_keys={validity['ordered_keys']['rate']:.6f}",
+                "exact_collision="
+                f"{collisions['exact_full_profile_rate']:.6f}",
+                f"near_collision={collisions['near_collision_rate']:.6f}",
+            )
+        )
+    )
+    output_path = shard_path(
+        Path(str(options.output_dir))
+        / Path(result["checkpoint_path"]).parent.name
+        / "profile_lm_generation_metrics.json",
+        int(result["protocol"]["shard_index"]),
+        int(result["protocol"]["shard_count"]),
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2, sort_keys=True, allow_nan=False)
+        handle.write("\n")
+    print(f"Saved evaluation results to {output_path}")
+    return output_path
+
+
 def evaluate(config: DictConfig) -> Path:
     """Evaluate one composed experiment and persist its metrics."""
     options = config.evaluation
@@ -97,6 +155,13 @@ def evaluate(config: DictConfig) -> Path:
         int(options.num_samples) if options.num_samples is not None else None
     )
     artifact_dir = options.get("artifact_dir")
+    if str(config.model.architecture.llm_name).startswith("profile_lm_"):
+        if dataset_task is not None:
+            raise ValueError(
+                "Profile-LM evaluation samples from the model's own prior; "
+                "evaluation.dataset_task does not apply"
+            )
+        return _evaluate_profile_lm(config, options, checkpoint=checkpoint)
     if str(config.model.architecture.llm_name) == "vae_profile_ddim":
         if dataset_task is not None:
             raise ValueError(

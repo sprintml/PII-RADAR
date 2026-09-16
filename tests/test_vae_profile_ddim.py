@@ -479,7 +479,7 @@ def _inventory():
 
 def test_field_format_summary_scores_templates_and_semantic_rules():
     from src.edit_regen.evaluation.generation import grammar_for_keys
-    from src.edit_regen.trainer.vae_profile_ddim import _field_format_summary
+    from src.edit_regen.evaluation.generation import field_format_summary
 
     grammar = grammar_for_keys(TEN_M_PROFILE_KEYS)
     render = lambda pairs: grammar.field.join(  # noqa: E731
@@ -498,8 +498,11 @@ def test_field_format_summary_scores_templates_and_semantic_rules():
         _parsed(render([("region", "Brazil"), ("given_name", "Ana")])),
     ]
 
-    metrics, descriptions = _field_format_summary(
-        profiles, ("postcode", "cvv", "passport"), _inventory()
+    metrics, descriptions = field_format_summary(
+        profiles,
+        ("postcode", "cvv", "passport"),
+        _inventory(),
+        prefix="ddim_monitor/format",
     )
 
     assert metrics["ddim_monitor/format/values"] == 6.0
@@ -526,10 +529,10 @@ def test_field_format_summary_scores_templates_and_semantic_rules():
 
 
 def test_field_format_summary_without_an_inventory_keeps_semantic_rates():
-    from src.edit_regen.trainer.vae_profile_ddim import _field_format_summary
+    from src.edit_regen.evaluation.generation import field_format_summary
 
-    metrics, descriptions = _field_format_summary(
-        [_parsed("cvv:123")], ("cvv",), None
+    metrics, descriptions = field_format_summary(
+        [_parsed("cvv:123")], ("cvv",), None, prefix="ddim_monitor/format"
     )
     assert metrics == {
         "ddim_monitor/format/values": 1.0,

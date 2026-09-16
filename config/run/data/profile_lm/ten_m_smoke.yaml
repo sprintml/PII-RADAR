@@ -1,0 +1,10 @@
+# @package data
+
+# `ten_m` bounded for wiring checks.
+defaults:
+  - ten_m
+  - _self_
+
+name: profile_lm_ten_m_smoke
+num_samples: 2048
+eval_num_samples: 256

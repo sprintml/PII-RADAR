@@ -115,6 +115,8 @@ Did you mean 'trainer.num_train_epochs'?
 | replacement validation kind and cadence | `trainer.replacement_validation` (`detection` / `warmup`), `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
 | format inventories the warmup validation scores against | `trainer.replacement_format_inventories` |
 | what the CTC term is averaged over | `trainer.replacement_loss_reduction` (`target_tokens` / `profiles`) |
+| profile-LM sampling validation | `trainer.generation_eval_steps`, `trainer.generation_eval_samples`, `trainer.generation_reference_samples` |
+| profile-LM sampling knobs | `trainer.generation_temperature`, `trainer.generation_top_p`, `trainer.generation_top_k`, `trainer.generation_max_new_tokens` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
 | import an adapter to start from | `model.architecture.initialization_ckpt_path` |
 | frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
@@ -129,8 +131,8 @@ change the intended batch.
 `model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for
 `profile_conditioned_regen_*`, `VAEProfileDDIMTrainer` for `vae_profile_ddim`,
 `DeterministicProfileDDIMTrainer` for `deterministic_profile_ddim`,
-`ProfileEncodingTrainer` for `profile_encoding_*`, and the standard Hugging Face
-`Trainer` otherwise. Set it explicitly to bypass
+`ProfileEncodingTrainer` for `profile_encoding_*`, `ProfileLMTrainer` for
+`profile_lm_*`, and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
 that inference.
 
 The default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
@@ -579,6 +581,70 @@ If the taxonomy gains a field, the pinned records stay the same but some
 `untargeted_only` ones become `targeted`; the loader warns, and the realized
 composition is reported as `dataset.record_kind_counts`.
 
+## The autoregressive profile baseline
+
+`preset=profile_lm/smollm_135m` is the unconditioned counterpart of everything
+else here: `HuggingFaceTB/SmolLM-135M`, fine-tuned from its published weights on
+the 10.67M-profile pool with ordinary teacher forcing and causal attention. One
+profile is one row, framed `[BOS] key:value; key:value ... [EOS]` in the pool's
+own compact grammar, and every token is supervised. There is no encoder,
+projector, posterior, LoRA or `model/trainable` group: every parameter trains,
+and `model.pth` save/resume works through the plain tensor-dump path.
+
+**Each profile's key order is its own draw.** The permutation is taken at cache
+build time from a stream keyed by `(key_order_seed, subset, source_index)` --
+the same rule `replacement_warmup` uses -- so the corpus holds ten million
+distinct orderings instead of one and a value's field has to be read off its
+key rather than off its position. `--key-order schema` builds the ablation, the
+same corpus in schema order, into its own directory.
+
+```bash
+bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+bash bash_scripts/train.bash preset=profile_lm/smollm_135m
+```
+
+The recipe is one pass and not a knob to tune upward: the corpus is 2.50B
+SmolLM tokens (measured over the built cache: 245.7 tokens/profile over
+`profiles`, 217.2 over `mockaroo_profiles`) against 134.5M parameters, which is
+18.6 tokens per parameter where Chinchilla-optimal is about 20. Global batch
+1024 sequences (~242k tokens) puts the run at 10,326 optimizer steps; peak LR 3e-4 is the
+usual tenth of SmolLM's own 3e-3 pretraining peak, cosine to zero after a 2%
+warmup, with `adam_beta2: 0.95` and `weight_decay: 0.1`. Nothing is packed:
+profiles run ~246 +/- 15 tokens, so `train_sampling_strategy: group_by_length`
+over the cache's recorded lengths already leaves almost no padding.
+
+Unlike the ReGen recipes, the Hugging Face evaluation loop *can* score this
+objective, so held-out `eval_loss` is wired up on its own cadence
+(`trainer.eval_steps`). What it cannot say is whether the samples are profiles
+at all, which is the separate in-loop sampling validation: every
+`trainer.generation_eval_steps` steps rank zero draws
+`trainer.generation_eval_samples` profiles from the `[BOS]` prompt at
+`trainer.generation_temperature` (1.0 by default, because diversity and
+marginal fidelity only mean anything at the learned distribution) and scores
+them against a fixed cohort of real held-out profiles.
+
+Because the corpus has no canonical key order, the flag the run is judged on is
+`eval/unordered_strict_valid`, not the canonical `strict_valid`, which is zero
+by construction; `eval/ordered_keys` is the diagnostic that says whether the
+model collapsed back onto schema order. Every checker-dependent rate is
+reported beside the same rate on the reference cohort --
+`eval_field_format/<field>` next to `eval_field_format_reference/<field>` --
+so an inventory that does not cover a field reads as its coverage ceiling
+rather than as a model failure.
+
+Sampling a trained checkpoint takes no dataset task: the model is its own prior.
+
+```bash
+python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
+  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
+  evaluation.profile_lm.num_samples=50000
+
+# Or shard the cohort across every allocated GPU; the shards merge.
+sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+  preset=profile_lm/smollm_135m \
+  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth
+```
+
 ## Layout
 
 ```text
@@ -590,6 +656,7 @@ config/
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen/{base,detection,ignore,naive_ctc,text_profile_ctc,replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
+│   │   ├── profile_lm/smollm_135m.yaml
 │   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
@@ -604,15 +671,18 @@ config/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   ├── regen/{base,replacement_warmup}.yaml
 │   │   ├── profile/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
+│   │   ├── profile_lm/base.yaml
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
+│       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
 │       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
 │                        natural_templates,replacement_warmup,replacement_one_m}.yaml
 │                       (+ *_v4 siblings, templates_ignore_personas_v4_text_profile,
 │                        templates_per_persona_v5{,_text_profile})
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
+    ├── profile_lm.yaml         # the same pool as plain autoregressive SmolLM rows
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
     ├── replacement_warmup.yaml # 10M profile pairs, the source profile as the document
@@ -629,8 +699,9 @@ backbone), a `data/` config selects training data and sampling
 policy, and `tasks/` holds the paths and constructor settings for individually
 loadable tasks. The pool cache is built by
 `bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by
-`bash_scripts/regen/precompute_template_profiles.bash`; the natural-document
-cache is built outside this repository and read as-is. Evaluation is a root command
+`bash_scripts/regen/precompute_template_profiles.bash`, the profile-LM cache by
+`bash_scripts/regen/precompute_profile_lm.bash`; the natural-document cache is
+built outside this repository and read as-is. Evaluation is a root command
 because it can select across data groups.
 
 ## Adding a variant

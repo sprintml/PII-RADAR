@@ -326,7 +326,7 @@ def require_source_columns(shards: Sequence[Path], columns: Sequence[str]) -> No
     )
 
 
-def _iter_chunks(
+def iter_source_chunks(
     shards: Sequence[Path],
     columns: Sequence[str],
     *,
@@ -567,7 +567,7 @@ def _build_one_subset(
                 sinks[split] = sink
                 writers[split] = pa.ipc.new_stream(sink, arrow_schema)
 
-            chunks = _iter_chunks(
+            chunks = iter_source_chunks(
                 shards, columns, chunk_size=chunk_size, limit=limit
             )
             bar = tqdm(
@@ -952,5 +952,9 @@ __all__ = [
     "require_source_columns",
     "shard_missing_columns",
     "bounded_imap",
+    "iter_source_chunks",
+    "shard_row_counts",
+    "subset_shards",
+    "validation_flags",
     "verify_pool_sources",
 ]

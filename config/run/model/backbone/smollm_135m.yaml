@@ -1,0 +1,3 @@
+name: smollm_135m
+model_name_or_path: HuggingFaceTB/SmolLM-135M
+revision: 1d461723eec654e65efdc40cf49301c89c0c92f4

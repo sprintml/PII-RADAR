@@ -28,6 +28,10 @@ from src.edit_regen.data.contracts import (
     grammar_for_keys,
     validate_profile_keys,
 )
+from src.edit_regen.evaluation.profile_reconstruction.formats import (
+    REGION_FIELD,
+    InventoryScorer,
+)
 from src.edit_regen.evaluation.semantics import (
     SEMANTIC_FIELDS,
     date_layout,
@@ -35,7 +39,16 @@ from src.edit_regen.evaluation.semantics import (
 )
 
 
-GENERATION_METRICS_VERSION = 5
+# The three mined-template membership tests `field_format_summary` reports,
+# mapped to the metric name each one is published under.
+_FORMAT_TEMPLATE_CHECKS = {
+    "template": "template_rate",
+    "relaxed": "relaxed_template_rate",
+    "region": "region_template_rate",
+}
+
+
+GENERATION_METRICS_VERSION = 6
 DEFAULT_NEAR_COLLISION_THRESHOLD = 16
 
 # Fields the aggregates treat other than as free strings.
@@ -83,8 +96,19 @@ _VALIDITY_FLAGS = (
     "parse_valid",
     "complete_schema",
     "strict_generation_valid",
+    # The same four with the canonical key order dropped from the conjunction.
+    # A corpus rendered with a per-profile key permutation (the autoregressive
+    # profile LM's) is `ordered_keys: False` by construction, which would make
+    # every flag above read zero on a model that is in fact perfect; these are
+    # what such a run is judged on, and `ordered_keys` stays as the diagnostic
+    # that says whether it collapsed back to schema order.
+    "unordered_schema_valid",
+    "unordered_parse_valid",
+    "unordered_complete_schema",
+    "unordered_strict_generation_valid",
     "reference_schema_valid",
     "reference_strict_generation_valid",
+    "reference_unordered_strict_generation_valid",
 )
 
 
@@ -124,6 +148,17 @@ class ParsedProfile:
         )
 
     @property
+    def unordered_schema_valid(self) -> bool:
+        """:attr:`schema_valid` without the canonical key-order requirement."""
+        return bool(
+            self.syntax_valid
+            and self.allowed_keys
+            and self.unique_keys
+            and self.nonempty_values
+            and not self.trailing_separator
+        )
+
+    @property
     def duplicate_keys(self) -> bool:
         keys = tuple(key for key, _ in self.entries)
         return len(keys) != len(set(keys))
@@ -143,6 +178,16 @@ class ParsedProfile:
         )
 
     @property
+    def unordered_parse_valid(self) -> bool:
+        token_round_trip = self.token_round_trip is not False
+        return bool(
+            self.decode_valid
+            and self.unordered_schema_valid
+            and self.text_round_trip
+            and token_round_trip
+        )
+
+    @property
     def eos_valid(self) -> bool:
         return self.eos_present and self.eos_terminal
 
@@ -153,9 +198,21 @@ class ParsedProfile:
         )
 
     @property
+    def unordered_complete_schema(self) -> bool:
+        """Every schema field stated exactly once, in any order."""
+        return self.unordered_schema_valid and {
+            key for key, _ in self.entries
+        } == set(self.profile_keys)
+
+    @property
     def strict_generation_valid(self) -> bool:
         """Canonical allowed-schema profile with an explicit EOS boundary."""
         return self.parse_valid and self.eos_present
+
+    @property
+    def unordered_strict_generation_valid(self) -> bool:
+        """The same, for a corpus whose key order is a per-profile draw."""
+        return self.unordered_parse_valid and self.eos_present
 
     def first_values(self) -> dict[str, str]:
         allowed = frozenset(self.profile_keys)
@@ -187,6 +244,12 @@ class ParsedProfile:
             "parse_valid": self.parse_valid,
             "complete_schema": self.complete_schema,
             "strict_generation_valid": self.strict_generation_valid,
+            "unordered_schema_valid": self.unordered_schema_valid,
+            "unordered_parse_valid": self.unordered_parse_valid,
+            "unordered_complete_schema": self.unordered_complete_schema,
+            "unordered_strict_generation_valid": (
+                self.unordered_strict_generation_valid
+            ),
         }
 
 
@@ -365,6 +428,89 @@ class _KeyedHasher:
     def tokens(self, domain: str, values: Sequence[int]) -> str:
         encoded = ",".join(str(int(value)) for value in values).encode("ascii")
         return self.digest(domain, encoded)
+
+
+def field_format_summary(
+    profiles: Sequence[ParsedProfile],
+    fields: Sequence[str],
+    scorer: InventoryScorer | None,
+    *,
+    prefix: str,
+) -> tuple[dict[str, float], list[str]]:
+    """Score every identifier value the decoded profiles state.
+
+    Samples are generated from noise, so there is no target to match; the
+    question is only whether each value has a shape the corpus uses (mined
+    templates, when an inventory is given) and satisfies the field's semantic
+    rule (Luhn, calendar date, ...) where one exists.  Region-conditional
+    validity uses the region the same profile states for itself.  Returns the
+    rate payload and one compact JSON description per profile for the table.
+    """
+    checks = tuple(_FORMAT_TEMPLATE_CHECKS) if scorer is not None else ()
+    tallies: dict[str, dict[str, int]] = {
+        field: {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
+        for field in fields
+    }
+    pooled = {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
+    profiles_scored = 0
+    profiles_valid = 0
+    descriptions: list[str] = []
+    for parsed in profiles:
+        region = dict(parsed.entries).get(REGION_FIELD, "")
+        description: dict[str, dict[str, bool | None]] = {}
+        scored_any = False
+        all_valid = True
+        for key, value in parsed.entries:
+            if key not in tallies:
+                continue
+            tally = tallies[key]
+            outcome: dict[str, bool | None] = {}
+            if scorer is not None:
+                outcome["template"] = scorer.template_seen(key, value)
+                outcome["relaxed"] = scorer.relaxed_template_seen(key, value)
+                outcome["region"] = scorer.region_template_seen(key, region, value)
+                all_valid &= outcome["template"]
+            outcome["semantic"] = semantic_valid(key, value)
+            scored_any = True
+            for name, passed in outcome.items():
+                if name == "semantic":
+                    if passed is None:
+                        continue
+                    tally["semantic_checked"] += 1
+                    pooled["semantic_checked"] += 1
+                tally[name] += int(passed)
+                pooled[name] += int(passed)
+            tally["values"] += 1
+            pooled["values"] += 1
+            description[key] = outcome
+        if scored_any:
+            profiles_scored += 1
+            profiles_valid += int(all_valid)
+        descriptions.append(json.dumps(description, sort_keys=True))
+
+    def rates(prefix: str, tally: dict[str, int]) -> dict[str, float]:
+        payload = {f"{prefix}/values": float(tally["values"])}
+        if tally["values"]:
+            for check in checks:
+                payload[f"{prefix}/{_FORMAT_TEMPLATE_CHECKS[check]}"] = (
+                    tally[check] / tally["values"]
+                )
+        payload[f"{prefix}/semantic_checked"] = float(tally["semantic_checked"])
+        if tally["semantic_checked"]:
+            payload[f"{prefix}/semantic_rate"] = (
+                tally["semantic"] / tally["semantic_checked"]
+            )
+        return payload
+
+    metrics = rates(prefix, pooled)
+    if scorer is not None and profiles_scored:
+        metrics[f"{prefix}/profile_template_valid_rate"] = (
+            profiles_valid / profiles_scored
+        )
+    for field, tally in tallies.items():
+        if tally["values"]:
+            metrics.update(rates(f"{prefix}/{field}", tally))
+    return metrics, descriptions
 
 
 def _empty_moments() -> dict[str, int | float | None]:
@@ -801,8 +947,12 @@ class ReferenceCalibration:
     def update(self, parsed: ParsedProfile) -> None:
         if parsed.profile_keys != self.profile_keys:
             raise ValueError("Reference profile uses a different field vocabulary")
-        if not parsed.parse_valid:
-            raise ValueError("Reference calibration requires canonically valid profiles")
+        # Order-free on purpose: everything accumulated below is keyed by
+        # field, and a corpus rendered with a per-profile key permutation (the
+        # autoregressive profile LM's) is `ordered_keys: False` by
+        # construction. A canonically ordered reference satisfies this too.
+        if not parsed.unordered_parse_valid:
+            raise ValueError("Reference calibration requires parseable profiles")
         self.update_fields(parsed.first_values())
 
     def update_fields(self, fields: Mapping[str, str]) -> None:
@@ -1306,6 +1456,11 @@ class GenerationMetrics:
             self._state["flags"]["reference_strict_generation_valid"] += int(
                 reference_schema_valid and parsed.strict_generation_valid
             )
+            self._state["flags"][
+                "reference_unordered_strict_generation_valid"
+            ] += int(
+                reference_schema_valid and parsed.unordered_strict_generation_valid
+            )
         for field, value in fields.items():
             range_valid = (
                 _intrinsic_range_valid(field, value)
@@ -1635,6 +1790,7 @@ __all__ = [
     "DEPENDENCY_PAIRS",
     "FIELD_TYPES",
     "GENERATION_METRICS_VERSION",
+    "field_format_summary",
     "CollisionIndex",
     "CollisionResult",
     "GenerationMetrics",

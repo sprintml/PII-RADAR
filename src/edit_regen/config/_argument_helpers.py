@@ -220,6 +220,8 @@ def _validate_and_constrain(
             training_args.trainer_class = "DeterministicProfileDDIMTrainer"
         elif llm_name.startswith("profile_encoding_"):
             training_args.trainer_class = "ProfileEncodingTrainer"
+        elif llm_name.startswith("profile_lm_"):
+            training_args.trainer_class = "ProfileLMTrainer"
         else:
             training_args.trainer_class = "Trainer"
     model_args.validate()

@@ -10,6 +10,7 @@ from src.edit_regen.data.contracts import (
     grammar_for_keys,
 )
 from src.edit_regen.evaluation.generation import (
+    GENERATION_METRICS_VERSION,
     DEPENDENCY_PAIRS,
     CollisionIndex,
     GenerationMetrics,
@@ -88,7 +89,10 @@ def test_reference_and_generation_shards_round_trip_and_merge():
     assert merged_generation.finalize() == generation.finalize()
 
     result = generation.finalize()
-    assert result["version"] == 5 and result["profile_keys"] == list(KEYS)
+    assert (
+        result["version"] == GENERATION_METRICS_VERSION
+        and result["profile_keys"] == list(KEYS)
+    )
     assert list(result["fields"]) == list(KEYS)
     assert result["validity"]["parse_valid"]["rate"] == 1.0
     assert result["validity"]["complete_schema"]["count"] == 0  # no address, tax_id, passport, driver_license

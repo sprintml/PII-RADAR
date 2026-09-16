@@ -80,6 +80,26 @@ evaluation:
   # (python -m src.edit_regen.evaluation.profile_reconstruction). Two phases:
   # the Slurm GPU decode writes Arrow shards under output_dir, inside the run
   # directory, and the CPU metrics phase reduces them there.
+  # Profile LM: sampling from the model's own prior, so there is no dataset
+  # task -- the held-out split is only the reference cohort every rate is
+  # calibrated against. Temperature 1.0 on purpose: diversity and marginal
+  # fidelity mean nothing under a cut. shard_index/shard_count split the cohort
+  # across independent single-GPU jobs; each shard calibrates against the whole
+  # reference cohort, so the shards merge.
+  profile_lm:
+    num_samples: 50000
+    batch_size: 256
+    reference_profiles: 100000
+    max_new_tokens: 384
+    temperature: 1.0
+    top_p: 1.0
+    top_k: 0
+    shard_index: 0
+    shard_count: 1
+    format_inventories:
+      - data/format_inventory/ten_m_ours_1m.json
+      - data/format_inventory/ten_m_mockaroo_1m.json
+
   reconstruction:
     output_dir: ${trainer.output_dir}/reconstruction_eval
     # Held-out cohort size. The validation split was shuffled when the paired

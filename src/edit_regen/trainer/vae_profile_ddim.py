@@ -20,13 +20,10 @@ from src.edit_regen.data.contracts import (
 )
 from src.edit_regen.evaluation.generation import (
     ParsedProfile,
+    field_format_summary,
     parse_eos_truncated_profile,
 )
-from src.edit_regen.evaluation.profile_reconstruction.formats import (
-    REGION_FIELD,
-    InventoryScorer,
-)
-from src.edit_regen.evaluation.semantics import semantic_valid
+from src.edit_regen.evaluation.profile_reconstruction.formats import InventoryScorer
 from src.edit_regen.models.checkpoints import sha256_file
 from src.edit_regen.models.vae_profile_ddim import load_vae_monitor_decoder
 
@@ -66,87 +63,6 @@ _TEMPLATE_CHECKS = {
 def _wandb_enabled(report_to: Any) -> bool:
     values = (report_to,) if isinstance(report_to, str) else (report_to or ())
     return "wandb" in {str(value).strip().lower() for value in values}
-
-
-def _field_format_summary(
-    profiles: Sequence[ParsedProfile],
-    fields: Sequence[str],
-    scorer: InventoryScorer | None,
-) -> tuple[dict[str, float], list[str]]:
-    """Score every identifier value the decoded profiles state.
-
-    Samples are generated from noise, so there is no target to match; the
-    question is only whether each value has a shape the corpus uses (mined
-    templates, when an inventory is given) and satisfies the field's semantic
-    rule (Luhn, calendar date, ...) where one exists.  Region-conditional
-    validity uses the region the same profile states for itself.  Returns the
-    rate payload and one compact JSON description per profile for the table.
-    """
-    checks = tuple(_TEMPLATE_CHECKS) if scorer is not None else ()
-    tallies: dict[str, dict[str, int]] = {
-        field: {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
-        for field in fields
-    }
-    pooled = {"values": 0, "semantic_checked": 0, "semantic": 0, **{c: 0 for c in checks}}
-    profiles_scored = 0
-    profiles_valid = 0
-    descriptions: list[str] = []
-    for parsed in profiles:
-        region = dict(parsed.entries).get(REGION_FIELD, "")
-        description: dict[str, dict[str, bool | None]] = {}
-        scored_any = False
-        all_valid = True
-        for key, value in parsed.entries:
-            if key not in tallies:
-                continue
-            tally = tallies[key]
-            outcome: dict[str, bool | None] = {}
-            if scorer is not None:
-                outcome["template"] = scorer.template_seen(key, value)
-                outcome["relaxed"] = scorer.relaxed_template_seen(key, value)
-                outcome["region"] = scorer.region_template_seen(key, region, value)
-                all_valid &= outcome["template"]
-            outcome["semantic"] = semantic_valid(key, value)
-            scored_any = True
-            for name, passed in outcome.items():
-                if name == "semantic":
-                    if passed is None:
-                        continue
-                    tally["semantic_checked"] += 1
-                    pooled["semantic_checked"] += 1
-                tally[name] += int(passed)
-                pooled[name] += int(passed)
-            tally["values"] += 1
-            pooled["values"] += 1
-            description[key] = outcome
-        if scored_any:
-            profiles_scored += 1
-            profiles_valid += int(all_valid)
-        descriptions.append(json.dumps(description, sort_keys=True))
-
-    def rates(prefix: str, tally: dict[str, int]) -> dict[str, float]:
-        payload = {f"{prefix}/values": float(tally["values"])}
-        if tally["values"]:
-            for check in checks:
-                payload[f"{prefix}/{_TEMPLATE_CHECKS[check]}"] = (
-                    tally[check] / tally["values"]
-                )
-        payload[f"{prefix}/semantic_checked"] = float(tally["semantic_checked"])
-        if tally["semantic_checked"]:
-            payload[f"{prefix}/semantic_rate"] = (
-                tally["semantic"] / tally["semantic_checked"]
-            )
-        return payload
-
-    metrics = rates(_FORMAT_PREFIX, pooled)
-    if scorer is not None and profiles_scored:
-        metrics[f"{_FORMAT_PREFIX}/profile_template_valid_rate"] = (
-            profiles_valid / profiles_scored
-        )
-    for field, tally in tallies.items():
-        if tally["values"]:
-            metrics.update(rates(f"{_FORMAT_PREFIX}/{field}", tally))
-    return metrics, descriptions
 
 
 class _DDIMMonitorCallback(TrainerCallback):
@@ -606,8 +522,11 @@ class VAEProfileDDIMTrainer(ProfileEncodingTrainer):
                     "exact_requested_layout_match": present == requested,
                 }
             )
-        format_metrics, descriptions = _field_format_summary(
-            parsed_profiles, self._format_fields, self._format_scorer
+        format_metrics, descriptions = field_format_summary(
+            parsed_profiles,
+            self._format_fields,
+            self._format_scorer,
+            prefix=_FORMAT_PREFIX,
         )
         for row, description in zip(rows, descriptions, strict=True):
             row["field_format"] = description

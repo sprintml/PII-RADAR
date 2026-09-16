@@ -15,6 +15,7 @@ from .vae_profile_encoding import VAEProfileEncodingTrainer
 from .vae_profile_ddim import VAEProfileDDIMTrainer
 from .deterministic_profile_ddim import DeterministicProfileDDIMTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
+from .profile_lm import ProfileLMTrainer
 from .regen import ReGenTrainer
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
@@ -64,6 +65,7 @@ def _get_trainer(
     training_args,
     data_mode: DataMode = DataMode.TEXT,
     trainer_kwargs=None,
+    eval_dataset=None,
 ) -> _TrainerT:
     encoder_tokenizer = (
         getattr(model, "encoder_tokenizer", None)
@@ -88,7 +90,6 @@ def _get_trainer(
         upsample_factor=getattr(model, "upsample_factor", None),
         profile_prefix=profile_prefix,
     )
-    eval_dataset = None
     if data_mode is DataMode.VAE_PROFILE_DDIM:
         if data_args.eval_tasks is None:
             raise ValueError("VAEProfileDDIMTrainer requires data_args.eval_tasks")
@@ -230,6 +231,8 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
             data_args,
             training_args,
         )
+    if training_args.trainer_class == "ProfileLMTrainer":
+        return get_profile_lm_trainer(model, tokenizer, data_args, training_args)
     if training_args.trainer_class == "Trainer":
         return _get_trainer(
             Trainer,
@@ -243,9 +246,72 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
         "'VAEProfileEncodingTrainer', "
         "'VAEProfileDDIMTrainer', "
-        "'DeterministicProfileDDIMTrainer', or "
+        "'DeterministicProfileDDIMTrainer', "
+        "'ProfileLMTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
+
+
+def _profile_lm_eval_dataset(data_args, tokenizer):
+    """The held-out split, capped by ``data.eval_num_samples``.
+
+    Both pool subsets are separate tasks, so the cap applies per subset and the
+    cohort keeps the corpus's mixture instead of whichever subset sorts first.
+    """
+    if not data_args.eval_tasks:
+        raise ValueError("ProfileLMTrainer requires data_args.eval_tasks")
+    eval_args = replace(
+        data_args,
+        tasks=data_args.eval_tasks,
+        num_samples=data_args.eval_num_samples,
+        is_test=True,
+    )
+    return build_data_bundle(
+        data_args=eval_args, tokenizer=tokenizer, mode=DataMode.TEXT
+    ).dataset
+
+
+def get_profile_lm_trainer(
+    model, tokenizer, data_args, training_args
+) -> ProfileLMTrainer:
+    """Teacher-forced causal LM, with held-out loss and sampling validation.
+
+    Unlike the ReGen recipes, the Hugging Face evaluation loop *can* score this
+    objective -- it is ordinary cross entropy -- so the eval dataset is wired
+    up and `eval_loss` comes for free. The sampling cohort is the separate
+    question of whether what it writes is a profile at all.
+    """
+    from src.edit_regen.evaluation.profile_lm import resolve_generation_keys
+
+    from .profile_lm_callbacks import ProfileLMGenerationValidationCallback
+
+    eval_dataset = _profile_lm_eval_dataset(data_args, tokenizer)
+    trainer = _get_trainer(
+        ProfileLMTrainer,
+        model,
+        tokenizer,
+        data_args,
+        training_args,
+        data_mode=DataMode.TEXT,
+        eval_dataset=eval_dataset,
+    )
+    callback = ProfileLMGenerationValidationCallback(
+        validation_dataset=eval_dataset,
+        # From the cache the run actually loaded, not from a fixed list.
+        profile_keys=resolve_generation_keys(trainer.train_dataset),
+        every=int(training_args.generation_eval_steps),
+        samples=int(training_args.generation_eval_samples),
+        reference_samples=int(training_args.generation_reference_samples),
+        max_new_tokens=int(training_args.generation_max_new_tokens),
+        temperature=float(training_args.generation_temperature),
+        top_p=float(training_args.generation_top_p),
+        top_k=int(training_args.generation_top_k),
+        seed=int(training_args.generation_seed),
+        format_inventories=training_args.generation_format_inventories,
+    )
+    callback.trainer = trainer
+    trainer.add_callback(callback)
+    return trainer
 
 
 def get_regen_trainer(model, tokenizer, data_args, training_args) -> ReGenTrainer:

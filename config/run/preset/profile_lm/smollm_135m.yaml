@@ -1,0 +1,22 @@
+# @package _global_
+
+# The autoregressive profile baseline: SmolLM-135M fine-tuned from its
+# published weights on the 10.67M-profile pool, one profile per row, teacher
+# forcing with causal attention. No encoder, projector, posterior, LoRA or
+# trainable-component selection -- every parameter trains, because the model is
+# a stock causal LM and the corpus is sized for exactly one compute-optimal
+# pass over it.
+#
+# Each profile's key order is an independent permutation drawn when the cache
+# was built, so the model reads a value's field off its key rather than off its
+# position. Its samples are therefore `ordered_keys: False` by construction and
+# are judged on the `unordered_*` validity flags.
+
+defaults:
+  - /model/architecture: profile_lm_smollm
+  - /model/backbone: smollm_135m
+  - /data/profile_lm: ten_m
+  - /trainer/profile_lm: base
+  - _self_
+
+experiment_name: profile_lm_smollm_135m

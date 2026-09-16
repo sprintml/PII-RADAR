@@ -54,6 +54,17 @@ bash bash_scripts/train.bash preset=regen/naive_ctc
 # The profile as text before the document, no encoder (needs the --text-profile cache).
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 
+# Train the autoregressive profile baseline: SmolLM-135M fine-tuned from its
+# published weights on the 10.67M-profile pool, one profile per row, each
+# profile's key order drawn independently at cache build time. One
+# compute-optimal epoch (2.50B tokens against 134.5M parameters).
+bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+bash bash_scripts/train.bash preset=profile_lm/smollm_135m
+
+# Sample it and score the cohort for validity, diversity and memorization.
+python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
+  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth
+
 # Or warm the replacement head up first on profile pairs (a random source
 # profile as the document, the target profile as the conditioning), then run
 # the full recipe from that checkpoint.
