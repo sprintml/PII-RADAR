@@ -135,7 +135,9 @@ def initialization_required(model_args: ModelArguments, components) -> bool:
     return not {"encoder", "projector"} <= components
 
 
-def trained_adapters_fold(model_args: ModelArguments, components) -> bool:
+def trained_adapters_fold(
+    model_args: ModelArguments, components, *, allow_fold: bool = True
+) -> bool:
     """Whether the trained checkpoint restores before ``full_decoder`` folds the LoRA.
 
     ``full_decoder`` folds whatever adapters the decoder carries into its dense
@@ -147,11 +149,26 @@ def trained_adapters_fold(model_args: ModelArguments, components) -> bool:
     the fold, into the dense keys it carries. A ``fresh_loras`` checkpoint's
     adapters sit on a merged prior this treatment does not rebuild, so it is
     left to the identity check to refuse.
+
+    A ReGen with no profile stack never injects LoRA for ``full_decoder`` (see
+    ``_attach_stack_free_heads``), so it has nowhere to fold a trained
+    checkpoint's explicit adapters into; ``allow_fold=False`` turns that case
+    into an error instead of silently attempting the restore.
     """
     if model_args.pretrained_ckpt_path is None or "full_decoder" not in set(components):
         return False
     metadata = load_checkpoint_metadata(model_args.pretrained_ckpt_path)
-    return metadata.get("decoder_state") == "explicit_lora"
+    explicit = metadata.get("decoder_state") == "explicit_lora"
+    if explicit and not allow_fold:
+        raise ValueError(
+            f"{model_args.pretrained_ckpt_path} still carries explicit LoRA "
+            "branches (decoder_state='explicit_lora'), but a ReGen with no "
+            "profile stack never folds trained adapters into the base for "
+            "full_decoder training. Restore a checkpoint whose decoder_state "
+            "is 'merged_full', or train this checkpoint further with "
+            "trainable=loras_heads instead."
+        )
+    return explicit
 
 
 def load_model_and_tokenizer(
@@ -520,7 +537,9 @@ def load_model_and_tokenizer(
                 else {}
             ),
         )
-        if trained_adapters_fold(model_args, trainable_components_config.components):
+        if trained_adapters_fold(
+            model_args, trainable_components_config.components, allow_fold=False
+        ):
             restored = load_model_checkpoint(model, model_args.pretrained_ckpt_path)
             model_args.pretrained_ckpt_path = str(restored)
             checkpoint_restored = True

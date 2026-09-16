@@ -503,7 +503,11 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
         """Optionally merge LoRA, then expose exactly the configured components."""
         components = set(self.trainable_components)
         if "full_decoder" in components:
-            merge_qwen_attention_lora(self)
+            # A ReGen with no profile stack never injected LoRA for
+            # full_decoder (see ``_attach_stack_free_heads``); there is
+            # nothing to merge, only to mark dense.
+            if self.decoder_lora_inventory is not None:
+                merge_qwen_attention_lora(self)
             self.lora_merged = True
         if "fresh_loras" in components:
             self._restart_decoder_lora()
@@ -991,18 +995,26 @@ def _attach_stack_free_heads(
         raise ValueError(
             f"{sorted(needs_stack)} need a profile stack; a {family} ReGen has none"
         )
-    model.decoder_lora_inventory = inject_qwen_attention_lora(
-        model,
-        rank=decoder_lora_config.rank,
-        alpha=decoder_lora_config.alpha,
-        dropout=decoder_lora_config.dropout,
-        targets=decoder_lora_config.targets,
-        expected_layers=(
-            28
-            if str(base_model_name_or_path).rstrip("/").endswith("Qwen3-0.6B")
-            else None
-        ),
-    )
+    if "full_decoder" in set(trainable_config.components):
+        # full_decoder trains the dense decoder directly; injecting LoRA only
+        # to merge it straight back out before the first step would fold
+        # whatever the config's default rank happens to be into the base for
+        # no reason, so a ReGen with no profile stack never creates adapters
+        # it has no use for.
+        model.decoder_lora_inventory = None
+    else:
+        model.decoder_lora_inventory = inject_qwen_attention_lora(
+            model,
+            rank=decoder_lora_config.rank,
+            alpha=decoder_lora_config.alpha,
+            dropout=decoder_lora_config.dropout,
+            targets=decoder_lora_config.targets,
+            expected_layers=(
+                28
+                if str(base_model_name_or_path).rstrip("/").endswith("Qwen3-0.6B")
+                else None
+            ),
+        )
     model.base_model_name_or_path = str(base_model_name_or_path)
     model.qwen_revision = qwen_revision
     model.tokenizer_fingerprint = tokenizer_fingerprint
@@ -1046,6 +1058,7 @@ def _stack_free_metadata(
     model: ProfileConditionedQwen3RegenLM, checkpoint_type: str
 ) -> dict[str, object]:
     """Identity metadata of a ReGen without a stack: the conditioned set minus every stack key."""
+    inventory = model.decoder_lora_inventory
     return {
         "checkpoint_type": checkpoint_type,
         "format_version": 1,
@@ -1054,13 +1067,17 @@ def _stack_free_metadata(
         "qwen_attention_mode": "bidirectional",
         "tokenizer_fingerprint": model.tokenizer_fingerprint,
         "decoder_state": model._decoder_state(),
-        "lora_topology": {
-            "rank": model.decoder_lora_inventory.rank,
-            "alpha": model.decoder_lora_inventory.alpha,
-            "dropout": model.decoder_lora_inventory.dropout,
-            "targets": list(model.decoder_lora_inventory.targets),
-            "modules": len(model.decoder_lora_inventory.module_names),
-        },
+        "lora_topology": (
+            {
+                "rank": inventory.rank,
+                "alpha": inventory.alpha,
+                "dropout": inventory.dropout,
+                "targets": list(inventory.targets),
+                "modules": len(inventory.module_names),
+            }
+            if inventory is not None
+            else None
+        ),
         "trainable_components": list(model.trainable_components),
         "initialization_ancestry": dict(model.initialization_ancestry),
         "objective": "single-pass-expanded-ctc-v1",
