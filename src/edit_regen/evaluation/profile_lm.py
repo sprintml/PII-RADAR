@@ -480,7 +480,13 @@ def evaluate_configured_profile_lm(
     from src.edit_regen.runtime import model_device, set_seed
 
     started = time.perf_counter()
-    model_args, data_args, training_args = args_from_config(config)
+    # This evaluator never trains, but it builds the same
+    # `TextTrainingArguments` the run trained with -- and Hugging Face refuses
+    # `bf16` there unless the setup declares CPU explicitly. Sampling on a
+    # GPU-less node (the CPU shards) therefore has to set the flag, and bf16
+    # stays on because it is the faster CPU dtype here.
+    cpu_overrides = {"use_cpu": True} if not torch.cuda.is_available() else {}
+    model_args, data_args, training_args = args_from_config(config, **cpu_overrides)
     if not str(model_args.llm_name).startswith("profile_lm_"):
         raise ValueError(
             "Profile-LM evaluation requires a profile_lm_* architecture; got "
