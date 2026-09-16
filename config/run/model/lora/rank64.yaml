@@ -1,6 +1,6 @@
 # @package model.lora
 
-name: rank8
+name: rank64
 rank: 64
 alpha: 64.0
 dropout: 0.0
