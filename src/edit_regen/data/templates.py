@@ -164,6 +164,13 @@ PROFILE_PREFIX_SEPARATOR = "\n"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
+# `--language all`: render every language the shards carry instead of one.
+# OpenPII is 30 languages and only 163,740 of its 1.31M rows are English;
+# Privasis is English throughout. Nothing but the language filter changes, so
+# a multilingual cache is the same generation as its English sibling, carries
+# the same algorithm and loads through the same reader. Which languages a
+# cache actually holds is in `statistics.<split>.documents_language_<code>`.
+ALL_LANGUAGES = "all"
 DEFAULT_VALIDATION_PERCENT = 1
 DEFAULT_SEED = 20260910
 DEFAULT_CHUNK_SIZE = 256
@@ -1298,6 +1305,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts[prefix + "profile_tokens"] += len(profile_ids)
             bump(split, "max_profile_tokens", len(profile_ids))
         counts[prefix + f"documents_{row['source']}"] += 1
+        counts[prefix + f"documents_language_{row['language']}"] += 1
         counts[prefix + "source_tokens"] += len(pair["input_ids"])
         counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
         counts[prefix + "edit_spans"] += len(edits)
@@ -1332,7 +1340,10 @@ def template_shards(templates_root: Path, source: str) -> list[Path]:
 
 def _iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, language: str,
                           chunk_size: int, limit: int | None) -> Iterator[tuple[int, list[dict]]]:
-    """Yield chunks of English, leak-free templates in stable source order.
+    """Yield chunks of leak-free templates of one language in stable source order.
+
+    ``language`` is the code the shards write (``en``), or :data:`ALL_LANGUAGES`
+    to keep every language they carry.
 
     ``_source_index`` is the row's ordinal over every source's shards before
     filtering, so it identifies the upstream row whatever the filter.
@@ -1343,7 +1354,9 @@ def _iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, lan
         taken = 0
         for path in shards:
             for batch in pq.ParquetFile(path).iter_batches(batch_size=chunk_size, columns=list(TEMPLATE_COLUMNS)):
-                mask = pc.and_(pc.equal(batch["language"], language), pc.invert(batch["possible_leak"]))
+                mask = pc.invert(batch["possible_leak"])
+                if language != ALL_LANGUAGES:
+                    mask = pc.and_(pc.equal(batch["language"], language), mask)
                 offsets = np.flatnonzero(mask.to_numpy(zero_copy_only=False))
                 for row, offset in zip(batch.filter(mask).to_pylist(), offsets, strict=True):
                     if limit is not None and taken >= limit:
@@ -1817,6 +1830,7 @@ class CachedPerPersonaTextProfileTemplateDataset(CachedTextProfileTemplateDatase
 __all__ = [
     "ADDRESS_SHAPES",
     "ADDRESS_SHAPE_FIELDS",
+    "ALL_LANGUAGES",
     "BIRTH_CUE",
     "COMPOSED_FIELDS",
     "DEFAULT_TEMPLATES_ROOT",

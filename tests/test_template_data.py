@@ -17,6 +17,7 @@ import pytest
 
 from src.edit_regen.data.natural import render_replacements
 from src.edit_regen.data.templates import (
+    ALL_LANGUAGES,
     CachedTextProfileTemplateDataset,
     ADDRESS_SHAPES,
     address_groups,
@@ -359,6 +360,33 @@ def test_build_and_load_miniature_cache(tmp_path):
         with_algorithm("natural-profile-independent-spans-v2")
     with pytest.raises(RuntimeError, match="algorithm"):
         with_algorithm("template-profile-independent-spans-v2")
+
+
+def test_all_languages_renders_every_language_the_shards_carry(tmp_path):
+    """`language=all` keeps the non-English rows the default build filters out."""
+    pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    manifest = build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        language=ALL_LANGUAGES, profile_root=pool_root, profile_cache=None,
+        validation_size=4, split_seed=1, validation_percent=0, workers=1, chunk_size=2,
+        upsample_factor=8, anglophone_profiles=0,
+    )
+    # The English build renders three of these rows; the French one joins them,
+    # and the leaking row stays out whatever the language.
+    assert manifest["split_counts"] == {"train": 4, "validation": 0}
+    assert manifest["templates"]["language"] == ALL_LANGUAGES
+    statistics = manifest["statistics"]["train"]
+    assert statistics["documents_language_en"] == 3
+    assert statistics["documents_language_fr"] == 1
+
+    dataset = CachedTemplateProfileDataset(cache_path=cache, split="train")
+    french = next(dataset[index] for index in range(len(dataset))
+                  if dataset[index]["document_id"] == "openpii:4:openpii4")
+    assert french["source_text"].startswith("Nom: ") and french["edit_spans"]
 
 
 def test_generated_anglophone_profiles_are_drawn_alongside_the_pool(tmp_path):

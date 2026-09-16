@@ -14,6 +14,7 @@ from ..profiles.pool import (
     DEFAULT_VALIDATION_SIZE,
 )
 from ..templates import (
+    ALL_LANGUAGES,
     DEFAULT_ANGLOPHONE_PROFILES,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_LANGUAGE,
@@ -48,7 +49,11 @@ def main() -> None:
         "--source", action="append", dest="sources", choices=list(DEFAULT_TEMPLATE_SOURCES),
         help="Repeatable template corpus; defaults to every source.",
     )
-    parser.add_argument("--language", default=DEFAULT_LANGUAGE)
+    parser.add_argument(
+        "--language", default=DEFAULT_LANGUAGE,
+        help=f"Template language to render, or {ALL_LANGUAGES!r} for every language the "
+             "shards carry (default: %(default)s).",
+    )
     parser.add_argument("--profile-root", default=DEFAULT_SOURCE_ROOT)
     parser.add_argument(
         "--profile-subset", action="append", dest="subsets", choices=list(DEFAULT_SUBSETS),

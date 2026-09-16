@@ -1,0 +1,21 @@
+# @package _global_
+
+# `regen/text_profile_ctc_upsample10` on the multilingual template cache: the
+# same architecture, backbone, LoRA rank, trainables, schedule and ten CTC
+# frames per source token, reading the cache built with `--language all`. The
+# documents are OpenPII in 30 languages plus Privasis in English, so the model
+# sees non-Latin scripts and non-English name, address and date conventions;
+# the profiles are drawn as they are for the English cache, uniformly over the
+# pool and its generated anglophone subset, so a document's language does not
+# constrain the identity it is rewritten to.
+
+defaults:
+  - /model/architecture: text_profile_conditioned_regen_qwen3_upsample10
+  - /model/backbone: qwen3_0_6b
+  - /data/conditioned: templates_multilingual_ignore_personas_v4_text_profile_upsample10
+  - /trainer/regen: base
+  - /model/lora: rank64
+  - /model/trainable: loras_heads
+  - _self_
+
+experiment_name: regen_text_profile_ctc_multilingual
