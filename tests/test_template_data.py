@@ -390,6 +390,43 @@ def test_all_languages_renders_every_language_the_shards_carry(tmp_path):
     assert french["source_text"].startswith("Nom: ") and french["edit_spans"]
 
 
+def test_renders_per_document_pairs_each_template_with_fresh_profiles(tmp_path):
+    """Four renders are four independent draws against the same documents."""
+    pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
+    _write_pool(pool_root, "profiles", 40)
+    _write_pool(pool_root, "mockaroo_profiles", 40)
+    _write_templates(templates_root, "openpii", _template_rows())
+
+    def build(cache, renders):
+        return build_template_profile_cache(
+            cache_path=cache, templates_root=templates_root, sources=("openpii",),
+            language=ALL_LANGUAGES, profile_root=pool_root, profile_cache=None,
+            validation_size=4, split_seed=1, validation_percent=0, workers=1, chunk_size=2,
+            upsample_factor=8, anglophone_profiles=0, renders_per_document=renders,
+        )
+
+    once = build(tmp_path / "once", 1)
+    four = build(tmp_path / "four", 4)
+    assert four["split_counts"] == {split: 4 * count for split, count in once["split_counts"].items()}
+    assert four["templates"]["renders_per_document"] == 4
+
+    rows = {row["document_id"]: row for row in
+            (CachedTemplateProfileDataset(cache_path=tmp_path / "four", split="train")[index]
+             for index in range(four["split_counts"]["train"]))}
+    single = {row["document_id"]: row for row in
+              (CachedTemplateProfileDataset(cache_path=tmp_path / "once", split="train")[index]
+               for index in range(once["split_counts"]["train"]))}
+    for document_id, row in single.items():
+        # The first render is the single-render build, seed for seed.
+        assert rows[document_id]["label_profile_id"] == row["label_profile_id"]
+        assert rows[document_id]["target_text"] == row["target_text"]
+        renders = [rows[f"{document_id}#{replica}"] for replica in range(1, 4)]
+        assert len({render["label_profile_id"] for render in renders} |
+                   {row["label_profile_id"]}) == 4
+        # The document is the same one, whatever identity it was rewritten to.
+        assert {render["length"] > 0 for render in renders} == {True}
+
+
 def test_generated_anglophone_profiles_are_drawn_alongside_the_pool(tmp_path):
     """The pool is 1.35% anglophone; the English benchmarks are ~100% UK/US."""
     pool_root, templates_root, cache = tmp_path / "pool", tmp_path / "templates", tmp_path / "cache"

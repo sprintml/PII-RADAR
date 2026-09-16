@@ -20,6 +20,7 @@ from ..templates import (
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_DOCUMENT_TOKENS,
     DEFAULT_PROFILE_CACHE,
+    DEFAULT_RENDERS_PER_DOCUMENT,
     DEFAULT_SEED,
     DEFAULT_TEMPLATE_SOURCES,
     DEFAULT_TEMPLATES_ROOT,
@@ -83,6 +84,11 @@ def main() -> None:
     )
     parser.add_argument("--batch-size", type=int, default=DEFAULT_CHUNK_SIZE)
     parser.add_argument(
+        "--renders-per-document", type=int, default=DEFAULT_RENDERS_PER_DOCUMENT,
+        help="Render each template this many times, each with its own profile draws, to "
+             "spend more of the pool than there are documents (default: %(default)s).",
+    )
+    parser.add_argument(
         "--upsample-factor", type=int, default=DEFAULT_UPSAMPLE_FACTOR,
         help="Positions per source token in the model's single pass; drop documents whose "
              "replacement in any field needs more (default: %(default)s).",
@@ -132,6 +138,7 @@ def main() -> None:
         f"Building {args.output}\n  templates={list(sources)} language={args.language} "
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
+        f"renders_per_document={args.renders_per_document} "
         f"anglophone_profiles={args.anglophone_profiles:,} "
         f"upsample_factor={args.upsample_factor} "
         f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
@@ -154,6 +161,7 @@ def main() -> None:
         anglophone_profiles=args.anglophone_profiles,
         workers=workers,
         chunk_size=args.batch_size,
+        renders_per_document=args.renders_per_document,
         upsample_factor=args.upsample_factor,
         max_document_tokens=args.max_document_tokens,
         single_persona=args.single_persona,

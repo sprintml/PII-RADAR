@@ -202,6 +202,15 @@ DEFAULT_UPSAMPLE_FACTOR = 2
 # longer than this is dropped (skipped.document_too_long) rather than aborting a
 # run hours in. No real template comes close. 0 disables.
 DEFAULT_MAX_DOCUMENT_TOKENS = 40_000
+# Renders per template: one independent pair of profile draws each, so the
+# corpus grows without new documents. The pool is 10.67M profiles (plus the
+# generated anglophone rows) against 2.5M multilingual templates, so a
+# one-render cache draws a quarter as many identities as the pool holds and
+# four renders draw as many. The renders of a document share its split, so no
+# template ever straddles train and validation, and render 0 keeps the bare
+# document id and the seed derived from it: a one-render cache is byte for
+# byte the cache it was before this existed.
+DEFAULT_RENDERS_PER_DOCUMENT = 1
 # Generated anglophone profiles drawn alongside the pool's 10.67M rows, which
 # are 1.35% anglophone against English benchmarks that are ~100% UK/US. At this
 # size a quarter of the draws are en_GB/en_US/en_CA/en_AU/en_IE. 0 draws none.
@@ -975,6 +984,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
     _WORKER.update(qwen=qwen, encoder=encoder, pool=pool, keys=tuple(config["keys"]),
                    seed=int(config["seed"]), validation_percent=int(config["validation_percent"]),
                    upsample_factor=int(config["upsample_factor"]),
+                   renders_per_document=int(config["renders_per_document"]),
                    max_document_tokens=int(config["max_document_tokens"]),
                    single_persona=bool(config["single_persona"]),
                    text_profile=bool(config["text_profile"]),
@@ -982,6 +992,19 @@ def _init_worker(config: Mapping[str, Any]) -> None:
                    max_target_redraws=int(config["max_target_redraws"]),
                    subject=None if (config["ignore_personas"] or config["per_persona"])
                    else SUBJECT_PERSONA)
+
+
+def render_ids(document_id: str, renders: int) -> Iterator[str]:
+    """Document ids for one template's renders: the id, then ``<id>#<k>``.
+
+    The first render keeps the bare id, so its profile draws and address
+    shapes are the ones a single-render build made. Every id is distinct, and
+    :func:`document_split` is read from the bare id so the renders of one
+    template land in one split.
+    """
+    yield document_id
+    for replica in range(1, renders):
+        yield f"{document_id}#{replica}"
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -1235,8 +1258,8 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         if _WORKER["single_persona"] and annotates_other_personas(row):
             counts["skipped_other_persona_pii"] += 1
             continue
-        document_id = f"{row['source']}:{row['row_idx']}:{row['source_id']}"
-        split = document_split(document_id, _WORKER["validation_percent"])
+        template_id = f"{row['source']}:{row['row_idx']}:{row['source_id']}"
+        split = document_split(template_id, _WORKER["validation_percent"])
         per_persona = _WORKER["per_persona"]
         try:
             text, slots, plan_counts = plan_template(
@@ -1250,97 +1273,100 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         if not slots and not plan_counts["third_party_mapped"]:
             counts["skipped_no_mapped_pii"] += 1
             continue
-        rng = random.Random(f"{_WORKER['seed']}:{document_id}")
-        shape_seed = f"{_WORKER['seed']}:{document_id}:address"
-        if per_persona:
-            prepared, prepare_counts = prepare_personas(
-                text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
-                max_target_redraws=_WORKER["max_target_redraws"],
-            )
-        else:
-            prepared, prepare_counts = prepare_one_person(
-                text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
-            )
-        counts.update(prepare_counts)
-        if prepared is None:
-            continue
-        source_text, target_text, char_spans = render_replacements(prepared.text,
-                                                                   prepared.replacements)
-        try:
-            pair = tokenize_pair(source_text, target_text, char_spans, qwen)
-        except (ValueError, AssertionError):
-            counts["skipped_token_alignment"] += 1
-            continue
-        edits = pair["edit_spans"]
-        # The text-conditioned row carries every persona's target profile
-        # before the document, so the position cap counts both.
-        profile_ids = (qwen_profiles_ids(prepared.target_profiles, qwen, keys)
-                       if _WORKER["text_profile"] else [])
-        document_tokens = len(profile_ids) + len(pair["input_ids"])
-        if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
-            counts["skipped_document_too_long"] += 1
-            continue
-        required_factor = max((required_upsample_factor(edit) for edit in edits), default=0)
-        if required_factor > _WORKER["upsample_factor"]:
-            counts["skipped_replacement_too_long"] += 1
-            continue
-        record = {
-            "source_index": int(row["_source_index"]), "document_id": document_id,
-            "input_profile_id": prepared.source_identity,
-            "label_profile_id": prepared.target_identity,
-            "length": pair["length"], "input_ids": pair["input_ids"], "labels": pair["labels"],
-            "target_input_ids": pair["target_input_ids"],
-            "pii_positions": list(pair["pii_positions"].items()),
-            "edit_spans": edits, "char_spans": pair["char_spans"],
-            "source_text": source_text, "target_text": target_text,
-        }
-        if per_persona:
-            # `render_replacements` records one span per replacement, in the
-            # order it rendered them, which is the slot order.
-            record["char_spans"] = [
-                {**span, "persona": int(slot.persona)}
-                for span, slot in zip(pair["char_spans"], prepared.slots, strict=True)
-            ]
-        if _WORKER["text_profile"]:
-            # -100 is the ignore index: the profile is context, never a gate
-            # target. Spans and positions keep their document coordinates.
-            record.update(
-                input_ids=[*profile_ids, *pair["input_ids"]],
-                labels=[-100] * len(profile_ids) + pair["labels"],
-                length=len(profile_ids) + pair["length"],
-                profile_length=len(profile_ids),
-            )
-        else:
-            record["encoder_input_ids"] = encoder_profile_ids(prepared.target_profile,
-                                                              encoder, keys)
-        records[split].append(record)
-        prefix = f"{split}/"
-        for key, value in prepared.counts.items():
-            counts[prefix + key] += value
-        bump(split, "max_personas", prepared.personas)
-        counts[prefix + "documents"] += 1
-        if profile_ids:
-            counts[prefix + "profile_tokens"] += len(profile_ids)
-            bump(split, "max_profile_tokens", len(profile_ids))
-        counts[prefix + f"documents_{row['source']}"] += 1
-        counts[prefix + f"documents_language_{row['language']}"] += 1
-        counts[prefix + "source_tokens"] += len(pair["input_ids"])
-        counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
-        counts[prefix + "edit_spans"] += len(edits)
-        counts[prefix + "third_party_mapped_spans"] += plan_counts["third_party_mapped"]
-        if len(pair["input_ids"]) != len(pair["target_input_ids"]):
-            counts[prefix + "unequal_document_token_lengths"] += 1
-        if not edits:
-            counts[prefix + "copy_only_documents"] += 1
-        for edit in edits:
-            counts[prefix + f"field_{edit['pii_type']}"] += 1
-            if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
-                counts[prefix + "unequal_edit_token_lengths"] += 1
-        bump(split, "max_required_upsample_factor", required_factor)
-        bump(split, "max_edit_spans", len(edits))
-        bump(split, "max_source_tokens", len(pair["input_ids"]))
-        bump(split, "max_target_tokens", len(pair["target_input_ids"]))
-        bump(split, "max_document_tokens", document_tokens)
+        # The plan is the template's, so it is read once however many renders
+        # draw profiles against it.
+        for document_id in render_ids(template_id, _WORKER["renders_per_document"]):
+            rng = random.Random(f"{_WORKER['seed']}:{document_id}")
+            shape_seed = f"{_WORKER['seed']}:{document_id}:address"
+            if per_persona:
+                prepared, prepare_counts = prepare_personas(
+                    text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
+                    max_target_redraws=_WORKER["max_target_redraws"],
+                )
+            else:
+                prepared, prepare_counts = prepare_one_person(
+                    text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
+                )
+            counts.update(prepare_counts)
+            if prepared is None:
+                continue
+            source_text, target_text, char_spans = render_replacements(prepared.text,
+                                                                       prepared.replacements)
+            try:
+                pair = tokenize_pair(source_text, target_text, char_spans, qwen)
+            except (ValueError, AssertionError):
+                counts["skipped_token_alignment"] += 1
+                continue
+            edits = pair["edit_spans"]
+            # The text-conditioned row carries every persona's target profile
+            # before the document, so the position cap counts both.
+            profile_ids = (qwen_profiles_ids(prepared.target_profiles, qwen, keys)
+                           if _WORKER["text_profile"] else [])
+            document_tokens = len(profile_ids) + len(pair["input_ids"])
+            if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
+                counts["skipped_document_too_long"] += 1
+                continue
+            required_factor = max((required_upsample_factor(edit) for edit in edits), default=0)
+            if required_factor > _WORKER["upsample_factor"]:
+                counts["skipped_replacement_too_long"] += 1
+                continue
+            record = {
+                "source_index": int(row["_source_index"]), "document_id": document_id,
+                "input_profile_id": prepared.source_identity,
+                "label_profile_id": prepared.target_identity,
+                "length": pair["length"], "input_ids": pair["input_ids"], "labels": pair["labels"],
+                "target_input_ids": pair["target_input_ids"],
+                "pii_positions": list(pair["pii_positions"].items()),
+                "edit_spans": edits, "char_spans": pair["char_spans"],
+                "source_text": source_text, "target_text": target_text,
+            }
+            if per_persona:
+                # `render_replacements` records one span per replacement, in the
+                # order it rendered them, which is the slot order.
+                record["char_spans"] = [
+                    {**span, "persona": int(slot.persona)}
+                    for span, slot in zip(pair["char_spans"], prepared.slots, strict=True)
+                ]
+            if _WORKER["text_profile"]:
+                # -100 is the ignore index: the profile is context, never a gate
+                # target. Spans and positions keep their document coordinates.
+                record.update(
+                    input_ids=[*profile_ids, *pair["input_ids"]],
+                    labels=[-100] * len(profile_ids) + pair["labels"],
+                    length=len(profile_ids) + pair["length"],
+                    profile_length=len(profile_ids),
+                )
+            else:
+                record["encoder_input_ids"] = encoder_profile_ids(prepared.target_profile,
+                                                                  encoder, keys)
+            records[split].append(record)
+            prefix = f"{split}/"
+            for key, value in prepared.counts.items():
+                counts[prefix + key] += value
+            bump(split, "max_personas", prepared.personas)
+            counts[prefix + "documents"] += 1
+            if profile_ids:
+                counts[prefix + "profile_tokens"] += len(profile_ids)
+                bump(split, "max_profile_tokens", len(profile_ids))
+            counts[prefix + f"documents_{row['source']}"] += 1
+            counts[prefix + f"documents_language_{row['language']}"] += 1
+            counts[prefix + "source_tokens"] += len(pair["input_ids"])
+            counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
+            counts[prefix + "edit_spans"] += len(edits)
+            counts[prefix + "third_party_mapped_spans"] += plan_counts["third_party_mapped"]
+            if len(pair["input_ids"]) != len(pair["target_input_ids"]):
+                counts[prefix + "unequal_document_token_lengths"] += 1
+            if not edits:
+                counts[prefix + "copy_only_documents"] += 1
+            for edit in edits:
+                counts[prefix + f"field_{edit['pii_type']}"] += 1
+                if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
+                    counts[prefix + "unequal_edit_token_lengths"] += 1
+            bump(split, "max_required_upsample_factor", required_factor)
+            bump(split, "max_edit_spans", len(edits))
+            bump(split, "max_source_tokens", len(pair["input_ids"]))
+            bump(split, "max_target_tokens", len(pair["target_input_ids"]))
+            bump(split, "max_document_tokens", document_tokens)
     return chunk_index, records, counts, maxima
 
 
@@ -1438,6 +1464,7 @@ def build_template_profile_cache(
     anglophone_seed: int = DEFAULT_ANGLOPHONE_SEED,
     workers: int = 16,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    renders_per_document: int = DEFAULT_RENDERS_PER_DOCUMENT,
     upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
     max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
     single_persona: bool = False,
@@ -1479,6 +1506,8 @@ def build_template_profile_cache(
         raise ValueError("chunk_size must be positive")
     if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
         raise ValueError("upsample_factor must be a positive integer")
+    if isinstance(renders_per_document, bool) or int(renders_per_document) < 1:
+        raise ValueError("renders_per_document must be a positive integer")
     if int(max_document_tokens) < 0:
         raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
     if int(anglophone_profiles) < 0:
@@ -1518,6 +1547,7 @@ def build_template_profile_cache(
             "keys": list(schema.keys), "validation_size": int(validation_size),
             "split_seed": int(split_seed), "seed": int(seed),
             "validation_percent": int(validation_percent),
+            "renders_per_document": int(renders_per_document),
             "upsample_factor": int(upsample_factor),
             "max_document_tokens": int(max_document_tokens),
             "single_persona": bool(single_persona),
@@ -1639,6 +1669,7 @@ def build_template_profile_cache(
                     "from the shapes both profiles state every field of"
                 ),
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
+                "renders_per_document": int(renders_per_document),
                 "single_persona": bool(single_persona),
                 "ignore_personas": bool(ignore_personas),
                 "per_persona": bool(per_persona),
@@ -1735,6 +1766,11 @@ def build_template_profile_cache(
                 "independent uniform draws over every subset of the pool split matching the "
                 "document's split, conditioned only on the required fields being stated; "
                 "distinct identities; no length filtering"
+            ) + (
+                ""
+                if int(renders_per_document) == 1 else
+                f"; drawn afresh for each of the {int(renders_per_document)} renders of "
+                "a template, which share nothing but the document"
             ),
             "upsampling": {
                 "factor": int(upsample_factor),
@@ -1747,7 +1783,10 @@ def build_template_profile_cache(
                 ),
             },
             "document_split": f"sha256(document_id) modulo 100 < {int(validation_percent)} validation",
-            "document_id": "<source>:<row_idx>:<source_id>",
+            "document_id": (
+                "<source>:<row_idx>:<source_id>, and <document_id>#<k> for the second "
+                "and later renders of a template; the split is read from the bare id"
+            ),
             "source_index": "row ordinal over the concatenated source shards before filtering",
             "third_party_policy": (
                 "every mapped placeholder is an edit, and each persona the document "
@@ -1851,6 +1890,7 @@ __all__ = [
     "ALL_LANGUAGES",
     "BIRTH_CUE",
     "COMPOSED_FIELDS",
+    "DEFAULT_RENDERS_PER_DOCUMENT",
     "DEFAULT_TEMPLATES_ROOT",
     "DEFAULT_TEMPLATE_SOURCES",
     "KEPT_FIELDS",
@@ -1896,6 +1936,7 @@ __all__ = [
     "prepare_personas",
     "qwen_profile_ids",
     "qwen_profiles_ids",
+    "render_ids",
     "render_persona_values",
     "sample_persona_pair",
     "sex_class",

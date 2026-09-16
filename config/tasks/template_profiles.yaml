@@ -271,3 +271,23 @@ template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_va
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
+
+# The mixed-IP multilingual cache with four renders of every template instead of
+# one: the same 2.5M documents, each paired with four independently drawn source
+# and target profiles, so the build draws about 10M target identities against a
+# pool that holds 10.67M (plus the 3.5M generated anglophone rows) rather than
+# spending a quarter of it. The renders of a document share its split, so none
+# straddles train and validation; the first render is the `_ipv6` cache's row,
+# seed for seed, and the rest carry `<document_id>#1..#3`. Built on CISPA and
+# kept there, like its single-render sibling.
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --renders-per-document 4 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
+
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --renders-per-document 4 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
