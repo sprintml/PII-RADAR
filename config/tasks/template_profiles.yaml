@@ -128,6 +128,24 @@ template_profile_ignore_personas_v4_text_profile_validation:
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
 
+# The same text-conditioned generation built to upsample_factor 10 instead of 2:
+# the same documents, profiles and prefix, rendered by the same per-document
+# seeds, plus the ~193k documents the factor-2 build dropped because some
+# replacement needed more than two CTC frames per source token. It loads only
+# under a model whose `model.architecture.upsample_factor` is at least what its
+# widest replacement needs.
+template_profile_ignore_personas_v4_text_profile_upsample10_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
+
+template_profile_ignore_personas_v4_text_profile_upsample10_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
+
 # The per-persona generation (v5, algorithm `template-profile-per-persona-v5`):
 # one source and one target profile per *person* in the document instead of one
 # per document. It is the cache the replacement head is meant to train on,

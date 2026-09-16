@@ -384,6 +384,25 @@ python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase
   evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/best_validation/model.pth
 ```
 
+`preset=regen/text_profile_ctc_upsample10` is the same run with ten CTC frames
+per source token instead of two
+(`model/architecture=text_profile_conditioned_regen_qwen3_upsample10`,
+`data/conditioned=templates_ignore_personas_v4_text_profile_upsample10`). The
+factor bounds how long a replacement may be relative to the span it replaces,
+and the builder drops a document whose widest replacement exceeds it: at 2 that
+cost 193,392 documents (14% of the matches), which the factor-10 cache keeps.
+Everything else is identical -- the profiles a document draws and how it renders
+come from per-document seeds, so the two caches agree row for row on the
+documents both hold. `frame_expand` is `hidden x upsample_factor*hidden`, so a
+checkpoint from one factor does not restore into the other.
+
+```bash
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas \
+  --text-profile --upsample-factor 10 \
+  --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
+bash bash_scripts/train.bash preset=regen/text_profile_ctc_upsample10
+```
+
 ### Template documents
 
 `data/conditioned=templates` trains the same recipe on the OpenPII and
@@ -654,7 +673,8 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/{base,detection,ignore,naive_ctc,text_profile_ctc,replacement_warmup,init_warmed_up}.yaml
+│   │   ├── regen/{base,detection,ignore,naive_ctc,text_profile_ctc{,_upsample10},
+│   │   │          replacement_warmup,init_warmed_up}.yaml
 │   │   ├── ddim/{vae,deterministic}.yaml
 │   │   ├── profile_lm/smollm_135m.yaml
 │   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
@@ -678,8 +698,8 @@ config/
 │       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
 │       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
 │                        natural_templates,replacement_warmup,replacement_one_m}.yaml
-│                       (+ *_v4 siblings, templates_ignore_personas_v4_text_profile,
-│                        templates_per_persona_v5{,_text_profile})
+│                       (+ *_v4 siblings, templates_ignore_personas_v4_text_profile
+│                        {,_upsample10}, templates_per_persona_v5{,_text_profile})
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── profile_lm.yaml         # the same pool as plain autoregressive SmolLM rows

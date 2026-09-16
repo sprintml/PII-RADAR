@@ -1,0 +1,16 @@
+# `text_profile_conditioned_regen_qwen3` with five times the CTC capacity. Same
+# model class, same row layout ([profile tokens, EOS, document tokens, EOS]) and
+# same `text_profile_conditioned_regen` checkpoint type; only the number of CTC
+# frames a source token expands into changes.
+name: text_profile_conditioned_regen
+llm_name: text_profile_conditioned_regen_qwen3
+attn_implementation: sdpa
+pretrained_ckpt_path: null
+trust_remote_code: false
+
+# CTC frames per source token. At 10 a replacement may run ten times its span's
+# source length, so the documents a factor-2 cache drops as
+# `replacement_too_long` are trainable; it needs the cache built to this bound
+# (`--upsample-factor 10`). `frame_expand` is `hidden x upsample_factor*hidden`,
+# so no checkpoint crosses factors. PAD is the CTC blank.
+upsample_factor: 10

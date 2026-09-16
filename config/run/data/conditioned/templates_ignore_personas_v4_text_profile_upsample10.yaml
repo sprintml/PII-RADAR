@@ -1,0 +1,15 @@
+# @package data
+
+# `templates_ignore_personas_v4_text_profile` rebuilt at upsample_factor 10: the
+# same documents, profiles and text prefix, plus the documents whose replacement
+# needed more than two CTC frames per source token. Train it under
+# `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`.
+name: template_profile_ignore_personas_v4_text_profile_upsample10
+tasks:
+  - template_profile_ignore_personas_v4_text_profile_upsample10_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_ignore_personas_v4_text_profile_upsample10_validation
+eval_num_samples: null

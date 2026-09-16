@@ -265,6 +265,18 @@ coordinates, and the data bundle refuses that cache under any other ReGen. Its
 checkpoint is a `text_profile_conditioned_regen` checkpoint that restores only
 into itself.
 
+`preset=regen/text_profile_ctc_upsample10` is that recipe at ten CTC frames per
+source token. `upsample_factor` is the whole difference: it sets how many frames
+a span's replacement decodes from, so it bounds how much longer a target value
+may be than the source value it replaces, and the cache builder drops any
+document that exceeds it (`skipped.replacement_too_long`, 193,392 documents at
+factor 2). The factor-10 preset therefore reads its own cache,
+`templates_ignore_personas_v4_text_profile_upsample10`, built with
+`--upsample-factor 10`; the extra documents are the only content difference,
+since rendering is seeded per document. `frame_expand`
+(`hidden x upsample_factor*hidden`) is the one weight whose shape follows the
+factor, so the two presets' checkpoints are not interchangeable.
+
 Both presets have a per-persona counterpart of their cache
 (`data/conditioned=templates_per_persona_v5` and
 `templates_per_persona_v5_text_profile`, built with `--per-persona`). It gives
