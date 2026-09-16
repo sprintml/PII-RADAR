@@ -403,6 +403,26 @@ bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_upsample10
 ```
 
+`preset=regen/text_profile_ctc_multilingual` is that same factor-10 run over
+every language the template shards carry, not English alone
+(`data/conditioned=templates_multilingual_ignore_personas_v4_text_profile_upsample10`,
+built with `--language all`). Privasis is English throughout; OpenPII is 30
+languages and only 163,740 of its 1.31M rows are English, so the corpus grows
+from 1.37M documents to roughly 2.5M and the model sees non-Latin scripts and
+non-English name, address and date conventions. The language filter is the only
+difference -- same algorithm, same row layout, same reader -- and the profiles
+are still drawn uniformly over the pool and its generated anglophone subset, so
+a document's language does not constrain the identity it is rewritten to. The
+manifest's `statistics.<split>.documents_language_<code>` is the per-language
+tally the build wrote.
+
+```bash
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all \
+  --ignore-personas --text-profile --upsample-factor 10 \
+  --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
+bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
+```
+
 ### Template documents
 
 `data/conditioned=templates` trains the same recipe on the OpenPII and
@@ -699,7 +719,8 @@ config/
 │       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
 │                        natural_templates,replacement_warmup,replacement_one_m}.yaml
 │                       (+ *_v4 siblings, templates_ignore_personas_v4_text_profile
-│                        {,_upsample10}, templates_per_persona_v5{,_text_profile})
+│                        {,_upsample10}, templates_multilingual_ignore_personas_v4
+│                        _text_profile_upsample10, templates_per_persona_v5{,_text_profile})
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── profile_lm.yaml         # the same pool as plain autoregressive SmolLM rows

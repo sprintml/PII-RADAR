@@ -202,3 +202,25 @@ template_profile_per_persona_v5_text_profile_validation:
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
+
+# The multilingual generation: the same text-conditioned ignore-personas rows at
+# upsample_factor 10, built with `--language all` instead of the default `en`.
+# Privasis is English throughout, so it is unchanged; OpenPII contributes all 30
+# of its languages rather than the 163,740 English rows out of 1.31M, which is
+# roughly 2.5M documents in total. Nothing but the language filter differs --
+# same algorithm, same row layout, same reader -- and the profiles are still
+# drawn uniformly over the pool and its generated anglophone subset, so a
+# document's language does not constrain the identity it is rewritten to.
+# `statistics.<split>.documents_language_<code>` in the manifest is the
+# per-language tally the build actually wrote.
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
+
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10

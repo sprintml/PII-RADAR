@@ -277,6 +277,19 @@ since rendering is seeded per document. `frame_expand`
 (`hidden x upsample_factor*hidden`) is the one weight whose shape follows the
 factor, so the two presets' checkpoints are not interchangeable.
 
+`preset=regen/text_profile_ctc_multilingual` is the factor-10 recipe on every
+language the template shards carry rather than English alone
+(`templates_multilingual_ignore_personas_v4_text_profile_upsample10`, built with
+`--language all`). Privasis contributes the same English documents; OpenPII
+contributes all 30 of its languages instead of the 163,740 English rows out of
+1.31M, which roughly doubles the corpus to about 2.5M documents and puts
+non-Latin scripts and non-English name, address and date conventions in front of
+the gate. Nothing else about the render changes, and the profiles are still
+drawn uniformly over the pool and its generated anglophone subset, so a German
+or Japanese document is as likely to be rewritten to a US identity as an English
+one is -- which is what the preset trains the gate to accept, not a modelling
+claim about who those documents are about.
+
 Both presets have a per-persona counterpart of their cache
 (`data/conditioned=templates_per_persona_v5` and
 `templates_per_persona_v5_text_profile`, built with `--per-persona`). It gives
