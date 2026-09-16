@@ -282,14 +282,23 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
                 actual_hash = state_dict_sha256(state_dict)
                 if comparison_metadata.get("state_dict_sha256") != actual_hash:
                     raise ValueError("Stack-free ReGen checkpoint hash is invalid")
+                excluded = {
+                    "initialization_ancestry",
+                    "trainable_components",
+                    "state_dict_sha256",
+                }
+                if (
+                    comparison_metadata.get("decoder_state")
+                    == expected_metadata.get("decoder_state")
+                    == "merged_full"
+                ):
+                    # A dense decoder carries no adapters: whether LoRA was
+                    # injected and folded before full_decoder training (as
+                    # older stack-free builds did) or never created is
+                    # provenance, not identity, once every weight is dense.
+                    excluded.add("lora_topology")
                 identity_keys = tuple(
-                    key
-                    for key in expected_metadata
-                    if key not in {
-                        "initialization_ancestry",
-                        "trainable_components",
-                        "state_dict_sha256",
-                    }
+                    key for key in expected_metadata if key not in excluded
                 )
             else:
                 identity_keys = tuple(expected_metadata)

@@ -587,15 +587,26 @@ DDIM's source VAE), so exporting a ReGen initialized this way is not wired up.
 
 ## Standalone Hub model
 
-`src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package:
-encoder → posterior mean → projector → one bidirectional Qwen3 + LoRA pass over the document → copy gate at the token positions → CTC decode of each detected span's expanded frames, with
-`copy_thr` (default 0.5, edit iff P(copy) < threshold) and two conditioning modes — one profile
-string per document, or latents sampled from the DDIM prior. Because the DDIM is layout
-conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized categorical over the
-layout vector on the 10M pool and ships it as buffers; DDIM samples bypass the posterior (they
-already are posterior means). Outputs are right-padded `input_ids`/`output_ids`, a copy mask
-(True = copied), and per-document `(original_span, replacement)` edits. The exporter verifies
-token-exact parity with `ProfileConditionedQwen3RegenLM.generate` and the DDIM sampler before publishing.
+`src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package, for
+both releases. **ReGen** (`ReGenModel`): encoder → posterior mean → projector → one bidirectional
+Qwen3 + LoRA pass over the document → copy gate at the token positions → CTC decode of each detected
+span's expanded frames, with `copy_thr` (default 0.5, edit iff P(copy) < threshold) and two
+conditioning modes — one profile string per document, or latents sampled from the DDIM prior.
+Because the DDIM is layout conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized
+categorical over the layout vector on the 10M pool and ships it as buffers; DDIM samples bypass the
+posterior (they already are posterior means). **ReGen-Text** (`ReGenTextModel`): the profile is
+tokenized by the decoder's tokenizer, closed by EOS and placed before the document in one row; the
+dense decoder reads the row, `document_mask` cuts at the row's first EOS exactly as
+`TextProfileConditionedQwen3RegenLM` does, and the gate and decode see only the document. Instead of
+a profile string it can sample a row of the 10M pool cache (`config.profile_pool_path`, an absolute
+path on the exporting host, `profile_pool_subsets` × `profile_pool_splits`, memory-mapped through
+`pyarrow` on first use, optionally rejection-sampled for `required_fields`): the cached `input_ids`
+are the trained prefix verbatim. Outputs of both are right-padded `input_ids`/`output_ids` in
+document coordinates, a copy mask (True = copied), and per-document `(original_span, replacement)`
+edits; ReGen-Text adds `profile_ids`/`profile_texts`. The exporter picks the variant from the
+checkpoint's `checkpoint_type`, writes the matching card from `src/edit_regen/hub/cards/`, and
+verifies token-exact parity with `ProfileConditionedQwen3RegenLM.generate` and the DDIM sampler, or
+with `TextProfileConditionedQwen3RegenLM.generate` plus a pool-draw check, before publishing.
 
 ## Training reporting and memory
 

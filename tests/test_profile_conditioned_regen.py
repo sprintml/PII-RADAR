@@ -1208,3 +1208,38 @@ def test_text_conditioned_checkpoint_round_trips_and_never_crosses_the_other_reg
     naive_checkpoint = save_model_checkpoint(_naive_model(), tmp_path / "naive")
     with pytest.raises(ValueError, match="restores only text_profile_conditioned_regen"):
         load_model_checkpoint(_text_model(), naive_checkpoint)
+
+
+def test_dense_text_checkpoint_restores_whatever_lora_it_was_merged_from(tmp_path):
+    """``merged_full`` is dense on both sides, so the adapter topology an older
+    full_decoder build injected and folded before training (recorded as
+    ``lora_topology``) is provenance; the current build records ``None``.
+    An ``explicit_lora`` checkpoint keeps the strict comparison."""
+    torch.manual_seed(6)
+    source = _text_model(FULL_DECODER_HEADS)
+    assert source.checkpoint_metadata()["lora_topology"] is None
+    checkpoint = save_model_checkpoint(source, tmp_path / "dense")
+    payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    assert payload["metadata"]["decoder_state"] == "merged_full"
+    payload["metadata"]["lora_topology"] = {
+        "rank": 64, "alpha": 64.0, "dropout": 0.0,
+        "targets": ["q_proj", "k_proj", "v_proj", "o_proj"], "modules": 8,
+    }
+    torch.save(payload, checkpoint)
+
+    torch.manual_seed(7)
+    target = _text_model(FULL_DECODER_HEADS)
+    load_model_checkpoint(target, checkpoint)
+    inputs = {k: v for k, v in _text_batch().items() if k in {"input_ids", "attention_mask"}}
+    source.eval(), target.eval()
+    with torch.no_grad():
+        torch.testing.assert_close(
+            source.forward_backbone(**inputs), target.forward_backbone(**inputs)
+        )
+
+    adapters = save_model_checkpoint(_text_model(), tmp_path / "adapters")
+    payload = torch.load(adapters, map_location="cpu", weights_only=True)
+    payload["metadata"]["lora_topology"]["rank"] = 3
+    torch.save(payload, adapters)
+    with pytest.raises(ValueError, match="lora_topology"):
+        load_model_checkpoint(_text_model(), adapters)

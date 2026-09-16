@@ -1,26 +1,26 @@
-"""Regenerate one document with the ReGen model.
+"""Regenerate one document with a ReGen model.
 
     python scripts/regen_demo.py
     python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
     python scripts/regen_demo.py --sample-profile --seed 7
+    python scripts/regen_demo.py --model hub/ReGen-Text --sample-profile --required-field email
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
 directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``; pass
-any other export directory, or a Hub id once one carries weights.  The model
-brings its own modeling code (``trust_remote_code=True``), so this script
-imports nothing from this repository and needs only ``torch`` and
-``transformers``.
+``hub/ReGen-Text`` for the text-conditioned release, any other export directory,
+or a Hub id once one carries weights.  The model brings its own modeling code
+(``trust_remote_code=True``), so this script imports nothing from this
+repository and needs only ``torch`` and ``transformers``.
 """
 
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 import torch
 from transformers import AutoModel
 
-# The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
+# The Hub repos (SprintML/ReGen, SprintML/ReGen-Text) carry the code and tokenizers only.
 MODEL = "hub/ReGen"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
@@ -43,7 +43,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sample-profile",
         action="store_true",
-        help="draw the profile from the DDIM prior instead of encoding --profile",
+        help="draw the profile from the model's prior (the DDIM for ReGen, the 10M pool for "
+        "ReGen-Text) instead of using --profile",
+    )
+    parser.add_argument(
+        "--required-field",
+        action="append",
+        default=None,
+        metavar="FIELD",
+        help="ReGen-Text with --sample-profile: a field the sampled profile must state (repeatable)",
     )
     parser.add_argument(
         "--copy-thr",
@@ -54,21 +62,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0, help="seed for profile sampling")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args(argv)
+    if args.required_field and not args.sample_profile:
+        parser.error("--required-field applies to --sample-profile only")
 
     model = AutoModel.from_pretrained(args.model, trust_remote_code=True)
     model = model.to(torch.device(args.device)).eval()
 
     generator = torch.Generator().manual_seed(args.seed)
+    options = {"required_fields": args.required_field} if args.required_field else {}
     result = model.regenerate(
         [args.document],
         None if args.sample_profile else [args.profile],
         sample_profiles=args.sample_profile,
         copy_thr=args.copy_thr,
         generator=generator,
+        **options,
     )
 
+    if result.profile_texts is not None:
+        profile = result.profile_texts[0]
+    elif args.sample_profile:
+        profile = "<sampled from the DDIM prior>"
+    else:
+        profile = args.profile
     print(f"source:  {args.document}")
-    print(f"profile: {'<sampled from the DDIM prior>' if args.sample_profile else args.profile}")
+    print(f"profile: {profile}")
     print(f"output:  {result.texts[0]}")
     # Each edit is the (source span, replacement) pair the gate and the CTC
     # decode produced; everything else is the source token, unchanged.

@@ -1,11 +1,17 @@
-"""Export a trained ReGen run and its DDIM prior into the standalone Hub layout.
+"""Export a trained ReGen run into the standalone Hub layout.
 
+    # ReGen: the latent-conditioned editor, its DDIM prior and the VAE they share
     python -m src.edit_regen.hub.export --output hub/ReGen --device cuda:0
+    # ReGen-Text: the text-conditioned editor and a pointer to the profile pool
+    python -m src.edit_regen.hub.export --regen outputs/regen/regen_text_eq_fft/model.pth --device cuda:0
 
-The exporter re-serializes the training envelopes (``model.pth``) into one
-``model.safetensors`` next to ``config.json``, ``modeling_regen.py`` and the two
-tokenizers, fits the layout prior the DDIM needs for unconditional sampling,
-and (by default) verifies the exported model against the training-time code.
+The variant follows the checkpoint's ``checkpoint_type``.  The exporter
+re-serializes the training envelopes (``model.pth``) into one
+``model.safetensors`` next to ``config.json``, ``modeling_regen.py``, the model
+card and the tokenizer(s); for ReGen it also fits the layout prior the DDIM
+needs for unconditional sampling, for ReGen-Text it records the absolute path
+of the 10M pool cache the model samples profiles from.  By default it then
+verifies the exported model against the training-time code.
 """
 
 from __future__ import annotations
@@ -13,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,20 +36,33 @@ from src.edit_regen.hub.modeling_regen import (
     REPLACEMENT_OBJECTIVE,
     ReGenConfig,
     ReGenModel,
+    ReGenTextConfig,
+    ReGenTextModel,
+    _pad_rows,
 )
 
-# The released trio: the template-trained editor, and the prior and VAE it
+# The released ReGen trio: the template-trained editor, and the prior and VAE it
 # shares a latent space with (one lineage, so no --allow-vae-mismatch).
-DEFAULT_REGEN = "outputs/regen/regen_new_addr/model.pth"
+DEFAULT_REGEN = "outputs/regen/regen_after_warmup/model.pth"
 DEFAULT_DDIM = "outputs/profile_ddim/ddim_10M_big_smooth/model.pth"
 VAE_ROOT = Path("outputs/profile_reconstruction")
+DEFAULT_OUTPUT = "hub/ReGen"
+# The released ReGen-Text: the dense text-conditioned editor.
+DEFAULT_TEXT_REGEN = "outputs/regen/regen_text_eq_fft/model.pth"
+DEFAULT_TEXT_OUTPUT = "hub/ReGen-Text"
+# The 10M pool cache: layout prior for ReGen, profile pool for ReGen-Text.
 DEFAULT_POOL = (
     "data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
 )
-DEFAULT_OUTPUT = "hub/ReGen"
 POOL_SUBSETS = ("profiles", "mockaroo_profiles")
+POOL_SPLITS = ("train", "validation")
+POOL_SERIALIZATION = "plain-key-value-v2"
 LAYOUT_COUNT_CAP = 512
 LAYOUT_OVERHEAD_CAP = 1024
+
+LATENT_CHECKPOINT_TYPE = "profile_conditioned_regen"
+TEXT_CHECKPOINT_TYPE = "text_profile_conditioned_regen"
+CARDS = Path(__file__).with_name("cards")
 
 
 def sha256_file(path: str | Path) -> str:
@@ -60,10 +80,21 @@ def load_envelope(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Ten
     return dict(payload["metadata"]), dict(payload["state_dict"])
 
 
+def load_metadata(path: str | Path) -> dict[str, Any]:
+    payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    if not isinstance(payload, dict) or "metadata" not in payload:
+        raise ValueError(f"{path} is not a {{metadata, state_dict}} checkpoint envelope")
+    return dict(payload["metadata"])
+
+
 def _expect(metadata: dict[str, Any], **expected: Any) -> None:
     bad = {key: (metadata.get(key), value) for key, value in expected.items() if metadata.get(key) != value}
     if bad:
         raise ValueError(f"checkpoint metadata mismatch (found, expected): {bad}")
+
+
+def is_text_checkpoint(metadata: dict[str, Any]) -> bool:
+    return metadata.get("checkpoint_type") == TEXT_CHECKPOINT_TYPE
 
 
 # --------------------------------------------------------------------------
@@ -75,21 +106,36 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
     """Return the ReGen metadata and state dict after structural checks.
 
     The envelope records the objective the checkpoint was trained under; the
-    exported model implements exactly one, so anything else is refused here.
+    exported models implement exactly one, so anything else is refused here.
     """
     metadata, state = load_envelope(path)
-    _expect(
-        metadata,
-        checkpoint_type="profile_conditioned_regen",
-        format_version=3,
-        conditioning="posterior_mean",
-        encoder_output_slots=4,
-        qwen_attention_mode="bidirectional",
-        encoder_kind="modernbert",
-        objective=REPLACEMENT_OBJECTIVE,
-    )
-    if metadata.get("decoder_state") not in ("explicit_lora", "merged_prior_explicit_lora"):
-        raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'explicit_lora' or 'merged_prior_explicit_lora')}}")
+    kind = metadata.get("checkpoint_type")
+    if kind == LATENT_CHECKPOINT_TYPE:
+        _expect(
+            metadata,
+            format_version=3,
+            conditioning="posterior_mean",
+            encoder_output_slots=4,
+            qwen_attention_mode="bidirectional",
+            encoder_kind="modernbert",
+            objective=REPLACEMENT_OBJECTIVE,
+        )
+        if metadata.get("decoder_state") not in ("explicit_lora", "merged_prior_explicit_lora"):
+            raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'explicit_lora' or 'merged_prior_explicit_lora')}}")
+    elif kind == TEXT_CHECKPOINT_TYPE:
+        _expect(
+            metadata,
+            format_version=1,
+            qwen_attention_mode="bidirectional",
+            objective=REPLACEMENT_OBJECTIVE,
+            input_layout="text-profile-prefix-v1",
+        )
+        if metadata.get("decoder_state") not in ("merged_full", "explicit_lora"):
+            raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'merged_full' or 'explicit_lora')}}")
+        if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
+            raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
+    else:
+        raise ValueError(f"unsupported checkpoint_type {kind!r}; expected {LATENT_CHECKPOINT_TYPE!r} or {TEXT_CHECKPOINT_TYPE!r}")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
         raise ValueError("the checkpoint does not record a usable CTC frame factor and blank")
     return metadata, state
@@ -190,8 +236,33 @@ def merge_prior_decoder_lora(vae_path: str | Path, ancestry: dict[str, Any]) -> 
     return deltas
 
 
+def qwen_tokenizer_and_config(metadata: dict[str, Any]) -> tuple[Any, Qwen3Config]:
+    """The decoder's tokenizer (left padding, as in training) and its bf16 config."""
+    repo, revision = metadata["base_model_name_or_path"], metadata["qwen_revision"]
+    tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision, padding_side="left")
+    llm_config = Qwen3Config.from_pretrained(repo, revision=revision)
+    llm_config.dtype = torch.bfloat16
+    return tokenizer, llm_config
+
+
+def stock_qwen_state(metadata: dict[str, Any]) -> dict[str, torch.Tensor]:
+    """The frozen Qwen3 weights a LoRA checkpoint sits on, without the tied ``lm_head``."""
+    qwen = Qwen3ForCausalLM.from_pretrained(
+        metadata["base_model_name_or_path"], revision=metadata["qwen_revision"], dtype=torch.bfloat16
+    )
+    state = {}
+    for name, value in qwen.state_dict().items():
+        if name == "lm_head.weight":  # tied to model.embed_tokens.weight
+            continue
+        if not name.startswith("model."):
+            raise ValueError(f"unexpected Qwen3 key {name}")
+        state[name] = value.detach().clone()
+    del qwen
+    return state
+
+
 # --------------------------------------------------------------------------
-# Layout prior
+# Pool cache
 # --------------------------------------------------------------------------
 
 
@@ -277,6 +348,51 @@ def fit_layout_prior(pool_cache: str | Path, max_rows: int | None = None) -> dic
     }
 
 
+def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision: str) -> dict[str, Any]:
+    """Check the pool cache ReGen-Text will sample from and describe it for the config.
+
+    The pool's ``input_ids`` are the profile prefixes verbatim, so the cache
+    must have been rendered with the model's field vocabulary and grammar and
+    tokenized by the model's own tokenizer revision; ``ProfilePool`` then reads
+    ``<path>/<subset>/<split>.arrow`` by convention, which the manifests confirm.
+    """
+    root = Path(pool_cache).resolve()
+    manifest = json.loads((root / "manifest.json").read_text())
+    if list(manifest["profile_keys"]) != list(PROFILE_FIELDS):
+        raise ValueError(f"{root} renders a different field vocabulary than modeling_regen.PROFILE_FIELDS")
+    if manifest.get("profile_serialization") != POOL_SERIALIZATION:
+        raise ValueError(f"{root} uses profile serialization {manifest.get('profile_serialization')!r}, not {POOL_SERIALIZATION!r}")
+    if (manifest.get("qwen_repository"), manifest.get("qwen_revision")) != (qwen_repository, qwen_revision):
+        raise ValueError(
+            f"{root} was tokenized by {manifest.get('qwen_repository')}@{manifest.get('qwen_revision')}, "
+            f"the checkpoint's decoder is {qwen_repository}@{qwen_revision}"
+        )
+    rows: dict[str, dict[str, int]] = {}
+    for subset in POOL_SUBSETS:
+        subset_manifest = json.loads((root / subset / "manifest.json").read_text())
+        if list(subset_manifest["profile_keys"]) != list(PROFILE_FIELDS):
+            raise ValueError(f"{subset} cache uses a different field vocabulary")
+        rows[subset] = {}
+        for split in POOL_SPLITS:
+            entry = subset_manifest["splits"][split]
+            if entry["filename"] != f"{split}.arrow":
+                raise ValueError(f"{subset}/{split} is stored as {entry['filename']!r}; ProfilePool expects {split}.arrow")
+            if not (root / subset / entry["filename"]).is_file():
+                raise FileNotFoundError(root / subset / entry["filename"])
+            rows[subset][split] = int(entry["record_count"])
+    return {
+        "path": str(root),
+        "algorithm": manifest["algorithm"],
+        "profile_schema": manifest.get("profile_schema"),
+        "profile_serialization": manifest["profile_serialization"],
+        "qwen": {"repository": qwen_repository, "revision": qwen_revision},
+        "subsets": list(POOL_SUBSETS),
+        "splits": list(POOL_SPLITS),
+        "rows": rows,
+        "total_rows": sum(sum(per_split.values()) for per_split in rows.values()),
+    }
+
+
 # --------------------------------------------------------------------------
 # Assembly
 # --------------------------------------------------------------------------
@@ -338,6 +454,45 @@ def build_config(
     )
 
 
+def build_text_config(
+    *,
+    regen_metadata: dict[str, Any],
+    llm_config: Qwen3Config,
+    pad_token_id: int,
+    eos_token_id: int,
+    pool: dict[str, Any],
+    provenance: dict[str, Any],
+) -> ReGenTextConfig:
+    if int(regen_metadata["slot_token_id"]) != pad_token_id:
+        raise ValueError("the CTC blank is expected to be PAD")
+    if int(regen_metadata["profile_separator_id"]) != eos_token_id:
+        raise ValueError("the profile separator is expected to be EOS, which regenerate() closes profiles with")
+    dense = regen_metadata["decoder_state"] == "merged_full"
+    lora = regen_metadata.get("lora_topology") or {}
+    if not dense and list(lora.get("targets", ())) != ["q_proj", "k_proj", "v_proj", "o_proj"]:
+        raise ValueError(f"unexpected LoRA targets {lora.get('targets')}")
+    return ReGenTextConfig(
+        llm_config=llm_config,
+        lora_rank=0 if dense else int(lora["rank"]),
+        lora_alpha=0.0 if dense else float(lora["alpha"]),
+        lora_targets=() if dense else tuple(lora["targets"]),
+        replacement_objective=str(regen_metadata["objective"]),
+        upsample_factor=int(regen_metadata["upsample_factor"]),
+        slot_token_id=int(regen_metadata["slot_token_id"]),
+        pad_token_id=pad_token_id,
+        eos_token_id=eos_token_id,
+        profile_separator_id=int(regen_metadata["profile_separator_id"]),
+        copy_thr=0.5,
+        profile_fields=tuple(TEN_M_PROFILE_KEYS),
+        profile_pool_path=pool["path"],
+        profile_pool_subsets=tuple(pool["subsets"]),
+        profile_pool_splits=tuple(pool["splits"]),
+        source_checkpoints=provenance,
+        dtype="bfloat16",
+        attn_implementation="sdpa",
+    )
+
+
 def assemble_state_dict(
     model: ReGenModel,
     *,
@@ -346,13 +501,7 @@ def assemble_state_dict(
     qwen_state: dict[str, torch.Tensor],
     layout: dict[str, Any],
 ) -> dict[str, torch.Tensor]:
-    assembled: dict[str, torch.Tensor] = {}
-    for name, value in qwen_state.items():
-        if name == "lm_head.weight":  # tied to model.embed_tokens.weight
-            continue
-        if not name.startswith("model."):
-            raise ValueError(f"unexpected Qwen3 key {name}")
-        assembled[name] = value
+    assembled: dict[str, torch.Tensor] = dict(qwen_state)
     for name, value in regen_state.items():
         if name in assembled:
             raise ValueError(f"ReGen checkpoint overrides a frozen Qwen3 tensor: {name}")
@@ -367,7 +516,52 @@ def assemble_state_dict(
     return assembled
 
 
-def export(
+def assemble_text_state_dict(
+    regen_metadata: dict[str, Any], regen_state: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """The dense decoder plus heads of a ``merged_full`` checkpoint, or stock Qwen3 plus adapters and heads."""
+    regen_state = dict(regen_state)
+    if regen_metadata["decoder_state"] == "merged_full":
+        head = regen_state.pop("lm_head.weight", None)
+        if head is None or not torch.equal(head, regen_state["model.embed_tokens.weight"]):
+            raise ValueError("lm_head is untied from embed_tokens; the hub model decodes with the tied embedding")
+        return regen_state
+    assembled = stock_qwen_state(regen_metadata)
+    for name, value in regen_state.items():
+        if name in assembled:
+            raise ValueError(f"ReGen checkpoint overrides a frozen Qwen3 tensor: {name}")
+        assembled[name] = value
+    return assembled
+
+
+def _load_assembled(model: torch.nn.Module, assembled: dict[str, torch.Tensor]) -> None:
+    expected = model.state_dict()
+    for name, value in assembled.items():
+        if name not in expected:
+            raise KeyError(f"assembled tensor {name} has no destination in {type(model).__name__}")
+        if tuple(expected[name].shape) != tuple(value.shape):
+            raise ValueError(f"shape mismatch for {name}: {tuple(value.shape)} vs {tuple(expected[name].shape)}")
+    model.load_state_dict(assembled, strict=True)
+    model.eval()
+
+
+def write_export(model, output: Path, tokenizer, *, card: str, profile_tokenizer=None) -> None:
+    """Write config, weights, modeling file, model card and tokenizer(s) into ``output``."""
+    output.mkdir(parents=True, exist_ok=True)
+    type(model.config).register_for_auto_class()
+    type(model).register_for_auto_class("AutoModel")
+    model.save_pretrained(output, safe_serialization=True, max_shard_size="20GB")
+    # save_pretrained records the dtype of the first parameter (the fp32 encoder for
+    # ReGen); the decoder is the bf16 part and `_keep_in_fp32_modules_strict` protects the rest.
+    model.config.dtype = torch.bfloat16
+    model.config.save_pretrained(output)
+    tokenizer.save_pretrained(output)
+    if profile_tokenizer is not None:
+        profile_tokenizer.save_pretrained(output / "profile_tokenizer")
+    shutil.copyfile(CARDS / card, output / "README.md")
+
+
+def export_latent(
     *,
     regen_path: str | Path = DEFAULT_REGEN,
     ddim_path: str | Path = DEFAULT_DDIM,
@@ -377,7 +571,7 @@ def export(
     layout_rows: int | None = None,
     allow_vae_mismatch: bool = False,
 ) -> Path:
-    """Write the standalone model directory and return its path.
+    """Write the standalone ReGen directory and return its path.
 
     ``vae_path`` defaults to the DDIM's source VAE located under
     ``outputs/profile_reconstruction``; its encoder and posterior replace the
@@ -387,6 +581,8 @@ def export(
         raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
     output = Path(output)
     regen_metadata, regen_state = load_regen(regen_path)
+    if is_text_checkpoint(regen_metadata):
+        raise ValueError(f"{regen_path} is a text-conditioned checkpoint; use export_text")
     ddim_metadata, ddim_state = load_ddim(ddim_path)
     vae_path = Path(vae_path) if vae_path is not None else local_vae_path(ddim_metadata)
     vae_metadata, vae_state = load_vae(
@@ -406,19 +602,14 @@ def export(
         f"max overhead {layout['max_overhead']}, unseen present-field counts {layout['unseen_present_counts']}"
     )
 
-    qwen_repo, qwen_revision = regen_metadata["base_model_name_or_path"], regen_metadata["qwen_revision"]
+    tokenizer, llm_config = qwen_tokenizer_and_config(regen_metadata)
     bert_repo, bert_revision = regen_metadata["encoder_repository"], regen_metadata["encoder_revision"]
-    tokenizer = AutoTokenizer.from_pretrained(qwen_repo, revision=qwen_revision, padding_side="left")
     profile_tokenizer = AutoTokenizer.from_pretrained(bert_repo, revision=bert_revision, padding_side="right")
-    llm_config = Qwen3Config.from_pretrained(qwen_repo, revision=qwen_revision)
-    llm_config.dtype = torch.bfloat16
     encoder_config = ModernBertConfig.from_pretrained(bert_repo, revision=bert_revision)
     encoder_config.dtype = torch.float32
     if encoder_config.classifier_pooling != "mean":
         raise ValueError("ModernBERT config must declare mean pooling")
-    qwen = Qwen3ForCausalLM.from_pretrained(qwen_repo, revision=qwen_revision, dtype=torch.bfloat16)
-    qwen_state = {name: value.detach().clone() for name, value in qwen.state_dict().items()}
-    del qwen
+    qwen_state = stock_qwen_state(regen_metadata)
     if regen_metadata.get("decoder_state") == "merged_prior_explicit_lora":
         deltas = merge_prior_decoder_lora(vae_path, regen_metadata["initialization_ancestry"])
         for name, delta in deltas.items():
@@ -436,7 +627,7 @@ def export(
         "regen_vae_sha256": regen_metadata["initialization_ancestry"]["source_sha256"],
         "vae_lineage_matched": ddim_metadata["source_vae_sha256"]
         == regen_metadata["initialization_ancestry"]["source_sha256"],
-        "qwen": {"repository": qwen_repo, "revision": qwen_revision},
+        "qwen": {"repository": regen_metadata["base_model_name_or_path"], "revision": regen_metadata["qwen_revision"]},
         "modernbert": {"repository": bert_repo, "revision": bert_revision},
         "layout_prior": {
             "pool_cache": str(Path(pool_cache).resolve()),
@@ -464,29 +655,64 @@ def export(
     for name, parameter in model.model.named_parameters():
         if name.endswith(("lora_A", "lora_B")):
             parameter.data = parameter.data.float()
-    assembled = assemble_state_dict(
-        model, regen_state=regen_state, ddim_state=ddim_state, qwen_state=qwen_state, layout=layout
+    _load_assembled(
+        model,
+        assemble_state_dict(model, regen_state=regen_state, ddim_state=ddim_state, qwen_state=qwen_state, layout=layout),
     )
-    for name, value in assembled.items():
-        target = model.state_dict()[name] if name in model.state_dict() else None
-        if target is None:
-            raise KeyError(f"assembled tensor {name} has no destination in ReGenModel")
-        if tuple(target.shape) != tuple(value.shape):
-            raise ValueError(f"shape mismatch for {name}: {tuple(value.shape)} vs {tuple(target.shape)}")
-    model.load_state_dict(assembled, strict=True)
-    model.eval()
-
-    output.mkdir(parents=True, exist_ok=True)
-    ReGenConfig.register_for_auto_class()
-    ReGenModel.register_for_auto_class("AutoModel")
-    model.save_pretrained(output, safe_serialization=True, max_shard_size="20GB")
-    # save_pretrained records the dtype of the first parameter (the fp32 encoder); the
-    # decoder is the bf16 part and `_keep_in_fp32_modules_strict` protects the rest.
-    model.config.dtype = torch.bfloat16
-    model.config.save_pretrained(output)
-    tokenizer.save_pretrained(output)
-    profile_tokenizer.save_pretrained(output / "profile_tokenizer")
+    write_export(model, output, tokenizer, card="ReGen.md", profile_tokenizer=profile_tokenizer)
     print(f"exported {output}")
+    return output
+
+
+def export_text(
+    *,
+    regen_path: str | Path = DEFAULT_TEXT_REGEN,
+    pool_cache: str | Path = DEFAULT_POOL,
+    output: str | Path = DEFAULT_TEXT_OUTPUT,
+) -> Path:
+    """Write the standalone ReGen-Text directory and return its path.
+
+    The exported config points at ``pool_cache`` by absolute path: the model
+    samples its profile prefixes from that cache's Qwen renderings.
+    """
+    if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
+        raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
+    output = Path(output)
+    regen_metadata, regen_state = load_regen(regen_path)
+    if not is_text_checkpoint(regen_metadata):
+        raise ValueError(f"{regen_path} is a latent-conditioned checkpoint; use export_latent")
+    pool = inspect_pool(
+        pool_cache,
+        qwen_repository=regen_metadata["base_model_name_or_path"],
+        qwen_revision=regen_metadata["qwen_revision"],
+    )
+    tokenizer, llm_config = qwen_tokenizer_and_config(regen_metadata)
+    provenance = {
+        "regen_checkpoint": str(Path(regen_path).resolve()),
+        "regen_sha256": sha256_file(regen_path),
+        "regen_objective": regen_metadata["objective"],
+        "regen_decoder_state": regen_metadata["decoder_state"],
+        "regen_trainable_components": list(regen_metadata.get("trainable_components") or ()),
+        # Adapters a dense checkpoint was merged from before full fine-tuning, if any.
+        "regen_lora_topology": regen_metadata.get("lora_topology"),
+        "qwen": {"repository": regen_metadata["base_model_name_or_path"], "revision": regen_metadata["qwen_revision"]},
+        "profile_pool": pool,
+    }
+    config = build_text_config(
+        regen_metadata=regen_metadata,
+        llm_config=llm_config,
+        pad_token_id=int(tokenizer.pad_token_id),
+        eos_token_id=int(tokenizer.eos_token_id),
+        pool=pool,
+        provenance=provenance,
+    )
+    model = ReGenTextModel(config).to(torch.bfloat16)
+    for name, parameter in model.model.named_parameters():
+        if name.endswith(("lora_A", "lora_B")):
+            parameter.data = parameter.data.float()
+    _load_assembled(model, assemble_text_state_dict(regen_metadata, regen_state))
+    write_export(model, output, tokenizer, card="ReGen-Text.md")
+    print(f"exported {output} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
     return output
 
 
@@ -508,33 +734,34 @@ VERIFY_PROFILES = (
 )
 
 
+def _cpu_overrides(device: torch.device) -> list[str]:
+    return ["trainer.bf16=false", "+trainer.use_cpu=true"] if device.type == "cpu" else []
+
+
+def _load_reference(overrides: list[str], regen_path: str | Path, device: torch.device):
+    from src.edit_regen.config import args_from_config, compose_config
+    from src.edit_regen.evaluation.regen.configured import load_evaluation_model
+
+    config = compose_config("evaluate", overrides)
+    model_args, _, training_args = args_from_config(config)
+    reference, _, _ = load_evaluation_model(
+        config, model_args=model_args, training_args=training_args, target_ckpt_path=str(regen_path), seed=42
+    )
+    return reference.to(device).eval()
+
+
 def _verify_batch(exported: ReGenModel, device: torch.device):
-    documents = [
-        ids + [exported.config.eos_token_id]
-        for ids in exported.tokenizer(list(VERIFY_DOCUMENTS), add_special_tokens=False)["input_ids"]
-    ]
-    width = max(map(len, documents))
-    input_ids = torch.full((len(documents), width), exported.config.pad_token_id, dtype=torch.long)
-    attention_mask = torch.zeros_like(input_ids)
-    for row, ids in enumerate(documents):
-        input_ids[row, width - len(ids) :] = torch.tensor(ids)
-        attention_mask[row, width - len(ids) :] = 1
+    input_ids, attention_mask = _pad_rows(
+        exported._tokenize_documents(list(VERIFY_DOCUMENTS)), exported.config.pad_token_id, device, left=True
+    )
     encoded = exported.profile_tokenizer(
         list(VERIFY_PROFILES), add_special_tokens=True, padding=True, return_tensors="pt"
     )
-    return (
-        input_ids.to(device),
-        attention_mask.to(device),
-        encoded["input_ids"].to(device),
-        encoded["attention_mask"].to(device),
-    )
+    return input_ids, attention_mask, encoded["input_ids"].to(device), encoded["attention_mask"].to(device)
 
 
-def _regeneration_report(
-    exported: ReGenModel, input_ids: torch.Tensor, attention_mask: torch.Tensor, latents: torch.Tensor
-) -> dict[str, Any]:
-    """Run the exported model at its default threshold and describe what it did."""
-    result = exported(input_ids, attention_mask, latents)
+def _regeneration_report(exported, result) -> dict[str, Any]:
+    """Describe what the exported model did at its default threshold."""
     return {
         "edits_at_0.5": [len(edits) for edits in result.edits],
         "texts_at_0.5": exported.tokenizer.batch_decode(
@@ -544,14 +771,32 @@ def _regeneration_report(
     }
 
 
+def _compare_regeneration(exported, reference, input_ids, attention_mask, document, run_exported, run_reference) -> None:
+    """Token-exact rows and identical copy masks at three thresholds, in document coordinates."""
+    for copy_thr in (0.5, 0.25, 0.75):
+        reference_rows, reference_edit = run_reference(copy_thr)
+        result = run_exported(copy_thr)
+        for row in range(input_ids.shape[0]):
+            exported_row = result.output_ids[row][result.output_attention_mask[row].bool()].tolist()
+            if exported_row != reference_rows[row]:
+                raise AssertionError(f"regenerated tokens differ at copy_thr={copy_thr}, row {row}")
+            exported_copy = result.copy_mask[row][result.attention_mask[row].bool()]
+            if not torch.equal(exported_copy, ~reference_edit[row][document[row]]):
+                raise AssertionError(f"copy masks differ at copy_thr={copy_thr}, row {row}")
+
+
+def _compare_gate(probabilities: torch.Tensor, reference_probabilities: torch.Tensor, document: torch.Tensor, report: dict) -> None:
+    report["gate_max_abs_diff"] = float((probabilities - reference_probabilities)[document].abs().max())
+    report["gate_exact_match_rate"] = float((probabilities == reference_probabilities)[document].float().mean())
+    if report["gate_max_abs_diff"] > 1e-2:
+        raise AssertionError(f"copy probabilities differ: {report['gate_max_abs_diff']}")
+
+
 def verify_regen(
     exported: ReGenModel, regen_path: str | Path, device: torch.device, *, local_vae_path: str | Path | None = None
 ) -> dict[str, Any]:
     """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
-    from src.edit_regen.config import args_from_config, compose_config
-    from src.edit_regen.evaluation.regen.configured import load_evaluation_model
-
-    regen_metadata, _ = load_envelope(regen_path)
+    regen_metadata = load_metadata(regen_path)
     overrides = [
         "preset=regen/base",
         f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
@@ -568,14 +813,7 @@ def verify_regen(
             ("fresh_loras", "copy_gate", "frame_expand"): "fresh_loras_heads",
         }[tuple(regen_metadata["trainable_components"])]
         overrides.append(f"model/trainable={trainable_group}")
-    if device.type == "cpu":
-        overrides += ["trainer.bf16=false", "+trainer.use_cpu=true"]
-    config = compose_config("evaluate", overrides)
-    model_args, _, training_args = args_from_config(config)
-    reference, _, _ = load_evaluation_model(
-        config, model_args=model_args, training_args=training_args, target_ckpt_path=str(regen_path), seed=42
-    )
-    reference = reference.to(device).eval()
+    reference = _load_reference(overrides + _cpu_overrides(device), regen_path, device)
     input_ids, attention_mask, profile_ids, profile_mask = _verify_batch(exported, device)
     valid = attention_mask.bool()
     report: dict[str, Any] = {
@@ -601,28 +839,19 @@ def verify_regen(
         reference_hidden = reference.forward_backbone(
             input_ids=input_ids, attention_mask=attention_mask, profile_code=reference_code
         )
-        reference_probabilities = (
-            reference.copy_gate(reference_hidden).squeeze(-1).sigmoid().float()
+        reference_probabilities = reference.copy_gate(reference_hidden).squeeze(-1).sigmoid().float()
+        _compare_gate(probabilities, reference_probabilities, valid, report)
+        _compare_regeneration(
+            exported,
+            reference,
+            input_ids,
+            attention_mask,
+            valid,
+            lambda thr: exported(input_ids, attention_mask, latents, copy_thr=thr),
+            lambda thr: reference.generate(input_ids, attention_mask, profile_ids, profile_mask, copy_threshold=thr),
         )
-        report["gate_max_abs_diff"] = float((probabilities - reference_probabilities)[valid].abs().max())
-        report["gate_exact_match_rate"] = float((probabilities == reference_probabilities)[valid].float().mean())
-        if report["gate_max_abs_diff"] > 1e-2:
-            raise AssertionError(f"copy probabilities differ: {report['gate_max_abs_diff']}")
-
-        for copy_thr in (0.5, 0.25, 0.75):
-            reference_rows, reference_edit = reference.generate(
-                input_ids, attention_mask, profile_ids, profile_mask, copy_threshold=copy_thr
-            )
-            result = exported(input_ids, attention_mask, latents, copy_thr=copy_thr)
-            for row in range(input_ids.shape[0]):
-                exported_row = result.output_ids[row][result.output_attention_mask[row].bool()].tolist()
-                if exported_row != reference_rows[row]:
-                    raise AssertionError(f"regenerated tokens differ at copy_thr={copy_thr}, row {row}")
-                exported_copy = result.copy_mask[row][result.attention_mask[row].bool()]
-                if not torch.equal(exported_copy, ~reference_edit[row][valid[row]]):
-                    raise AssertionError(f"copy masks differ at copy_thr={copy_thr}, row {row}")
         report["regenerate_rows_checked"] = 3 * input_ids.shape[0]
-        report.update(_regeneration_report(exported, input_ids, attention_mask, latents))
+        report.update(_regeneration_report(exported, exported(input_ids, attention_mask, latents)))
     del reference
     if device.type == "cuda":
         torch.cuda.empty_cache()
@@ -647,9 +876,7 @@ def verify_ddim(
         f"model.ddim.latent_slots={exported.config.latent_slots}",
         f"model.ddim.depth={exported.config.ddim_depth}",
         f"model.ddim.model_width={exported.config.ddim_model_width}",
-    ]
-    if device.type == "cpu":
-        overrides += ["trainer.bf16=false", "+trainer.use_cpu=true"]
+    ] + _cpu_overrides(device)
     config = compose_config("train", overrides)
     model_args, _, training_args = args_from_config(config)
     reference, _ = models.load_model_and_tokenizer(
@@ -688,7 +915,7 @@ def verify_export(
     vae_path: str | Path | None = None,
     device: str = "cpu",
 ) -> dict[str, Any]:
-    """Compare the exported model with the training-time implementation; raise on mismatch."""
+    """Compare the exported ReGen with the training-time implementation; raise on mismatch."""
     device = torch.device(device)
     exported = ReGenModel.from_pretrained(str(output)).to(device).eval()
     if vae_path is None:
@@ -699,33 +926,137 @@ def verify_export(
     return report
 
 
+def _verify_text_batch(exported: ReGenTextModel, device: torch.device):
+    """``[profile, EOS, document, EOS]`` rows, left-padded: the contract the model builds itself."""
+    prefixes = exported.tokenize_profiles(list(VERIFY_PROFILES))
+    documents = exported._tokenize_documents(list(VERIFY_DOCUMENTS))
+    rows = [[*prefix, *document] for prefix, document in zip(prefixes, documents)]
+    return _pad_rows(rows, exported.config.pad_token_id, device, left=True)
+
+
+def verify_text_regen(exported: ReGenTextModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
+    """Compare the document mask, gate probabilities and regenerated tokens with the training-time text ReGen."""
+    regen_metadata = load_metadata(regen_path)
+    trainable_group = {
+        ("full_decoder", "copy_gate", "frame_expand"): "full_decoder_heads",
+        ("loras", "copy_gate", "frame_expand"): "loras_heads",
+    }[tuple(regen_metadata["trainable_components"])]
+    overrides = [
+        "preset=regen/text_profile_ctc",
+        f"model/trainable={trainable_group}",
+        f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
+        f"evaluation.target_ckpt_path={regen_path}",
+    ]
+    lora = regen_metadata.get("lora_topology")
+    if lora and trainable_group == "loras_heads":
+        # Leaf values, not the group name: a rank the preset did not choose stays pinned.
+        overrides += [f"model.lora.rank={int(lora['rank'])}", f"model.lora.alpha={float(lora['alpha'])}"]
+    reference = _load_reference(overrides + _cpu_overrides(device), regen_path, device)
+    input_ids, attention_mask = _verify_text_batch(exported, device)
+    report: dict[str, Any] = {
+        "objective": str(exported.config.replacement_objective),
+        "upsample_factor": int(exported.config.upsample_factor),
+        "verified_against_training_code": True,
+    }
+    with torch.no_grad():
+        document = exported.document_mask(input_ids, attention_mask)
+        if not torch.equal(document, reference.document_mask(input_ids, attention_mask)):
+            raise AssertionError("document masks differ")
+        hidden = exported._backbone(input_ids, attention_mask)
+        probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
+        reference_hidden = reference.forward_backbone(input_ids=input_ids, attention_mask=attention_mask)
+        reference_probabilities = reference.copy_gate(reference_hidden).squeeze(-1).sigmoid().float()
+        _compare_gate(probabilities, reference_probabilities, document, report)
+        _compare_regeneration(
+            exported,
+            reference,
+            input_ids,
+            attention_mask,
+            document,
+            lambda thr: exported(input_ids, attention_mask, copy_thr=thr),
+            lambda thr: reference.generate(input_ids, attention_mask, copy_threshold=thr),
+        )
+        report["regenerate_rows_checked"] = 3 * input_ids.shape[0]
+        report.update(_regeneration_report(exported, exported(input_ids, attention_mask)))
+    del reference
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    return report
+
+
+def verify_profile_pool(exported: ReGenTextModel) -> dict[str, Any]:
+    """Draw pool profiles through the exported model and regenerate under them."""
+    eos = int(exported.config.profile_separator_id)
+    rows = exported.sample_profile_ids(8, generator=torch.Generator().manual_seed(7))
+    again = exported.sample_profile_ids(8, generator=torch.Generator().manual_seed(7))
+    if rows != again:
+        raise AssertionError("pool draws are not reproducible under a seeded generator")
+    texts = exported.tokenizer.batch_decode([row[:-1] for row in rows], skip_special_tokens=True)
+    for row, text in zip(rows, texts):
+        if row[-1] != eos or eos in row[:-1]:
+            raise AssertionError("a pool profile is not closed by exactly one EOS")
+        if not text.startswith(f"{exported.config.profile_fields[0]}:"):
+            raise AssertionError(f"a pool profile does not start with the first field: {text[:40]!r}")
+    required = ["national_id", "passport"]
+    constrained = exported.sample_profile_ids(4, required_fields=required, generator=torch.Generator().manual_seed(11))
+    for text in exported.tokenizer.batch_decode([row[:-1] for row in constrained], skip_special_tokens=True):
+        if any(f"{name}:" not in text for name in required):
+            raise AssertionError(f"a required field is missing from a constrained draw: {text[:60]!r}")
+    result = exported.regenerate(list(VERIFY_DOCUMENTS), sample_profiles=True, generator=torch.Generator().manual_seed(3))
+    return {
+        "pool_rows": len(exported.profile_pool),
+        "pool_draws_checked": len(rows) + len(constrained),
+        "pool_profile_texts": texts[:2],
+        "sampled_mode_profiles": result.profile_texts,
+        "sampled_mode_edits": [len(edits) for edits in result.edits],
+        "sampled_mode_texts": result.texts,
+    }
+
+
+def verify_text_export(output: str | Path, *, regen_path: str | Path = DEFAULT_TEXT_REGEN, device: str = "cpu") -> dict[str, Any]:
+    """Compare the exported ReGen-Text with the training-time implementation; raise on mismatch."""
+    device = torch.device(device)
+    exported = ReGenTextModel.from_pretrained(str(output)).to(device).eval()
+    report = verify_text_regen(exported, regen_path, device)
+    report.update(verify_profile_pool(exported))
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--regen", default=DEFAULT_REGEN, help="ReGen model.pth (profile_conditioned_regen)")
-    parser.add_argument("--ddim", default=DEFAULT_DDIM, help="vae_profile_ddim model.pth (4 slots, 21 fields)")
-    parser.add_argument("--vae", default=None, help="VAE model.pth whose encoder/posterior are exported; must be the DDIM's source VAE (default: locate it by run name and sha256)")
-    parser.add_argument("--allow-vae-mismatch", action="store_true", help="allow a VAE other than the one ReGen's projector and LoRAs were warm-started from")
-    parser.add_argument("--pool-cache", default=DEFAULT_POOL, help="10M pool cache root for the layout prior")
-    parser.add_argument("--layout-rows", type=int, default=None, help="cap on pool rows used for the layout prior")
-    parser.add_argument("--output", default=DEFAULT_OUTPUT)
+    parser.add_argument("--regen", default=DEFAULT_REGEN, help=f"ReGen model.pth ({LATENT_CHECKPOINT_TYPE} or {TEXT_CHECKPOINT_TYPE}); the variant follows its checkpoint_type")
+    parser.add_argument("--ddim", default=None, help=f"ReGen only: vae_profile_ddim model.pth (4 slots, 21 fields; default {DEFAULT_DDIM})")
+    parser.add_argument("--vae", default=None, help="ReGen only: VAE model.pth whose encoder/posterior are exported; must be the DDIM's source VAE (default: locate it by run name and sha256)")
+    parser.add_argument("--allow-vae-mismatch", action="store_true", help="ReGen only: allow a VAE other than the one ReGen's projector and LoRAs were warm-started from")
+    parser.add_argument("--pool-cache", default=DEFAULT_POOL, help="10M pool cache root: layout prior for ReGen, profile pool for ReGen-Text")
+    parser.add_argument("--layout-rows", type=int, default=None, help="ReGen only: cap on pool rows used for the layout prior")
+    parser.add_argument("--output", default=None, help=f"output directory (default {DEFAULT_OUTPUT} or {DEFAULT_TEXT_OUTPUT})")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-verify", action="store_true", help="skip the parity check against the training code")
     args = parser.parse_args(argv)
-    for path in (args.regen, args.ddim, *([args.vae] if args.vae else [])):
+    for path in (args.regen, *([args.ddim] if args.ddim else []), *([args.vae] if args.vae else [])):
         if not Path(path).is_file():
             print(f"missing checkpoint: {path}", file=sys.stderr)
             return 2
-    output = export(
+    if is_text_checkpoint(load_metadata(args.regen)):
+        if args.ddim or args.vae or args.allow_vae_mismatch or args.layout_rows is not None:
+            parser.error("--ddim, --vae, --allow-vae-mismatch and --layout-rows apply to the latent-conditioned ReGen only")
+        output = export_text(regen_path=args.regen, pool_cache=args.pool_cache, output=args.output or DEFAULT_TEXT_OUTPUT)
+        if not args.no_verify:
+            print(json.dumps(verify_text_export(output, regen_path=args.regen, device=args.device), indent=2))
+        return 0
+    ddim = args.ddim or DEFAULT_DDIM
+    output = export_latent(
         regen_path=args.regen,
-        ddim_path=args.ddim,
+        ddim_path=ddim,
         pool_cache=args.pool_cache,
-        output=args.output,
+        output=args.output or DEFAULT_OUTPUT,
         vae_path=args.vae,
         layout_rows=args.layout_rows,
         allow_vae_mismatch=args.allow_vae_mismatch,
     )
     if not args.no_verify:
-        report = verify_export(output, regen_path=args.regen, ddim_path=args.ddim, vae_path=args.vae, device=args.device)
+        report = verify_export(output, regen_path=args.regen, ddim_path=ddim, vae_path=args.vae, device=args.device)
         print(json.dumps(report, indent=2))
     return 0
 

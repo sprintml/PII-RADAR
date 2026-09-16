@@ -3,18 +3,15 @@
 Inference only. Load with
 
     from transformers import AutoModel
-    model = AutoModel.from_pretrained("SprintML/ReGen", trust_remote_code=True)
+    model = AutoModel.from_pretrained("SprintML/ReGen", trust_remote_code=True)       # ReGenModel
+    model = AutoModel.from_pretrained("SprintML/ReGen-Text", trust_remote_code=True)  # ReGenTextModel
 
 Pipeline
 --------
-A target profile (a ``key:value; key:value`` string) is encoded by a fine-tuned
-ModernBERT into four pooled slots, mapped to the VAE posterior mean, and
-projected into the Qwen3 embedding space as a four-token soft prefix.  A
-bidirectional Qwen3-0.6B with rank-64 LoRA on the attention projections reads
-``[prefix | document]`` once.  A copy gate marks each token as *copied* or
-*edited*; each maximal run of edited tokens is a span, and its replacement is
-the greedy CTC decode (collapse repeats, drop PAD blanks) of the argmax over
-the span's CTC frames.  Copied source tokens are preserved exactly.
+A bidirectional Qwen3-0.6B reads a document once.  A copy gate marks each token
+as *copied* or *edited*; each maximal run of edited tokens is a span, and its
+replacement is the greedy CTC decode (collapse repeats, drop PAD blanks) of the
+argmax over the span's CTC frames.  Copied source tokens are preserved exactly.
 
 A replacement may be longer than the span it replaces, so CTC needs more
 frames than the span has tokens -- but a frame need not be a sequence
@@ -25,12 +22,28 @@ position whose only purpose is to be decoded from, and PAD is both the padding
 token and the CTC blank, so the objective adds one matrix and no vocabulary
 row.
 
-Instead of a profile string the model can *sample* a profile latent from a
-DDIM prior trained on the same posterior space.  That prior is conditioned on
-a layout vector (per-field value-token counts plus the total profile length),
-which is drawn from a factorized categorical fitted on the training pool.
+Two releases share this file and differ only in how the target profile reaches
+the decoder:
 
-This file depends only on ``torch`` and ``transformers``.
+* **ReGen** (``ReGenModel``): a ``key:value; key:value`` profile string is
+  encoded by a fine-tuned ModernBERT into four pooled slots, mapped to the VAE
+  posterior mean, and projected into the Qwen3 embedding space as a four-token
+  soft prefix; the decoder (rank-64 LoRA on the attention projections) reads
+  ``[prefix | document]``.  Instead of a profile string the model can *sample*
+  a profile latent from a DDIM prior trained on the same posterior space, whose
+  layout condition (per-field value-token counts plus the total profile length)
+  is drawn from a factorized categorical fitted on the training pool.
+* **ReGen-Text** (``ReGenTextModel``): the profile string itself, tokenized by
+  the decoder's own tokenizer and closed by EOS, is placed before the document
+  in the same row, ``[profile, EOS, document, EOS]``; the dense fully fine-tuned
+  decoder attends over it as ordinary context, and the gate and the CTC decode
+  read only the document after the row's first EOS.  Instead of a profile
+  string the model can *sample* a profile from the 10M training pool, whose
+  cached Qwen renderings are exactly such prefixes; ``config.profile_pool_path``
+  points at that cache on the exporting host.
+
+This file depends only on ``torch`` and ``transformers``; sampling pool
+profiles additionally imports ``pyarrow`` when first used.
 """
 
 from __future__ import annotations
@@ -93,13 +106,68 @@ REPLACEMENT_OBJECTIVE = "single-pass-expanded-ctc-v1"
 # transient logit tensor on a document with very many detected spans.
 DECODE_CHUNK_POSITIONS = 1024
 
+# Pool rows examined per sampled profile before giving up on a field requirement.
+PROFILE_DRAW_ATTEMPTS = 1000
+
+HUB_KWARGS = ("revision", "token", "cache_dir", "local_files_only", "force_download", "proxies")
+
 
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
 
 
-class ReGenConfig(PreTrainedConfig):
+class ReGenPreTrainedConfig(PreTrainedConfig):
+    """The decoder side both releases share: the bidirectional Qwen3 backbone,
+    its optional LoRA, and the copy gate / CTC heads trained on top.  Never
+    saved on its own; see :class:`ReGenConfig` and :class:`ReGenTextConfig`.
+    """
+
+    sub_configs = {"llm_config": Qwen3Config}
+
+    llm_config: dict | PreTrainedConfig | None = None
+
+    # Decoder adapters and heads.  ``lora_rank == 0`` is a dense decoder.
+    lora_rank: int = 64
+    lora_alpha: float = 64.0
+    lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+    replacement_objective: str = REPLACEMENT_OBJECTIVE
+    # CTC frames a source token expands into, which bounds how much longer a
+    # replacement may be than the span it replaces.
+    upsample_factor: int = 2
+    slot_token_id: int = 151643
+    pad_token_id: int = 151643
+    eos_token_id: int = 151645
+    copy_thr: float = 0.5
+    profile_fields: tuple[str, ...] = PROFILE_FIELDS
+
+    # Provenance of the exported weights (paths, sha256, hub revisions).
+    source_checkpoints: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self, **kwargs):
+        if isinstance(self.llm_config, dict):
+            self.llm_config = Qwen3Config(**self.llm_config)
+        elif self.llm_config is None:
+            self.llm_config = Qwen3Config()
+        # The decoder attends bidirectionally; sdpa also reads this flag on
+        # every attention module, which the model's __init__ enforces.
+        self.llm_config.is_causal = False
+        self.lora_targets = tuple(self.lora_targets)
+        self.profile_fields = tuple(self.profile_fields)
+        if isinstance(self.lora_rank, bool) or int(self.lora_rank) < 0:
+            raise ValueError("lora_rank must be a non-negative integer (0 = dense decoder)")
+        if (int(self.lora_rank) == 0) != (not self.lora_targets):
+            raise ValueError("adapters need a rank and targets, or neither")
+        if self.replacement_objective != REPLACEMENT_OBJECTIVE:
+            raise ValueError(f"replacement_objective must be {REPLACEMENT_OBJECTIVE!r}")
+        if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
+            raise ValueError("upsample_factor must be a positive integer")
+        if not 0.0 <= self.copy_thr <= 1.0:
+            raise ValueError("copy_thr must lie in [0, 1]")
+        super().__post_init__(**kwargs)
+
+
+class ReGenConfig(ReGenPreTrainedConfig):
     """Configuration of :class:`ReGenModel`.
 
     ``llm_config`` is the Qwen3 backbone (run bidirectionally), ``encoder_config``
@@ -110,7 +178,6 @@ class ReGenConfig(PreTrainedConfig):
     model_type = "regen"
     sub_configs = {"llm_config": Qwen3Config, "encoder_config": ModernBertConfig}
 
-    llm_config: dict | PreTrainedConfig | None = None
     encoder_config: dict | PreTrainedConfig | None = None
 
     # Profile encoder -> latent
@@ -125,19 +192,6 @@ class ReGenConfig(PreTrainedConfig):
     projector_intermediate_dim: int = 1024
     projector_rms_norm_eps: float = 1e-6
 
-    # Decoder adapters and heads
-    lora_rank: int = 64
-    lora_alpha: float = 64.0
-    lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
-    replacement_objective: str = REPLACEMENT_OBJECTIVE
-    # CTC frames a source token expands into, which bounds how much longer a
-    # replacement may be than the span it replaces.
-    upsample_factor: int = 2
-    slot_token_id: int = 151643
-    pad_token_id: int = 151643
-    eos_token_id: int = 151645
-    copy_thr: float = 0.5
-
     # DDIM profile prior
     ddim_model_width: int = 1024
     ddim_depth: int = 8
@@ -147,25 +201,12 @@ class ReGenConfig(PreTrainedConfig):
     ddim_sampling_steps: int = 50
     layout_max_count: int = 64
     layout_max_overhead: int = 128
-    profile_fields: tuple[str, ...] = PROFILE_FIELDS
-
-    # Provenance of the exported weights (paths, sha256, hub revisions).
-    source_checkpoints: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self, **kwargs):
-        if isinstance(self.llm_config, dict):
-            self.llm_config = Qwen3Config(**self.llm_config)
-        elif self.llm_config is None:
-            self.llm_config = Qwen3Config()
         if isinstance(self.encoder_config, dict):
             self.encoder_config = ModernBertConfig(**self.encoder_config)
         elif self.encoder_config is None:
             self.encoder_config = ModernBertConfig()
-        # The decoder attends bidirectionally; sdpa also reads this flag on
-        # every attention module, which ReGenModel.__init__ enforces.
-        self.llm_config.is_causal = False
-        self.lora_targets = tuple(self.lora_targets)
-        self.profile_fields = tuple(self.profile_fields)
         if self.encoder_pooling not in ENCODER_POOLINGS:
             raise ValueError(f"encoder_pooling must be one of {sorted(ENCODER_POOLINGS)}")
         if self.latent_slots != ENCODER_POOLINGS[self.encoder_pooling]:
@@ -173,16 +214,39 @@ class ReGenConfig(PreTrainedConfig):
                 f"encoder_pooling={self.encoder_pooling!r} yields "
                 f"{ENCODER_POOLINGS[self.encoder_pooling]} slots, not {self.latent_slots}"
             )
-        if self.replacement_objective != REPLACEMENT_OBJECTIVE:
-            raise ValueError(f"replacement_objective must be {REPLACEMENT_OBJECTIVE!r}")
-        if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
-            raise ValueError("upsample_factor must be a positive integer")
-        if not 0.0 <= self.copy_thr <= 1.0:
-            raise ValueError("copy_thr must lie in [0, 1]")
-        if self.ddim_layout_fields != len(self.profile_fields):
+        if self.ddim_layout_fields != len(tuple(self.profile_fields)):
             raise ValueError("ddim_layout_fields must equal the number of profile_fields")
         if self.ddim_sampling_steps <= 0 or self.ddim_sampling_steps > self.ddim_diffusion_steps:
             raise ValueError("ddim_sampling_steps must lie in [1, ddim_diffusion_steps]")
+        super().__post_init__(**kwargs)
+
+
+class ReGenTextConfig(ReGenPreTrainedConfig):
+    """Configuration of :class:`ReGenTextModel`.
+
+    The profile is part of ``input_ids``: ``[profile, profile_separator_id,
+    document, eos_token_id]``.  ``profile_pool_path`` is the training pool cache
+    the model samples profiles from (``<path>/<subset>/<split>.arrow``), an
+    absolute path on the exporting host; without it, pass profiles explicitly.
+    """
+
+    model_type = "regen_text"
+
+    lora_rank: int = 0
+    lora_alpha: float = 0.0
+    lora_targets: tuple[str, ...] = ()
+    profile_separator_id: int = 151645
+    profile_pool_path: str | None = None
+    profile_pool_subsets: tuple[str, ...] = ("profiles", "mockaroo_profiles")
+    profile_pool_splits: tuple[str, ...] = ("train", "validation")
+
+    def __post_init__(self, **kwargs):
+        self.profile_pool_subsets = tuple(self.profile_pool_subsets)
+        self.profile_pool_splits = tuple(self.profile_pool_splits)
+        if int(self.profile_separator_id) == int(self.slot_token_id):
+            raise ValueError(
+                "profile_separator_id must differ from PAD, which pads the rows and is the CTC blank"
+            )
         super().__post_init__(**kwargs)
 
 
@@ -530,6 +594,90 @@ class ProfileDDIM(nn.Module):
 
 
 # --------------------------------------------------------------------------
+# Profile pool (ReGen-Text sampling)
+# --------------------------------------------------------------------------
+
+
+class ProfilePool:
+    """Random access over the training pool's cached Qwen profile renderings.
+
+    Each ``<root>/<subset>/<split>.arrow`` is an Arrow IPC stream whose rows
+    carry ``input_ids`` (the ``key:value; key:value`` rendering in decoder
+    tokens, closed by EOS -- exactly the prefix ReGen-Text was trained on) and
+    ``profile_field_ids`` (which of the 21 fields each token belongs to).  The
+    files are memory-mapped, so opening the 10M-row pool touches only headers.
+    """
+
+    def __init__(self, root: str, subsets: Sequence[str], splits: Sequence[str], eos_token_id: int) -> None:
+        try:
+            import pyarrow as pa
+        except ImportError as error:  # pragma: no cover - environment dependent
+            raise ImportError(
+                "sample_profiles=True reads the training pool cache with pyarrow; "
+                "install pyarrow or pass profiles explicitly"
+            ) from error
+        self.root = str(root)
+        self.eos_token_id = int(eos_token_id)
+        self.columns = []
+        for subset in subsets:
+            for split in splits:
+                path = f"{self.root}/{subset}/{split}.arrow"
+                try:
+                    source = pa.memory_map(path, "r")
+                except OSError as error:
+                    raise FileNotFoundError(
+                        f"profile pool file {path} is not on this host; ReGen-Text samples from the "
+                        "training pool cache recorded in config.profile_pool_path, pass profiles instead"
+                    ) from error
+                table = pa.ipc.open_stream(source).read_all()
+                self.columns.append((table.column("input_ids"), table.column("profile_field_ids")))
+        self.sizes = [len(ids) for ids, _ in self.columns]
+        self.total = sum(self.sizes)
+        if self.total == 0:
+            raise ValueError(f"profile pool {self.root} holds no rows")
+
+    def __len__(self) -> int:
+        return self.total
+
+    def row(self, index: int) -> list[int]:
+        """The EOS-closed decoder token ids of pool row ``index`` (over the concatenated files)."""
+        for (ids, _), size in zip(self.columns, self.sizes):
+            if index < size:
+                row = [int(value) for value in ids[index].as_py()]
+                if not row or row[-1] != self.eos_token_id or self.eos_token_id in row[:-1]:
+                    raise ValueError(f"pool row {index} is not one EOS-closed profile")
+                return row
+            index -= size
+        raise IndexError(index)
+
+    def sample(
+        self, n: int, *, required: set[int] = frozenset(), generator: torch.Generator | None = None
+    ) -> list[list[int]]:
+        """Draw ``n`` profiles uniformly over every file; each states every field id in ``required``."""
+        if n <= 0:
+            raise ValueError("n must be positive")
+        device = generator.device if generator is not None else torch.device("cpu")
+        required = set(required)
+        rows: list[list[int]] = []
+        for _ in range(n):
+            draws = torch.randint(self.total, (PROFILE_DRAW_ATTEMPTS,), generator=generator, device=device)
+            for draw in draws.tolist():
+                index = draw
+                for (_, fields), size in zip(self.columns, self.sizes):
+                    if index < size:
+                        break
+                    index -= size
+                if required <= set(fields[index].as_py()):
+                    rows.append(self.row(draw))
+                    break
+            else:
+                raise RuntimeError(
+                    f"no pool profile stating the required fields in {PROFILE_DRAW_ATTEMPTS} draws"
+                )
+        return rows
+
+
+# --------------------------------------------------------------------------
 # Span decoding helpers
 # --------------------------------------------------------------------------
 
@@ -563,15 +711,18 @@ def _randn(shape: tuple[int, ...], generator: torch.Generator | None, device: to
     return torch.randn(shape, generator=generator, device=draw_device, dtype=torch.float32).to(device)
 
 
-def _pad_rows(rows: Sequence[Sequence[int]], pad_value: int, device: torch.device) -> tuple[Tensor, Tensor]:
-    """Right-pad integer rows into ``[rows, width]`` ids and a 0/1 mask."""
+def _pad_rows(
+    rows: Sequence[Sequence[int]], pad_value: int, device: torch.device, *, left: bool = False
+) -> tuple[Tensor, Tensor]:
+    """Pad integer rows into ``[rows, width]`` ids and a 0/1 mask, on the right or the left."""
     width = max((len(row) for row in rows), default=0)
     ids = torch.full((len(rows), width), int(pad_value), dtype=torch.long, device=device)
     mask = torch.zeros_like(ids)
     for index, row in enumerate(rows):
         if row:
-            ids[index, : len(row)] = torch.as_tensor(list(row), dtype=torch.long, device=device)
-            mask[index, : len(row)] = 1
+            columns = slice(width - len(row), width) if left else slice(0, len(row))
+            ids[index, columns] = torch.as_tensor(list(row), dtype=torch.long, device=device)
+            mask[index, columns] = 1
     return ids, mask
 
 
@@ -584,8 +735,25 @@ def _pad_stack(rows: Sequence[Tensor], pad_value) -> Tensor:
     return out
 
 
+def _load_tokenizer(path, config, kwargs: dict, *, padding_side: str, subfolder: str | None = None):
+    """The stock tokenizer saved next to the weights, or None (with a warning) when absent."""
+    hub_kwargs = {key: kwargs[key] for key in HUB_KWARGS if key in kwargs}
+    if subfolder is not None:
+        hub_kwargs["subfolder"] = subfolder
+    try:
+        return AutoTokenizer.from_pretrained(path, config=config, padding_side=padding_side, **hub_kwargs)
+    except (OSError, ValueError, KeyError) as error:
+        logger.warning(
+            "No tokenizer found next to the ReGen weights at %s (%s); regenerate() is unavailable, "
+            "forward() still accepts pre-tokenized inputs.",
+            subfolder or path,
+            error,
+        )
+        return None
+
+
 # --------------------------------------------------------------------------
-# Model
+# Models
 # --------------------------------------------------------------------------
 
 
@@ -599,8 +767,12 @@ class ReGenOutput(ModelOutput):
     padded positions.  ``copy_probabilities``: the gate's P(copy) per source
     token.  ``edits[i]``: the edits of document ``i`` in order, each a
     ``(original_span_ids, replacement_ids)`` pair (an empty replacement is a
-    deletion).  ``profile_latents``: the conditioning latents.  ``texts``: the
-    decoded outputs when the model tokenized the inputs itself.
+    deletion).  ``texts``: the decoded outputs when the model tokenized the
+    inputs itself.
+
+    ``profile_latents``: ReGen's conditioning latents.  ``profile_ids``/
+    ``profile_attention_mask``/``profile_texts``: ReGen-Text's profile prefixes
+    (EOS included) and their decoded text.
     """
 
     input_ids: Tensor | None = None
@@ -611,56 +783,75 @@ class ReGenOutput(ModelOutput):
     copy_probabilities: Tensor | None = None
     edits: list[list[tuple[Tensor, Tensor]]] | None = None
     profile_latents: Tensor | None = None
+    profile_ids: Tensor | None = None
+    profile_attention_mask: Tensor | None = None
+    profile_texts: list[str] | None = None
     texts: list[str] | None = None
 
 
-class ReGenModel(PreTrainedModel):
-    """Profile-conditioned document regeneration (inference only)."""
+def _merge_chunks(chunks: Sequence[ReGenOutput], pad_id: int, tokenizer) -> ReGenOutput:
+    """Concatenate per-chunk outputs (re-padding to the widest row) and decode the texts."""
 
-    config_class = ReGenConfig
+    def merge(name: str, pad_value) -> Tensor:
+        return _pad_stack([row for chunk in chunks for row in getattr(chunk, name)], pad_value)
+
+    def decode(ids: Tensor, mask: Tensor) -> list[str]:
+        return tokenizer.batch_decode(
+            [row[flags.bool()].tolist() for row, flags in zip(ids, mask)], skip_special_tokens=True
+        )
+
+    fields: dict[str, Any] = {
+        "input_ids": merge("input_ids", pad_id),
+        "attention_mask": merge("attention_mask", 0),
+        "output_ids": merge("output_ids", pad_id),
+        "output_attention_mask": merge("output_attention_mask", 0),
+        "copy_mask": merge("copy_mask", False),
+        "copy_probabilities": merge("copy_probabilities", 0.0),
+        "edits": [edit for chunk in chunks for edit in chunk.edits],
+    }
+    if chunks[0].profile_latents is not None:
+        fields["profile_latents"] = torch.cat([chunk.profile_latents for chunk in chunks], dim=0)
+    if chunks[0].profile_ids is not None:
+        fields["profile_ids"] = merge("profile_ids", pad_id)
+        fields["profile_attention_mask"] = merge("profile_attention_mask", 0)
+        fields["profile_texts"] = decode(fields["profile_ids"], fields["profile_attention_mask"])
+    fields["texts"] = decode(fields["output_ids"], fields["output_attention_mask"])
+    return ReGenOutput(**fields)
+
+
+class ReGenPreTrainedModel(PreTrainedModel):
+    """The decoder both releases share: bidirectional Qwen3 (dense or with LoRA),
+    the copy gate, ``frame_expand`` and the single-pass CTC span decode.
+    """
+
     base_model_prefix = "regen"
     main_input_name = "input_ids"
     supports_gradient_checkpointing = False
     _supports_sdpa = True
     _supports_flash_attn = False
-    _no_split_modules = ["Qwen3DecoderLayer", "ModernBertEncoderLayer", "FiLMResidualBlock"]
-    # The profile stack and the DDIM run in FP32 even when the decoder is bf16.
-    _keep_in_fp32_modules_strict = ["encoder", "posterior", "projector", "ddim"]
+    _no_split_modules = ["Qwen3DecoderLayer"]
 
-    def __init__(self, config: ReGenConfig) -> None:
+    def __init__(self, config: ReGenPreTrainedConfig) -> None:
         super().__init__(config)
-        self.encoder = ProfileEncoder(config.encoder_config, config.encoder_pooling)
-        self.posterior = GaussianPosterior(
-            config.latent_dim,
-            config.posterior_intermediate_dim,
-            config.posterior_min_log_variance,
-            config.posterior_max_log_variance,
-        )
-        self.projector = ProfileProjector(
-            config.latent_dim,
-            config.projector_intermediate_dim,
-            config.llm_config.hidden_size,
-            config.projector_rms_norm_eps,
-        )
-        self.ddim = ProfileDDIM(config)
         config.llm_config.is_causal = False
         self.model = Qwen3Model(config.llm_config)
-        for layer in self.model.layers:
-            for target in config.lora_targets:
-                base = getattr(layer.self_attn, target)
-                setattr(
-                    layer.self_attn,
-                    target,
-                    LoRALinear(
-                        base.in_features,
-                        base.out_features,
-                        bias=base.bias is not None,
-                        rank=config.lora_rank,
-                        alpha=config.lora_alpha,
-                        device=base.weight.device,
-                        dtype=base.weight.dtype,
-                    ),
-                )
+        if int(config.lora_rank) > 0:
+            for layer in self.model.layers:
+                for target in config.lora_targets:
+                    base = getattr(layer.self_attn, target)
+                    setattr(
+                        layer.self_attn,
+                        target,
+                        LoRALinear(
+                            base.in_features,
+                            base.out_features,
+                            bias=base.bias is not None,
+                            rank=config.lora_rank,
+                            alpha=config.lora_alpha,
+                            device=base.weight.device,
+                            dtype=base.weight.dtype,
+                        ),
+                    )
         for module in self.model.modules():
             if hasattr(module, "is_causal"):
                 module.is_causal = False
@@ -673,8 +864,6 @@ class ReGenModel(PreTrainedModel):
             bias=False,
         )
         self.tokenizer = None
-        self.profile_tokenizer = None
-        self.post_init()
 
     # -- weights -----------------------------------------------------------
 
@@ -683,10 +872,6 @@ class ReGenModel(PreTrainedModel):
         if isinstance(module, LoRALinear):
             nn.init.kaiming_uniform_(module.lora_A, a=math.sqrt(5))
             nn.init.zeros_(module.lora_B)
-        elif isinstance(module, ProfileProjector):
-            nn.init.ones_(module.alpha)
-        elif isinstance(module, ProfileDDIM) and module.slot_embeddings is not None:
-            nn.init.normal_(module.slot_embeddings, mean=0.0, std=0.02)
         elif module is getattr(self, "frame_expand", None):
             width = self.config.llm_config.hidden_size
             with torch.no_grad():
@@ -695,32 +880,12 @@ class ReGenModel(PreTrainedModel):
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
         model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
-        hub_kwargs = {
-            key: kwargs[key]
-            for key in ("revision", "token", "cache_dir", "local_files_only", "force_download", "proxies")
-            if key in kwargs
-        }
-        # The tokenizers are stock Qwen3 / ModernBERT files, so no remote code
-        # is ever needed for them; a weights-only directory just disables
-        # regenerate() while forward() keeps working on pre-tokenized inputs.
-        try:
-            model.tokenizer = AutoTokenizer.from_pretrained(
-                pretrained_model_name_or_path, config=model.config, padding_side="left", **hub_kwargs
-            )
-            model.profile_tokenizer = AutoTokenizer.from_pretrained(
-                pretrained_model_name_or_path,
-                config=model.config,
-                subfolder="profile_tokenizer",
-                padding_side="right",
-                **hub_kwargs,
-            )
-        except (OSError, ValueError, KeyError) as error:
-            model.tokenizer = model.profile_tokenizer = None
-            logger.warning(
-                "No tokenizers found next to the ReGen weights (%s); regenerate() is unavailable, "
-                "forward() still accepts pre-tokenized inputs.",
-                error,
-            )
+        # The tokenizer is a stock Qwen3 file, so no remote code is ever needed
+        # for it; a weights-only directory just disables regenerate() while
+        # forward() keeps working on pre-tokenized inputs.
+        model.tokenizer = _load_tokenizer(
+            pretrained_model_name_or_path, model.config, kwargs, padding_side="left"
+        )
         return model
 
     # -- profiles ----------------------------------------------------------
@@ -742,6 +907,197 @@ class ReGenModel(PreTrainedModel):
         if not parts:
             raise ValueError("profile has no non-empty field")
         return PROFILE_FIELD_SEPARATOR.join(parts)
+
+    # -- decoding ----------------------------------------------------------
+
+    def _lm_logits(self, hidden: Tensor) -> Tensor:
+        weight = self.model.embed_tokens.weight
+        return F.linear(hidden.to(weight.dtype), weight)
+
+    def expand_frames(self, states: Tensor) -> Tensor:
+        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames.
+
+        Frames stay in token order: token ``i``'s frames occupy
+        ``i * upsample_factor`` onward, which is what makes a span's frame
+        block contiguous and its capacity proportional to its length.
+        """
+        return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
+
+    def _backbone(self, input_ids: Tensor, attention_mask: Tensor, prefix: Tensor | None = None) -> Tensor:
+        """Run ``[prefix | tokens]`` through the bidirectional decoder; return token-aligned states.
+
+        Positions count real tokens from the left of each row (``cummask - 1``),
+        so left padding is invisible and a soft or text prefix shifts the document.
+        """
+        inputs_embeds = self.model.embed_tokens(input_ids)
+        mask = attention_mask
+        slots = 0
+        if prefix is not None:
+            batch_size, slots, _ = prefix.shape
+            inputs_embeds = torch.cat((prefix.to(dtype=inputs_embeds.dtype), inputs_embeds), dim=1)
+            prefix_mask = torch.ones((batch_size, slots), device=mask.device, dtype=mask.dtype)
+            mask = torch.cat((prefix_mask, mask), dim=1)
+        positions = mask.long().cumsum(dim=1) - 1
+        positions.masked_fill_(~mask.bool(), 0)
+        limit = getattr(self.config.llm_config, "max_position_embeddings", None)
+        if limit is not None and int(mask.sum(dim=1).max()) > int(limit):
+            raise ValueError("document plus profile prefix exceeds the decoder position limit")
+        hidden = self.model(
+            inputs_embeds=inputs_embeds,
+            attention_mask=mask,
+            position_ids=positions,
+            use_cache=False,
+        ).last_hidden_state
+        return hidden[:, slots:, :]
+
+    def _tokenize_documents(self, documents: Sequence[str]) -> list[list[int]]:
+        """Decoder ids of each document with EOS appended and no BOS, as in training."""
+        eos_id = int(self.config.eos_token_id)
+        return [ids + [eos_id] for ids in self.tokenizer(list(documents), add_special_tokens=False)["input_ids"]]
+
+    def _decode(
+        self,
+        input_ids: Tensor,
+        hidden: Tensor,
+        copy_probabilities: Tensor,
+        document: Tensor,
+        copy_thr: float,
+    ) -> dict[str, Any]:
+        """Gate, span, CTC-decode and splice the ``document`` positions of each row.
+
+        Returns the :class:`ReGenOutput` fields in document coordinates:
+        ``document`` selects the columns that are the document (all valid
+        columns for ReGen, the columns after the profile for ReGen-Text).
+        """
+        batch_size = input_ids.shape[0]
+        device = input_ids.device
+        pad_id = int(self.config.pad_token_id)
+        slot_id = int(self.config.slot_token_id)
+        factor = int(self.config.upsample_factor)
+        edit_mask = copy_probabilities.lt(copy_thr) & document
+
+        # Plan every detected span on the host first, so the decode is one
+        # expansion and projection over all of their states, not one per span.
+        host_mask, host_ids, host_edits = document.cpu(), input_ids.cpu(), edit_mask.cpu()
+        rows: list[int] = []
+        columns: list[int] = []
+        sources: list[list[int]] = []
+        plans: list[list[tuple[int, int, int, int]]] = []
+        for row in range(batch_size):
+            keep = host_mask[row]
+            positions = keep.nonzero(as_tuple=True)[0]
+            sources.append(host_ids[row][keep].tolist())
+            plan = []
+            for start, end in contiguous_spans(host_edits[row][keep].tolist()):
+                low, high = int(positions[start]), int(positions[end - 1]) + 1
+                plan.append((start, end, len(columns) * factor, (high - low) * factor))
+                rows.extend([row] * (high - low))
+                columns.extend(range(low, high))
+            plans.append(plan)
+
+        predicted: list[int] = []
+        if columns:
+            states = hidden[
+                torch.tensor(rows, dtype=torch.long, device=hidden.device),
+                torch.tensor(columns, dtype=torch.long, device=hidden.device),
+            ]
+            # Chunk the source states so the transient logit tensor is bounded
+            # in frames, which is what the projection actually produces.
+            for chunk in states.split(max(1, DECODE_CHUNK_POSITIONS // factor)):
+                predicted.extend(self._lm_logits(self.expand_frames(chunk)).argmax(dim=-1).tolist())
+
+        outputs, edits = [], []
+        for source, plan in zip(sources, plans):
+            result, cursor, row_edits = [], 0, []
+            for start, end, offset, count in plan:
+                replacement = collapse_ctc(predicted[offset : offset + count], slot_id)
+                result.extend(source[cursor:start])
+                result.extend(replacement)
+                row_edits.append(
+                    (
+                        torch.tensor(source[start:end], dtype=torch.long, device=device),
+                        torch.tensor(replacement, dtype=torch.long, device=device),
+                    )
+                )
+                cursor = end
+            result.extend(source[cursor:])
+            outputs.append(result)
+            edits.append(row_edits)
+
+        out_input_ids, out_attention = _pad_rows(sources, pad_id, device)
+        out_output_ids, out_output_attention = _pad_rows(outputs, pad_id, device)
+        copy_rows = [(~edit_mask[row][document[row]]) for row in range(batch_size)]
+        prob_rows = [copy_probabilities[row][document[row]].float() for row in range(batch_size)]
+        return {
+            "input_ids": out_input_ids,
+            "attention_mask": out_attention,
+            "output_ids": out_output_ids,
+            "output_attention_mask": out_output_attention,
+            "copy_mask": _pad_stack(copy_rows, False),
+            "copy_probabilities": _pad_stack(prob_rows, 0.0),
+            "edits": edits,
+        }
+
+    def _check_forward_inputs(self, input_ids: Tensor, attention_mask: Tensor | None, copy_thr: float | None):
+        copy_thr = self.config.copy_thr if copy_thr is None else float(copy_thr)
+        if not 0.0 <= copy_thr <= 1.0:
+            raise ValueError("copy_thr must lie in [0, 1]")
+        if input_ids.ndim != 2:
+            raise ValueError("input_ids must be shaped [batch, tokens]")
+        if attention_mask is None:
+            attention_mask = torch.ones_like(input_ids)
+        return attention_mask.to(device=input_ids.device, dtype=torch.long), copy_thr
+
+
+class ReGenModel(ReGenPreTrainedModel):
+    """Latent-conditioned document regeneration (inference only)."""
+
+    config_class = ReGenConfig
+    _no_split_modules = ["Qwen3DecoderLayer", "ModernBertEncoderLayer", "FiLMResidualBlock"]
+    # The profile stack and the DDIM run in FP32 even when the decoder is bf16.
+    _keep_in_fp32_modules_strict = ["encoder", "posterior", "projector", "ddim"]
+
+    def __init__(self, config: ReGenConfig) -> None:
+        super().__init__(config)
+        self.encoder = ProfileEncoder(config.encoder_config, config.encoder_pooling)
+        self.posterior = GaussianPosterior(
+            config.latent_dim,
+            config.posterior_intermediate_dim,
+            config.posterior_min_log_variance,
+            config.posterior_max_log_variance,
+        )
+        self.projector = ProfileProjector(
+            config.latent_dim,
+            config.projector_intermediate_dim,
+            config.llm_config.hidden_size,
+            config.projector_rms_norm_eps,
+        )
+        self.ddim = ProfileDDIM(config)
+        self.profile_tokenizer = None
+        self.post_init()
+
+    # -- weights -----------------------------------------------------------
+
+    def _init_weights(self, module: nn.Module) -> None:
+        super()._init_weights(module)
+        if isinstance(module, ProfileProjector):
+            nn.init.ones_(module.alpha)
+        elif isinstance(module, ProfileDDIM) and module.slot_embeddings is not None:
+            nn.init.normal_(module.slot_embeddings, mean=0.0, std=0.02)
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
+        model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
+        model.profile_tokenizer = _load_tokenizer(
+            pretrained_model_name_or_path,
+            model.config,
+            kwargs,
+            padding_side="right",
+            subfolder="profile_tokenizer",
+        )
+        return model
+
+    # -- profiles ----------------------------------------------------------
 
     @torch.no_grad()
     def encode_profiles(
@@ -785,39 +1141,6 @@ class ReGenModel(PreTrainedModel):
 
     # -- regeneration ------------------------------------------------------
 
-    def _lm_logits(self, hidden: Tensor) -> Tensor:
-        weight = self.model.embed_tokens.weight
-        return F.linear(hidden.to(weight.dtype), weight)
-
-    def expand_frames(self, states: Tensor) -> Tensor:
-        """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames.
-
-        Frames stay in token order: token ``i``'s frames occupy
-        ``i * upsample_factor`` onward, which is what makes a span's frame
-        block contiguous and its capacity proportional to its length.
-        """
-        return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
-
-    def _backbone(self, input_ids: Tensor, attention_mask: Tensor, prefix: Tensor) -> Tensor:
-        """Run ``[prefix | tokens]`` through the bidirectional decoder; return token-aligned states."""
-        inputs_embeds = self.model.embed_tokens(input_ids)
-        batch_size, slots, _ = prefix.shape
-        combined_embeds = torch.cat((prefix.to(dtype=inputs_embeds.dtype), inputs_embeds), dim=1)
-        prefix_mask = torch.ones((batch_size, slots), device=attention_mask.device, dtype=attention_mask.dtype)
-        combined_mask = torch.cat((prefix_mask, attention_mask), dim=1)
-        positions = combined_mask.long().cumsum(dim=1) - 1
-        positions.masked_fill_(~combined_mask.bool(), 0)
-        limit = getattr(self.config.llm_config, "max_position_embeddings", None)
-        if limit is not None and int(combined_mask.sum(dim=1).max()) > int(limit):
-            raise ValueError("document plus profile prefix exceeds the decoder position limit")
-        hidden = self.model(
-            inputs_embeds=combined_embeds,
-            attention_mask=combined_mask,
-            position_ids=positions,
-            use_cache=False,
-        ).last_hidden_state
-        return hidden[:, slots:, :]
-
     @torch.no_grad()
     def forward(
         self,
@@ -833,91 +1156,16 @@ class ReGenModel(PreTrainedModel):
         """
         if profile_latents is None:
             raise ValueError("profile_latents is required: use encode_profiles or sample_profiles")
-        copy_thr = self.config.copy_thr if copy_thr is None else float(copy_thr)
-        if not 0.0 <= copy_thr <= 1.0:
-            raise ValueError("copy_thr must lie in [0, 1]")
-        if input_ids.ndim != 2:
-            raise ValueError("input_ids must be shaped [batch, tokens]")
-        batch_size = input_ids.shape[0]
-        expected = (batch_size, self.config.latent_slots, self.config.latent_dim)
+        attention_mask, copy_thr = self._check_forward_inputs(input_ids, attention_mask, copy_thr)
+        expected = (input_ids.shape[0], self.config.latent_slots, self.config.latent_dim)
         if tuple(profile_latents.shape) != expected:
             raise ValueError(f"profile_latents must be shaped {expected}")
-        device = input_ids.device
-        if attention_mask is None:
-            attention_mask = torch.ones_like(input_ids)
-        attention_mask = attention_mask.to(device=device, dtype=torch.long)
         valid = attention_mask.bool()
-        pad_id = int(self.config.pad_token_id)
-        slot_id = int(self.config.slot_token_id)
-        factor = int(self.config.upsample_factor)
-
-        prefix = self.projector(profile_latents.to(device))
+        prefix = self.projector(profile_latents.to(input_ids.device))
         hidden = self._backbone(input_ids, attention_mask, prefix)
         copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
-        edit_mask = copy_probabilities.lt(copy_thr) & valid
-
-        # Plan every detected span on the host first, so the decode is one
-        # expansion and projection over all of their states, not one per span.
-        host_mask, host_ids, host_edits = valid.cpu(), input_ids.cpu(), edit_mask.cpu()
-        rows: list[int] = []
-        columns: list[int] = []
-        sources: list[list[int]] = []
-        plans: list[list[tuple[int, int, int, int]]] = []
-        for row in range(batch_size):
-            keep = host_mask[row]
-            positions = keep.nonzero(as_tuple=True)[0]
-            sources.append(host_ids[row][keep].tolist())
-            plan = []
-            for start, end in contiguous_spans(host_edits[row][keep].tolist()):
-                low, high = int(positions[start]), int(positions[end - 1]) + 1
-                plan.append((start, end, len(columns) * factor, (high - low) * factor))
-                rows.extend([row] * (high - low))
-                columns.extend(range(low, high))
-            plans.append(plan)
-
-        predicted: list[int] = []
-        if columns:
-            states = hidden[
-                torch.tensor(rows, dtype=torch.long, device=hidden.device),
-                torch.tensor(columns, dtype=torch.long, device=hidden.device),
-            ]
-            # Chunk the source states so the transient logit tensor is bounded
-            # in frames, which is what the projection actually produces.
-            for chunk in states.split(max(1, DECODE_CHUNK_POSITIONS // factor)):
-                predicted.extend(
-                    self._lm_logits(self.expand_frames(chunk)).argmax(dim=-1).tolist()
-                )
-
-        outputs, edits = [], []
-        for source, plan in zip(sources, plans):
-            result, cursor, row_edits = [], 0, []
-            for start, end, offset, count in plan:
-                replacement = collapse_ctc(predicted[offset : offset + count], slot_id)
-                result.extend(source[cursor:start])
-                result.extend(replacement)
-                row_edits.append(
-                    (
-                        torch.tensor(source[start:end], dtype=torch.long, device=device),
-                        torch.tensor(replacement, dtype=torch.long, device=device),
-                    )
-                )
-                cursor = end
-            result.extend(source[cursor:])
-            outputs.append(result)
-            edits.append(row_edits)
-
-        out_input_ids, out_attention = _pad_rows(sources, pad_id, device)
-        out_output_ids, out_output_attention = _pad_rows(outputs, pad_id, device)
-        copy_rows = [(~edit_mask[row][valid[row]]) for row in range(batch_size)]
-        prob_rows = [copy_probabilities[row][valid[row]].float() for row in range(batch_size)]
         return ReGenOutput(
-            input_ids=out_input_ids,
-            attention_mask=out_attention,
-            output_ids=out_output_ids,
-            output_attention_mask=out_output_attention,
-            copy_mask=_pad_stack(copy_rows, False),
-            copy_probabilities=_pad_stack(prob_rows, 0.0),
-            edits=edits,
+            **self._decode(input_ids, hidden, copy_probabilities, valid, copy_thr),
             profile_latents=profile_latents,
         )
 
@@ -969,21 +1217,12 @@ class ReGenModel(PreTrainedModel):
 
         device = self.device
         pad_id = int(self.config.pad_token_id)
-        eos_id = int(self.config.eos_token_id)
-        token_rows = [
-            ids + [eos_id] for ids in self.tokenizer(documents, add_special_tokens=False)["input_ids"]
-        ]
+        token_rows = self._tokenize_documents(documents)
         batch_size = len(documents) if batch_size is None else max(1, int(batch_size))
         chunks: list[ReGenOutput] = []
         for start in range(0, len(documents), batch_size):
-            rows = token_rows[start : start + batch_size]
             # Left-pad the documents, as in training.
-            width = max(len(row) for row in rows)
-            input_ids = torch.full((len(rows), width), pad_id, dtype=torch.long, device=device)
-            attention_mask = torch.zeros_like(input_ids)
-            for index, row in enumerate(rows):
-                input_ids[index, width - len(row) :] = torch.tensor(row, dtype=torch.long, device=device)
-                attention_mask[index, width - len(row) :] = 1
+            input_ids, attention_mask = _pad_rows(token_rows[start : start + batch_size], pad_id, device, left=True)
             if sample_profiles:
                 sliced = (
                     (layout_counts[start : start + batch_size], total_lengths[start : start + batch_size])
@@ -991,7 +1230,7 @@ class ReGenModel(PreTrainedModel):
                     else (None, None)
                 )
                 latents = self.sample_profiles(
-                    len(rows), layout_counts=sliced[0], total_lengths=sliced[1], steps=steps, generator=generator
+                    input_ids.shape[0], layout_counts=sliced[0], total_lengths=sliced[1], steps=steps, generator=generator
                 )
             else:
                 encoded = self.profile_tokenizer(
@@ -1007,36 +1246,184 @@ class ReGenModel(PreTrainedModel):
                     generator=generator,
                 )
             chunks.append(self.forward(input_ids, attention_mask, latents, copy_thr=copy_thr))
+        return _merge_chunks(chunks, pad_id, self.tokenizer)
 
-        def merge(name: str, pad_value) -> Tensor:
-            rows = [row for chunk in chunks for row in getattr(chunk, name)]
-            return _pad_stack(rows, pad_value)
 
-        output_ids = merge("output_ids", pad_id)
-        output_attention = merge("output_attention_mask", 0)
-        texts = self.tokenizer.batch_decode(
-            [ids[mask.bool()].tolist() for ids, mask in zip(output_ids, output_attention)],
-            skip_special_tokens=True,
+class ReGenTextModel(ReGenPreTrainedModel):
+    """Text-conditioned document regeneration (inference only).
+
+    Every row is ``[profile tokens, EOS, document tokens, EOS]``; the columns
+    after the row's first EOS are the document, and every output is in the
+    document's coordinates.
+    """
+
+    config_class = ReGenTextConfig
+
+    def __init__(self, config: ReGenTextConfig) -> None:
+        super().__init__(config)
+        self._profile_pool: ProfilePool | None = None
+        self.post_init()
+
+    # -- rows --------------------------------------------------------------
+
+    def document_mask(self, input_ids: Tensor, attention_mask: Tensor) -> Tensor:
+        """True at the columns after each row's first profile separator: the document, its EOS included."""
+        valid = attention_mask.bool()
+        separator = input_ids.eq(int(self.config.profile_separator_id)) & valid
+        if not separator.any(dim=1).all():
+            raise ValueError("every row of a text-conditioned batch must carry a profile closed by EOS before the document")
+        # Zero up to and on the first separator, positive after it; a later EOS
+        # (the document's own) counts as document.
+        closed = separator.long().cumsum(dim=1) - separator.long()
+        document = valid & closed.gt(0)
+        if not document.any(dim=1).all():
+            raise ValueError("a row has a profile but no document after its EOS")
+        return document
+
+    def tokenize_profiles(self, profiles: Sequence[str | Mapping[str, Any]]) -> list[list[int]]:
+        """Decoder ids of each profile, closed by the separator: the prefix the model was trained on.
+
+        Mappings are rendered with :meth:`format_profile`.  A profile whose text
+        tokenizes to the separator itself is refused, because the model splits
+        the row on its first occurrence.
+        """
+        if self.tokenizer is None:
+            raise RuntimeError("tokenize_profiles needs the tokenizer; load the model with from_pretrained")
+        texts = [self.format_profile(profile) if isinstance(profile, Mapping) else str(profile) for profile in profiles]
+        separator = int(self.config.profile_separator_id)
+        prefixes = []
+        for index, ids in enumerate(self.tokenizer(texts, add_special_tokens=False)["input_ids"]):
+            if separator in ids:
+                raise ValueError(f"profile {index} contains the separator token {separator}, which closes the profile")
+            prefixes.append([*ids, separator])
+        return prefixes
+
+    # -- pool --------------------------------------------------------------
+
+    @property
+    def profile_pool(self) -> ProfilePool:
+        """The training pool recorded in the config, opened on first use."""
+        if self._profile_pool is None:
+            if self.config.profile_pool_path is None:
+                raise ValueError("this export records no profile_pool_path; pass profiles instead of sampling")
+            self._profile_pool = ProfilePool(
+                self.config.profile_pool_path,
+                self.config.profile_pool_subsets,
+                self.config.profile_pool_splits,
+                self.config.profile_separator_id,
+            )
+        return self._profile_pool
+
+    def sample_profile_ids(
+        self,
+        n: int,
+        *,
+        required_fields: Sequence[str] | None = None,
+        generator: torch.Generator | None = None,
+    ) -> list[list[int]]:
+        """Draw ``n`` EOS-closed profile prefixes from the pool, each stating every field in ``required_fields``."""
+        fields = tuple(self.config.profile_fields)
+        unknown = sorted(set(required_fields or ()) - set(fields))
+        if unknown:
+            raise ValueError(f"unknown profile fields: {unknown}")
+        required = {fields.index(name) for name in required_fields or ()}
+        return self.profile_pool.sample(n, required=required, generator=generator)
+
+    # -- regeneration ------------------------------------------------------
+
+    @torch.no_grad()
+    def forward(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        copy_thr: float | None = None,
+    ) -> ReGenOutput:
+        """Regenerate the documents of ``[profile, EOS, document, EOS]`` rows.
+
+        ``input_ids`` may be padded on either side (``attention_mask`` marks
+        real tokens); outputs are right-padded and cover the document only.
+        """
+        attention_mask, copy_thr = self._check_forward_inputs(input_ids, attention_mask, copy_thr)
+        document = self.document_mask(input_ids, attention_mask)
+        hidden = self._backbone(input_ids, attention_mask)
+        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
+        profile = attention_mask.bool() & ~document
+        profile_ids, profile_attention_mask = _pad_rows(
+            [input_ids[row][profile[row]].tolist() for row in range(input_ids.shape[0])],
+            int(self.config.pad_token_id),
+            input_ids.device,
         )
         return ReGenOutput(
-            input_ids=merge("input_ids", pad_id),
-            attention_mask=merge("attention_mask", 0),
-            output_ids=output_ids,
-            output_attention_mask=output_attention,
-            copy_mask=merge("copy_mask", False),
-            copy_probabilities=merge("copy_probabilities", 0.0),
-            edits=[edit for chunk in chunks for edit in chunk.edits],
-            profile_latents=torch.cat([chunk.profile_latents for chunk in chunks], dim=0),
-            texts=texts,
+            **self._decode(input_ids, hidden, copy_probabilities, document, copy_thr),
+            profile_ids=profile_ids,
+            profile_attention_mask=profile_attention_mask,
         )
+
+    @torch.no_grad()
+    def regenerate(
+        self,
+        documents: str | Sequence[str],
+        profiles: str | Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | None = None,
+        *,
+        sample_profiles: bool = False,
+        required_fields: Sequence[str] | None = None,
+        copy_thr: float | None = None,
+        batch_size: int | None = None,
+        generator: torch.Generator | None = None,
+    ) -> ReGenOutput:
+        """Regenerate raw documents.
+
+        Either pass ``profiles`` (one ``key:value; key:value`` string or field
+        mapping per document) or set ``sample_profiles=True`` to draw profiles
+        from the training pool, optionally requiring fields.  Both at once, or
+        neither, is an error.
+        """
+        if self.tokenizer is None:
+            raise RuntimeError("regenerate needs the tokenizer; load the model with from_pretrained")
+        if isinstance(documents, str):
+            documents = [documents]
+        documents = list(documents)
+        if not documents:
+            raise ValueError("documents must not be empty")
+        if sample_profiles:
+            if profiles is not None:
+                raise ValueError("sample_profiles=True draws profiles from the pool; do not pass profiles")
+            prefixes = self.sample_profile_ids(len(documents), required_fields=required_fields, generator=generator)
+        else:
+            if profiles is None:
+                raise ValueError("pass one profile per document, or set sample_profiles=True")
+            if required_fields is not None:
+                raise ValueError("required_fields only applies to sample_profiles=True")
+            if isinstance(profiles, (str, Mapping)):
+                profiles = [profiles]
+            profiles = list(profiles)
+            if len(profiles) != len(documents):
+                raise ValueError(
+                    f"expected one profile per document, got {len(profiles)} profiles for {len(documents)} documents"
+                )
+            prefixes = self.tokenize_profiles(profiles)
+
+        device = self.device
+        pad_id = int(self.config.pad_token_id)
+        rows = [[*prefix, *document] for prefix, document in zip(prefixes, self._tokenize_documents(documents))]
+        batch_size = len(documents) if batch_size is None else max(1, int(batch_size))
+        chunks: list[ReGenOutput] = []
+        for start in range(0, len(documents), batch_size):
+            # Left-pad the rows, as in training.
+            input_ids, attention_mask = _pad_rows(rows[start : start + batch_size], pad_id, device, left=True)
+            chunks.append(self.forward(input_ids, attention_mask, copy_thr=copy_thr))
+        return _merge_chunks(chunks, pad_id, self.tokenizer)
 
 
 __all__ = [
     "PROFILE_FIELDS",
     "REPLACEMENT_OBJECTIVE",
+    "ProfilePool",
     "ReGenConfig",
     "ReGenModel",
     "ReGenOutput",
+    "ReGenTextConfig",
+    "ReGenTextModel",
     "collapse_ctc",
     "contiguous_spans",
 ]

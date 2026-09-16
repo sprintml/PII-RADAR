@@ -94,23 +94,29 @@ Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 
 ## Hub release
 
-`src/edit_regen/hub/modeling_regen.py` is the standalone inference model published as
-[`SprintML/ReGen`](https://huggingface.co/SprintML/ReGen); it depends only on `torch` and
-`transformers` and is copied into the Hub repo by the exporter together with the weights and
-both tokenizers.
+`src/edit_regen/hub/modeling_regen.py` is the standalone inference code behind two releases,
+[`SprintML/ReGen`](https://huggingface.co/SprintML/ReGen) (latent-conditioned: ModernBERT encoder,
+VAE posterior, DDIM profile prior) and [`SprintML/ReGen-Text`](https://huggingface.co/SprintML/ReGen-Text)
+(the profile as text before the document, sampled from the 10M pool cache). It depends only on
+`torch` and `transformers` (`pyarrow` when sampling pool profiles) and is copied into each export
+together with the weights, the model card from `src/edit_regen/hub/cards/` and the tokenizer(s).
 
 ```bash
-# Re-serialize a ReGen run + DDIM prior into hub/ReGen (gitignored clone of the Hub repo),
-# fit the layout prior on the 10M pool, and verify parity with the training code on a GPU.
+# ReGen: re-serialize the released run + DDIM prior into hub/ReGen, fit the layout prior on the
+# 10M pool, and verify parity with the training code on a GPU.
 python -m src.edit_regen.hub.export --output hub/ReGen --device cuda:0
+# ReGen-Text: the variant follows the checkpoint type; the pool cache path is recorded absolutely.
+python -m src.edit_regen.hub.export --regen outputs/regen/regen_text_eq_fft/model.pth --device cuda:0
 
-# Then publish.
-cd hub/ReGen && git add -A && git commit -m "..." && git push
+# Then publish code, config, card and tokenizers (the weights stay local: org storage quota).
+hf upload SprintML/ReGen hub/ReGen . --exclude 'model.safetensors' --exclude '__pycache__/*'
+hf upload SprintML/ReGen-Text hub/ReGen-Text . --exclude 'model.safetensors' --exclude '__pycache__/*'
 ```
 
-`python -m src.edit_regen.hub.export --help` lists the checkpoint paths. The encoder and posterior
-are exported from the DDIM's source VAE; when that differs from the VAE the ReGen run was
-warm-started from, pass `--allow-vae-mismatch`.
+`python -m src.edit_regen.hub.export --help` lists the checkpoint paths. For ReGen the encoder and
+posterior are exported from the DDIM's source VAE; when that differs from the VAE the ReGen run was
+warm-started from, pass `--allow-vae-mismatch`. `scripts/regen_demo.py --model hub/ReGen-Text
+--sample-profile` runs one document through either export.
 
 ## Paper figures and tables
 
