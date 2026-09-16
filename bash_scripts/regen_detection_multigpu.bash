@@ -17,10 +17,14 @@
 # replacement_warmup, init_warmed_up, ...) shares regen/base's
 # model.architecture.llm_name, and each standalone preset (naive_ctc,
 # text_profile_ctc) has its own -- so llm_name alone picks the right eval
-# preset, and evaluation.target_ckpt_path prefers the run's best_validation
-# checkpoint when one was written. Pass preset= and/or
-# evaluation.target_ckpt_path= directly to skip this and use exactly what you
-# name.
+# preset. model/trainable and model/lora are read from the same
+# resolved_config.yaml rather than left at the preset's default, because an
+# ablation run (a full-fine-tune variant, a different LoRA rank, ...) departs
+# from that default and the checkpoint's decoder_state or LoRA shapes must
+# still match what gets built. evaluation.target_ckpt_path prefers the run's
+# best_validation checkpoint when one was written. Pass preset=,
+# model/trainable=, model/lora= and/or evaluation.target_ckpt_path= directly
+# to skip any of this and use exactly what you name.
 #
 # This is the detection counterpart of ddim_generate_multigpu.bash and takes
 # the same place in a launcher invocation: no torchrun, no collectives, one
@@ -52,9 +56,15 @@ if [[ $# -eq 0 ]]; then
     exit 2
 fi
 
-# Resolve preset= and evaluation.target_ckpt_path= from experiment_name=,
-# unless the caller already named them. See the header comment for why
-# llm_name alone is enough to pick the eval preset.
+# Resolve preset=, model/trainable=, model/lora= and
+# evaluation.target_ckpt_path= from experiment_name=, unless the caller
+# already named them. llm_name alone picks the eval preset (see the header
+# comment), but a preset's own default model/trainable and model/lora are
+# only defaults: an ablation like a full-fine-tune run can override either at
+# train time, and the checkpoint's decoder_state (folded LoRA vs explicit
+# adapters) or its LoRA rank must then match at eval time too. So both are
+# always pinned from the run's own resolved_config.yaml, the same way its
+# checkpoint path is, rather than trusted to the preset.
 declare -A LLM_NAME_TO_PRESET=(
     [profile_conditioned_regen_qwen3]=regen/base
     [non_conditioned_regen_qwen3]=regen/naive_ctc
@@ -62,19 +72,23 @@ declare -A LLM_NAME_TO_PRESET=(
 )
 HAS_PRESET=0
 HAS_TARGET_CKPT=0
+HAS_TRAINABLE=0
+HAS_LORA=0
 EXPERIMENT_NAME=
 for arg in "$@"; do
     case "$arg" in
         preset=*) HAS_PRESET=1 ;;
         experiment_name=*) EXPERIMENT_NAME="${arg#experiment_name=}" ;;
         evaluation.target_ckpt_path=*) HAS_TARGET_CKPT=1 ;;
+        model/trainable=*) HAS_TRAINABLE=1 ;;
+        model/lora=*) HAS_LORA=1 ;;
     esac
 done
 
 RESOLVED_ARGS=()
-if [[ $HAS_PRESET -eq 0 ]]; then
+if [[ $HAS_PRESET -eq 0 || $HAS_TRAINABLE -eq 0 || $HAS_LORA -eq 0 ]]; then
     if [[ -z "$EXPERIMENT_NAME" ]]; then
-        echo "Pass experiment_name=<run> (to auto-resolve preset=) or preset=<preset> directly." >&2
+        echo "Pass experiment_name=<run> (to auto-resolve preset=/model/trainable=/model/lora=) or name them directly." >&2
         exit 2
     fi
     RESOLVED_CONFIG="outputs/regen/${EXPERIMENT_NAME}/resolved_config.yaml"
@@ -82,22 +96,37 @@ if [[ $HAS_PRESET -eq 0 ]]; then
         echo "No ${RESOLVED_CONFIG}; pass preset=<preset> directly." >&2
         exit 2
     fi
-    LLM_NAME=$("$PYTHON_BIN" - "$RESOLVED_CONFIG" <<'PY'
+    read -r LLM_NAME TRAINABLE_NAME LORA_NAME <<<"$("$PYTHON_BIN" - "$RESOLVED_CONFIG" <<'PY'
 import sys
 import yaml
 
 with open(sys.argv[1]) as handle:
     config = yaml.safe_load(handle)
-print(config["model"]["architecture"]["llm_name"])
+architecture = config["model"]["architecture"]
+print(
+    architecture["llm_name"],
+    config["model"]["trainable"]["name"],
+    config["model"]["lora"]["name"],
+)
 PY
-    )
-    PRESET=${LLM_NAME_TO_PRESET[$LLM_NAME]:-}
-    if [[ -z "$PRESET" ]]; then
-        echo "No known eval preset for llm_name=${LLM_NAME} (from ${RESOLVED_CONFIG}); pass preset=<preset> directly." >&2
-        exit 2
+    )"
+    if [[ $HAS_PRESET -eq 0 ]]; then
+        PRESET=${LLM_NAME_TO_PRESET[$LLM_NAME]:-}
+        if [[ -z "$PRESET" ]]; then
+            echo "No known eval preset for llm_name=${LLM_NAME} (from ${RESOLVED_CONFIG}); pass preset=<preset> directly." >&2
+            exit 2
+        fi
+        echo "Resolved preset=${PRESET} for experiment_name=${EXPERIMENT_NAME} (llm_name=${LLM_NAME})"
+        RESOLVED_ARGS+=("preset=${PRESET}")
     fi
-    echo "Resolved preset=${PRESET} for experiment_name=${EXPERIMENT_NAME} (llm_name=${LLM_NAME})"
-    RESOLVED_ARGS+=("preset=${PRESET}")
+    if [[ $HAS_TRAINABLE -eq 0 ]]; then
+        echo "Resolved model/trainable=${TRAINABLE_NAME} for experiment_name=${EXPERIMENT_NAME}"
+        RESOLVED_ARGS+=("model/trainable=${TRAINABLE_NAME}")
+    fi
+    if [[ $HAS_LORA -eq 0 ]]; then
+        echo "Resolved model/lora=${LORA_NAME} for experiment_name=${EXPERIMENT_NAME}"
+        RESOLVED_ARGS+=("model/lora=${LORA_NAME}")
+    fi
 fi
 if [[ $HAS_TARGET_CKPT -eq 0 && -n "$EXPERIMENT_NAME" ]]; then
     BEST_CKPT="outputs/regen/${EXPERIMENT_NAME}/best_validation/model.pth"
