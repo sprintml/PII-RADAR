@@ -23,7 +23,20 @@
 #   document instead of once per slot, so a record that annotates one address
 #   four times over no longer renders it in four different layouts in a row.
 #
-# The v1 and v2 caches were rendered by algorithms the reader still refuses.
+# Every generation was then rendered once more with mixed IP versions
+# (algorithms `...-v5` / `...-prefix-v2`; the `_v4` in the directory names was
+# left alone, so a path's suffix no longer tracks the algorithm version). Half
+# of every subset's `ip_address` is drawn as a global-unicast IPv6 address
+# instead of the dotted quad the pool and the generated rows both state, so a
+# cache now teaches v6 -> v6 and v4 -> v4 edits rather than v4 only. The draw is
+# seeded from the profile's id, so a person is v4 or v6 in every document they
+# appear in and on both sides of a pair; the address is written RFC 5952 style
+# and half of them compress a zero run to `::`. A cache's own render is in its
+# manifest, under `subsets.<name>.row_normalizer`.
+#
+# Earlier renders of each generation still load, so the caches built before this
+# are trainable side by side with the rebuilt ones. The v1 and v2 caches were
+# rendered by algorithms the reader still refuses.
 #
 # Build the v4 cache with:
 #   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
@@ -128,6 +141,23 @@ template_profile_ignore_personas_v4_text_profile_validation:
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
 
+# The same cache rebuilt with mixed IP versions (algorithm
+# `template-profile-text-prefix-v2`): the same documents, profiles, prefix and
+# per-document seeds, with half of every profile's `ip_address` drawn as IPv6.
+# It is the only generation rebuilt so far, so the tasks above still read the
+# IPv4-only render.
+template_profile_ignore_personas_v4_text_profile_ipv6_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
+
+template_profile_ignore_personas_v4_text_profile_ipv6_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
+
 # The same text-conditioned generation built to upsample_factor 10 instead of 2:
 # the same documents, profiles and prefix, rendered by the same per-document
 # seeds, plus the ~193k documents the factor-2 build dropped because some
@@ -224,3 +254,20 @@ template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_validat
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
+
+# The same multilingual cache rebuilt with mixed IP versions: same documents,
+# profiles, prefix, per-document seeds and upsample_factor 10, with half of
+# every profile's `ip_address` drawn as a global-unicast IPv6 address instead of
+# the dotted quad every subset states. Built on CISPA and kept there -- the
+# cache_path resolves inside the az6 checkout, not on storage1.
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
+
+template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6

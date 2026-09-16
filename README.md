@@ -61,9 +61,14 @@ bash bash_scripts/train.bash preset=regen/text_profile_ctc
 bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
 bash bash_scripts/train.bash preset=profile_lm/smollm_135m
 
-# Sample it and score the cohort for validity, diversity and memorization.
-python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
-  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth
+# Sample 100k profiles and keep the corpus, sharded over every allocated GPU.
+sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+  preset=profile_lm/smollm_135m \
+  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
+  evaluation.profile_lm.num_samples=100000 \
+  evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+python -m src.edit_regen.evaluation.profile_lm merge \
+  --shards 'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'
 
 # Or warm the replacement head up first on profile pairs (a random source
 # profile as the document, the target profile as the conditioning), then run

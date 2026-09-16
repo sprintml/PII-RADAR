@@ -1,8 +1,11 @@
-"""Render-time profile fabrication: street resampling and anglophone rows.
+"""Render-time profile fabrication: streets, IP versions and anglophone rows.
 
-Both rewrite what a sample is rendered from, never the pool on disk, so the
-paired 10M cache's own normalizer contract has to stay exactly where it was.
+All three rewrite what a sample is rendered from, never the pool on disk, so
+the paired 10M cache's own normalizer contract has to stay exactly where it was.
 """
+
+import collections
+import ipaddress
 
 import pytest
 
@@ -14,10 +17,13 @@ from src.edit_regen.data.profiles.pool import (
 )
 from src.edit_regen.data.profiles.synthesis import (
     ANGLOPHONE_LOCALES,
+    IP_VERSION_NORMALIZER,
+    IPV6_SHARE,
     STREET_LOCALES,
     STREET_RESAMPLE_NORMALIZER,
     AnglophoneProfiles,
     anglophone_manifest,
+    mix_profile_ip_version,
     render_row_normalizer,
     resample_profile_street,
 )
@@ -34,9 +40,24 @@ def test_the_pool_cache_normalizer_is_untouched_by_the_render_time_chain():
     assert row_normalizer_name("profiles") == ADDRESS_STREET_NUMBER_NORMALIZER
     assert set(ROW_NORMALIZERS) == {"profiles"}
     name, normalize = render_row_normalizer("profiles")
-    assert name == f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
+    assert name == (f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
+                    f"+{IP_VERSION_NORMALIZER}")
     assert normalize is not ROW_NORMALIZERS["profiles"][1]
-    assert render_row_normalizer("mockaroo_profiles") == (None, None)
+
+
+def test_every_subset_mixes_ip_versions_whether_or_not_it_has_another_rewrite():
+    """A subset left out of the chain would render IPv4 only for its rows."""
+    for subset in ("mockaroo_profiles", "anglophone_profiles"):
+        name, normalize = render_row_normalizer(subset)
+        assert name == IP_VERSION_NORMALIZER
+        assert normalize is not None
+    # The `profiles` chain still prunes and resamples before it mixes, so it
+    # takes the unpruned `street, number, postcode, city, country` address.
+    _, normalize = render_row_normalizer("profiles")
+    rendered = normalize(_row(ip_address="8.8.4.4",
+                              address="Alameda Lagoa Real, 217, 46425-000, Lagoa Real, Brazil"))
+    assert rendered["address"].endswith(", 217") and "Lagoa Real" not in rendered["address"]
+    assert ipaddress.ip_address(rendered["ip_address"])
 
 
 def test_the_street_is_redrawn_and_the_building_number_kept():
@@ -77,6 +98,47 @@ def test_an_address_off_the_template_is_passed_through():
         resample_profile_street({"region": "BR", "address": "Alameda Lagoa Real, 217"})
 
 
+def _mixed(count=4000):
+    return [mix_profile_ip_version(_row(profile_id=f"br_{index:05d}", ip_address="8.8.4.4"))
+            ["ip_address"] for index in range(count)]
+
+
+def test_about_half_the_profiles_are_rewritten_to_ipv6_and_the_rest_are_untouched():
+    versions = collections.Counter(ipaddress.ip_address(value).version for value in _mixed())
+    assert versions[6] / sum(versions.values()) == pytest.approx(IPV6_SHARE, abs=0.03)
+    assert all(value == "8.8.4.4" for value in _mixed()
+               if ipaddress.ip_address(value).version == 4)
+
+
+def test_a_profiles_ip_version_and_address_are_stable_and_distinct_per_profile():
+    """A person is v4 or v6 in every document, and on both sides of a pair."""
+    row = _row(profile_id="br_0007", ip_address="8.8.4.4")
+    assert mix_profile_ip_version(row) == mix_profile_ip_version(dict(row))
+    drawn = [value for value in _mixed() if ipaddress.ip_address(value).version == 6]
+    assert len(set(drawn)) == len(drawn)
+
+
+def test_every_rendered_ipv6_address_is_canonical_and_globally_routable():
+    drawn = [value for value in _mixed() if ":" in value]
+    parsed = [ipaddress.IPv6Address(value) for value in drawn]
+    # RFC 5952: lowercase, no leading zeros, one `::` over the longest zero run.
+    assert all(str(address) == value for address, value in zip(parsed, drawn))
+    # Global unicast only, so no documentation, 6to4 or protocol-assignment
+    # prefix reaches a document. `is_global` is the interpreter's own view of
+    # the carve-outs `IPV6_RESERVED_PREFIXES` spells out.
+    assert all(address.is_global for address in parsed)
+    # Both layouts appear: a compressed zero run and all eight groups written.
+    compressed = collections.Counter("::" in value for value in drawn)
+    assert compressed[True] > 0 and compressed[False] > 0
+
+
+def test_a_row_stating_no_ip_address_is_passed_through():
+    assert "ip_address" not in mix_profile_ip_version(_row())
+    assert mix_profile_ip_version(_row(ip_address=""))["ip_address"] == ""
+    with pytest.raises(ValueError, match="profile_id"):
+        mix_profile_ip_version({"ip_address": "8.8.4.4"})
+
+
 def test_generated_profiles_state_every_field_and_repeat_for_one_ordinal():
     pool = AnglophoneProfiles(500)
     assert len(pool) == 500
@@ -111,6 +173,8 @@ def test_the_manifest_records_what_the_generated_subset_was():
     manifest = anglophone_manifest(AnglophoneProfiles(1_234, seed=5))
     assert manifest["record_count"] == 1_234
     assert manifest["seed"] == 5
-    assert manifest["row_normalizer"] is None
+    # Generated rows are rewritten before rendering too, so the subset records
+    # the chain rather than claiming it went through none.
+    assert manifest["row_normalizer"] == IP_VERSION_NORMALIZER
     assert sum(manifest["locales"].values()) == pytest.approx(1.0)
     assert manifest["faker_version"]

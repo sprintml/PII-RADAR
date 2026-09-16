@@ -453,17 +453,34 @@ under `profiles.subsets` and `statistics.*.address_values`. Build it with:
 bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 ```
 
-That is the v4 cache (`template-profile-independent-spans-v4`), which the
-`*_v4` tasks and the `templates_v4`, `templates_single_persona_v4`,
-`templates_ignore_personas_v4` and `natural_templates_v4` data groups read. The
-v3 caches stay trainable through the unsuffixed tasks and groups: v4 changed
-what the rendered documents say, not the row layout or the upsampling contract
-the reader checks, so `CachedTemplateProfileDataset` loads either generation
-and refuses every earlier one.
+That is the v4 cache, which the `*_v4` tasks and the `templates_v4`,
+`templates_single_persona_v4`, `templates_ignore_personas_v4` and
+`natural_templates_v4` data groups read. The v3 caches stay trainable through
+the unsuffixed tasks and groups: v4 changed what the rendered documents say,
+not the row layout or the upsampling contract the reader checks, so
+`CachedTemplateProfileDataset` loads either generation and refuses every
+earlier one.
+
+A later render mixed IP versions, taking every generation's algorithm up one
+(`template-profile-independent-spans-v5`, `template-profile-text-prefix-v2`,
+`template-profile-per-persona-v6` and
+`template-profile-per-persona-text-prefix-v2`). Half of every subset's
+`ip_address` is drawn as a global-unicast IPv6 address rather than the dotted
+quad the pool and the generated rows both state, so a cache teaches v6 -> v6
+and v4 -> v4 edits instead of v4 only; before it no cache carried a v6 address
+anywhere, and a document annotating one had only a v4 address to be rewritten
+to. The draw is seeded from the profile's id like every other fabricated value,
+so a person is v4 or v6 in every document they appear in and on both sides of a
+pair, and the address is written RFC 5952 style with half of them compressing a
+zero run to `::`. The directory names were left alone, so a path's `_v4` no
+longer tracks the algorithm version; which render produced a cache is in its
+manifest under `profiles.subsets.<name>.row_normalizer`, whose chain ends
+`+ip-address-v6-half-v1`. Each generation's earlier renders still load, so
+caches built before this are trainable side by side with rebuilt ones.
 
 ### One surrogate per person: the per-persona cache
 
-`--per-persona` (v5, `template-profile-per-persona-v5`,
+`--per-persona` (`template-profile-per-persona-v6`,
 `data/conditioned=templates_per_persona_v5`) draws one source and one target
 profile for *each person* the document distinguishes, instead of one pair per
 document. The other three persona policies all teach against multi-person
@@ -671,7 +688,12 @@ reported beside the same rate on the reference cohort --
 so an inventory that does not cover a field reads as its coverage ceiling
 rather than as a model failure.
 
-Sampling a trained checkpoint takes no dataset task: the model is its own prior.
+Sampling a trained checkpoint takes no dataset task: the model is its own
+prior. `evaluation.profile_lm.samples_path` keeps every generation in an Arrow
+corpus (`PROFILE_LM_GENERATION_SCHEMA`: the text, the parsed keys and values,
+each validity flag and the per-row memorization verdict) rather than only the
+aggregate, so field correctness and diversity can be re-examined without
+sampling again.
 
 ```bash
 python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
@@ -681,8 +703,22 @@ python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
 # Or shard the cohort across every allocated GPU; the shards merge.
 sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
   preset=profile_lm/smollm_135m \
-  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth
+  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
+  evaluation.profile_lm.num_samples=100000 \
+  evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+
+# Then reduce the shards' metrics documents into the unsharded answer. The
+# corpora need no merge: pyarrow reads the shard files as one dataset.
+python -m src.edit_regen.evaluation.profile_lm merge \
+  --shards 'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'
 ```
+
+Each shard takes a contiguous slice of the cohort and carries its index in the
+unsharded cohort on every row, and each calibrates against the *whole*
+reference cohort, which is CPU-only -- so the shards share a calibration
+identity, merge into exactly the unsharded numbers, and a failed rank is
+re-runnable alone by repeating its `shard_index`/`shard_count` pair. Merging
+shards from two checkpoints is refused.
 
 ## Layout
 

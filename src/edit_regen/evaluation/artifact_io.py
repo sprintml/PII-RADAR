@@ -122,6 +122,20 @@ class ArtifactDescriptor:
             raise ValueError(f"malformed file descriptor {payload!r}") from error
 
 
+def shard_suffix(shard_index: int, shard_count: int) -> str:
+    """Name one shard's artifacts; an unsharded run keeps its plain names."""
+    if int(shard_count) <= 1:
+        return ""
+    return f".shard-{int(shard_index):02d}of{int(shard_count):02d}"
+
+
+def shard_path(path: Path, shard_index: int, shard_count: int) -> Path:
+    suffix = shard_suffix(shard_index, shard_count)
+    return path if not suffix else path.with_name(
+        f"{path.stem}{suffix}{path.suffix}"
+    )
+
+
 class ShardWriter:
     """Stream record batches into one Arrow IPC file."""
 

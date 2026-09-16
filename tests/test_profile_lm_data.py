@@ -18,6 +18,7 @@ from src.edit_regen.data.contracts import (
     TEN_M_PROFILE_KEYS,
 )
 from src.edit_regen.data.profiles.lm import (
+    PROFILE_LM_PAD_TOKEN,
     KEY_ORDER_SCHEMA,
     KEY_ORDER_SHUFFLED,
     PROFILE_LM_CACHE_ALGORITHM,
@@ -383,3 +384,48 @@ def test_a_pool_cache_is_not_a_profile_lm_cache(lm_cache, tmp_path):
     )
     with pytest.raises(RuntimeError, match="algorithm"):
         CachedProfileLMDataset(args=None, cache_path=stale, split="train")
+
+
+# --------------------------------------------------------------------------
+# Padding must not be EOS
+# --------------------------------------------------------------------------
+
+
+def test_padding_is_its_own_token_so_eos_stays_supervised(tokenizer):
+    """SmolLM calls one token bos, eos, unk *and* pad; padding with it is fatal.
+
+    `DataCollatorForLanguageModeling` masks labels by value, so padding with
+    EOS sets every row's real EOS label to -100 and the model is never trained
+    to stop -- it writes one profile and runs straight into the next. A run
+    that did this scored `eos_valid` 0 and `unique_keys` 0 while its per-field
+    diversity and format rates looked healthy.
+    """
+    import torch
+
+    from src.edit_regen.data.collator import TextDocumentDataCollator
+
+    assert tokenizer.pad_token == PROFILE_LM_PAD_TOKEN
+    assert tokenizer.pad_token_id != tokenizer.eos_token_id
+    assert tokenizer.padding_side == "right"
+
+    batch = TextDocumentDataCollator(tokenizer)(
+        [
+            {"input_ids": [0, 100, 101, 102, 0], "attention_mask": [1] * 5},
+            {"input_ids": [0, 200, 201, 0], "attention_mask": [1] * 4},
+        ]
+    )
+    attended = batch["attention_mask"] == 1
+    # Every attended token is a target, EOS included.
+    assert torch.equal(batch["labels"][attended], batch["input_ids"][attended])
+    # And only the padding is masked out.
+    assert (batch["labels"][~attended] == -100).all()
+
+
+def test_no_cached_row_renders_the_pad_token(lm_cache, tokenizer):
+    """A rendered pad token would drop out of the loss as if it were padding."""
+    pad = int(tokenizer.pad_token_id)
+    for subset in ("profiles", "mockaroo_profiles"):
+        for split in ("train", "validation"):
+            dataset = _open(lm_cache, subset, split)
+            for index in range(len(dataset)):
+                assert pad not in dataset[index]["input_ids"]

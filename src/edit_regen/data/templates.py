@@ -50,10 +50,12 @@ one that would not fit Qwen3's 40,960 positions.
 
 The profiles are the pool's, rewritten as they are drawn
 (:mod:`src.edit_regen.data.profiles.synthesis`): an ``ours`` street is redrawn
-from its region's lexicon instead of repeating the city, and a generated
-anglophone subset is drawn alongside the two real ones, because the pool is
-1.35% anglophone and the English benchmarks are ~100% UK/US. Neither rewrite
-touches the 10M parquet or the paired pool cache.
+from its region's lexicon instead of repeating the city, half of every subset's
+``ip_address`` is rewritten as IPv6 (every subset states a dotted quad, so
+without it a cache carried no v6 address at all), and a generated anglophone
+subset is drawn alongside the two real ones, because the pool is 1.35%
+anglophone and the English benchmarks are ~100% UK/US. No rewrite touches the
+10M parquet or the paired pool cache.
 
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`); only the manifest algorithm differs.
@@ -143,23 +145,39 @@ from .profiles.synthesis import (
     render_row_normalizer,
 )
 
-TEMPLATE_ALGORITHM = "template-profile-independent-spans-v4"
-# Both generations load. v4 changed only what the rendered documents say -- the
-# profiles they draw and how their addresses are laid out -- so a v3 cache
-# still satisfies the row layout and the upsampling contract this reader
-# checks, and the two can be trained on side by side.
-TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3", TEMPLATE_ALGORITHM)
+# Every generation's version was bumped once more when
+# `synthesis.mix_profile_ip_version` joined the render-time chain: half of every
+# subset's `ip_address` is now IPv6, where before no cache carried a v6 address
+# anywhere. Like the v3 -> v4 bump this changed only what the rendered documents
+# say, so each generation's earlier versions still satisfy the row layout and the
+# upsampling contract their reader checks and stay trainable side by side. Which
+# render produced a given cache is in its manifest, under
+# `subsets.<name>.row_normalizer` -- the chain now ends `+ip-address-v6-half-v1`.
+#
+# The `_v4` in the cache directory names is the address-fix generation and was
+# left alone, so a directory's suffix no longer tracks the algorithm version.
+TEMPLATE_ALGORITHM = "template-profile-independent-spans-v5"
+TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3",
+                       "template-profile-independent-spans-v4", TEMPLATE_ALGORITHM)
 # The text-conditioned generation renders the same documents, but every row is
 # ``[target profile in Qwen tokens, EOS, document, EOS]`` with labels -100 over
 # the profile. Its row layout differs, so only its own reader loads it.
-TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v1"
+TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v2"
+TEXT_PROFILE_TEMPLATE_ALGORITHMS = ("template-profile-text-prefix-v1",
+                                    TEXT_PROFILE_TEMPLATE_ALGORITHM)
 # The per-persona generation pairs every person in a document with their own two
 # profiles and records which person each span belongs to, so its `char_spans`
 # carry one field the other generations' do not and its own readers load it.
-PER_PERSONA_TEMPLATE_ALGORITHM = "template-profile-per-persona-v5"
+PER_PERSONA_TEMPLATE_ALGORITHM = "template-profile-per-persona-v6"
+PER_PERSONA_TEMPLATE_ALGORITHMS = ("template-profile-per-persona-v5",
+                                   PER_PERSONA_TEMPLATE_ALGORITHM)
 # Its text-conditioned sibling: every persona's target profile in the prefix,
 # the document's subject first, newline-joined and closed by one EOS.
-PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-per-persona-text-prefix-v1"
+PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-per-persona-text-prefix-v2"
+PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHMS = (
+    "template-profile-per-persona-text-prefix-v1",
+    PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM,
+)
 PROFILE_PREFIX_SEPARATOR = "\n"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
@@ -1795,7 +1813,7 @@ class CachedTextProfileTemplateDataset(CachedTemplateProfileDataset):
     """
 
     algorithm = TEXT_PROFILE_TEMPLATE_ALGORITHM
-    readable_algorithms = (TEXT_PROFILE_TEMPLATE_ALGORITHM,)
+    readable_algorithms = TEXT_PROFILE_TEMPLATE_ALGORITHMS
     arrow_schema = staticmethod(text_profile_arrow_schema)
     profile_prefix = True
 
@@ -1815,7 +1833,7 @@ class CachedPerPersonaTemplateDataset(CachedTemplateProfileDataset):
     """
 
     algorithm = PER_PERSONA_TEMPLATE_ALGORITHM
-    readable_algorithms = (PER_PERSONA_TEMPLATE_ALGORITHM,)
+    readable_algorithms = PER_PERSONA_TEMPLATE_ALGORITHMS
     arrow_schema = staticmethod(per_persona_arrow_schema)
 
 
@@ -1823,7 +1841,7 @@ class CachedPerPersonaTextProfileTemplateDataset(CachedTextProfileTemplateDatase
     """The per-persona cache with every persona's target profile in the row."""
 
     algorithm = PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM
-    readable_algorithms = (PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM,)
+    readable_algorithms = PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHMS
     arrow_schema = staticmethod(per_persona_text_profile_arrow_schema)
 
 
@@ -1839,7 +1857,9 @@ __all__ = [
     "KEPT_TYPES",
     "MAX_TARGET_REDRAWS",
     "PER_PERSONA_TEMPLATE_ALGORITHM",
+    "PER_PERSONA_TEMPLATE_ALGORITHMS",
     "PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM",
+    "PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHMS",
     "PRIVASIS_CATCHALL_LABELS",
     "PROFILE_PREFIX_SEPARATOR",
     "SEX_CLASSES",
@@ -1851,6 +1871,7 @@ __all__ = [
     "TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHMS",
     "TEXT_PROFILE_TEMPLATE_ALGORITHM",
+    "TEXT_PROFILE_TEMPLATE_ALGORITHMS",
     "CachedPerPersonaTemplateDataset",
     "CachedPerPersonaTextProfileTemplateDataset",
     "CachedTemplateProfileDataset",

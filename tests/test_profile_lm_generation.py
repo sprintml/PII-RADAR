@@ -13,7 +13,10 @@ from src.edit_regen.evaluation.generation import (
     parse_profile_text,
 )
 from src.edit_regen.evaluation.profile_lm import (
+    PROFILE_LM_GENERATION_SCHEMA,
     PROFILE_LM_HASH_KEY,
+    GeneratedProfileSink,
+    merge_shard_metrics,
     annotate_parsed_profile,
     parse_generation,
     sample_profile_token_ids,
@@ -338,3 +341,110 @@ def test_the_sampler_refuses_a_degenerate_temperature(tokenizer):
             top_p=1.5,
             device=torch.device("cpu"),
         )
+
+
+# --------------------------------------------------------------------------
+# The persisted corpus
+# --------------------------------------------------------------------------
+
+
+def test_the_corpus_keeps_every_generation_with_its_flags(tokenizer, tmp_path):
+    """100k samples are worth re-reading; the aggregate cannot be re-read."""
+    import pyarrow as pa
+
+    reference, collisions, profiles = _reference(tokenizer)
+    samples = [
+        _sample_ids(tokenizer, _render(0)),                                    # memorized
+        _sample_ids(tokenizer, _render(1, order=list(reversed(TEN_M_PROFILE_KEYS)))),
+        _sample_ids(tokenizer, "not a profile at all"),                        # junk
+    ]
+    path = tmp_path / "generated.arrow"
+    sink = GeneratedProfileSink(path, flush_rows=2)
+    result = score_generations(
+        samples,
+        tokenizer,
+        profile_keys=TEN_M_PROFILE_KEYS,
+        reference=reference,
+        collisions=collisions,
+        reference_profiles=profiles,
+        sink=sink,
+        index_offset=500,
+    )
+    assert sink.close() == 3
+    assert path.exists() and not path.with_suffix(".arrow.partial").exists()
+
+    with pa.memory_map(str(path), "r") as source:
+        table = pa.ipc.open_file(source).read_all()
+    assert table.schema.names == PROFILE_LM_GENERATION_SCHEMA.names
+    assert table.num_rows == 3
+    rows = table.to_pylist()
+    # The index is the row's place in the *unsharded* cohort.
+    assert [r["evaluation_index"] for r in rows] == [500, 501, 502]
+    assert rows[0]["exact_full_profile"] and rows[0]["collision_evaluated"]
+    assert rows[0]["ordered_keys"] and rows[1]["unordered_parse_valid"]
+    assert not rows[1]["ordered_keys"]
+    assert not rows[2]["syntax_valid"] and not rows[2]["collision_evaluated"]
+    assert rows[2]["maximum_exact_field_overlap"] == -1
+    # The values are readable back, which is what the corpus is for.
+    assert dict(zip(rows[0]["keys"], rows[0]["values"]))["region"] == "DE"
+    assert result["sample_count"] == 3
+
+
+def test_sharded_metrics_merge_into_the_unsharded_answer(tokenizer, tmp_path):
+    """Each shard calibrates against the whole reference, so it is not summed."""
+    import json
+
+    reference, collisions, profiles = _reference(tokenizer)
+    samples = [_sample_ids(tokenizer, _render(i)) for i in range(4)]
+    whole = score_generations(
+        samples, tokenizer, profile_keys=TEN_M_PROFILE_KEYS,
+        reference=reference, collisions=collisions, reference_profiles=profiles,
+        include_state=True,
+    )
+    documents = []
+    for shard, chunk in enumerate((samples[:2], samples[2:])):
+        part = score_generations(
+            chunk, tokenizer, profile_keys=TEN_M_PROFILE_KEYS,
+            reference=reference, collisions=collisions, reference_profiles=profiles,
+            include_state=True,
+        )
+        part.update(
+            checkpoint_path="/tmp/model.pth",
+            checkpoint_sha256="abc",
+            profile_keys=list(TEN_M_PROFILE_KEYS),
+            sampling={"temperature": 1.0},
+            reference_state=reference.to_state(),
+        )
+        path = tmp_path / f"metrics.shard-0{shard}of02.json"
+        path.write_text(json.dumps(part), encoding="utf-8")
+        documents.append(path)
+
+    merged = merge_shard_metrics(documents)
+    assert merged["sample_count"] == 4
+    assert merged["shard_count"] == 2
+    assert merged["generation"]["validity"] == whole["generation"]["validity"]
+    assert merged["generation"]["collisions"] == whole["generation"]["collisions"]
+    assert merged["generation"]["fields"] == whole["generation"]["fields"]
+
+
+def test_merging_shards_from_two_checkpoints_is_refused(tokenizer, tmp_path):
+    import json
+
+    reference, collisions, profiles = _reference(tokenizer)
+    paths = []
+    for shard, sha in enumerate(("abc", "def")):
+        part = score_generations(
+            [_sample_ids(tokenizer, _render(shard))], tokenizer,
+            profile_keys=TEN_M_PROFILE_KEYS, reference=reference,
+            collisions=collisions, reference_profiles=profiles, include_state=True,
+        )
+        part.update(
+            checkpoint_path="/tmp/model.pth", checkpoint_sha256=sha,
+            profile_keys=list(TEN_M_PROFILE_KEYS), sampling={},
+            reference_state=reference.to_state(),
+        )
+        path = tmp_path / f"m.shard-0{shard}of02.json"
+        path.write_text(json.dumps(part), encoding="utf-8")
+        paths.append(path)
+    with pytest.raises(ValueError, match="one checkpoint"):
+        merge_shard_metrics(paths)

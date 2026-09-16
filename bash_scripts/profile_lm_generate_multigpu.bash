@@ -2,9 +2,11 @@
 
 # Shard the profile-LM sampling cohort across every allocated GPU.
 #
-#   sbatch bash_scripts/jureca_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+#   sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
 #       preset=profile_lm/smollm_135m \
-#       evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth
+#       evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
+#       evaluation.profile_lm.num_samples=100000 \
+#       evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
 #
 #   bash bash_scripts/profile_lm_generate_multigpu.bash preset=profile_lm/smollm_135m ...   # one node
 #
@@ -16,7 +18,11 @@
 # `GenerationMetrics.merge_states`, and one failed rank is re-runnable on its
 # own by repeating its shard_index / shard_count pair.
 #
-# Every shard writes its own `.shard-IIofNN` metrics document.
+# Every shard writes its own `.shard-IIofNN` metrics document, and its own
+# `.shard-IIofNN` Arrow corpus when samples_path is set. Reduce the documents
+# with `python -m src.edit_regen.evaluation.profile_lm merge --shards '<glob>'`;
+# the corpora need no merge, since pyarrow reads the shard files as one
+# dataset.
 
 set -euo pipefail
 

@@ -1,7 +1,7 @@
 """Profiles fabricated when a sample is rendered, not when the pool was built.
 
-Two rewrites the template build applies to the profiles it draws. Neither
-touches the 10M parquet, and neither changes what
+Three rewrites the template build applies to the profiles it draws. None
+touches the 10M parquet, and none changes what
 :mod:`src.edit_regen.data.profiles.pool` caches, so the paired 10M cache and
 every evaluation that conditions on unmodified pool rows are unaffected.
 
@@ -24,7 +24,14 @@ and national_id belonging to another country -- this generates whole
 consistent en_GB/en_US/en_CA/en_AU/en_IE profiles and the build draws them
 alongside the real subsets.
 
-Both are seeded from the row's ``profile_id``: a profile drawn into many
+``mix_profile_ip_version`` rewrites half of every subset's ``ip_address`` as
+IPv6. Both pool subsets and the generated rows state a dotted quad, so a cache
+built without it carries no v6 address at all: an IP edit was always v4 -> v4,
+and a document annotating a v6 address had only a v4 one to be rewritten to.
+Unlike the other two it applies to every subset, so it is chained onto whatever
+rewrite a subset already has (see ``render_row_normalizer``).
+
+All three are seeded from the row's ``profile_id``: a profile drawn into many
 documents, and drawn as both a source and a target, renders the same values
 every time, so ``input_profile_id``/``label_profile_id`` still determine what
 the cache says.
@@ -33,6 +40,7 @@ the cache says.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import random
 import re
 from collections.abc import Callable, Mapping
@@ -82,6 +90,10 @@ def _faker(locale: str) -> Faker:
     return instance
 
 
+def _pick(rng: random.Random, choices: tuple[tuple[str, float], ...]) -> str:
+    return rng.choices([value for value, _ in choices], weights=[w for _, w in choices])[0]
+
+
 def profile_seed(row: Mapping[str, Any], salt: str) -> int:
     """A stable 64-bit seed for one pool row's fabricated values."""
     identity = row.get(IDENTITY_COLUMN)
@@ -118,6 +130,87 @@ def _prune_and_resample(row: Mapping[str, Any]) -> dict[str, Any]:
     return resample_profile_street(prune_profile_address(row))
 
 
+# --------------------------------------------------------------------------
+# IP version mixing
+# --------------------------------------------------------------------------
+
+IP_VERSION_NORMALIZER = "ip-address-v6-half-v1"
+# How often a profile's address is rewritten as IPv6. Every source of profiles
+# the build draws from states `ip_address` as a dotted quad -- the two pool
+# subsets because the 10M parquet does, the generated anglophone rows because
+# `AnglophoneProfiles` joins four octets -- so before this a cache carried no
+# IPv6 address anywhere: an IP edit was always v4 -> v4, and a document
+# annotating a v6 address had nothing but a v4 one to rewrite it to.
+IPV6_SHARE = 0.5
+# Global unicast, 2000::/3, which is what a public address in a log line or a
+# ticket is; the same reason the generated IPv4 addresses skip 10/8 and 127/8.
+IPV6_FIRST_GROUP = (0x2000, 0x3fff)
+# The special-purpose prefixes IANA carves out of 2000::/3, each decided by the
+# address's first two groups: IETF protocol assignments (2001::/23, which is
+# Teredo, benchmarking and ORCHID), the two documentation ranges (2001:db8::/32
+# and 3fff::/20) and 6to4 (2002::/16). `ipaddress.IPv6Address.is_global` knows
+# them too, but which it knows moves with the interpreter version -- 3fff::/20
+# was only reserved in 2024 -- and a build must render the same address for a
+# profile whatever Python the worker runs.
+IPV6_RESERVED_PREFIXES: tuple[tuple[int, int, int], ...] = (
+    (0x2001, 0x0000, 0x0200),  # 2001::/23
+    (0x2001, 0x0db8, 0x0db9),  # 2001:db8::/32
+    (0x2002, 0x0000, 0x10000),  # 2002::/16
+    (0x3fff, 0x0000, 0x1000),  # 3fff::/20
+)
+
+
+def _ipv6_reserved(first: int, second: int) -> bool:
+    """Whether a first/second group pair falls in a non-routable carve-out."""
+    return any(first == group and low <= second < high
+               for group, low, high in IPV6_RESERVED_PREFIXES)
+# How an address is laid out, and how often. `host` is a routing prefix and a
+# short interface id, which is how an address is written when a machine is
+# numbered by hand; `sparse` puts the zero run in the middle; `full` has no zero
+# run at all, so a quarter of them are spelled out in all eight groups. Without
+# this every address would compress the same way and the model would see one
+# shape, which is what `ADDRESS_SHAPES` exists to avoid for street addresses.
+IPV6_SHAPES: tuple[tuple[str, float], ...] = (("host", 0.5), ("sparse", 0.25), ("full", 0.25))
+
+
+def _ipv6_address(rng: random.Random) -> str:
+    """One global-unicast IPv6 address in RFC 5952 form (lowercase, one ``::``)."""
+    while True:
+        first, second = rng.randint(*IPV6_FIRST_GROUP), rng.randint(0, 0xffff)
+        if not _ipv6_reserved(first, second):
+            break
+    groups = [first, second] + [rng.randint(0, 0xffff) for _ in range(6)]
+    shape = _pick(rng, IPV6_SHAPES)
+    if shape == "host":
+        prefix = rng.randint(3, 4)
+        groups[prefix:7] = [0] * (7 - prefix)
+        groups[7] = rng.randint(1, rng.choice((0xff, 0xffff)))
+    elif shape == "sparse":
+        start = rng.randint(2, 5)
+        run = min(rng.randint(2, 3), 7 - start)
+        groups[start:start + run] = [0] * run
+    # `IPv6Address.__str__` is the canonical form: leading zeros dropped and the
+    # longest zero run -- the one the shape just placed -- written `::`.
+    return str(ipaddress.IPv6Address(":".join(f"{group:04x}" for group in groups)))
+
+
+def mix_profile_ip_version(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Rewrite an `IPV6_SHARE` share of the profiles' IPv4 addresses as IPv6.
+
+    Seeded from the row's `profile_id` like every other fabricated value, so a
+    profile is v4 or v6 consistently in every document it is drawn into and on
+    both sides of a pair -- a document never rewrites a v4 address into a v6 one
+    belonging to the same person. A row stating no address is passed through.
+    """
+    address = row.get("ip_address")
+    if address in (None, ""):
+        return dict(row)
+    rng = random.Random(profile_seed(row, IP_VERSION_NORMALIZER))
+    if rng.random() >= IPV6_SHARE:
+        return dict(row)
+    return {**row, "ip_address": _ipv6_address(rng)}
+
+
 # Per-subset rewrites the *sample* build applies, by the name its manifest
 # records. `pool.ROW_NORMALIZERS` stays the pool cache's contract -- changing
 # a name there invalidates the 10M paired cache -- so the render-time chain is
@@ -131,9 +224,18 @@ RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[
 
 
 def render_row_normalizer(subset: str) -> tuple[str | None, Callable[[Mapping[str, Any]], dict[str, Any]] | None]:
-    """The rewrite one subset's rows go through before rendering, and its name."""
+    """The rewrite one subset's rows go through before rendering, and its name.
+
+    `mix_profile_ip_version` is chained onto every subset, with or without a
+    rewrite of its own, because every subset states IPv4; it is therefore what
+    the returned name always ends with.
+    """
     entry = RENDER_ROW_NORMALIZERS.get(subset) or ROW_NORMALIZERS.get(subset)
-    return (None, None) if entry is None else entry
+    if entry is None:
+        return IP_VERSION_NORMALIZER, mix_profile_ip_version
+    name, normalize = entry
+    return (f"{name}+{IP_VERSION_NORMALIZER}",
+            lambda row: mix_profile_ip_version(normalize(row)))
 
 
 # --------------------------------------------------------------------------
@@ -153,10 +255,6 @@ EMAIL_DOMAINS = ("gmail.com", "outlook.com", "yahoo.com", "hotmail.com", "icloud
 EMAIL_PATTERNS = ("{given}.{last}", "{given}{last}", "{initial}{last}", "{last}.{given}",
                   "{given}.{last}{digits}", "{given}_{last}", "{initial}{last}{digits}")
 NON_EMAIL = re.compile(r"[^a-z0-9]+")
-
-
-def _pick(rng: random.Random, choices: tuple[tuple[str, float], ...]) -> str:
-    return rng.choices([value for value, _ in choices], weights=[w for _, w in choices])[0]
 
 
 def _gb(generator: Faker, rng: random.Random) -> dict[str, str]:
@@ -377,7 +475,10 @@ def anglophone_manifest(profiles: AnglophoneProfiles) -> dict[str, Any]:
         "seed": profiles.seed,
         "faker_version": faker.VERSION,
         "locales": {locale.region: locale.weight for locale in ANGLOPHONE_LOCALES},
-        "row_normalizer": None,
+        # These rows are generated rather than read off disk, but they are still
+        # rewritten before they are rendered -- they state IPv4 like the pool
+        # does -- so the subset records the same chain the pool subsets do.
+        "row_normalizer": render_row_normalizer(ANGLOPHONE_SUBSET)[0],
     }
 
 
@@ -386,12 +487,17 @@ __all__ = [
     "ANGLOPHONE_LOCALES",
     "ANGLOPHONE_SUBSET",
     "DEFAULT_ANGLOPHONE_SEED",
+    "IPV6_RESERVED_PREFIXES",
+    "IPV6_SHARE",
+    "IPV6_SHAPES",
+    "IP_VERSION_NORMALIZER",
     "RENDER_ROW_NORMALIZERS",
     "REFERENCE_DATE",
     "STREET_LOCALES",
     "STREET_RESAMPLE_NORMALIZER",
     "AnglophoneProfiles",
     "anglophone_manifest",
+    "mix_profile_ip_version",
     "profile_seed",
     "render_row_normalizer",
     "resample_profile_street",

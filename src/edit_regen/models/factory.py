@@ -366,6 +366,15 @@ def load_model_and_tokenizer(
         use_fast=True,
         **shared_kwargs,
     )
+    if llm_name in PROFILE_LM_LLM_NAMES:
+        # The loss masks padding by value, so padding with EOS -- which is what
+        # SmolLM's own config declares -- would mask every EOS label and train a
+        # model that never stops. See data/profiles/lm.py.
+        from src.edit_regen.data.profiles.lm import PROFILE_LM_PAD_TOKEN
+
+        tokenizer.pad_token = PROFILE_LM_PAD_TOKEN
+        if tokenizer.pad_token_id == tokenizer.eos_token_id:
+            raise RuntimeError("the profile LM's pad token must differ from EOS")
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 

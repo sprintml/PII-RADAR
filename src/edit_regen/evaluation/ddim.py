@@ -17,7 +17,7 @@ from tqdm.auto import tqdm
 
 from src.edit_regen.data import DataMode, build_data_bundle
 from src.edit_regen.data.contracts import PROFILE_KEYS, resolve_profile_keys
-from src.edit_regen.evaluation.artifact_io import ShardWriter
+from src.edit_regen.evaluation.artifact_io import ShardWriter, shard_path, shard_suffix
 from src.edit_regen.evaluation.generation import (
     GenerationMetrics,
     ReferenceCalibration,
@@ -46,20 +46,6 @@ GENERATED_PROFILE_SCHEMA = pa.schema(
     ]
 )
 _SAMPLE_FLUSH_ROWS = 2048
-
-
-def shard_suffix(shard_index: int, shard_count: int) -> str:
-    """Name one shard's artifacts; an unsharded run keeps its plain names."""
-    if int(shard_count) <= 1:
-        return ""
-    return f".shard-{int(shard_index):02d}of{int(shard_count):02d}"
-
-
-def shard_path(path: Path, shard_index: int, shard_count: int) -> Path:
-    suffix = shard_suffix(shard_index, shard_count)
-    return path if not suffix else path.with_name(
-        f"{path.stem}{suffix}{path.suffix}"
-    )
 
 
 class _GeneratedProfileSink:

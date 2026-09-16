@@ -130,12 +130,23 @@ def profile_lm_arrow_schema() -> pa.Schema:
     )
 
 
+# SmolLM declares one token, `<|endoftext|>` (id 0), as bos, eos, unk *and*
+# pad. That is fatal here: `DataCollatorForLanguageModeling` masks labels by
+# value (`labels[labels == pad_token_id] = -100`), so every row's real EOS
+# would be masked as if it were padding and the model would never be trained
+# to stop -- it would generate a profile and then run straight into the next
+# one. `<|im_end|>` is a reserved special token the profile grammar cannot
+# produce, so padding it keeps EOS supervised.
+PROFILE_LM_PAD_TOKEN = "<|im_end|>"
+
+
 def load_profile_lm_tokenizer() -> PreTrainedTokenizerBase:
     """The pinned SmolLM tokenizer, framed the way training will frame it.
 
     Right padding, because teacher forcing is what reads this cache: Llama
     derives positions from ``cache_position`` rather than from the attention
     mask, so left padding would give every padded row the wrong positions.
+    Padding is a token of its own; see :data:`PROFILE_LM_PAD_TOKEN`.
     """
     tokenizer = AutoTokenizer.from_pretrained(
         SMOLLM_REPOSITORY,
@@ -143,8 +154,15 @@ def load_profile_lm_tokenizer() -> PreTrainedTokenizerBase:
         use_fast=True,
         padding_side="right",
     )
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token_id = tokenizer.eos_token_id
+    pad_id = tokenizer.convert_tokens_to_ids(PROFILE_LM_PAD_TOKEN)
+    if pad_id is None or pad_id == tokenizer.unk_token_id:
+        raise RuntimeError(
+            f"{SMOLLM_REPOSITORY} has no {PROFILE_LM_PAD_TOKEN!r} to pad with; "
+            "padding with EOS would mask every EOS label"
+        )
+    tokenizer.pad_token = PROFILE_LM_PAD_TOKEN
+    if tokenizer.pad_token_id == tokenizer.eos_token_id:
+        raise RuntimeError("the profile LM's pad token must differ from EOS")
     return tokenizer
 
 
@@ -188,6 +206,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         key_order_seed=int(config["key_order_seed"]),
         bos_token_id=int(tokenizer.bos_token_id),
         eos_token_id=int(tokenizer.eos_token_id),
+        pad_token_id=int(tokenizer.pad_token_id),
     )
 
 
@@ -209,6 +228,7 @@ def _render_chunk(
     key_order_seed: int = _WORKER["key_order_seed"]
     bos_token_id: int = _WORKER["bos_token_id"]
     eos_token_id: int = _WORKER["eos_token_id"]
+    pad_token_id: int = _WORKER["pad_token_id"]
     normalize = _WORKER.get("normalize")
     grammar = TEN_M_PROFILE_SCHEMA.grammar
 
@@ -278,6 +298,12 @@ def _render_chunk(
         field_ids = [PROFILE_NO_FIELD_ID, *field_ids, PROFILE_NO_FIELD_ID]
         if any(value < 0 or value > UINT32_MAX for value in values):
             raise ValueError(f"Profile {identity} has a token outside uint32")
+        # The loss masks padding by value, so a rendered token equal to the pad
+        # id would silently drop out of supervision.
+        if pad_token_id in values[1:-1]:
+            raise ValueError(
+                f"Profile {identity} renders the pad token {pad_token_id}"
+            )
         records.append(
             {
                 "source_index": int(row["_source_index"]),

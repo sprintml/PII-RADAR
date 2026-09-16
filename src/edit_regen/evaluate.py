@@ -50,6 +50,11 @@ def _evaluate_profile_lm(config: DictConfig, options, *, checkpoint: str | None)
         format_inventories=(
             [str(path) for path in inventories] if inventories else None
         ),
+        samples_path=(
+            str(settings["samples_path"])
+            if settings.get("samples_path") is not None
+            else None
+        ),
     )
     validity = result["generation"]["validity"]
     collisions = result["generation"]["collisions"]
@@ -66,6 +71,8 @@ def _evaluate_profile_lm(config: DictConfig, options, *, checkpoint: str | None)
             )
         )
     )
+    if result.get("samples_path"):
+        print(f"Wrote {result['samples_written']:,} generations to {result['samples_path']}")
     output_path = shard_path(
         Path(str(options.output_dir))
         / Path(result["checkpoint_path"]).parent.name

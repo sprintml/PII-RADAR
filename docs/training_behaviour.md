@@ -697,6 +697,44 @@ reseeds the run it is validating.
 `model.pth`, recording the schema, grammar, key-order policy and tokenizer
 fingerprint the checkpoint was trained under.
 
+### Padding is not EOS
+
+SmolLM declares one token, `<|endoftext|>` (id 0), as bos, eos, unk *and* pad.
+`DataCollatorForLanguageModeling` masks labels by value
+(`labels[labels == pad_token_id] = -100`), so padding with it sets every row's
+real EOS label to `-100` and the model is never trained to stop: it writes one
+profile and runs straight into the next. The profile LM therefore pads with
+`<|im_end|>`, a reserved token the grammar cannot produce, and refuses to build
+or train if the pad id equals the EOS id or if a rendered row contains it.
+
+The first full run was trained before this was caught, which is what it looks
+like from the metrics: `eos_valid` and `unique_keys` at 0, `syntax_valid` 0.27
+and `allowed_keys` 0.41 (the cohort is one profile plus the start of a second,
+cut at `generation_max_new_tokens`), while per-field diversity and the mined
+format rates were healthy -- 0.807 against a 0.840 reference ceiling. Held-out
+loss is unaffected, since the masked position simply contributed nothing.
+
+### The generation corpus
+
+`evaluation.profile_lm.samples_path` writes one Arrow IPC shard per rank under
+`PROFILE_LM_GENERATION_SCHEMA`: `evaluation_index` (the row's place in the
+unsharded cohort), the generated `text`, the parsed `keys`/`values`,
+`field_count`/`token_count`, the EOS flags, each validity flag including the
+`unordered_*` ones, and the per-row memorization verdict
+(`collision_evaluated`, `exact_full_profile`, `near_collision`,
+`maximum_exact_field_overlap`, the last `-1` where the sample was not offered
+to the index). A shard is staged as `*.partial` and promoted only on a clean
+close, so a killed job leaves nothing a reader would mistake for a complete
+corpus.
+
+The shards' metrics documents reduce with
+`python -m src.edit_regen.evaluation.profile_lm merge --shards '<glob>'`. The
+reference calibration is taken from one shard rather than summed -- every shard
+calibrated against the whole held-out cohort, so summing would count it once
+per shard -- and only the generation counters merge, under the identity check
+`GenerationMetrics.merge_states` already enforces. The corpora need no merge:
+pyarrow reads the shard files as one dataset.
+
 ## Standalone Hub model
 
 `src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package, for

@@ -346,16 +346,17 @@ def test_build_and_load_miniature_cache(tmp_path):
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
         recorded = json.load(handle)
-    assert recorded["algorithm"] == "template-profile-independent-spans-v4"
+    assert recorded["algorithm"] == "template-profile-independent-spans-v5"
 
-    # The v3 generation loads through the same reader: it changed what the
-    # documents say, not the row layout or the upsampling contract, so a run
-    # can train on either cache.
+    # The earlier generations load through the same reader: each changed what
+    # the documents say -- v4 the addresses, v5 the IP versions -- and not the
+    # row layout or the upsampling contract, so a run can train on any of them.
     def with_algorithm(algorithm):
         (cache / "manifest.json").write_text(json.dumps({**recorded, "algorithm": algorithm}))
         return CachedTemplateProfileDataset(cache_path=cache, split="train")
 
     assert len(with_algorithm("template-profile-independent-spans-v3")) == 3
+    assert len(with_algorithm("template-profile-independent-spans-v4")) == 3
     with pytest.raises(RuntimeError, match="algorithm"):
         with_algorithm("natural-profile-independent-spans-v2")
     with pytest.raises(RuntimeError, match="algorithm"):
@@ -405,11 +406,13 @@ def test_generated_anglophone_profiles_are_drawn_alongside_the_pool(tmp_path):
     generated = manifest["profiles"]["subsets"]["anglophone_profiles"]
     assert generated["record_count"] == 200
     assert generated["generator"] == "faker-anglophone-profiles-v1"
-    assert generated["row_normalizer"] is None
+    # Generated rows are rewritten too -- they state IPv4 like the pool does --
+    # so their chain is the IP mix on its own.
+    assert generated["row_normalizer"] == "ip-address-v6-half-v1"
     # The pool's own subset still records the render-time chain, which is the
-    # pool cache's normalizer plus the street resampling.
+    # pool cache's normalizer plus the street resampling, then the IP mix.
     assert manifest["profiles"]["subsets"]["profiles"]["row_normalizer"] == \
-        "address-street-number-v1+address-street-resampled-v1"
+        "address-street-number-v1+address-street-resampled-v1+ip-address-v6-half-v1"
 
     statistics = manifest["statistics"]["train"]
     drawn = {key: value for key, value in statistics.items() if key.startswith("source_profiles_")}
@@ -529,7 +532,7 @@ def test_natural_reader_refuses_a_template_cache_and_vice_versa(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "manifest.json").write_text(json.dumps({
-        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v4",
+        "complete": True, "schema_version": 1, "algorithm": "template-profile-independent-spans-v5",
         "split_counts": {"train": 0}, "max_required_upsample_factor": 1,
     }))
     with pytest.raises(RuntimeError, match="algorithm"):
@@ -584,7 +587,7 @@ def test_build_and_load_text_profile_cache(tmp_path):
         cache_path=tmp_path / "text", text_profile=True, **shared
     )
     assert manifest["split_counts"] == plain["split_counts"] == {"train": 3, "validation": 0}
-    assert manifest["algorithm"] == "template-profile-text-prefix-v1"
+    assert manifest["algorithm"] == "template-profile-text-prefix-v2"
     assert manifest["profile_tokenizer"] == "qwen"
     assert "encoder_tokenizer_fingerprint" not in manifest
     assert manifest["templates"]["text_profile"] is True
@@ -937,7 +940,7 @@ def test_per_persona_build_gives_every_person_their_own_surrogate(tmp_path):
 
     cache = tmp_path / "cache"
     manifest = _per_persona_cache(tmp_path, cache_path=cache)
-    assert manifest["algorithm"] == "template-profile-per-persona-v5"
+    assert manifest["algorithm"] == "template-profile-per-persona-v6"
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
     assert manifest["templates"]["per_persona"] is True
     assert manifest["templates"]["subject_persona"] is None
@@ -1064,7 +1067,7 @@ def test_per_persona_text_prefix_carries_every_target_before_one_eos(tmp_path):
 
     plain = _per_persona_cache(tmp_path, cache_path=tmp_path / "plain")
     manifest = _per_persona_cache(tmp_path, cache_path=tmp_path / "text", text_profile=True)
-    assert manifest["algorithm"] == "template-profile-per-persona-text-prefix-v1"
+    assert manifest["algorithm"] == "template-profile-per-persona-text-prefix-v2"
     assert manifest["split_counts"] == plain["split_counts"]
     assert "encoder_tokenizer_fingerprint" not in manifest
 

@@ -87,7 +87,7 @@ evaluation:
   # across independent single-GPU jobs; each shard calibrates against the whole
   # reference cohort, so the shards merge.
   profile_lm:
-    num_samples: 50000
+    num_samples: 100000
     batch_size: 256
     reference_profiles: 100000
     max_new_tokens: 384
@@ -96,6 +96,10 @@ evaluation:
     top_k: 0
     shard_index: 0
     shard_count: 1
+    # Set this to keep every generation, not only the aggregate: one Arrow IPC
+    # shard per rank, readable back as one dataset for field-correctness and
+    # diversity work that should not have to sample again.
+    samples_path: null
     format_inventories:
       - data/format_inventory/ten_m_ours_1m.json
       - data/format_inventory/ten_m_mockaroo_1m.json
