@@ -1,0 +1,14 @@
+# @package data
+
+# The per-persona template cache (v5): one source and one target profile per
+# person in the document, sexes matched, value formats transferred from the
+# source, and the person recorded on every span (see `template_profiles.yaml`).
+name: template_profile_per_persona_v5
+tasks:
+  - template_profile_per_persona_v5_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_per_persona_v5_validation
+eval_num_samples: null

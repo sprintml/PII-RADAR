@@ -253,16 +253,37 @@ def evaluate_detection_phase(
         written.append(path)
 
         if phase == "paired":
+            from src.edit_regen.data.cache_utils import read_cache_manifest
             from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
             from src.edit_regen.data.natural import CachedNaturalProfileDataset
-            from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
+            from src.edit_regen.data.templates import (
+                CachedPerPersonaTemplateDataset,
+                CachedPerPersonaTextProfileTemplateDataset,
+                CachedTemplateProfileDataset,
+                CachedTextProfileTemplateDataset,
+            )
+
+            def _paired_failure(message: str) -> None:
+                raise RuntimeError(f"Paired cache at {paired_cache}: {message}")
 
             # The text-conditioned ReGen pairs with the cache that carries the
             # profile inside the rows; each reader refuses the other's cache.
-            reader = (
-                CachedTextProfileTemplateDataset
+            # Among the readers of the right layout, the cache's own algorithm
+            # picks one, because the per-persona generation records a field on
+            # every span that the others' rows do not. Falling through to the
+            # last is what raises that reader's own message for a cache none of
+            # them reads.
+            readers = (
+                (CachedPerPersonaTextProfileTemplateDataset, CachedTextProfileTemplateDataset)
                 if getattr(model, "profile_prefix", False)
-                else CachedNaturalProfileDataset
+                else (CachedPerPersonaTemplateDataset, CachedTemplateProfileDataset,
+                      CachedNaturalProfileDataset)
+            )
+            algorithm = read_cache_manifest(paired_cache, fail=_paired_failure).get("algorithm")
+            reader = next(
+                (candidate for candidate in readers
+                 if algorithm in candidate.readable_algorithms),
+                readers[-1],
             )
             paired = reader(
                 cache_path=paired_cache, split="validation", tokenizer=tokenizer,

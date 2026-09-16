@@ -1,0 +1,15 @@
+# @package data
+
+# `templates_per_persona_v5` rebuilt for the text-conditioned ReGen: the same
+# documents, people and policies, but each row carries every persona's target
+# profile in Qwen tokens before the document, the subject first (see
+# `src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset`).
+name: template_profile_per_persona_v5_text_profile
+tasks:
+  - template_profile_per_persona_v5_text_profile_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_per_persona_v5_text_profile_validation
+eval_num_samples: null

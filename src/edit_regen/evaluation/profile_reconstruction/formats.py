@@ -7,6 +7,11 @@ hand-written regex per field would score the corpus itself as invalid.  Instead
 every value is reduced to a run-length character-class template and the set of
 templates a field actually takes is read off the training rows.
 
+The templating primitive itself lives in :mod:`src.edit_regen.data.formats`,
+because the cache builder transfers a value's format as well as scoring it, and
+is re-exported here unchanged: this module is the *inventory* (what templates
+the corpus takes, and membership tests against them).
+
 Nothing here imports ``evaluation.generation``: its per-field rules are loose
 sanity checks, whereas these templates are read off the corpus itself.
 """
@@ -22,6 +27,12 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS, TEN_M_PROFILE_SCHEMA
+from src.edit_regen.data.formats import (
+    EMPTY_VALUE_TEMPLATE,
+    LONG_VALUE_TEMPLATE,
+    MAXIMUM_TEMPLATED_LENGTH,
+    value_template,
+)
 from src.edit_regen.data.profiles.pool import (
     DEFAULT_SPLIT_SEED,
     DEFAULT_VALIDATION_SIZE,
@@ -34,78 +45,7 @@ from src.edit_regen.evaluation.artifact_io import write_json
 
 DEFAULT_SOURCE_ROOT = "/storage4/scronion/dataset_full"
 REGION_FIELD = "region"
-MAXIMUM_TEMPLATED_LENGTH = 128
-LONG_VALUE_TEMPLATE = "LONG"
-EMPTY_VALUE_TEMPLATE = ""
 _READ_BATCH_ROWS = 65_536
-
-
-_LENGTHLESS_CLASSES = frozenset("AaL")
-
-
-def value_template(value: str, *, relaxed: bool = False) -> str:
-    """Reduce one value to a run-length character-class skeleton.
-
-    ``4895-3700-3279-2142`` becomes ``D4-D4-D4-D4``: digit and literal runs
-    keep their exact length because it is usually the diagnostic part of a
-    fixed-width identifier (a group size, a checksum digit, a fixed-length
-    code).  Letter runs (``A``/``a``/``L``) drop their length instead and
-    template as the bare class, e.g. ``RWA-7X9Q2L5`` becomes ``A-DADADAD``:
-    free-text words and names -- an email local part, a domain label, a
-    person's name embedded in a document number -- take on essentially every
-    length, so counting them turns one format into a combinatorial explosion
-    of near-duplicate templates and starves the long tail (this is why an
-    email's mined-inventory coverage of its *own* validation split used to
-    sit near 60% instead of near 100%: `ten_m_ours_1m.json` alone held 49k
-    distinct email templates, 20k of them seen exactly once in ~1M rows).
-    Punctuation is kept verbatim, so a template still shows the separators a
-    reader recognises the field by.  Because literals are never alphanumeric,
-    a class symbol can never be confused with a literal character.
-
-    ``relaxed`` merges digits and letters into one ``X`` class, which keeps
-    its length: hex-valued fields need it exact, since under the strict rule
-    a MAC address takes dozens of templates purely from which nibbles
-    happened to land on digits, while relaxed gives every MAC the same
-    ``X2:X2:X2:X2:X2:X2``.
-    """
-    if len(value) > MAXIMUM_TEMPLATED_LENGTH:
-        return LONG_VALUE_TEMPLATE
-    pieces: list[str] = []
-    current: str | None = None
-    run = 0
-
-    def flush() -> None:
-        nonlocal current, run
-        if current is not None:
-            if current in _LENGTHLESS_CLASSES:
-                pieces.append(current)
-            else:
-                pieces.append(current if run == 1 else f"{current}{run}")
-        current = None
-        run = 0
-
-    for character in value:
-        if character.isspace():
-            symbol = " "
-        elif relaxed and character.isalnum():
-            symbol = "X"
-        elif character.isdigit():
-            symbol = "D"
-        elif character.isalpha():
-            if not character.isascii():
-                symbol = "L"
-            else:
-                symbol = "A" if character.isupper() else "a"
-        else:
-            symbol = character
-        if symbol == current:
-            run += 1
-            continue
-        flush()
-        current = symbol
-        run = 1
-    flush()
-    return "".join(pieces)
 
 
 def _increment(counter: dict[str, int], key: str) -> None:
@@ -364,6 +304,9 @@ class InventoryScorer:
 
 __all__ = [
     "DEFAULT_SOURCE_ROOT",
+    "EMPTY_VALUE_TEMPLATE",
+    "LONG_VALUE_TEMPLATE",
+    "MAXIMUM_TEMPLATED_LENGTH",
     "InventoryScorer",
     "merge_inventories",
     "mine_inventory",

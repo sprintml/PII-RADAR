@@ -420,6 +420,60 @@ what the rendered documents say, not the row layout or the upsampling contract
 the reader checks, so `CachedTemplateProfileDataset` loads either generation
 and refuses every earlier one.
 
+### One surrogate per person: the per-persona cache
+
+`--per-persona` (v5, `template-profile-per-persona-v5`,
+`data/conditioned=templates_per_persona_v5`) draws one source and one target
+profile for *each person* the document distinguishes, instead of one pair per
+document. The other three persona policies all teach against multi-person
+consistency: under `--ignore-personas` every name in a document belongs to one
+person, and under the default and `--single-persona` the other people are
+copied. A generator trained on those learns to write one identity per document.
+
+The people are the ones the annotation names: OpenPII's own numbering, Privasis'
+subject, and Privasis' catch-all persona 0 split by the attribute key each value
+was found under, so `therapist_name` and `therapist_email` are one person,
+`spouse_name` is another, and a key that names no role (`city`, `email_regex`)
+is one person per distinct value. Every identity in a document is distinct, and
+the person each span belongs to is recorded on `char_spans.persona`; that extra
+field is why only `CachedPerPersonaTemplateDataset` reads these rows.
+
+Two further rules make supervised what the v4 caches leave to chance. A
+person's two profiles agree on sex, and where the document states a sex both are
+drawn from that class, with the sex word itself filled identically on both sides
+so it stays a copy anchor rather than an edit that rewrites a pronoun's
+antecedent; the classes are `male`, `female` and an open `other`. And a target
+value is written in the *source* value's format wherever that is exact -- card
+grouping, phone punctuation, postcode spacing, and a date re-rendered in the
+source's order, separators and month spelling
+(`src/edit_regen/data/formats.py`) -- so "keep the document's conventions" has
+training signal at all; where the two shapes are incompatible the target keeps
+its own and the manifest counts the fallback. A target repeating any of its
+source's rendered values is redrawn, up to `max_target_redraws`.
+
+None of this is an inference-time mechanism. The model reads a document and
+writes its replacements itself; the pool, the persona rule, the sex table and
+the format rules exist only to build the targets it is trained on.
+
+```bash
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona \
+  --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona \
+  --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
+bash bash_scripts/train.bash preset=regen/naive_ctc \
+  data/conditioned=templates_per_persona_v5 experiment_name=regen_naive_ctc_per_persona_v5
+bash bash_scripts/train.bash preset=regen/text_profile_ctc \
+  data/conditioned=templates_per_persona_v5_text_profile \
+  experiment_name=regen_text_profile_ctc_per_persona_v5
+```
+
+The manifest records every policy it applied: `templates.persona_policy` (the
+key rule, the catch-all labels and what it cannot do), `templates.sex_policy`
+and `templates.format_transfer`, with `statistics.<split>.personas`,
+`multi_persona_documents`, `max_personas`, `target_redraws`, `sex_fills`,
+`sex_conflicts` and `format_transfer_<field>_kept|fallback` as the counts to
+read them against.
+
 Because there are no aligned token targets, the Hugging Face evaluation loop
 cannot score this recipe. `trainer/regen=base` instead runs
 source-coordinate detection on AI4Privacy English validation every
@@ -555,7 +609,8 @@ config/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
 │       └── conditioned/{natural_500k,templates,templates_ignore_personas,templates_single_persona,
 │                        natural_templates,replacement_warmup,replacement_one_m}.yaml
-│                       (+ *_v4 siblings and templates_ignore_personas_v4_text_profile)
+│                       (+ *_v4 siblings, templates_ignore_personas_v4_text_profile,
+│                        templates_per_persona_v5{,_text_profile})
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
     ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents

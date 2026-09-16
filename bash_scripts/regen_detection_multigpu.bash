@@ -4,11 +4,23 @@
 #
 #   sbatch --nodes=2 bash_scripts/jureca_run.bash \
 #       bash_scripts/regen_detection_multigpu.bash \
-#       preset=regen/base experiment_name=regen_ignore \
+#       experiment_name=regen_ignore \
 #       evaluation.output_dir=evaluation_outputs/regen_ignore_detection \
 #       evaluation.dataloader_num_workers=8
 #
-#   bash bash_scripts/regen_detection_multigpu.bash preset=regen/base ...  # one node
+#   bash bash_scripts/regen_detection_multigpu.bash experiment_name=regen_ignore \
+#       evaluation.output_dir=evaluation_outputs/regen_ignore_detection  # one node
+#
+# Naming experiment_name= is enough: the preset a run trained under is a
+# Hydra composition, not a field the run's own resolved_config.yaml records,
+# but every preset derived from regen/base (detection, ignore,
+# replacement_warmup, init_warmed_up, ...) shares regen/base's
+# model.architecture.llm_name, and each standalone preset (naive_ctc,
+# text_profile_ctc) has its own -- so llm_name alone picks the right eval
+# preset, and evaluation.target_ckpt_path prefers the run's best_validation
+# checkpoint when one was written. Pass preset= and/or
+# evaluation.target_ckpt_path= directly to skip this and use exactly what you
+# name.
 #
 # This is the detection counterpart of ddim_generate_multigpu.bash and takes
 # the same place in a launcher invocation: no torchrun, no collectives, one
@@ -36,9 +48,65 @@ export PYTHONUNBUFFERED=${PYTHONUNBUFFERED:-1}
 PYTHON_BIN=${PYTHON_BIN:-python}
 
 if [[ $# -eq 0 ]]; then
-    echo "Usage: bash $0 preset=regen/base [HYDRA OVERRIDE ...]" >&2
+    echo "Usage: bash $0 experiment_name=<run> [HYDRA OVERRIDE ...]" >&2
     exit 2
 fi
+
+# Resolve preset= and evaluation.target_ckpt_path= from experiment_name=,
+# unless the caller already named them. See the header comment for why
+# llm_name alone is enough to pick the eval preset.
+declare -A LLM_NAME_TO_PRESET=(
+    [profile_conditioned_regen_qwen3]=regen/base
+    [non_conditioned_regen_qwen3]=regen/naive_ctc
+    [text_profile_conditioned_regen_qwen3]=regen/text_profile_ctc
+)
+HAS_PRESET=0
+HAS_TARGET_CKPT=0
+EXPERIMENT_NAME=
+for arg in "$@"; do
+    case "$arg" in
+        preset=*) HAS_PRESET=1 ;;
+        experiment_name=*) EXPERIMENT_NAME="${arg#experiment_name=}" ;;
+        evaluation.target_ckpt_path=*) HAS_TARGET_CKPT=1 ;;
+    esac
+done
+
+RESOLVED_ARGS=()
+if [[ $HAS_PRESET -eq 0 ]]; then
+    if [[ -z "$EXPERIMENT_NAME" ]]; then
+        echo "Pass experiment_name=<run> (to auto-resolve preset=) or preset=<preset> directly." >&2
+        exit 2
+    fi
+    RESOLVED_CONFIG="outputs/regen/${EXPERIMENT_NAME}/resolved_config.yaml"
+    if [[ ! -f "$RESOLVED_CONFIG" ]]; then
+        echo "No ${RESOLVED_CONFIG}; pass preset=<preset> directly." >&2
+        exit 2
+    fi
+    LLM_NAME=$("$PYTHON_BIN" - "$RESOLVED_CONFIG" <<'PY'
+import sys
+import yaml
+
+with open(sys.argv[1]) as handle:
+    config = yaml.safe_load(handle)
+print(config["model"]["architecture"]["llm_name"])
+PY
+    )
+    PRESET=${LLM_NAME_TO_PRESET[$LLM_NAME]:-}
+    if [[ -z "$PRESET" ]]; then
+        echo "No known eval preset for llm_name=${LLM_NAME} (from ${RESOLVED_CONFIG}); pass preset=<preset> directly." >&2
+        exit 2
+    fi
+    echo "Resolved preset=${PRESET} for experiment_name=${EXPERIMENT_NAME} (llm_name=${LLM_NAME})"
+    RESOLVED_ARGS+=("preset=${PRESET}")
+fi
+if [[ $HAS_TARGET_CKPT -eq 0 && -n "$EXPERIMENT_NAME" ]]; then
+    BEST_CKPT="outputs/regen/${EXPERIMENT_NAME}/best_validation/model.pth"
+    if [[ -f "$BEST_CKPT" ]]; then
+        echo "Resolved evaluation.target_ckpt_path=${BEST_CKPT} (best_validation over the final checkpoint)"
+        RESOLVED_ARGS+=("evaluation.target_ckpt_path=${BEST_CKPT}")
+    fi
+fi
+ARGS=("$@" "${RESOLVED_ARGS[@]}")
 
 # Longest-first; override to re-run a subset, e.g.
 #   REGEN_DETECTION_TASKS="privasis_zero_corpus_10k" bash $0 ...
@@ -109,7 +177,7 @@ for local_rank in "${!DEVICES[@]}"; do
     (
         for task in "${assigned[@]}"; do
             CUDA_VISIBLE_DEVICES="${DEVICES[local_rank]}" \
-                "$PYTHON_BIN" -m src.edit_regen.evaluate "$@" \
+                "$PYTHON_BIN" -m src.edit_regen.evaluate "${ARGS[@]}" \
                 evaluation.phase=detection \
                 "evaluation.tasks=[${task}]" \
                 > "${LOG_DIR}/${task}.log" 2>&1 \

@@ -31,8 +31,9 @@ from src.edit_regen.data.templates import (
 )
 
 
-def _span(start, end, type_, value, persona=1):
-    return dict(start=start, end=end, type=type_, source_label=type_, value=value, persona=persona)
+def _span(start, end, type_, value, persona=1, *, label=None):
+    return dict(start=start, end=end, type=type_, source_label=label or type_, value=value,
+                persona=persona)
 
 
 def _kept(start, end, label, value, persona=1):
@@ -217,8 +218,26 @@ def _profile(subset, index):
     )
 
 
-def _write_pool(root, subset, count):
-    rows = [_profile(subset, index) for index in range(count)]
+def _formatted_profile(subset, index):
+    """A pool row whose identifiers are written the way its subset writes them.
+
+    The two subsets state a date of birth, a card and a passport in different
+    formats on purpose: transferring a format is only observable when the two
+    sides of a pair disagree about it.
+    """
+    profile = _profile(subset, index)
+    if subset == "profiles":
+        return {**profile, "date_of_birth": f"1980-01-{index % 28 + 1:02d}",
+                "credit_card_number": f"4000{index:012d}", "passport": f"P{index:07d}",
+                "phone_number": f"+55 11 9{index:04d}-0000"}
+    return {**profile, "date_of_birth": f"01/{index % 28 + 1:02d}/1980",
+            "credit_card_number": "-".join(f"4000{index:012d}"[start:start + 4]
+                                           for start in range(0, 16, 4)),
+            "passport": f"p{index:07d}", "phone_number": f"(555) {index:03d}-0000"}
+
+
+def _write_pool(root, subset, count, profile=_profile):
+    rows = [profile(subset, index) for index in range(count)]
     table = pa.Table.from_pylist(rows, schema=pa.schema([pa.field(name, pa.string()) for name in POOL_COLUMNS]))
     directory = root / subset / "parquet"
     directory.mkdir(parents=True)
@@ -612,3 +631,488 @@ def test_build_and_load_text_profile_cache(tmp_path):
     assert set(batch) >= {"input_ids", "attention_mask", "labels", "edit_spans"}
     assert not any(key.startswith("encoder_") for key in batch)
     assert (batch["labels"] == -100).sum() >= text[0]["profile_length"] + text[1]["profile_length"]
+
+
+# --------------------------------------------------------------------------
+# One pair of profiles per person
+# --------------------------------------------------------------------------
+
+
+def _per_persona_rows():
+    """Two documents whose people the annotation tells apart in two ways.
+
+    The OpenPII row numbers its two people and states a sex for each. The
+    Privasis row marks its subject 1 and everybody else 0, so its four other
+    people are only distinguishable by the attribute key each value was found
+    under -- two mentions of the director under one role key, an operations
+    commander under another, and a phone under a key that names no role at all.
+    """
+    case = ("Case\nPatient: <FULL_NAME>\nSex: F\nDate of Birth: <DATE>\n"
+            "Card: <CREDIT_CARD>\nEmail: <EMAIL>\n"
+            "Doctor: <FULL_NAME>\nSex: M\nPhone: <PHONE>\n")
+    case_spans, case_kept = [], []
+    for type_, value, persona, label in [
+        ("FULL_NAME", "Ann Lee", 1, None), ("DATE", "1980-01-02", 1, None),
+        ("CREDIT_CARD", "4000000000000001", 1, None), ("EMAIL", "ann@x.org", 1, None),
+        ("FULL_NAME", "Bob Roy", 2, None), ("PHONE", "555 0100", 2, None),
+    ]:
+        start = case.index(f"<{type_}>", case_spans[-1]["end"] if case_spans else 0)
+        case_spans.append(_span(start, start + len(type_) + 2, type_, value, persona, label=label))
+    first_sex = case.index("Sex: F") + 5
+    second_sex = case.index("Sex: M") + 5
+    case_kept = [_kept(first_sex, first_sex + 1, "SEX", "F", 1),
+                 _kept(second_sex, second_sex + 1, "SEX", "M", 2)]
+
+    log = ("Mission log\nCommander: <FULL_NAME>\nContact: <EMAIL>\n"
+           "Director: <FULL_NAME>\nDirector email: <EMAIL>\n"
+           "Ops lead: <FULL_NAME>\nSigned: <FULL_NAME>\nHotline: <PHONE>\n")
+    log_spans = []
+    for type_, value, persona, label in [
+        ("FULL_NAME", "Ann Lee", 1, "full_name"), ("EMAIL", "ann@x.org", 1, "email"),
+        ("FULL_NAME", "Dana Ruiz", 0, "mission_director_name"),
+        ("EMAIL", "d.ruiz@x.org", 0, "mission_director_email"),
+        ("FULL_NAME", "Cal Mensah", 0, "operations_commander_name"),
+        ("FULL_NAME", "Dana Ruiz", 0, "mission_director_name"),
+        ("PHONE", "555 0199", 0, "phone_number"),
+    ]:
+        start = log.index(f"<{type_}>", log_spans[-1]["end"] if log_spans else 0)
+        log_spans.append(_span(start, start + len(type_) + 2, type_, value, persona, label=label))
+
+    def row(source, idx, template, spans, kept_pii=()):
+        return dict(source=source, source_id=f"{source}{idx}", row_idx=idx, language="en",
+                    script="Latn", template=template, spans=spans, kept_pii=list(kept_pii),
+                    unlocated=[], possible_leak=False, n_masked=len(spans))
+
+    return [row("openpii", 0, case, case_spans, case_kept)], \
+        [row("privasis", 0, log, log_spans)]
+
+
+@pytest.mark.parametrize("item, source, key", [
+    # OpenPII numbers its personas, and so does Privasis' subject.
+    ({"persona": 2, "source_label": "FULL_NAME", "value": "Bob Roy"}, "openpii", "persona:2"),
+    ({"persona": 0, "source_label": "FULL_NAME", "value": "Bob Roy"}, "openpii", "persona:0"),
+    ({"persona": 1, "source_label": "full_name", "value": "Ann Lee"}, "privasis", "persona:1"),
+    # Privasis persona 0 is everybody else: a role prefix names the person, so
+    # a name and an email under one role are one person.
+    ({"persona": 0, "source_label": "mission_director_name", "value": "Dana Ruiz"},
+     "privasis", "role:mission_director"),
+    ({"persona": 0, "source_label": "mission_director_email", "value": "d.ruiz@x.org"},
+     "privasis", "role:mission_director"),
+    ({"persona": 0, "source_label": "Therapist Name", "value": "M Ko"}, "privasis", "role:therapist"),
+    # A key with no role at all is one person per distinct value.
+    ({"persona": 0, "source_label": "email_regex", "value": "A@B.org"}, "privasis", "value:a@b.org"),
+    ({"persona": 0, "source_label": "city", "value": " Leeds  "}, "privasis", "value:leeds"),
+    # A role that is only a role keeps it; a kept_pii item has no key at all.
+    ({"persona": 0, "source_label": "spouse", "value": "Jo"}, "privasis", "role:spouse"),
+    ({"persona": 0, "label": "SEX", "value": "F"}, "privasis", None),
+])
+def test_persona_key_names_the_person_an_annotation_belongs_to(item, source, key):
+    from src.edit_regen.data.templates import persona_key
+
+    assert persona_key(item, source) == key
+
+
+def test_plan_template_numbers_the_people_the_document_distinguishes():
+    from src.edit_regen.data.templates import plan_template as plan
+
+    [case], [log] = _per_persona_rows()
+    text, slots, _ = plan(case["template"], case["spans"], case["kept_pii"], source="openpii")
+    assert text == case["template"]
+    assert [(slot.pii_type, slot.persona) for slot in slots] == [
+        ("name", 1), ("sex", 1), ("date_of_birth", 1), ("credit_card_number", 1),
+        ("email", 1), ("name", 2), ("sex", 2), ("phone_number", 2)]
+
+    _, slots, counts = plan(log["template"], log["spans"], log["kept_pii"], source="privasis")
+    # The subject is 1; the rest are numbered by first appearance, and the two
+    # mentions of the director are one person.
+    assert [(slot.pii_type, slot.persona) for slot in slots] == [
+        ("name", 1), ("email", 1), ("name", 2), ("email", 2), ("name", 3), ("name", 2),
+        ("phone_number", 4)]
+    assert counts["third_party_mapped"] == 0
+
+    # Without a source it is the old reading: one person, or the subject only.
+    _, merged, _ = plan(log["template"], log["spans"], log["kept_pii"], subject=None)
+    assert {slot.persona for slot in merged} == {1}
+
+
+def test_unattributable_kept_items_stay_in_both_documents():
+    from src.edit_regen.data.templates import plan_template as plan
+
+    template = "Age: 46, Sex: Female"
+    kept = [_kept(5, 7, "AGE", "46", 0), _kept(14, 20, "SEX", "Female", 1)]
+    _, slots, counts = plan(template, [], kept, source="privasis")
+    # Privasis persona 0 states an age under no attribute key, so it belongs to
+    # nobody the document names and is not rewritten.
+    assert [(slot.pii_type, slot.persona) for slot in slots] == [("sex", 1)]
+    assert counts["unattributed_kept"] == 1
+
+
+def test_fill_slots_splices_a_value_and_re_offsets_what_is_left():
+    from src.edit_regen.data.templates import fill_slots
+
+    text = "A <ONE> B <TWO> C <THREE>"
+    slots = [Slot(2, 7, "sex", "F", 1), Slot(10, 15, "email", "a@b.c", 1),
+             Slot(18, 25, "name", "Ann Lee", 2)]
+    filled, kept = fill_slots(text, slots, {0: "Female"})
+    assert filled == "A Female B <TWO> C <THREE>"
+    assert [(slot.pii_type, slot.persona) for slot in kept] == [("email", 1), ("name", 2)]
+    assert filled[kept[0].start:kept[0].end] == "<TWO>"
+    assert filled[kept[1].start:kept[1].end] == "<THREE>"
+    assert fill_slots(text, slots, {})[0] == text
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("male", "male"), ("M", "male"), ("m", "male"), ("Man", "male"), ("masculino", "male"),
+    ("männlich", "male"), ("female", "female"), ("F", "female"), ("Woman", "female"),
+    ("féminin", "female"), ("weiblich", "female"),
+    ("Non-binary", "other"), ("genderqueer", "other"), ("Two-spirit", "other"), ("", "other"),
+])
+def test_sex_class_folds_the_spellings_into_three_classes(value, expected):
+    from src.edit_regen.data.templates import sex_class
+
+    assert sex_class(value) == expected
+
+
+class _StubPool:
+    """A few fixed profiles, in the shape ``ProfilePool`` hands out."""
+
+    def __init__(self, profiles):
+        self.profiles = list(profiles)
+        self.draws = 0
+
+    def sample(self, rng, split, required, *, exclude=None, match=None, attempts=1000):
+        excluded = frozenset(() if exclude is None else
+                             ((exclude,) if isinstance(exclude, str) else exclude))
+        for _ in range(attempts):
+            self.draws += 1
+            identity, profile = self.profiles[rng.randrange(len(self.profiles))]
+            if identity in excluded:
+                continue
+            if any(profile.get(field) in (None, "") for field in required):
+                continue
+            if match is not None and not match(profile):
+                continue
+            return identity, profile
+        raise RuntimeError("no profile")
+
+
+def _person(identity, sex, given, last, **fields):
+    return identity, {"profile_id": identity.split(":", 1)[1], "region": "BR", "sex": sex,
+                      "given_name": given, "last_name": last, "email": f"{given}@x.org",
+                      **fields}
+
+
+def _materialized(root, subset):
+    """Write the subset's parquet out as the Arrow stream ``ProfilePool`` reads."""
+    from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
+    from src.edit_regen.data.templates import materialize_pool
+
+    destination = root / "materialized"
+    destination.mkdir(exist_ok=True)
+    return materialize_pool(root, (subset,), destination, TEN_M_PROFILE_SCHEMA.keys)[subset]["path"]
+
+
+def test_profile_pool_sample_honours_a_row_predicate_and_an_exclude_set(tmp_path):
+    """The sex classes are an open set, so "like this one" is a predicate."""
+    from src.edit_regen.data.templates import ProfilePool, sex_class
+
+    _write_pool(tmp_path, "profiles", 12)
+    pool = ProfilePool({"profiles": _materialized(tmp_path, "profiles")},
+                       validation_size=2, split_seed=1)
+    rng = random.Random(0)
+    everybody = {identity for identity, _ in
+                 (pool.nth("train", index) for index in range(pool.split_size("train")))}
+    women = {pool.sample(rng, "train", (),
+                         match=lambda row: sex_class(row["sex"]) == "female")[0]
+             for _ in range(40)}
+    assert women and women < everybody
+    assert all(sex_class(pool.row("profiles", int(identity.split("_")[1]))[1]["sex"]) == "female"
+               for identity in women)
+    excluded = set(sorted(everybody)[:2])
+    rest = {pool.sample(rng, "train", (), exclude=excluded)[0] for _ in range(60)}
+    assert rest and not rest & excluded
+    # One identity still works, as the warmup cache calls it.
+    one = min(everybody)
+    assert one not in {pool.sample(rng, "train", (), exclude=one)[0] for _ in range(40)}
+    with pytest.raises(RuntimeError, match="matching"):
+        pool.sample(rng, "train", (), match=lambda row: False, attempts=5)
+
+
+def test_sample_persona_pair_matches_sex_and_refuses_a_target_that_repeats_a_value():
+    from src.edit_regen.data.templates import sample_persona_pair
+
+    slots = [Slot(0, 1, "name", "Ann Lee", 1)]
+    pool = _StubPool([
+        _person("profiles:f1", "female", "Ann", "Lee"),
+        _person("profiles:f2", "female", "Bea", "Roy"),
+        _person("profiles:m1", "male", "Cal", "Diaz"),
+        _person("profiles:o1", "non-binary", "Dee", "Sato"),
+        _person("profiles:o2", "genderqueer", "Eli", "Mensah"),
+    ])
+    pair = sample_persona_pair(pool, random.Random(3), "train", slots, persona=1, sex="female",
+                               exclude=(), shape_seed="s")
+    assert {pair.source_identity, pair.target_identity} == {"profiles:f1", "profiles:f2"}
+    assert pair.source_values != pair.target_values
+    assert pair.counts["sex_class_female"] == 1 and pair.counts["sex_constrained_personas"] == 1
+
+    # A document that states no sex still pairs like with like, and the classes
+    # outside male and female are one open class rather than a value to match.
+    pair = sample_persona_pair(pool, random.Random(3), "train", slots, persona=2, sex=None,
+                               exclude={"profiles:f1", "profiles:f2", "profiles:m1"},
+                               shape_seed="s")
+    assert {pair.source_identity, pair.target_identity} == {"profiles:o1", "profiles:o2"}
+    assert pair.counts["sex_class_other"] == 1 and "sex_constrained_personas" not in pair.counts
+
+    # A class the pool cannot pair leaves no target at all.
+    with pytest.raises(RuntimeError, match="profile"):
+        sample_persona_pair(pool, random.Random(3), "train", slots, persona=3, sex="male",
+                            exclude=(), shape_seed="s")
+
+
+def test_sample_persona_pair_gives_up_when_every_target_repeats_the_source():
+    from src.edit_regen.data.templates import sample_persona_pair
+
+    slots = [Slot(0, 1, "last_name", "Lee", 1)]
+    # Two people who share the value the slot renders: no target differs.
+    pool = _StubPool([
+        _person("profiles:a", "female", "Ann", "Lee"),
+        _person("profiles:b", "female", "Bea", "Lee"),
+    ])
+    assert sample_persona_pair(pool, random.Random(1), "train", slots, persona=1, sex=None,
+                               exclude=(), shape_seed="s", max_target_redraws=8) is None
+
+    # One person with a different surname is enough, and the redraws are counted.
+    pool.profiles.append(_person("profiles:c", "female", "Cal", "Diaz"))
+    pair = sample_persona_pair(pool, random.Random(1), "train", slots, persona=1, sex=None,
+                               exclude=(), shape_seed="s", max_target_redraws=32)
+    assert pair is not None and pair.source_values != pair.target_values
+
+
+def _per_persona_cache(tmp_path, **overrides):
+    openpii_rows, privasis_rows = _per_persona_rows()
+    pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
+    if not pool_root.exists():
+        _write_pool(pool_root, "profiles", 40, profile=_formatted_profile)
+        _write_pool(pool_root, "mockaroo_profiles", 40, profile=_formatted_profile)
+        _write_templates(templates_root, "openpii", openpii_rows)
+        _write_templates(templates_root, "privasis", privasis_rows)
+    return build_template_profile_cache(
+        templates_root=templates_root, sources=("openpii", "privasis"), profile_root=pool_root,
+        profile_cache=None, validation_size=4, split_seed=1, validation_percent=0,
+        workers=1, chunk_size=2, upsample_factor=8, anglophone_profiles=0,
+        per_persona=True, **overrides,
+    )
+
+
+def test_per_persona_build_gives_every_person_their_own_surrogate(tmp_path):
+    from src.edit_regen.data.templates import CachedPerPersonaTemplateDataset
+
+    cache = tmp_path / "cache"
+    manifest = _per_persona_cache(tmp_path, cache_path=cache)
+    assert manifest["algorithm"] == "template-profile-per-persona-v5"
+    assert manifest["split_counts"] == {"train": 2, "validation": 0}
+    assert manifest["templates"]["per_persona"] is True
+    assert manifest["templates"]["subject_persona"] is None
+    assert "third_party_mapped" not in manifest["filled"]
+    statistics = manifest["statistics"]["train"]
+    # Two people in the OpenPII case, four in the Privasis log.
+    assert statistics["personas"] == 6
+    assert statistics["multi_persona_documents"] == 2
+    assert statistics["max_personas"] == 4
+    assert statistics["sex_fills"] == 2
+    assert statistics["sex_constrained_personas"] == 2
+    assert statistics["sex_conflicts"] == 0
+    assert statistics.get("copy_only_documents", 0) == 0
+
+    dataset = CachedPerPersonaTemplateDataset(cache_path=cache, split="train")
+    rows = {row["document_id"]: row for row in (dataset[index] for index in range(len(dataset)))}
+    case = rows["openpii:0:openpii0"]
+    log = rows["privasis:0:privasis0"]
+    assert sorted({span["persona"] for span in case["char_spans"]}) == [1, 2]
+    assert sorted({span["persona"] for span in log["char_spans"]}) == [1, 2, 3, 4]
+    # The subject's pair is the row's pair, and it is one of the people drawn.
+    assert case["user_id"] != case["label_user_id"]
+
+    def values(row, key):
+        return [row[f"{key}_text"][span[f"{key}_start"]:span[f"{key}_end"]]
+                for span in row["char_spans"]]
+
+    for row in (case, log):
+        # Nobody in a document is anybody else, on either side of the pair.
+        people = {}
+        for span, source_value, target_value in zip(row["char_spans"], values(row, "source"),
+                                                    values(row, "target")):
+            if span["pii_type"] != "name":
+                continue
+            people.setdefault(span["persona"], set()).add((source_value, target_value))
+        assert all(len(rendered) == 1 for rendered in people.values())
+        rendered = [next(iter(value)) for value in people.values()]
+        assert len({source for source, _ in rendered}) == len(people)
+        assert len({target for _, target in rendered}) == len(people)
+
+    # A sex annotation is text, not an edit: it reads the same on both sides.
+    assert "Sex: F\n" in case["source_text"] and "Sex: F\n" in case["target_text"]
+    assert "Sex: M\n" in case["source_text"] and "Sex: M\n" in case["target_text"]
+    assert not any(span["pii_type"] == "sex" for span in case["char_spans"])
+    # Two mentions of one person are one person: the same name, twice.
+    director = [(source, target) for span, source, target
+                in zip(log["char_spans"], values(log, "source"), values(log, "target"))
+                if span["persona"] == 2 and span["pii_type"] == "name"]
+    assert len(director) == 2 and director[0] == director[1]
+
+    for row in rows.values():
+        spliced, cursor = [], 0
+        for edit in row["edit_spans"]:
+            spliced.extend(row["input_ids"][cursor:edit["source_start"]])
+            spliced.extend(edit["target_ids"])
+            cursor = edit["source_end"]
+        spliced.extend(row["input_ids"][cursor:])
+        assert spliced == row["target_input_ids"]
+
+
+def test_per_persona_targets_are_written_in_the_source_s_format(tmp_path):
+    from src.edit_regen.data.formats import value_template
+    from src.edit_regen.data.templates import (
+        MAX_TARGET_REDRAWS,
+        CachedPerPersonaTemplateDataset,
+    )
+
+    cache = tmp_path / "cache"
+    manifest = _per_persona_cache(tmp_path, cache_path=cache)
+    policy = manifest["templates"]["format_transfer"]
+    assert "date_of_birth" in policy["fields"] and "email" not in policy["fields"]
+    assert policy["slashed_date_orders"]["mockaroo_profiles"] == ["MDY"]
+    assert manifest["templates"]["max_target_redraws"] == MAX_TARGET_REDRAWS
+    assert manifest["templates"]["persona_policy"]["catchall_labels"]
+    assert manifest["templates"]["sex_policy"]["classes"] == ["male", "female", "other"]
+    statistics = manifest["statistics"]["train"]
+    transferred = {key: value for key, value in statistics.items()
+                   if key.startswith("format_transfer_") and key != "format_transfer_spans"}
+    assert transferred and sum(transferred.values()) == statistics["format_transfer_spans"]
+
+    # The two subsets of the miniature pool write a date and a card
+    # differently, and a target drawn from either is written the source's way.
+    dataset = CachedPerPersonaTemplateDataset(cache_path=cache, split="train")
+    case = {row["document_id"]: row for row in (dataset[index]
+                                                for index in range(len(dataset)))}["openpii:0:openpii0"]
+    formatted = 0
+    for span in case["char_spans"]:
+        if span["pii_type"] not in ("date_of_birth", "credit_card_number"):
+            continue
+        formatted += 1
+        source = case["source_text"][span["source_start"]:span["source_end"]]
+        target = case["target_text"][span["target_start"]:span["target_end"]]
+        assert value_template(source) == value_template(target), (span["pii_type"], source, target)
+        assert source != target
+    assert formatted == 2
+
+
+def test_per_persona_readers_refuse_every_other_generation(tmp_path):
+    from src.edit_regen.data.natural import CachedNaturalProfileDataset
+    from src.edit_regen.data.templates import (
+        CachedPerPersonaTemplateDataset,
+        CachedPerPersonaTextProfileTemplateDataset,
+    )
+
+    cache = tmp_path / "cache"
+    _per_persona_cache(tmp_path, cache_path=cache)
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedTemplateProfileDataset(cache_path=cache, split="train")
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedNaturalProfileDataset(cache_path=cache, split="train")
+    with pytest.raises(RuntimeError, match="algorithm"):
+        CachedPerPersonaTextProfileTemplateDataset(cache_path=cache, split="train")
+    assert len(CachedPerPersonaTemplateDataset(cache_path=cache, split="train")) == 2
+
+
+def test_per_persona_text_prefix_carries_every_target_before_one_eos(tmp_path):
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.data.factory import DataMode, build_data_bundle
+    from src.edit_regen.data.templates import (
+        CachedPerPersonaTemplateDataset,
+        CachedPerPersonaTextProfileTemplateDataset,
+    )
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    plain = _per_persona_cache(tmp_path, cache_path=tmp_path / "plain")
+    manifest = _per_persona_cache(tmp_path, cache_path=tmp_path / "text", text_profile=True)
+    assert manifest["algorithm"] == "template-profile-per-persona-text-prefix-v1"
+    assert manifest["split_counts"] == plain["split_counts"]
+    assert "encoder_tokenizer_fingerprint" not in manifest
+
+    tokenizer = RegenTokenizer.from_pretrained(
+        QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True
+    )
+    text = CachedPerPersonaTextProfileTemplateDataset(
+        cache_path=tmp_path / "text", split="train", tokenizer=tokenizer
+    )
+    reference = CachedPerPersonaTemplateDataset(
+        cache_path=tmp_path / "plain", split="train", tokenizer=tokenizer
+    )
+    assert text.profile_prefix
+    by_document = {row["document_id"]: row for row in (text[index] for index in range(len(text)))}
+    for index in range(len(reference)):
+        plain_row = reference[index]
+        row = by_document[plain_row["document_id"]]
+        prefix = row["profile_length"]
+        # One EOS closes the whole prefix, because the model splits the row on
+        # its first EOS; the profiles are lines inside it.
+        assert row["input_ids"][prefix - 1] == tokenizer.eos_token_id
+        assert tokenizer.eos_token_id not in row["input_ids"][:prefix - 1]
+        rendered = tokenizer.decode(row["input_ids"][:prefix - 1])
+        personas = len({span["persona"] for span in plain_row["char_spans"]})
+        assert rendered.count("given_name:") == personas
+        assert rendered.split("\n")[0].startswith("region:")
+        assert row["input_ids"][prefix:] == plain_row["input_ids"]
+        assert row["labels"] == [-100] * prefix + plain_row["labels"]
+        assert row["edit_spans"] == plain_row["edit_spans"]
+        assert row["char_spans"] == plain_row["char_spans"]
+        assert row["label_user_id"] == plain_row["label_user_id"]
+        assert "encoder_input_ids" not in row
+
+    catalog = {
+        "text": {"_target_": "src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset",
+                 "cache_path": str(tmp_path / "text"), "split": "train"},
+        "plain": {"_target_": "src.edit_regen.data.templates.CachedPerPersonaTemplateDataset",
+                  "cache_path": str(tmp_path / "plain"), "split": "train"},
+    }
+    args = SimpleNamespace(tasks=["text"], num_samples=None, canvas_max_length=None)
+    with pytest.raises(ValueError, match="carries the target profile inside input_ids"):
+        build_data_bundle(args, tokenizer, mode=DataMode.PROFILE_CONDITIONED_REGEN,
+                          catalog=catalog, upsample_factor=8)
+    bundle = build_data_bundle(args, tokenizer, mode=DataMode.PROFILE_CONDITIONED_REGEN,
+                               catalog=catalog, upsample_factor=8, profile_prefix=True)
+    batch = bundle.collator([text[0], text[1]])
+    assert set(batch) >= {"input_ids", "attention_mask", "labels", "edit_spans"}
+    assert not any(key.startswith("encoder_") for key in batch)
+
+
+def test_persona_policies_are_exclusive(tmp_path):
+    with pytest.raises(ValueError, match="exclusive"):
+        _per_persona_cache(tmp_path, cache_path=tmp_path / "cache", ignore_personas=True)
+
+
+def test_the_cli_refuses_two_persona_policies_and_records_per_persona(monkeypatch):
+    from src.edit_regen.data.commands import precompute_template_profiles as command
+
+    recorded: dict = {}
+
+    def fake_build(**kwargs):
+        recorded.update(kwargs)
+        return {"statistics": {}, "max_required_upsample_factor": 1, "upsample_factor": 2,
+                "skipped": {}}
+
+    monkeypatch.setattr(command, "build_template_profile_cache", fake_build)
+    monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--workers", "8",
+                                      "--per-persona", "--output", "cache dir"])
+    command.main()
+    assert recorded["per_persona"] is True and recorded["ignore_personas"] is False
+    assert recorded["build_command"] == (
+        "bash bash_scripts/regen/precompute_template_profiles.bash "
+        "--workers 8 --per-persona --output 'cache dir'"
+    )
+
+    monkeypatch.setattr(sys, "argv", ["precompute_template_profiles",
+                                      "--per-persona", "--ignore-personas"])
+    with pytest.raises(SystemExit):
+        command.main()

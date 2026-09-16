@@ -265,6 +265,20 @@ coordinates, and the data bundle refuses that cache under any other ReGen. Its
 checkpoint is a `text_profile_conditioned_regen` checkpoint that restores only
 into itself.
 
+Both presets have a per-persona counterpart of their cache
+(`data/conditioned=templates_per_persona_v5` and
+`templates_per_persona_v5_text_profile`, built with `--per-persona`). It gives
+every person in a document their own source and target profile rather than one
+pair per document, draws each pair matched on sex, fills a sex annotation
+identically on both sides so it stays a copy anchor instead of an edit that
+rewrites a pronoun's antecedent, and writes each target value in the source
+value's format wherever that is exact. It is the cache to train on when what is
+being measured is multi-person consistency or reformatting, because the
+`ignore_personas` caches supervise against both. Under the text-profile variant
+the prefix holds every persona's target profile, the subject first, closed by
+one EOS; that variant is a diagnostic of whether the trunk uses its
+conditioning, not a deployable model, since a profile has to be supplied for it.
+
 `model.trainable.components` selects any of `encoder`, `posterior` (only with
 `model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
 `copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,

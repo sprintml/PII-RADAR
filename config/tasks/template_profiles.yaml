@@ -127,3 +127,60 @@ template_profile_ignore_personas_v4_text_profile_validation:
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
+
+# The per-persona generation (v5, algorithm `template-profile-per-persona-v5`):
+# one source and one target profile per *person* in the document instead of one
+# per document. It is the cache the replacement head is meant to train on,
+# because the other three all teach against multi-person consistency: under
+# `--ignore-personas` every name in a document is one person's, and under the
+# default and `--single-persona` the other people are copies.
+#
+# Three rules only this mode applies, all at render time and all recorded in
+# the manifest under `templates.persona_policy`, `templates.sex_policy` and
+# `templates.format_transfer`:
+#
+# * the people are the ones the document distinguishes -- OpenPII's numbering,
+#   Privasis' subject, and Privasis' catch-all persona 0 split by the attribute
+#   key each value was found under (`therapist_name` and `therapist_email` are
+#   one person, `spouse_name` another, a bare `city` one person per value);
+# * a person's two profiles agree on sex, and where the document states a sex it
+#   is the class both are drawn from, with the sex word itself filled
+#   identically on both sides so it is a copy anchor rather than an edit;
+# * a target value is written in the source value's format wherever that is
+#   exact (card grouping, phone punctuation, date order and month spelling),
+#   and a target that repeats one of its source's values is redrawn.
+#
+# Rows carry one field the other generations do not -- `char_spans.persona` --
+# so only `CachedPerPersonaTemplateDataset` reads them.
+#
+# Build it with:
+#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
+#     --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+template_profile_per_persona_v5_train:
+  _target_: src.edit_regen.data.templates.CachedPerPersonaTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+
+template_profile_per_persona_v5_validation:
+  _target_: src.edit_regen.data.templates.CachedPerPersonaTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
+
+# The text-conditioned generation of the same documents: every persona's target
+# profile before the document, the subject first, newline-joined and closed by
+# one EOS (the model splits the row on its first EOS), labels -100 over the
+# prefix, no ModernBERT column. Only
+# CachedPerPersonaTextProfileTemplateDataset reads it.
+template_profile_per_persona_v5_text_profile_train:
+  _target_: src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
+
+template_profile_per_persona_v5_text_profile_validation:
+  _target_: src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile

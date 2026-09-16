@@ -17,6 +17,31 @@ person's: every mapped placeholder is an edit, so the personas a template tells
 apart share the source profile's values in the input and the target profile's
 in the target.
 
+``per_persona`` builds the variant that gives every person in the document
+their own pair of profiles. It is the one that teaches a generator what the
+other three teach against: under ``ignore_personas`` every name in a document
+is one person's, so a model learns to write one identity per document, and
+under the default and ``single_persona`` the other people are copies. Three
+further rules only this mode applies, each supervising something no other cache
+says:
+
+* the personas are the ones the *document* distinguishes, which for Privasis
+  means splitting its catch-all persona 0 by the attribute key each annotation
+  was found under (``therapist_email`` and ``therapist_name`` are one person,
+  ``spouse_name`` another) -- see :func:`persona_key`;
+* a persona's two profiles agree on sex, and a document that states a person's
+  sex draws both profiles from that class, so a surrogate never contradicts the
+  pronouns and titles around it that the model must leave alone (the sex word
+  itself is filled identically on both sides, which makes it a copy anchor);
+* a target value is written in the source value's format wherever that is exact
+  (:mod:`src.edit_regen.data.formats`), so "keep the document's conventions" is
+  supervised rather than hoped for, and a target equal to its source is redrawn
+  rather than teaching the model to copy.
+
+None of this is an inference-time mechanism: the final model reads a document
+and writes replacements itself, with no pool, no persona rule and no format
+table. These rules shape the training targets only.
+
 Templates are rendered whole: no excerpting, windowing or text-length cap.
 Two documents are rejected rather than kept: one whose replacement, in any
 field, needs more than ``upsample_factor`` CTC frames per source token (the
@@ -44,8 +69,9 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from string import Formatter
 from multiprocessing import get_context
@@ -78,6 +104,14 @@ from .contracts import (
     COMPOSED_FIELDS,
     PII_TAXONOMY_FIELDS,
     TEN_M_PROFILE_SCHEMA,
+)
+from .formats import (
+    DATE_ORDERS,
+    DAY_FIRST_ANGLOPHONE_REGIONS,
+    FORMAT_TRANSFER_FIELDS,
+    SLASHED_DATE_ORDERS,
+    transfer_format,
+    value_origin,
 )
 from .natural import (
     NATURAL_SCHEMA_VERSION,
@@ -119,6 +153,14 @@ TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3", TEMPLATE_ALGORIT
 # ``[target profile in Qwen tokens, EOS, document, EOS]`` with labels -100 over
 # the profile. Its row layout differs, so only its own reader loads it.
 TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v1"
+# The per-persona generation pairs every person in a document with their own two
+# profiles and records which person each span belongs to, so its `char_spans`
+# carry one field the other generations' do not and its own readers load it.
+PER_PERSONA_TEMPLATE_ALGORITHM = "template-profile-per-persona-v5"
+# Its text-conditioned sibling: every persona's target profile in the prefix,
+# the document's subject first, newline-joined and closed by one EOS.
+PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-per-persona-text-prefix-v1"
+PROFILE_PREFIX_SEPARATOR = "\n"
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
@@ -151,6 +193,99 @@ SPLITS = ("train", "validation")
 # record's subject 1 and everyone else 0. Persona 1 is therefore "the person
 # this document is about" in both corpora.
 SUBJECT_PERSONA = 1
+# ... and Privasis persona 0 is therefore not a person but "everybody else",
+# several different people per record. The per-persona build tells them apart
+# by the attribute key the annotation was found under (`persona_key`).
+PRIVASIS_SOURCE = "privasis"
+PRIVASIS_UNATTRIBUTED_PERSONA = 0
+# Persona-0 keys that name an attribute and no role, so they say nothing about
+# whose attribute it is: two of them in one record are usually two people (two
+# `city` annotations, two `email_regex` matches), and the value is the only
+# thing that can tell them apart. Every other key carries a role prefix
+# (`therapist_name`, `mission_director_email`) and the prefix is the person.
+# Checked against the key tallies in
+# `/storage4/scronion/dataset_templates/privasis/privasis_key_report.json`.
+PRIVASIS_CATCHALL_LABELS = frozenset({
+    "email_regex", "full_name", "first_name", "last_name", "name", "email",
+    "email_address", "phone", "phone_number", "telephone", "mobile", "address",
+    "street", "city", "state", "province", "municipality", "hometown",
+    "country", "postal_code", "postcode", "zip_code", "date", "dates",
+    "datetime", "deadline", "dob", "date_of_birth", "birth_date", "id_number",
+    "passport", "passport_number", "national_id", "tax_id", "driver_license",
+    "credit_card", "credit_card_number", "signature", "pan",
+})
+_LABEL_NOISE = re.compile(r"[^a-z0-9]+")
+_VALUE_WHITESPACE = re.compile(r"\s+")
+# Where `plan_template` parks an annotation's persona key while it works; the
+# upstream rows never carry it.
+PERSONA_KEY_FIELD = "_persona_key"
+
+# Sex as the corpora spell it, mapped to the class a source and a target
+# profile have to agree on. The pool states `male`, `female` and a long tail
+# (`non-binary`, `genderqueer`, `polygender`, `bigender`, ...), and the
+# annotations add single letters and other languages; everything outside the
+# two named classes is `other`, which is an open set and so is matched by class
+# rather than by value.
+SEX_MALE, SEX_FEMALE, SEX_OTHER = "male", "female", "other"
+SEX_CLASSES: dict[str, str] = {
+    **{form: SEX_MALE for form in (
+        "m", "male", "man", "boy", "masculine", "masculino", "masculin",
+        "mannlich", "männlich", "maschile", "mezczyzna", "mężczyzna",
+    )},
+    **{form: SEX_FEMALE for form in (
+        "f", "female", "woman", "girl", "feminine", "feminino", "femenino",
+        "feminin", "féminin", "weiblich", "femmina", "kobieta",
+    )},
+}
+
+
+def sex_class(value: str) -> str:
+    """Which of the three classes a spelled-out sex belongs to.
+
+    Unknown spellings are :data:`SEX_OTHER` rather than an error: the class is
+    only ever used to make a source and a target profile agree, and a pair that
+    agrees on "neither male nor female" is exactly what the tail needs.
+
+    Accents are folded before the lookup, so ``féminin`` and ``männlich`` are
+    the classes their languages mean rather than two more unknown spellings.
+    """
+    folded = unicodedata.normalize("NFKD", str(value).casefold())
+    normalized = _LABEL_NOISE.sub("", "".join(
+        character for character in folded if not unicodedata.combining(character)
+    ))
+    return SEX_CLASSES.get(normalized, SEX_OTHER)
+
+
+def _normalize_label(label: str) -> str:
+    return _LABEL_NOISE.sub("_", str(label).casefold()).strip("_")
+
+
+def persona_key(item: Mapping[str, Any], source: str) -> str | None:
+    """Which person one annotation belongs to, as a key stable within a document.
+
+    OpenPII numbers its personas, and Privasis numbers its subject, so both are
+    ``persona:<n>``. Privasis writes every other person as persona 0 and keeps
+    the attribute key it found the value under; that key is what tells those
+    people apart: a role prefix names the person (``therapist_name`` and
+    ``therapist_email`` are one ``role:therapist``), and a key that names only
+    an attribute falls back to the value itself (``value:<value>``), which
+    keeps two ``city`` annotations of two different people apart and merges the
+    repeated mentions of one.
+
+    ``None`` means the annotation cannot be attributed to anybody: a persona-0
+    ``kept_pii`` item carries its taxonomy label (``AGE``, ``SEX``) and no
+    attribute key at all, so its value stays in both documents as a copy.
+    """
+    persona = int(item["persona"])
+    if source != PRIVASIS_SOURCE or persona != PRIVASIS_UNATTRIBUTED_PERSONA:
+        return f"persona:{persona}"
+    label = _normalize_label(item.get("source_label") or "")
+    if not label:
+        return None
+    if label in PRIVASIS_CATCHALL_LABELS:
+        return f"value:{_VALUE_WHITESPACE.sub(' ', str(item.get('value') or '')).strip().casefold()}"
+    role, _, _ = label.rpartition("_")
+    return f"role:{role or label}"
 
 # The taxonomy types the corpora annotate as verbatim `kept_pii` rather than as
 # a placeholder, and which the build still rewrites from the profile.
@@ -228,12 +363,18 @@ class Slot:
     template itself holds a placeholder at ``start:end``. It is what the
     surface form of a rendered `sex` is matched to, and what tells two
     annotations of one address apart from two different addresses.
+
+    ``persona`` is which person in the document the slot belongs to, numbered
+    from the subject at 1 (:func:`plan_template`). Only the per-persona build
+    distinguishes them; every other build renders one person, so the default
+    leaves existing four-argument slots equal to the ones it plans.
     """
 
     start: int
     end: int
     pii_type: str
     original: str
+    persona: int = SUBJECT_PERSONA
 
 
 def required_fields(pii_type: str) -> tuple[str, ...]:
@@ -358,6 +499,11 @@ def _is_subject(persona: Any, subject: int | None) -> bool:
     return subject is None or int(persona) == subject
 
 
+def _span_persona(span: Mapping[str, Any]) -> Any:
+    """Whose span this is: the persona key under per-persona, else the number."""
+    return span[PERSONA_KEY_FIELD] if PERSONA_KEY_FIELD in span else span["persona"]
+
+
 def _merge_address_parts(spans: list[dict], template: str, subject: int | None) -> list[dict]:
     """Join a subject's adjacent building number and street into one street span."""
     merged: list[dict] = []
@@ -366,7 +512,7 @@ def _merge_address_parts(spans: list[dict], template: str, subject: int | None) 
         gap = "" if previous is None else template[previous["end"]:span["start"]]
         if (
             previous is not None
-            and span["persona"] == previous["persona"]
+            and _span_persona(span) == _span_persona(previous)
             and _is_subject(span["persona"], subject)
             and {span["type"], previous["type"]} == ADDRESS_PARTS
             and ADDRESS_PART_GAP.match(gap)
@@ -396,9 +542,26 @@ def mapped_field(span: Mapping[str, Any], template: str) -> str | None:
     return SPAN_FIELDS.get(span["type"])
 
 
+def persona_numbers(keys: Sequence[str]) -> dict[str, int]:
+    """Number the persona keys of one document, the subject first.
+
+    The subject is 1 wherever the document has one, and everybody else follows
+    in order of first appearance. The numbers are the document's own: nothing
+    outside it compares them, and the key they stand for is recorded in the
+    manifest's persona policy, not per row.
+    """
+    subject_key = f"persona:{SUBJECT_PERSONA}"
+    ordered = [subject_key] if subject_key in keys else []
+    for key in keys:
+        if key not in ordered:
+            ordered.append(key)
+    return {key: number for number, key in enumerate(ordered, start=1)}
+
+
 def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
-                  subject: int | None = SUBJECT_PERSONA) -> tuple[str, list[Slot], Counter]:
+                  subject: int | None = SUBJECT_PERSONA,
+                  source: str | None = None) -> tuple[str, list[Slot], Counter]:
     """Fill every placeholder that is not the subject's with its template value.
 
     Returns the filled text, the subject slots left to render from a profile
@@ -408,31 +571,51 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
     ``subject=None`` reads the document as one person's: every mapped
     placeholder becomes a slot, whichever persona the annotation named.
+
+    ``source`` names the corpus and turns on the per-persona reading: every
+    mapped placeholder still becomes a slot, but each carries the person it
+    belongs to (:func:`persona_key`, :func:`persona_numbers`), and an
+    annotation that belongs to nobody is filled and counted
+    (``unattributed_kept``). It implies ``subject=None``.
     """
     counts: Counter = Counter()
-    items: list[tuple[int, int, str, str, str]] = []
+    per_persona = source is not None
+    if per_persona:
+        subject = None
+    items: list[tuple[int, int, str, str, str, str | None]] = []
     ordered = sorted((dict(span) for span in spans), key=lambda s: (s["start"], s["end"]))
+    if per_persona:
+        for span in ordered:
+            span[PERSONA_KEY_FIELD] = persona_key(span, source)
     for span in _merge_address_parts(ordered, template, subject):
         field = mapped_field(span, template)
         if field is not None and _is_subject(span["persona"], subject):
             items.append((span["start"], span["end"], "slot", field,
-                          str(span.get("value") or "")))
+                          str(span.get("value") or ""), span.get(PERSONA_KEY_FIELD)))
         else:
-            items.append((span["start"], span["end"], "fill", span["value"], ""))
+            items.append((span["start"], span["end"], "fill", span["value"], "", None))
             if field is None:
                 counts[f"unmapped_{span['type']}"] += 1
             else:
                 counts["third_party_mapped"] += 1
     for kept in kept_pii:
         field = KEPT_FIELDS.get(kept["label"])
-        if field and _is_subject(kept["persona"], subject) and _kept_eligible(field, kept["value"]):
-            items.append((kept["start"], kept["end"], "slot", field, kept["value"]))
+        if not field or not _is_subject(kept["persona"], subject) or not _kept_eligible(field, kept["value"]):
+            continue
+        key = persona_key(kept, source) if per_persona else None
+        if per_persona and key is None:
+            # Privasis persona 0 states an age or a sex under no attribute key,
+            # so it belongs to nobody the document names: it stays as it is.
+            counts["unattributed_kept"] += 1
+            continue
+        items.append((kept["start"], kept["end"], "slot", field, kept["value"], key))
     items.sort(key=lambda item: (item[0], item[1]))
+    numbers = persona_numbers([item[5] for item in items if item[5] is not None])
 
     parts: list[str] = []
     slots: list[Slot] = []
     cursor = delta = 0
-    for start, end, kind, payload, original in items:
+    for start, end, kind, payload, original, key in items:
         if start < cursor or end > len(template):
             raise ValueError("Template annotations overlap or fall outside the text")
         parts.append(template[cursor:start])
@@ -440,11 +623,44 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
             parts.append(payload)
             delta += len(payload) - (end - start)
         else:
-            slots.append(Slot(start + delta, end + delta, payload, original))
+            persona = SUBJECT_PERSONA if key is None else numbers[key]
+            slots.append(Slot(start + delta, end + delta, payload, original, persona))
             parts.append(template[start:end])
         cursor = end
     parts.append(template[cursor:])
     return "".join(parts), slots, counts
+
+
+def fill_slots(text: str, slots: Sequence[Slot],
+               fills: Mapping[int, str]) -> tuple[str, list[Slot]]:
+    """Splice a value over some slots and return the text and the slots left.
+
+    ``fills`` maps a slot's index to the text that replaces it. The filled
+    slots leave the list, the rest keep their order and are re-offset, exactly
+    as :func:`plan_template` offsets the slots it keeps past the placeholders
+    it fills. This is how a sex annotation becomes plain text on both sides of
+    the pair: an edit whose replacement equals its source is not a copy anchor
+    (``tests/test_natural_data.py``), so the value has to be in the document
+    rather than in a replacement.
+    """
+    parts: list[str] = []
+    kept: list[Slot] = []
+    cursor = delta = 0
+    for index, slot in enumerate(slots):
+        if slot.start < cursor:
+            raise ValueError("Slots overlap or are out of order")
+        parts.append(text[cursor:slot.start])
+        fill = fills.get(index)
+        if fill is None:
+            kept.append(Slot(slot.start + delta, slot.end + delta, slot.pii_type,
+                             slot.original, slot.persona))
+            parts.append(text[slot.start:slot.end])
+        else:
+            parts.append(fill)
+            delta += len(fill) - (slot.end - slot.start)
+        cursor = slot.end
+    parts.append(text[cursor:])
+    return "".join(parts), kept
 
 
 # --------------------------------------------------------------------------
@@ -502,8 +718,21 @@ class ProfilePool:
         raise IndexError(f"index {int(index)} outside the {self.split_size(split)} {split} profiles")
 
     def sample(self, rng: random.Random, split: str, required: Sequence[str], *,
-               exclude: str | None = None, attempts: int = 1000) -> tuple[str, dict[str, Any]]:
-        """Draw a profile stating every required field, distinct from ``exclude``."""
+               exclude: str | Collection[str] | None = None,
+               match: Callable[[Mapping[str, Any]], bool] | None = None,
+               attempts: int = 1000) -> tuple[str, dict[str, Any]]:
+        """Draw a profile stating every required field, distinct from ``exclude``.
+
+        ``exclude`` is one identity or a collection of them (a document that
+        pairs several people keeps every profile it has already drawn out of
+        the next draw). ``match`` is an extra condition on the row itself,
+        which a caller needs when the condition is not "states this field":
+        the sex classes are an open set, so "same class as this source" cannot
+        be written as a required field or a value to match.
+        """
+        excluded = frozenset(
+            () if exclude is None else ((exclude,) if isinstance(exclude, str) else exclude)
+        )
         subsets = list(self._ordinals[split])
         sizes = [len(self._ordinals[split][subset]) for subset in subsets]
         total = sum(sizes)
@@ -514,11 +743,17 @@ class ProfilePool:
                     break
                 draw -= size
             identity, row = self.row(subset, self._ordinals[split][subset][draw])
-            if identity == exclude:
+            if identity in excluded:
                 continue
-            if all(row.get(field) not in (None, "") for field in required):
-                return identity, row
-        raise RuntimeError(f"No {split} profile with {sorted(required)} in {attempts} draws")
+            if any(row.get(field) in (None, "") for field in required):
+                continue
+            if match is not None and not match(row):
+                continue
+            return identity, row
+        constraint = f" matching {getattr(match, 'description', 'the caller')}" if match is not None else ""
+        raise RuntimeError(
+            f"No {split} profile with {sorted(required)}{constraint} in {attempts} draws"
+        )
 
 
 def materialize_pool(source_root: Path, subsets: Sequence[str], destination: Path,
@@ -543,6 +778,150 @@ def materialize_pool(source_root: Path, subsets: Sequence[str], destination: Pat
             "shards": [source_identity(shard, include_hash=True) for shard in shards],
         }
     return materialized
+
+
+# --------------------------------------------------------------------------
+# One pair of profiles per person (the per-persona build)
+# --------------------------------------------------------------------------
+
+# Target draws per persona before the document is given up. A draw is rejected
+# only when it repeats a value the source already states, which is rare enough
+# that exhausting this means a persona whose every slot is a near-constant.
+MAX_TARGET_REDRAWS = 64
+
+
+@dataclass(frozen=True)
+class PersonaPair:
+    """The two profiles one person in a document is rendered from, and the values.
+
+    ``source_values`` and ``target_values`` are parallel to the slots the pair
+    was drawn for: the source's, and the target's already written in the
+    source's format wherever that was exact.
+    """
+
+    persona: int
+    source_identity: str
+    source: Mapping[str, Any]
+    target_identity: str
+    target: Mapping[str, Any]
+    shapes: tuple[str | None, ...]
+    source_values: tuple[str, ...]
+    target_values: tuple[str, ...]
+    redraws: int
+    counts: Counter
+
+
+def persona_order(slots: Sequence[Slot]) -> list[int]:
+    """The personas a plan names, the subject first and the rest ascending."""
+    personas = sorted({slot.persona for slot in slots})
+    if SUBJECT_PERSONA in personas:
+        personas.remove(SUBJECT_PERSONA)
+        personas.insert(0, SUBJECT_PERSONA)
+    return personas
+
+
+def persona_sex(slots: Sequence[Slot]) -> tuple[str | None, int]:
+    """The sex class a document states for these slots, and conflicting restatements.
+
+    The first annotation wins: OpenPII writes both ``SEX: F`` and ``GENDER:
+    Non-binary`` for one person in 372 of the 1,229 documents that state a sex
+    at all, and there is no third reading that satisfies both. Both spans are
+    still filled with the drawn profile's own value, so the document stays
+    internally consistent whichever was chosen.
+    """
+    classes = [sex_class(slot.original) for slot in slots if slot.pii_type == "sex"]
+    if not classes:
+        return None, 0
+    return classes[0], sum(other != classes[0] for other in classes[1:])
+
+
+def render_persona_values(slots: Sequence[Slot], shapes: Sequence[str | None],
+                          source_identity: str, source: Mapping[str, Any],
+                          target_identity: str, target: Mapping[str, Any]
+                          ) -> tuple[list[str], list[str], Counter]:
+    """Render one persona's slots from both profiles, moving formats across.
+
+    The target's value is written in the source value's format wherever the two
+    are compatible (:func:`src.edit_regen.data.formats.transfer_format`); where
+    they are not, the target keeps its own and the fallback is counted, so the
+    manifest says how much of the format supervision is real.
+    """
+    source_origin = value_origin(source_identity, source)
+    target_origin = value_origin(target_identity, target)
+    counts: Counter = Counter()
+    source_values: list[str] = []
+    target_values: list[str] = []
+    for slot, shape in zip(slots, shapes, strict=True):
+        source_value = slot_value(source, slot, shape)
+        target_value, transferred = transfer_format(
+            slot.pii_type, source_value, slot_value(target, slot, shape),
+            source_origin=source_origin, target_origin=target_origin,
+        )
+        if slot.pii_type in FORMAT_TRANSFER_FIELDS:
+            counts["format_transfer_spans"] += 1
+            counts[f"format_transfer_{slot.pii_type}_"
+                   f"{'kept' if transferred else 'fallback'}"] += 1
+        source_values.append(source_value)
+        target_values.append(target_value)
+    return source_values, target_values, counts
+
+
+def shared_slot_values(source_values: Sequence[str], target_values: Sequence[str],
+                       slots: Sequence[Slot]) -> list[str]:
+    """The slots whose target value is its source value, as their types.
+
+    A replacement that reproduces its source rewards copying, which is the one
+    thing the replacement head must not learn; the warmup cache redraws on the
+    same rule (``replacement_warmup.shared_values``).
+    """
+    return [slot.pii_type for slot, source_value, target_value
+            in zip(slots, source_values, target_values, strict=True)
+            if source_value == target_value]
+
+
+def sample_persona_pair(pool: ProfilePool, rng: random.Random, split: str,
+                        slots: Sequence[Slot], *, persona: int, sex: str | None,
+                        exclude: Collection[str], shape_seed: str,
+                        max_target_redraws: int = MAX_TARGET_REDRAWS) -> PersonaPair | None:
+    """Draw one person's source and target profiles, or ``None`` if none fits.
+
+    The source matches the sex the document states for this person, when it
+    states one; the target matches the source's own class whatever that is, so
+    a surrogate never contradicts the pronouns and titles left standing around
+    it. Both are distinct from every profile the document has already drawn,
+    and the target is redrawn while it repeats any of the source's values.
+
+    The address layouts are drawn from their own stream, re-seeded identically
+    for every candidate target, so how many times a target was redrawn cannot
+    change how the addresses are laid out. A rejected target is not excluded
+    from the next draw: over a pool of millions it would never come back
+    anyway, and excluding it would turn "this person's values are all
+    near-constant" into "the pool ran out", which is a different failure.
+    """
+    required = sorted({field for slot in slots for field in required_fields(slot.pii_type)}
+                      | {"sex"})
+    source_match = None if sex is None else (lambda row: sex_class(row["sex"]) == sex)
+    source_identity, source = pool.sample(rng, split, required,
+                                          exclude=exclude, match=source_match)
+    source_sex = sex_class(source["sex"])
+    excluded = {*exclude, source_identity}
+    for redraws in range(max_target_redraws):
+        target_identity, target = pool.sample(
+            rng, split, required, exclude=excluded,
+            match=lambda row: sex_class(row["sex"]) == source_sex,
+        )
+        shapes = tuple(address_shapes(random.Random(shape_seed), slots, source, target))
+        source_values, target_values, counts = render_persona_values(
+            slots, shapes, source_identity, source, target_identity, target
+        )
+        if not shared_slot_values(source_values, target_values, slots):
+            counts[f"sex_class_{source_sex}"] += 1
+            if sex is not None:
+                counts["sex_constrained_personas"] += 1
+            return PersonaPair(persona, source_identity, source, target_identity, target,
+                               shapes, tuple(source_values), tuple(target_values),
+                               redraws, counts)
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -574,7 +953,10 @@ def _init_worker(config: Mapping[str, Any]) -> None:
                    max_document_tokens=int(config["max_document_tokens"]),
                    single_persona=bool(config["single_persona"]),
                    text_profile=bool(config["text_profile"]),
-                   subject=None if config["ignore_personas"] else SUBJECT_PERSONA)
+                   per_persona=bool(config["per_persona"]),
+                   max_target_redraws=int(config["max_target_redraws"]),
+                   subject=None if (config["ignore_personas"] or config["per_persona"])
+                   else SUBJECT_PERSONA)
 
 
 def document_split(document_id: str, validation_percent: int) -> str:
@@ -603,17 +985,62 @@ def text_profile_arrow_schema() -> pa.Schema:
     return pa.schema(fields)
 
 
+def _with_span_persona(schema: pa.Schema) -> pa.Schema:
+    """The same row layout with ``char_spans`` carrying the person each span is.
+
+    The column is the audit trail of the per-persona build: it is what says
+    that two names in one document were two different people, which no other
+    generation of this cache records. The collator passes ``char_spans``
+    through untouched, so the extra field costs the model nothing.
+    """
+    fields = []
+    for field in schema:
+        if field.name == "char_spans":
+            struct = field.type.value_type
+            fields.append(pa.field("char_spans", pa.list_(pa.struct([
+                *struct, pa.field("persona", pa.uint16()),
+            ]))))
+        else:
+            fields.append(field)
+    return pa.schema(fields)
+
+
+def per_persona_arrow_schema() -> pa.Schema:
+    return _with_span_persona(natural_arrow_schema())
+
+
+def per_persona_text_profile_arrow_schema() -> pa.Schema:
+    return _with_span_persona(text_profile_arrow_schema())
+
+
+def qwen_profiles_ids(profiles: Sequence[Mapping[str, Any]], qwen, keys, *,
+                      grammar=None) -> list[int]:
+    """Qwen ids of every profile, one per line, closed by a single EOS.
+
+    A document with several people carries several target profiles, the
+    subject's first. One EOS closes the whole prefix, because that is what the
+    model splits the row on (``TextProfileConditionedQwen3RegenLM.document_mask``
+    cuts at the row's *first* EOS); the profiles are separated by
+    :data:`PROFILE_PREFIX_SEPARATOR`, which costs one token and no special id.
+    """
+    if qwen.eos_token_id is None:
+        raise RuntimeError("The Qwen tokenizer must define an EOS token")
+    if not profiles:
+        raise ValueError("a text-profile row needs at least one profile")
+    text = PROFILE_PREFIX_SEPARATOR.join(
+        render_profile(profile, keys, grammar=grammar)[0] for profile in profiles
+    )
+    ids = [int(value) for value in qwen(text, add_special_tokens=False)["input_ids"]]
+    return [*ids, int(qwen.eos_token_id)]
+
+
 def qwen_profile_ids(profile: Mapping[str, Any], qwen, keys, *, grammar=None) -> list[int]:
     """Qwen ids of ``profile`` rendered over ``keys`` in that order, closed by EOS.
 
     Built exactly as the 10M pool cache builds its ``input_ids``, so a pool row
     can stand in for this prefix when a benchmark is conditioned at evaluation.
     """
-    if qwen.eos_token_id is None:
-        raise RuntimeError("The Qwen tokenizer must define an EOS token")
-    text, _ = render_profile(profile, keys, grammar=grammar)
-    ids = [int(value) for value in qwen(text, add_special_tokens=False)["input_ids"]]
-    return [*ids, int(qwen.eos_token_id)]
+    return qwen_profiles_ids([profile], qwen, keys, grammar=grammar)
 
 
 def encoder_profile_ids(profile: Mapping[str, Any], encoder, keys, *, grammar=None) -> list[int]:
@@ -628,6 +1055,143 @@ def encoder_profile_ids(profile: Mapping[str, Any], encoder, keys, *, grammar=No
     if ids[0] != encoder.cls_token_id or ids[-1] != encoder.sep_token_id:
         raise RuntimeError("ModernBERT native special-token framing changed")
     return ids
+
+
+@dataclass(frozen=True)
+class PreparedDocument:
+    """One document's profiles and the replacements they render, ready to tokenize.
+
+    ``slots`` is parallel to ``replacements`` and to the ``char_spans``
+    tokenization returns, so the person a span belongs to survives into the row.
+    """
+
+    text: str
+    slots: tuple[Slot, ...]
+    replacements: tuple[Replacement, ...]
+    source_identity: str
+    target_identity: str
+    target_profile: Mapping[str, Any]
+    target_profiles: tuple[Mapping[str, Any], ...]
+    shapes: tuple[str | None, ...]
+    personas: int
+    counts: Counter
+
+
+def _shape_counts(slots: Sequence[Slot], shapes: Sequence[str | None]) -> Counter:
+    counts: Counter = Counter()
+    groups = address_groups(slots)
+    counts["address_slots"] += sum(group is not None for group in groups)
+    counts["address_values"] += len({group for group in groups if group is not None})
+    for shape in shapes:
+        # The weights are nominal: a shape naming a field either profile
+        # leaves unstated is never drawn, so only the build knows the mix.
+        if shape is not None:
+            counts[f"address_shape_{ADDRESS_SHAPE_INDEX[shape]}"] += 1
+    return counts
+
+
+def prepare_one_person(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
+                       rng: random.Random, split: str, shape_seed: str
+                       ) -> tuple[PreparedDocument | None, Counter]:
+    """The historical pairing: one source and one target profile per document."""
+    required = sorted({field for slot in slots for field in required_fields(slot.pii_type)})
+    try:
+        source_identity, source_profile = pool.sample(rng, split, required)
+        target_identity, target_profile = pool.sample(rng, split, required,
+                                                      exclude=source_identity)
+    except RuntimeError:
+        return None, Counter({"skipped_no_profile_with_required_fields": 1})
+    # Drawn from its own stream so the address layouts cannot shift which
+    # profiles a document is paired with.
+    shapes = tuple(address_shapes(random.Random(shape_seed), slots,
+                                  source_profile, target_profile))
+    replacements = tuple(
+        Replacement(slot.start, slot.end, slot.pii_type,
+                    slot_value(source_profile, slot, shape),
+                    slot_value(target_profile, slot, shape))
+        for slot, shape in zip(slots, shapes, strict=True)
+    )
+    counts = _shape_counts(slots, shapes)
+    counts[f"source_profiles_{source_identity.split(':', 1)[0]}"] += 1
+    counts[f"target_profiles_{target_identity.split(':', 1)[0]}"] += 1
+    return PreparedDocument(
+        text, tuple(slots), replacements, source_identity, target_identity,
+        target_profile, (target_profile,), shapes, 1, counts,
+    ), Counter()
+
+
+def prepare_personas(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
+                     rng: random.Random, split: str, shape_seed: str,
+                     max_target_redraws: int = MAX_TARGET_REDRAWS
+                     ) -> tuple[PreparedDocument | None, Counter]:
+    """Draw every person in the document their own pair and render their slots.
+
+    The people are the ones :func:`plan_template` found, the subject first.
+    Each draws from the profiles the document has not used yet, so two people
+    are never the same person; each matches the sex the document states for
+    them; and each person's sex annotations become plain text taken from their
+    own source profile, identical on both sides, which makes them copy anchors
+    instead of edits that rewrite a pronoun's antecedent.
+    """
+    counts: Counter = Counter()
+    pairs: dict[int, tuple[PersonaPair, list[int]]] = {}
+    drawn: set[str] = set()
+    order = persona_order(slots)
+    for persona in order:
+        indexed = [(index, slot) for index, slot in enumerate(slots) if slot.persona == persona]
+        sex, conflicts = persona_sex([slot for _, slot in indexed])
+        counts["sex_conflicts"] += conflicts
+        replaced = [(index, slot) for index, slot in indexed if slot.pii_type != "sex"]
+        try:
+            pair = sample_persona_pair(
+                pool, rng, split, [slot for _, slot in replaced], persona=persona, sex=sex,
+                exclude=drawn, shape_seed=f"{shape_seed}:{persona}",
+                max_target_redraws=max_target_redraws,
+            )
+        except RuntimeError:
+            return None, Counter({"skipped_no_profile_with_required_fields": 1})
+        if pair is None:
+            return None, Counter({"skipped_no_distinct_target": 1})
+        drawn.update((pair.source_identity, pair.target_identity))
+        counts.update(pair.counts)
+        counts["target_redraws"] += pair.redraws
+        counts["personas"] += 1
+        counts[f"source_profiles_{pair.source_identity.split(':', 1)[0]}"] += 1
+        counts[f"target_profiles_{pair.target_identity.split(':', 1)[0]}"] += 1
+        pairs[persona] = (pair, [index for index, _ in replaced])
+        # Counted per person: two people's addresses are never one address,
+        # however alike the annotated values look.
+        counts.update(_shape_counts([slot for _, slot in replaced], pair.shapes))
+
+    fills = {index: slot_value(pairs[slot.persona][0].source, slot)
+             for index, slot in enumerate(slots) if slot.pii_type == "sex"}
+    counts["sex_fills"] += len(fills)
+    filled_text, kept_slots = fill_slots(text, slots, fills)
+    source_values: dict[int, str] = {}
+    target_values: dict[int, str] = {}
+    shape_by_index: dict[int, str | None] = {}
+    for pair, indices in pairs.values():
+        for index, source_value, target_value, shape in zip(
+            indices, pair.source_values, pair.target_values, pair.shapes, strict=True
+        ):
+            source_values[index] = source_value
+            target_values[index] = target_value
+            shape_by_index[index] = shape
+    kept_indices = [index for index in range(len(slots)) if index not in fills]
+    shapes = tuple(shape_by_index[index] for index in kept_indices)
+    replacements = tuple(
+        Replacement(slot.start, slot.end, slot.pii_type,
+                    source_values[index], target_values[index])
+        for index, slot in zip(kept_indices, kept_slots, strict=True)
+    )
+    if len(pairs) > 1:
+        counts["multi_persona_documents"] += 1
+    subject, _ = pairs[order[0]]
+    return PreparedDocument(
+        filled_text, tuple(kept_slots), replacements, subject.source_identity,
+        subject.target_identity, subject.target,
+        tuple(pairs[persona][0].target for persona in order), shapes, len(pairs), counts,
+    ), Counter()
 
 
 def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
@@ -648,9 +1212,12 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             continue
         document_id = f"{row['source']}:{row['row_idx']}:{row['source_id']}"
         split = document_split(document_id, _WORKER["validation_percent"])
+        per_persona = _WORKER["per_persona"]
         try:
-            text, slots, plan_counts = plan_template(row["template"], row["spans"], row["kept_pii"],
-                                                     subject=_WORKER["subject"])
+            text, slots, plan_counts = plan_template(
+                row["template"], row["spans"], row["kept_pii"], subject=_WORKER["subject"],
+                source=row["source"] if per_persona else None,
+            )
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1
             continue
@@ -658,34 +1225,32 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         if not slots and not plan_counts["third_party_mapped"]:
             counts["skipped_no_mapped_pii"] += 1
             continue
-        required = sorted({field for slot in slots for field in required_fields(slot.pii_type)})
         rng = random.Random(f"{_WORKER['seed']}:{document_id}")
-        try:
-            source_identity_, source_profile = pool.sample(rng, split, required)
-            target_identity, target_profile = pool.sample(rng, split, required, exclude=source_identity_)
-        except RuntimeError:
-            counts["skipped_no_profile_with_required_fields"] += 1
+        shape_seed = f"{_WORKER['seed']}:{document_id}:address"
+        if per_persona:
+            prepared, prepare_counts = prepare_personas(
+                text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
+                max_target_redraws=_WORKER["max_target_redraws"],
+            )
+        else:
+            prepared, prepare_counts = prepare_one_person(
+                text, slots, pool=pool, rng=rng, split=split, shape_seed=shape_seed,
+            )
+        counts.update(prepare_counts)
+        if prepared is None:
             continue
-        # Drawn from its own stream so the address layouts cannot shift which
-        # profiles a document is paired with.
-        shapes = address_shapes(random.Random(f"{_WORKER['seed']}:{document_id}:address"),
-                                slots, source_profile, target_profile)
-        replacements = [
-            Replacement(slot.start, slot.end, slot.pii_type,
-                        slot_value(source_profile, slot, shape),
-                        slot_value(target_profile, slot, shape))
-            for slot, shape in zip(slots, shapes, strict=True)
-        ]
-        source_text, target_text, char_spans = render_replacements(text, replacements)
+        source_text, target_text, char_spans = render_replacements(prepared.text,
+                                                                   prepared.replacements)
         try:
             pair = tokenize_pair(source_text, target_text, char_spans, qwen)
         except (ValueError, AssertionError):
             counts["skipped_token_alignment"] += 1
             continue
         edits = pair["edit_spans"]
-        # The text-conditioned row carries the target profile before the
-        # document, so the position cap counts both.
-        profile_ids = qwen_profile_ids(target_profile, qwen, keys) if _WORKER["text_profile"] else []
+        # The text-conditioned row carries every persona's target profile
+        # before the document, so the position cap counts both.
+        profile_ids = (qwen_profiles_ids(prepared.target_profiles, qwen, keys)
+                       if _WORKER["text_profile"] else [])
         document_tokens = len(profile_ids) + len(pair["input_ids"])
         if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
             counts["skipped_document_too_long"] += 1
@@ -696,13 +1261,21 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             continue
         record = {
             "source_index": int(row["_source_index"]), "document_id": document_id,
-            "input_profile_id": source_identity_, "label_profile_id": target_identity,
+            "input_profile_id": prepared.source_identity,
+            "label_profile_id": prepared.target_identity,
             "length": pair["length"], "input_ids": pair["input_ids"], "labels": pair["labels"],
             "target_input_ids": pair["target_input_ids"],
             "pii_positions": list(pair["pii_positions"].items()),
             "edit_spans": edits, "char_spans": pair["char_spans"],
             "source_text": source_text, "target_text": target_text,
         }
+        if per_persona:
+            # `render_replacements` records one span per replacement, in the
+            # order it rendered them, which is the slot order.
+            record["char_spans"] = [
+                {**span, "persona": int(slot.persona)}
+                for span, slot in zip(pair["char_spans"], prepared.slots, strict=True)
+            ]
         if _WORKER["text_profile"]:
             # -100 is the ignore index: the profile is context, never a gate
             # target. Spans and positions keep their document coordinates.
@@ -713,9 +1286,13 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
                 profile_length=len(profile_ids),
             )
         else:
-            record["encoder_input_ids"] = encoder_profile_ids(target_profile, encoder, keys)
+            record["encoder_input_ids"] = encoder_profile_ids(prepared.target_profile,
+                                                              encoder, keys)
         records[split].append(record)
         prefix = f"{split}/"
+        for key, value in prepared.counts.items():
+            counts[prefix + key] += value
+        bump(split, "max_personas", prepared.personas)
         counts[prefix + "documents"] += 1
         if profile_ids:
             counts[prefix + "profile_tokens"] += len(profile_ids)
@@ -724,21 +1301,11 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         counts[prefix + "source_tokens"] += len(pair["input_ids"])
         counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
         counts[prefix + "edit_spans"] += len(edits)
-        counts[prefix + f"source_profiles_{source_identity_.split(':', 1)[0]}"] += 1
-        counts[prefix + f"target_profiles_{target_identity.split(':', 1)[0]}"] += 1
-        groups = address_groups(slots)
-        counts[prefix + "address_slots"] += sum(group is not None for group in groups)
-        counts[prefix + "address_values"] += len({group for group in groups if group is not None})
         counts[prefix + "third_party_mapped_spans"] += plan_counts["third_party_mapped"]
         if len(pair["input_ids"]) != len(pair["target_input_ids"]):
             counts[prefix + "unequal_document_token_lengths"] += 1
         if not edits:
             counts[prefix + "copy_only_documents"] += 1
-        for shape in shapes:
-            # The weights are nominal: a shape naming a field either profile
-            # leaves unstated is never drawn, so only the build knows the mix.
-            if shape is not None:
-                counts[prefix + f"address_shape_{ADDRESS_SHAPE_INDEX[shape]}"] += 1
         for edit in edits:
             counts[prefix + f"field_{edit['pii_type']}"] += 1
             if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
@@ -844,7 +1411,9 @@ def build_template_profile_cache(
     max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
     single_persona: bool = False,
     ignore_personas: bool = False,
+    per_persona: bool = False,
     text_profile: bool = False,
+    max_target_redraws: int = MAX_TARGET_REDRAWS,
     limit_per_source: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
@@ -854,11 +1423,25 @@ def build_template_profile_cache(
     ``text_profile`` writes the text-conditioned generation: the target profile
     in Qwen tokens, closed by EOS, before each document in ``input_ids``, with
     no ModernBERT column (see :func:`text_profile_arrow_schema`).
+
+    ``per_persona`` writes the per-persona generation: one pair of profiles per
+    person in the document, sexes matched, formats transferred, and the person
+    recorded on every ``char_spans`` entry (see
+    :func:`per_persona_arrow_schema`). It is exclusive with the other two
+    persona policies, and under it a text-profile row carries every persona's
+    target profile.
     """
     from src.edit_regen.models.regen import RegenTokenizer
 
     if not sources or not subsets:
         raise ValueError("at least one template source and one profile subset are required")
+    policies = [name for name, chosen in (("single_persona", single_persona),
+                                          ("ignore_personas", ignore_personas),
+                                          ("per_persona", per_persona)) if chosen]
+    if len(policies) > 1:
+        raise ValueError(f"persona policies are exclusive; got {policies}")
+    if isinstance(max_target_redraws, bool) or int(max_target_redraws) < 1:
+        raise ValueError("max_target_redraws must be a positive integer")
     if not 0 <= int(validation_percent) < 100:
         raise ValueError("validation_percent must be in [0, 100)")
     if int(chunk_size) <= 0:
@@ -880,7 +1463,14 @@ def build_template_profile_cache(
         MODERNBERT_REPOSITORY, revision=MODERNBERT_REVISION, use_fast=True, padding_side="right"
     )
     shards_by_source = {source: template_shards(templates_root, source) for source in sources}
-    arrow_schema = text_profile_arrow_schema() if text_profile else natural_arrow_schema()
+    arrow_schema, algorithm = {
+        (False, False): (natural_arrow_schema, TEMPLATE_ALGORITHM),
+        (False, True): (text_profile_arrow_schema, TEXT_PROFILE_TEMPLATE_ALGORITHM),
+        (True, False): (per_persona_arrow_schema, PER_PERSONA_TEMPLATE_ALGORITHM),
+        (True, True): (per_persona_text_profile_arrow_schema,
+                       PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM),
+    }[(bool(per_persona), bool(text_profile))]
+    arrow_schema = arrow_schema()
     started = time.monotonic()
 
     with atomic_cache_directory(destination, force=force) as staging, \
@@ -901,6 +1491,8 @@ def build_template_profile_cache(
             "max_document_tokens": int(max_document_tokens),
             "single_persona": bool(single_persona),
             "ignore_personas": bool(ignore_personas),
+            "per_persona": bool(per_persona),
+            "max_target_redraws": int(max_target_redraws),
             "text_profile": bool(text_profile),
             "anglophone_profiles": int(anglophone_profiles),
             "anglophone_seed": int(anglophone_seed),
@@ -969,7 +1561,7 @@ def build_template_profile_cache(
         manifest = {
             "complete": True,
             "schema_version": NATURAL_SCHEMA_VERSION,
-            "algorithm": TEXT_PROFILE_TEMPLATE_ALGORITHM if text_profile else TEMPLATE_ALGORITHM,
+            "algorithm": algorithm,
             "build_command": build_command,
             "split_counts": dict(written),
             "seed": int(seed),
@@ -981,7 +1573,14 @@ def build_template_profile_cache(
                     "profile_tokenizer": "qwen",
                     "profile_separator_id": int(qwen.eos_token_id),
                     "input_layout": (
-                        "profile EOS document EOS; labels -100 over the profile and its "
+                        (
+                            "every persona's target profile, the subject's first, joined by "
+                            f"{PROFILE_PREFIX_SEPARATOR!r}, then one EOS, then the document "
+                            "and its EOS"
+                            if per_persona else
+                            "profile EOS document EOS"
+                        )
+                        + "; labels -100 over the profile and its "
                         "EOS; edit_spans and pii_positions in document coordinates"
                     ),
                 }
@@ -998,7 +1597,7 @@ def build_template_profile_cache(
                 "root": str(templates_root),
                 "language": language,
                 "possible_leak": False,
-                "subject_persona": None if ignore_personas else SUBJECT_PERSONA,
+                "subject_persona": None if (ignore_personas or per_persona) else SUBJECT_PERSONA,
                 "span_fields": SPAN_FIELDS,
                 "kept_fields": KEPT_FIELDS,
                 "address_shapes": [{"shape": shape, "weight": weight}
@@ -1011,7 +1610,68 @@ def build_template_profile_cache(
                 "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
                 "single_persona": bool(single_persona),
                 "ignore_personas": bool(ignore_personas),
+                "per_persona": bool(per_persona),
                 "text_profile": bool(text_profile),
+                **({
+                    "persona_policy": {
+                        "rule": (
+                            "one source and one target profile per person in the document, "
+                            "every identity distinct within the document; OpenPII personas "
+                            "are the upstream numbering and Privasis persona 1 is the "
+                            "subject, while Privasis persona 0 is split by the attribute "
+                            "key each annotation carries: a key with a role prefix is that "
+                            "role's person (therapist_name, therapist_email -> "
+                            "role:therapist) and a key that names only an attribute falls "
+                            "back to the value itself (value:<value>)"
+                        ),
+                        "catchall_labels": sorted(PRIVASIS_CATCHALL_LABELS),
+                        "span_persona": (
+                            "char_spans.persona numbers the people of one document, the "
+                            "subject at 1 and the rest by first appearance"
+                        ),
+                        "limitations": (
+                            "a list-valued Privasis key (children, attendees) maps several "
+                            "people to one role; a persona-0 kept AGE/SEX/IP item carries no "
+                            "attribute key and stays verbatim (filled.unattributed_kept); "
+                            "an email_regex match belonging to an organisation still receives "
+                            "a person's email"
+                        ),
+                    },
+                    "sex_policy": {
+                        "classes": [SEX_MALE, SEX_FEMALE, SEX_OTHER],
+                        "surface_forms": dict(sorted(SEX_CLASSES.items())),
+                        "source": (
+                            "matches the class the document states for that person, when it "
+                            "states one (statistics.sex_constrained_personas)"
+                        ),
+                        "target": "always matches the source profile's own class",
+                        "fills": (
+                            "a SEX/GENDER annotation is filled with the source profile's "
+                            "value on both sides (statistics.sex_fills), so it is a copy "
+                            "anchor and never an edit"
+                        ),
+                        "conflicts": (
+                            "a person annotated with two different classes takes the first "
+                            "(statistics.sex_conflicts)"
+                        ),
+                    },
+                    "format_transfer": {
+                        "fields": list(FORMAT_TRANSFER_FIELDS),
+                        "policy": (
+                            "the target value is written in the source value's format when "
+                            "their alphanumeric streams agree class for class, and a date is "
+                            "re-rendered in the source's order, separators and month spelling; "
+                            "otherwise the target keeps its own format "
+                            "(statistics.format_transfer_<field>_kept|fallback)"
+                        ),
+                        "date_orders": {template: list(orders)
+                                        for template, orders in DATE_ORDERS.items()},
+                        "slashed_date_orders": {subset: list(orders) for subset, orders
+                                                in SLASHED_DATE_ORDERS.items()},
+                        "day_first_anglophone_regions": sorted(DAY_FIRST_ANGLOPHONE_REGIONS),
+                    },
+                    "max_target_redraws": int(max_target_redraws),
+                } if per_persona else {}),
                 "birth_cue": BIRTH_CUE.pattern,
                 "birth_cue_window": BIRTH_CUE_WINDOW,
                 "limit_per_source": limit_per_source,
@@ -1033,6 +1693,14 @@ def build_template_profile_cache(
                 "cache_manifests": cache_manifests,
             },
             "profile_sampling": (
+                "uniform draws over every subset of the pool split matching the document's "
+                "split, one source and one target per person in the document, conditioned on "
+                "the required fields and sex being stated; the source matches the annotated "
+                "sex class and the target matches the source's; every identity in a document "
+                "is distinct; a target repeating any of its source's rendered values is "
+                f"redrawn up to {int(max_target_redraws)} times and the document is dropped "
+                "if none differs (skipped.no_distinct_target); no length filtering"
+                if per_persona else
                 "independent uniform draws over every subset of the pool split matching the "
                 "document's split, conditioned only on the required fields being stated; "
                 "distinct identities; no length filtering"
@@ -1051,6 +1719,9 @@ def build_template_profile_cache(
             "document_id": "<source>:<row_idx>:<source_id>",
             "source_index": "row ordinal over the concatenated source shards before filtering",
             "third_party_policy": (
+                "every mapped placeholder is an edit, and each persona the document "
+                "distinguishes is replaced by their own surrogate"
+                if per_persona else
                 "every mapped placeholder is an edit whatever persona it was "
                 "annotated to, so the personas share one source and one target profile"
                 if ignore_personas else
@@ -1063,7 +1734,8 @@ def build_template_profile_cache(
             "skipped": {key[len("skipped_"):]: int(value) for key, value in sorted(counts.items())
                         if key.startswith("skipped_")},
             "filled": {key: int(value) for key, value in sorted(counts.items())
-                       if key.startswith(("unmapped_", "third_party_mapped"))},
+                       if key.startswith(("unmapped_", "third_party_mapped",
+                                          "unattributed_kept"))},
             "statistics": statistics,
             "upsample_factor": int(upsample_factor),
             "max_required_upsample_factor": max(
@@ -1120,6 +1792,28 @@ class CachedTextProfileTemplateDataset(CachedTemplateProfileDataset):
                 "pii_positions": normalize_pii_positions(row["pii_positions"])}
 
 
+class CachedPerPersonaTemplateDataset(CachedTemplateProfileDataset):
+    """The reader over a per-persona cache: every span says whose it is.
+
+    Its rows differ from the v4 generation's by the ``persona`` field on every
+    ``char_spans`` entry, so the two readers refuse each other's caches and a
+    run cannot silently train the per-persona documents as if they were one
+    person's.
+    """
+
+    algorithm = PER_PERSONA_TEMPLATE_ALGORITHM
+    readable_algorithms = (PER_PERSONA_TEMPLATE_ALGORITHM,)
+    arrow_schema = staticmethod(per_persona_arrow_schema)
+
+
+class CachedPerPersonaTextProfileTemplateDataset(CachedTextProfileTemplateDataset):
+    """The per-persona cache with every persona's target profile in the row."""
+
+    algorithm = PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM
+    readable_algorithms = (PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM,)
+    arrow_schema = staticmethod(per_persona_text_profile_arrow_schema)
+
+
 __all__ = [
     "ADDRESS_SHAPES",
     "ADDRESS_SHAPE_FIELDS",
@@ -1129,21 +1823,48 @@ __all__ = [
     "DEFAULT_TEMPLATE_SOURCES",
     "KEPT_FIELDS",
     "KEPT_TYPES",
+    "MAX_TARGET_REDRAWS",
+    "PER_PERSONA_TEMPLATE_ALGORITHM",
+    "PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM",
+    "PRIVASIS_CATCHALL_LABELS",
+    "PROFILE_PREFIX_SEPARATOR",
+    "SEX_CLASSES",
+    "SEX_FEMALE",
+    "SEX_MALE",
+    "SEX_OTHER",
     "SPAN_FIELDS",
     "SUBJECT_PERSONA",
     "TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHMS",
     "TEXT_PROFILE_TEMPLATE_ALGORITHM",
+    "CachedPerPersonaTemplateDataset",
+    "CachedPerPersonaTextProfileTemplateDataset",
     "CachedTemplateProfileDataset",
     "CachedTextProfileTemplateDataset",
+    "PersonaPair",
+    "PreparedDocument",
     "ProfilePool",
     "Slot",
     "annotates_other_personas",
     "build_template_profile_cache",
     "document_split",
     "encoder_profile_ids",
+    "fill_slots",
     "materialize_pool",
+    "per_persona_arrow_schema",
+    "per_persona_text_profile_arrow_schema",
+    "persona_key",
+    "persona_numbers",
+    "persona_order",
+    "persona_sex",
+    "prepare_one_person",
+    "prepare_personas",
     "qwen_profile_ids",
+    "qwen_profiles_ids",
+    "render_persona_values",
+    "sample_persona_pair",
+    "sex_class",
+    "shared_slot_values",
     "text_profile_arrow_schema",
     "profile_cache_manifests",
     "plan_template",

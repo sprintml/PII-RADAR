@@ -31,8 +31,8 @@ from ..templates import (
 DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v4"
 # The wrapper forwards `"$@"` unchanged, so the entrypoint plus this process's
 # own arguments is the command that rebuilds the cache. Recording the
-# arguments matters: `--single-persona`, `--ignore-personas` and `--output`
-# are what tell three otherwise identical manifests apart.
+# arguments matters: `--single-persona`, `--ignore-personas`, `--per-persona`
+# and `--output` are what tell otherwise identical manifests apart.
 ENTRYPOINT = "bash bash_scripts/regen/precompute_template_profiles.bash"
 
 
@@ -87,15 +87,23 @@ def main() -> None:
         help="Drop documents whose source tokens times the upsample factor exceed this, so "
              "they fit Qwen3's positions; 0 keeps every document (default: %(default)s).",
     )
-    parser.add_argument(
+    # One document has one persona policy; the three were silently combinable
+    # before, and `--single-persona --ignore-personas` quietly meant the latter.
+    personas = parser.add_mutually_exclusive_group()
+    personas.add_argument(
         "--single-persona", action="store_true",
         help="Keep only templates whose every annotation belongs to the subject, so the "
              "document holds no third-party PII to copy.",
     )
-    parser.add_argument(
+    personas.add_argument(
         "--ignore-personas", action="store_true",
         help="Read every document as one person's: every mapped placeholder is an edit, so "
              "the personas a template tells apart share the source and target profile.",
+    )
+    personas.add_argument(
+        "--per-persona", action="store_true",
+        help="Give every person in the document their own source and target profile, with "
+             "matched sexes, transferred value formats and the person recorded on each span.",
     )
     parser.add_argument(
         "--text-profile", action="store_true",
@@ -122,7 +130,7 @@ def main() -> None:
         f"anglophone_profiles={args.anglophone_profiles:,} "
         f"upsample_factor={args.upsample_factor} "
         f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
-        f"personas={'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'} "
+        f"personas={'per persona' if args.per_persona else 'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'} "
         f"profile={'text prefix' if args.text_profile else 'ModernBERT column'}",
         flush=True,
     )
@@ -145,6 +153,7 @@ def main() -> None:
         max_document_tokens=args.max_document_tokens,
         single_persona=args.single_persona,
         ignore_personas=args.ignore_personas,
+        per_persona=args.per_persona,
         text_profile=args.text_profile,
         limit_per_source=args.limit_per_source,
         force=args.force,
@@ -153,6 +162,7 @@ def main() -> None:
     for split, statistics in manifest["statistics"].items():
         print(
             f"  {split}: {statistics.get('documents', 0):,} rows, "
+            f"{statistics.get('personas', 0):,} personas, "
             f"{statistics.get('edit_spans', 0):,} edit spans, "
             f"max {statistics.get('max_source_tokens', 0):,} source tokens, "
             f"max {statistics.get('max_document_tokens', 0):,} tokens, "
