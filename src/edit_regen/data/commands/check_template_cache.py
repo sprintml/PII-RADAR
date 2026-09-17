@@ -57,6 +57,15 @@ DATE_PROMOTION_BAND = (0.05, 0.30)
 # How many of the world's largest places count as "everybody's city" when asking
 # whether the gazetteer draw collapsed onto the capitals.
 TOP_CITIES = 50
+# The share of rendered `city` edits whose value is a gazetteer name. The plan
+# put this at 55%-65%, the resample share, on the assumption that the cities
+# left alone are Faker inventions. Only the generated anglophone rows' are: the
+# pool's own cities are drawn from real places and 43% (profiles) and 38%
+# (mockaroo) are gazetteer names before any resampling, against 0.5% of the
+# anglophone ones. Resampling six in ten takes those three to 77%, 75% and 60%,
+# so a cache mixing them lands between. The lower bound is what catches a
+# gazetteer that never loaded, which would leave the ~25%-30% baseline.
+CITY_GAZETTEER_BAND = (0.55, 0.85)
 
 
 @dataclass
@@ -200,7 +209,7 @@ def city_checks(city_values: Counter) -> list[Check]:
     concentrated = sum(count for value, count in city_values.items() if value in biggest)
     return [
         between("city edits drawn from the gazetteer", share(from_gazetteer, total),
-                0.55, 0.65, detail=f" of {total:,}"),
+                *CITY_GAZETTEER_BAND, detail=f" of {total:,}"),
         Check(
             f"city edits naming one of the world's {TOP_CITIES} largest",
             "no data" if total == 0 else f"{concentrated / total:.1%}",
