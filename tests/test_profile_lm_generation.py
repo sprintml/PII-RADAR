@@ -22,6 +22,10 @@ from src.edit_regen.evaluation.profile_lm import (
     sample_profile_token_ids,
     score_generations,
 )
+from src.edit_regen.evaluation.profile_lm_recovery import (
+    recover_cohort,
+    split_first_profile,
+)
 from src.edit_regen.trainer.reporting import profile_lm_validation_logs
 
 
@@ -448,3 +452,51 @@ def test_merging_shards_from_two_checkpoints_is_refused(tokenizer, tmp_path):
         paths.append(path)
     with pytest.raises(ValueError, match="one checkpoint"):
         merge_shard_metrics(paths)
+
+
+# --------------------------------------------------------------------------
+# Recovering the first profile from a run-on cohort
+# --------------------------------------------------------------------------
+
+
+def test_recovery_cuts_at_the_first_repeated_key_not_at_the_first_junk():
+    """The boundary is a repeated schema key, and junk before it survives.
+
+    Cutting on a malformed segment instead would delete exactly the mistakes
+    the format rates exist to measure.
+    """
+    text = (
+        "age:50; sex:female; Alabaster tombstone; country:PL; "
+        "city:Dobrowsk; age:56; region:PL"
+    )
+    recovered, record = split_first_profile(text, profile_keys=TEN_M_PROFILE_KEYS)
+    assert recovered == (
+        "age:50; sex:female; Alabaster tombstone; country:PL; city:Dobrowsk"
+    )
+    assert record["boundary"] == "repeated_key"
+    assert record["malformed_segments"] == 1
+
+
+def test_recovery_drops_the_half_written_field_when_nothing_repeats():
+    """No repeat means the cap cut a value in half; that segment is not a field."""
+    text = "age:50; sex:female; city:Dobrow"
+    recovered, record = split_first_profile(text, profile_keys=TEN_M_PROFILE_KEYS)
+    assert recovered == "age:50; sex:female"
+    assert record["boundary"] == "token_cap"
+    assert record["kept_fields"] == 2
+
+
+def test_recovered_run_on_scores_as_the_profile_it_started_with(tokenizer):
+    """A valid profile followed by a second one recovers to strictly valid."""
+    first = _render(0)
+    run_on = first + "; " + _render(1)
+    samples, recovery = recover_cohort(
+        [run_on], tokenizer, profile_keys=TEN_M_PROFILE_KEYS
+    )
+    assert recovery["boundary_repeated_key"] == 1
+    parsed = parse_generation(
+        samples[0], tokenizer, profile_keys=TEN_M_PROFILE_KEYS
+    )
+    assert parsed.text == first
+    assert parsed.eos_terminal
+    assert parsed.unordered_strict_generation_valid
