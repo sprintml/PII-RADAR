@@ -3,7 +3,7 @@
     # ReGen: the latent-conditioned editor, its DDIM prior and the VAE they share
     python -m src.edit_regen.hub.export --output hub/ReGen --device cuda:0
     # ReGen-Text: the text-conditioned editor and a pointer to the profile pool
-    python -m src.edit_regen.hub.export --regen outputs/regen/regen_text_eq_fft/model.pth --device cuda:0
+    python -m src.edit_regen.hub.export --regen outputs/regen/regen_text_mult_ip_10/model.pth --device cuda:0
 
 The variant follows the checkpoint's ``checkpoint_type``.  The exporter
 re-serializes the training envelopes (``model.pth``) into one
@@ -48,7 +48,7 @@ DEFAULT_DDIM = "outputs/profile_ddim/ddim_10M_big_smooth/model.pth"
 VAE_ROOT = Path("outputs/profile_reconstruction")
 DEFAULT_OUTPUT = "hub/ReGen"
 # The released ReGen-Text: the dense text-conditioned editor.
-DEFAULT_TEXT_REGEN = "outputs/regen/regen_text_eq_fft/model.pth"
+DEFAULT_TEXT_REGEN = "outputs/regen/regen_text_mult_ip_10/model.pth"
 DEFAULT_TEXT_OUTPUT = "hub/ReGen-Text"
 # The 10M pool cache: layout prior for ReGen, profile pool for ReGen-Text.
 DEFAULT_POOL = (
