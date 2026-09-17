@@ -100,6 +100,13 @@ evaluation:
     # shard per rank, readable back as one dataset for field-correctness and
     # diversity work that should not have to sample again.
     samples_path: null
+    # Point every shard of a sharded run at one cohort built beforehand with
+    # `python -m src.edit_regen.evaluation.profile_lm reference`. The cohort is
+    # a deterministic stride over a fixed dataset, so each shard would
+    # otherwise repeat the identical single-threaded decode and parse -- at 32
+    # shards that was most of the job. Null keeps the in-process build, which
+    # is what an unsharded run or an in-loop validation wants.
+    reference_cohort_path: null
     format_inventories:
       - data/format_inventory/ten_m_ours_1m.json
       - data/format_inventory/ten_m_mockaroo_1m.json

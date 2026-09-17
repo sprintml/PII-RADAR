@@ -23,7 +23,9 @@ things are specific to this model:
 
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -355,6 +357,158 @@ def build_reference_cohort(
     return reference, collisions, parsed_rows
 
 
+REFERENCE_COHORT_VERSION = 1
+
+
+def save_reference_cohort(
+    path: str | Path,
+    *,
+    reference: ReferenceCalibration,
+    collisions: CollisionIndex,
+    reference_format: Mapping[str, float],
+    profile_keys: Sequence[str],
+    count: int,
+    format_inventories: Sequence[str] | None,
+) -> Path:
+    """Persist one built cohort so the shards do not each rebuild it.
+
+    The cohort is a deterministic stride over a fixed dataset at a fixed
+    count, so every shard of a run computes the identical thing -- at 32
+    shards that is 32x the same single-threaded decode and parse, and it
+    dominated the job.  Writing it once turns that into one read.
+
+    Only derived state is stored: keyed hashes and counters, never a profile's
+    tokens or text, which is the same guarantee the shard metrics documents
+    already make.  The format summary is stored alongside because it depends
+    on which inventories scored it, and the inventory list is recorded so a
+    reader cannot silently pair one run's cohort with another's scorer.
+    """
+    payload = {
+        "version": REFERENCE_COHORT_VERSION,
+        "kind": "profile_lm_reference_cohort",
+        "profile_keys": list(profile_keys),
+        "requested_profiles": int(count),
+        "reference_profiles": int(reference.profiles),
+        "format_inventories": list(format_inventories or []),
+        "reference_state": reference.to_state(),
+        "collision_state": collisions.to_state(),
+        "format_reference": dict(reference_format),
+    }
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".partial")
+    # gzip because the collision index is one posting list per field value:
+    # ~20k profiles x 21 fields of digests is tens of megabytes as plain JSON.
+    with gzip.open(temporary, "wt", encoding="utf-8") as handle:
+        json.dump(payload, handle, sort_keys=True, allow_nan=False)
+    os.replace(temporary, destination)
+    return destination
+
+
+def load_reference_cohort(
+    path: str | Path,
+    *,
+    profile_keys: Sequence[str],
+    count: int,
+    format_inventories: Sequence[str] | None,
+    hash_key: bytes | str = PROFILE_LM_HASH_KEY,
+    near_collision_threshold: int = 16,
+) -> tuple[ReferenceCalibration, CollisionIndex, dict[str, float]]:
+    """Read a saved cohort, refusing one that does not match this run.
+
+    A cohort built over different fields, a different number of profiles or a
+    different format inventory would silently change every rate it calibrates,
+    so each is checked rather than assumed.  The hash-key and serialization
+    identity is checked by ``merge_states`` itself.
+    """
+    with gzip.open(Path(path), "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    if payload.get("kind") != "profile_lm_reference_cohort":
+        raise ValueError(f"{path} is not a profile-LM reference cohort")
+    if int(payload.get("version", 0)) != REFERENCE_COHORT_VERSION:
+        raise ValueError(
+            f"{path} was written by reference-cohort version "
+            f"{payload.get('version')!r}, not {REFERENCE_COHORT_VERSION}"
+        )
+    if tuple(payload["profile_keys"]) != tuple(profile_keys):
+        raise ValueError(
+            f"{path} calibrates a different field vocabulary than this run"
+        )
+    if int(payload["requested_profiles"]) != int(count):
+        raise ValueError(
+            f"{path} holds {payload['requested_profiles']} reference profiles, "
+            f"but this run asked for {int(count)}; a different cohort size is a "
+            "different calibration"
+        )
+    if list(payload["format_inventories"]) != list(format_inventories or []):
+        raise ValueError(
+            f"{path} was scored with a different format inventory than this run"
+        )
+    reference = ReferenceCalibration.merge_states(
+        [payload["reference_state"]], hash_key=hash_key
+    )
+    collisions = CollisionIndex.merge_states(
+        [payload["collision_state"]], hash_key=hash_key
+    )
+    if collisions.near_collision_threshold != int(near_collision_threshold):
+        raise ValueError(
+            f"{path} indexes near collisions at "
+            f"{collisions.near_collision_threshold}, not {int(near_collision_threshold)}"
+        )
+    return reference, collisions, dict(payload["format_reference"])
+
+
+def build_configured_reference_cohort(
+    config: Mapping[str, Any] | DictConfig,
+    *,
+    output_path: str | Path,
+    reference_profiles: int,
+    format_inventories: Sequence[str] | None = None,
+    near_collision_threshold: int = 16,
+) -> dict[str, Any]:
+    """Build the shared cohort once, from the run's own configured caches."""
+    from src.edit_regen.config import args_from_config
+    from src.edit_regen.data import DataMode, build_data_bundle
+    from src.edit_regen.data.profiles.lm import load_profile_lm_tokenizer
+
+    started = time.perf_counter()
+    cpu_overrides = {"use_cpu": True} if not torch.cuda.is_available() else {}
+    _, data_args, _ = args_from_config(config, **cpu_overrides)
+    data_args.tasks = data_args.eval_tasks
+    data_args.num_samples = None
+    data_args.is_test = True
+    # No model is loaded: the cohort is real profiles read out of the cache.
+    tokenizer = load_profile_lm_tokenizer()
+    dataset = build_data_bundle(data_args, tokenizer, mode=DataMode.TEXT).dataset
+    profile_keys = resolve_generation_keys(dataset)
+    reference, collisions, parsed = build_reference_cohort(
+        dataset,
+        tokenizer,
+        profile_keys=profile_keys,
+        count=int(reference_profiles),
+        near_collision_threshold=int(near_collision_threshold),
+    )
+    fields = [field for field in TEN_M_IDENTIFIER_FIELDS if field in set(profile_keys)]
+    reference_format, _ = field_format_summary(
+        parsed, fields, load_format_scorer(format_inventories), prefix=FORMAT_PREFIX
+    )
+    destination = save_reference_cohort(
+        output_path,
+        reference=reference,
+        collisions=collisions,
+        reference_format=reference_format,
+        profile_keys=profile_keys,
+        count=int(reference_profiles),
+        format_inventories=format_inventories,
+    )
+    return {
+        "path": str(destination.resolve()),
+        "profile_keys": list(profile_keys),
+        "reference_profiles": int(reference.profiles),
+        "elapsed_seconds": time.perf_counter() - started,
+    }
+
+
 def score_generations(
     samples: Sequence[Sequence[int]],
     tokenizer: PreTrainedTokenizerBase,
@@ -363,6 +517,7 @@ def score_generations(
     reference: ReferenceCalibration,
     collisions: CollisionIndex | None = None,
     reference_profiles: Sequence[ParsedProfile] = (),
+    reference_format: Mapping[str, float] | None = None,
     scorer=None,
     hash_key: bytes | str = PROFILE_LM_HASH_KEY,
     near_collision_threshold: int = 16,
@@ -409,16 +564,19 @@ def score_generations(
     format_metrics, _ = field_format_summary(
         parsed_samples, fields, scorer, prefix=FORMAT_PREFIX
     )
-    reference_format: dict[str, float] = {}
-    if reference_profiles:
-        reference_format, _ = field_format_summary(
-            list(reference_profiles), fields, scorer, prefix=FORMAT_PREFIX
-        )
+    # A shared cohort hands its reference summary in already scored; only a
+    # run that built its own cohort in process has profiles to score here.
+    if reference_format is None:
+        reference_format = {}
+        if reference_profiles:
+            reference_format, _ = field_format_summary(
+                list(reference_profiles), fields, scorer, prefix=FORMAT_PREFIX
+            )
     return {
         "generation": metrics.finalize(),
         "generation_state": metrics.to_state() if include_state else None,
         "format": format_metrics,
-        "format_reference": reference_format,
+        "format_reference": dict(reference_format),
         "sample_count": len(parsed_samples),
         "collision_evaluated": collision_evaluated,
         "collision_reference_profiles": (
@@ -459,6 +617,7 @@ def evaluate_configured_profile_lm(
     shard_count: int = 1,
     format_inventories: Sequence[str] | None = None,
     samples_path: str | Path | None = None,
+    reference_cohort_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Sample a trained profile LM and score the cohort.
 
@@ -515,9 +674,22 @@ def evaluate_configured_profile_lm(
         data_args, tokenizer, mode=DataMode.TEXT
     ).dataset
     profile_keys = resolve_generation_keys(dataset)
-    reference, collisions, reference_parsed = build_reference_cohort(
-        dataset, tokenizer, profile_keys=profile_keys, count=int(reference_profiles)
-    )
+    if reference_cohort_path is not None:
+        # Built once by `python -m ...profile_lm reference`; every shard of a
+        # run reads the same file rather than repeating the same
+        # single-threaded decode and parse.
+        reference, collisions, reference_format = load_reference_cohort(
+            reference_cohort_path,
+            profile_keys=profile_keys,
+            count=int(reference_profiles),
+            format_inventories=format_inventories,
+        )
+        reference_parsed = ()
+    else:
+        reference, collisions, reference_parsed = build_reference_cohort(
+            dataset, tokenizer, profile_keys=profile_keys, count=int(reference_profiles)
+        )
+        reference_format = None
 
     # Contiguous slices, so the shards together are exactly the cohort and
     # every generation carries its index in the unsharded cohort.
@@ -552,6 +724,7 @@ def evaluate_configured_profile_lm(
             reference=reference,
             collisions=collisions,
             reference_profiles=reference_parsed,
+            reference_format=reference_format,
             scorer=load_format_scorer(format_inventories),
             # Only a sharded run needs to merge; an unsharded one is whole.
             include_state=int(shard_count) > 1,
@@ -587,6 +760,11 @@ def evaluate_configured_profile_lm(
                 "shard_index": int(shard_index),
                 "shard_count": int(shard_count),
                 "reference_profiles": int(reference.profiles),
+                "reference_cohort_path": (
+                    str(Path(reference_cohort_path).resolve())
+                    if reference_cohort_path is not None
+                    else None
+                ),
             },
             "elapsed_seconds": time.perf_counter() - started,
         }
@@ -676,15 +854,64 @@ def _merge_command(argv: Sequence[str] | None = None) -> int:
             "shard files as one dataset."
         ),
     )
-    parser.add_argument("command", choices=["merge"])
-    parser.add_argument(
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    merge = commands.add_parser(
+        "merge", help="Reduce a sharded run into one metrics document."
+    )
+    merge.add_argument(
         "--shards",
         required=True,
         help="Glob over the shard metrics documents, e.g. "
         "'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'.",
     )
-    parser.add_argument("--output", default=None, help="Where to write the merge.")
+    merge.add_argument("--output", default=None, help="Where to write the merge.")
+
+    cohort = commands.add_parser(
+        "reference",
+        help=(
+            "Build the shared reference cohort once, before a sharded run. "
+            "Every shard then reads it instead of rebuilding the same "
+            "single-threaded decode and parse."
+        ),
+    )
+    cohort.add_argument("--output", required=True, help="Where to write the cohort.")
+    cohort.add_argument("--reference-profiles", type=int, default=20000)
+    cohort.add_argument(
+        "--override",
+        action="append",
+        default=[],
+        help="A Hydra override, repeatable (e.g. preset=profile_lm/smollm_135m).",
+    )
+    cohort.add_argument(
+        "--format-inventory",
+        action="append",
+        default=None,
+        help="A mined-format inventory, repeatable. Defaults to the ten_m pair.",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "reference":
+        from src.edit_regen.config._argument_parsing import compose_config
+
+        inventories = args.format_inventory
+        if inventories is None:
+            inventories = [
+                "data/format_inventory/ten_m_ours_1m.json",
+                "data/format_inventory/ten_m_mockaroo_1m.json",
+            ]
+        summary = build_configured_reference_cohort(
+            compose_config(config_name="evaluate", overrides=list(args.override)),
+            output_path=args.output,
+            reference_profiles=int(args.reference_profiles),
+            format_inventories=inventories,
+        )
+        print(
+            f"Built {summary['reference_profiles']} reference profiles -> "
+            f"{summary['path']} in {summary['elapsed_seconds']:.0f}s"
+        )
+        return 0
 
     paths = sorted(globmodule.glob(args.shards))
     if not paths:
@@ -716,6 +943,10 @@ if __name__ == "__main__":  # pragma: no cover - CLI entry point
 
 __all__ = [
     "FORMAT_PREFIX",
+    "REFERENCE_COHORT_VERSION",
+    "build_configured_reference_cohort",
+    "load_reference_cohort",
+    "save_reference_cohort",
     "PROFILE_LM_GENERATION_SCHEMA",
     "GeneratedProfileSink",
     "merge_shard_metrics",

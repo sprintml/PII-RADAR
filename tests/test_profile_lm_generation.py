@@ -8,12 +8,17 @@ from src.edit_regen.data.profiles.lm import load_profile_lm_tokenizer
 from src.edit_regen.data.profiles.serialization import render_profile
 from src.edit_regen.evaluation.generation import (
     CollisionIndex,
+    field_format_summary,
     GenerationMetrics,
     ReferenceCalibration,
     parse_profile_text,
 )
+from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS
 from src.edit_regen.evaluation.profile_lm import (
+    FORMAT_PREFIX,
     PROFILE_LM_GENERATION_SCHEMA,
+    load_reference_cohort,
+    save_reference_cohort,
     PROFILE_LM_HASH_KEY,
     GeneratedProfileSink,
     merge_shard_metrics,
@@ -500,3 +505,73 @@ def test_recovered_run_on_scores_as_the_profile_it_started_with(tokenizer):
     assert parsed.text == first
     assert parsed.eos_terminal
     assert parsed.unordered_strict_generation_valid
+
+
+# --------------------------------------------------------------------------
+# The shared reference cohort
+# --------------------------------------------------------------------------
+
+
+def test_saved_cohort_scores_identically_to_the_one_built_in_process(
+    tokenizer, tmp_path
+):
+    """A shard that loads the cohort must get the same answer as one that builds it.
+
+    This is the whole point of sharing it: 32 shards were each repeating the
+    same deterministic decode and parse, so the saved cohort has to be
+    indistinguishable from the built one, not merely close.
+    """
+    reference, collisions, profiles = _reference(tokenizer)
+    fields = [field for field in TEN_M_IDENTIFIER_FIELDS if field in TEN_M_PROFILE_KEYS]
+    reference_format, _ = field_format_summary(
+        profiles, fields, None, prefix=FORMAT_PREFIX
+    )
+    samples = [_sample_ids(tokenizer, _render(index)) for index in range(4)]
+
+    built = score_generations(
+        samples, tokenizer, profile_keys=TEN_M_PROFILE_KEYS,
+        reference=reference, collisions=collisions, reference_profiles=profiles,
+    )
+
+    path = save_reference_cohort(
+        tmp_path / "cohort.json.gz",
+        reference=reference, collisions=collisions,
+        reference_format=reference_format,
+        profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles),
+        format_inventories=None,
+    )
+    loaded_reference, loaded_collisions, loaded_format = load_reference_cohort(
+        path, profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles),
+        format_inventories=None,
+    )
+    shared = score_generations(
+        samples, tokenizer, profile_keys=TEN_M_PROFILE_KEYS,
+        reference=loaded_reference, collisions=loaded_collisions,
+        reference_profiles=(), reference_format=loaded_format,
+    )
+
+    assert shared["generation"] == built["generation"]
+    assert shared["format"] == built["format"]
+    assert shared["format_reference"] == built["format_reference"]
+    assert shared["collision_evaluated"] == built["collision_evaluated"]
+
+
+def test_a_cohort_of_a_different_size_or_inventory_is_refused(tokenizer, tmp_path):
+    """Silently pairing a run with someone else's calibration would move every rate."""
+    reference, collisions, profiles = _reference(tokenizer)
+    path = save_reference_cohort(
+        tmp_path / "cohort.json.gz",
+        reference=reference, collisions=collisions, reference_format={},
+        profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles),
+        format_inventories=["a.json"],
+    )
+    with pytest.raises(ValueError, match="reference profiles"):
+        load_reference_cohort(
+            path, profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles) + 1,
+            format_inventories=["a.json"],
+        )
+    with pytest.raises(ValueError, match="format inventory"):
+        load_reference_cohort(
+            path, profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles),
+            format_inventories=["b.json"],
+        )

@@ -55,6 +55,11 @@ def _evaluate_profile_lm(config: DictConfig, options, *, checkpoint: str | None)
             if settings.get("samples_path") is not None
             else None
         ),
+        reference_cohort_path=(
+            str(settings["reference_cohort_path"])
+            if settings.get("reference_cohort_path") is not None
+            else None
+        ),
     )
     validity = result["generation"]["validity"]
     collisions = result["generation"]["collisions"]
