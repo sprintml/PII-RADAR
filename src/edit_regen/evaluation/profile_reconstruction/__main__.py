@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     if args.command == "decode":
-        from src.edit_regen.config import compose_config
+        from src.edit_regen.config import compose_config, with_run_model_config
 
         from .decode import CONFIG_NAME, decode
 
@@ -115,6 +115,9 @@ def main(argv: list[str] | None = None) -> None:
         if invalid:
             raise SystemExit(f"Hydra overrides must be KEY=VALUE; got {invalid}")
         config = compose_config(config_name=CONFIG_NAME, overrides=args.overrides)
+        # The checkpoint's own run config builds the model; the preset only
+        # selects the cohort to decode.
+        config = with_run_model_config(config, overrides=args.overrides)
         decode(
             config,
             shard_rank=args.shard_rank,

@@ -388,3 +388,94 @@ def test_list_params_groups_match_the_config_tree():
     assert "scratch" in groups["model/encoder"]
     # Shared parents are not selectable options.
     assert "trainer" not in groups
+
+
+def _saved_run(tmp_path, *, overrides):
+    """Write a training run's resolved_config.yaml, as save_args writes it."""
+    from omegaconf import OmegaConf
+
+    from src.edit_regen.config import RESOLVED_CONFIG_FILENAME, config_to_dict
+
+    run = compose_config(overrides=[*overrides, f"trainer.output_dir={tmp_path}"])
+    OmegaConf.save(
+        OmegaConf.create(config_to_dict(run)), tmp_path / RESOLVED_CONFIG_FILENAME
+    )
+    return run
+
+
+def test_evaluation_rebuilds_the_model_from_the_run_it_scores(tmp_path):
+    """The preset picks the benchmark; the run's own config picks the model."""
+    from src.edit_regen.config import with_run_model_config
+
+    _saved_run(
+        tmp_path,
+        overrides=[
+            "preset=regen/text_profile_ctc",
+            "model.architecture.upsample_factor=10",
+            "model.lora.rank=64",
+            "model.lora.alpha=64.0",
+            "model/trainable=full_decoder_heads",
+        ],
+    )
+    # The eval side composes the preset's defaults: factor 2, and the LoRA
+    # topology the preset names rather than the one that was trained.
+    composed = compose_config(
+        config_name="evaluate",
+        overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
+    )
+    assert composed.model.architecture.upsample_factor == 2
+
+    restored = with_run_model_config(composed, overrides=[])
+    model_args, _, _ = args_from_config(restored)
+    assert model_args.upsample_factor == 10
+    assert restored.model.lora.rank == 64
+    assert restored.model.lora.alpha == pytest.approx(64.0)
+    assert list(restored.model.trainable.components) == [
+        "full_decoder",
+        "copy_gate",
+        "frame_expand",
+    ]
+    # Only the model moves: the evaluation and data sections stay the caller's.
+    assert restored.evaluation.target_ckpt_path == composed.evaluation.target_ckpt_path
+    assert restored.data.tasks == composed.data.tasks
+
+
+def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_path):
+    from src.edit_regen.config import run_config_path, with_run_model_config
+
+    _saved_run(
+        tmp_path,
+        overrides=["preset=regen/base", "model.architecture.upsample_factor=10"],
+    )
+    # A snapshot lives one directory below the run's resolved config.
+    snapshot = tmp_path / "best_validation"
+    snapshot.mkdir()
+    assert run_config_path(snapshot / "model.pth") == (
+        tmp_path / "resolved_config.yaml"
+    )
+
+    composed = compose_config(
+        config_name="evaluate",
+        overrides=[
+            "preset=regen/base",
+            f"evaluation.target_ckpt_path={snapshot / 'model.pth'}",
+            "model.architecture.upsample_factor=3",
+        ],
+    )
+    restored = with_run_model_config(
+        composed, overrides=["model.architecture.upsample_factor=3"]
+    )
+    # Named on the command line, so it survives; everything else is the run's.
+    assert restored.model.architecture.upsample_factor == 3
+    assert restored.model.architecture.llm_name == "profile_conditioned_regen_qwen3"
+
+
+def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):
+    from src.edit_regen.config import with_run_model_config
+
+    composed = compose_config(
+        config_name="evaluate",
+        overrides=["preset=regen/base", f"trainer.output_dir={tmp_path}"],
+    )
+    restored = with_run_model_config(composed, overrides=[])
+    assert restored.model == composed.model

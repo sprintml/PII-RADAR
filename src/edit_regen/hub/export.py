@@ -739,10 +739,15 @@ def _cpu_overrides(device: torch.device) -> list[str]:
 
 
 def _load_reference(overrides: list[str], regen_path: str | Path, device: torch.device):
-    from src.edit_regen.config import args_from_config, compose_config
+    from src.edit_regen.config import (
+        args_from_config,
+        compose_config,
+        with_run_model_config,
+    )
     from src.edit_regen.evaluation.regen.configured import load_evaluation_model
 
     config = compose_config("evaluate", overrides)
+    config = with_run_model_config(config, overrides=overrides)
     model_args, _, training_args = args_from_config(config)
     reference, _, _ = load_evaluation_model(
         config, model_args=model_args, training_args=training_args, target_ckpt_path=str(regen_path), seed=42

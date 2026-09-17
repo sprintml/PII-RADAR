@@ -152,6 +152,20 @@ def test_sidecar_metadata_records_the_objective_contract():
     assert json.loads(json.dumps(metadata)) == metadata
 
 
+def test_the_final_checkpoint_carries_the_same_sidecar(tmp_path):
+    """The benchmarks score <run>/model.pth, not the validation snapshot."""
+    from src.edit_regen.trainer.profile_conditioned_regen import (
+        ProfileConditionedReGenTrainer,
+    )
+
+    model = _Model()
+    trainer = object.__new__(ProfileConditionedReGenTrainer)
+    trainer._adapter_model = lambda: model
+    sidecar = trainer.finalize_training_artifacts(tmp_path / "model.pth")
+    assert sidecar == tmp_path / "replacement_objective.json"
+    assert json.loads(sidecar.read_text()) == replacement_metadata(model)
+
+
 def _callback(**kwargs):
     return ReplacementValidationCallback(
         SimpleNamespace(),

@@ -14,6 +14,7 @@ from omegaconf import DictConfig
 from ._argument_parsing import config_to_dict
 from ._argument_helpers import args_from_config
 from ._argument_types import TextDataArguments, TextModelArguments, TextTrainingArguments
+from ._run_config import RESOLVED_CONFIG_FILENAME
 
 
 def parse_args(
@@ -62,7 +63,7 @@ def save_args(
         handle.write("\n")
     os.replace(temporary, output_path)
     if resolved_config is not None:
-        resolved_path = output_dir / "resolved_config.yaml"
+        resolved_path = output_dir / RESOLVED_CONFIG_FILENAME
         resolved_payload = config_to_dict(resolved_config)
         resolved_temporary = resolved_path.with_suffix(".yaml.tmp")
         # Avoid importing OmegaConf at module import time to keep import latency small.

@@ -346,7 +346,7 @@ and the same evaluation commands apply with `preset=regen/naive_ctc`.
 ```bash
 bash bash_scripts/train.bash preset=regen/naive_ctc
 python -m src.edit_regen.evaluate preset=regen/naive_ctc evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/regen_naive_ctc/best_validation/model.pth
+  evaluation.target_ckpt_path=outputs/regen/regen_naive_ctc/model.pth
 ```
 
 ### Text-profile conditioning: the profile in the row
@@ -381,7 +381,7 @@ bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-
   --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/best_validation/model.pth
+  evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/model.pth
 ```
 
 `preset=regen/text_profile_ctc_upsample10` is the same run with ten CTC frames
@@ -537,7 +537,9 @@ cannot score this recipe. `trainer/regen=base` instead runs
 source-coordinate detection on AI4Privacy English validation every
 `trainer.replacement_eval_steps` steps and writes the best eligible checkpoint
 to `<output_dir>/best_validation` with a `replacement_objective.json` sidecar
-recording the objective, upsample factor and decoder. A threshold whose FPR is at least 0.98 or
+recording the objective, upsample factor and decoder; the run's final
+`model.pth` gets the same sidecar, so the benchmarks score it under the same
+refusal. A threshold whose FPR is at least 0.98 or
 whose recall is at most 0.005 is a failed detector and is never eligible, even
 when its F1 is high on a PII-dense benchmark. A persistent gate or empty
 replacement collapse never truncates the run; each one is appended to
@@ -551,26 +553,26 @@ Evaluate a trained checkpoint with `evaluation.phase`:
 # Detection over a threshold grid, on the validation task only.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
 
 # Detection plus end-to-end variable-length regeneration.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=paired \
-  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth \
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
   evaluation.paired_cache=data/profile_conditioned_500k/dclm_500k_v5
 
 # Fixed-threshold detection across the transfer benchmarks.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=detection \
-  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 
 # One task at a time, so a sweep can run one GPU per benchmark. AI4Privacy
 # scores under this phase too, but only when it is named.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=detection \
   'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
-  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 ```
 
 `phase=paired` reads the checkpoint's `replacement_objective.json` and refuses
@@ -833,6 +835,20 @@ default preset and derives `evaluation.target_ckpt_path` from
 DDIM options live directly under `evaluation`; the profile-reconstruction
 evaluator reads `evaluation.reconstruction`, whose `output_dir` is derived the
 same way.
+
+The preset's *model* sections are not what gets built. Before any evaluator
+constructs a model, every `model.*` section is replaced by the one in the
+`resolved_config.yaml` saved beside `evaluation.target_ckpt_path`, and the
+substitution is printed field by field. A run that trained at a different
+`upsample_factor`, LoRA rank or trainable set than its preset's default
+therefore evaluates as itself, and no eval command has to replay training
+leaves on its command line. What the preset still decides is everything
+outside `model.*`: which benchmark to score, how it is tokenized, where the
+metrics go. Naming a `model.*` override explicitly still wins -- use it for
+host-dependent settings such as `model.architecture.attn_implementation`, not
+to reconstruct a topology. A checkpoint with no `resolved_config.yaml` beside
+it (an export, a hand-copied file) warns and falls back to the composed
+preset, which must then match how it was trained.
 
 ## Evaluating a profile-reconstruction run
 

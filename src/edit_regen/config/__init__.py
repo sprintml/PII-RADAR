@@ -1,6 +1,7 @@
 """Public configuration APIs for Edit ReGen."""
 
 from .arguments import (
+    RESOLVED_CONFIG_FILENAME,
     DataArguments,
     DecoderLoRAConfig,
     ModelArguments,
@@ -24,11 +25,14 @@ from .arguments import (
     profile_encoder_config_from_config,
     profile_projector_config_from_config,
     profile_vae_config_from_config,
+    run_config_path,
     trainable_components_config_from_config,
     save_args,
+    with_run_model_config,
 )
 
 __all__ = [
+    "RESOLVED_CONFIG_FILENAME",
     "DataArguments",
     "DecoderLoRAConfig",
     "ModelArguments",
@@ -52,6 +56,8 @@ __all__ = [
     "profile_encoder_config_from_config",
     "profile_projector_config_from_config",
     "profile_vae_config_from_config",
+    "run_config_path",
     "trainable_components_config_from_config",
     "save_args",
+    "with_run_model_config",
 ]

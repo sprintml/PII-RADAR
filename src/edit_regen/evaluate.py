@@ -8,7 +8,7 @@ from pathlib import Path
 import hydra
 from omegaconf import DictConfig
 
-from src.edit_regen.config import experiment_name
+from src.edit_regen.config import experiment_name, with_run_model_config
 from src.edit_regen.evaluation.ddim import (
     evaluate_configured_profile_ddim,
     shard_path,
@@ -90,6 +90,10 @@ def _evaluate_profile_lm(config: DictConfig, options, *, checkpoint: str | None)
 
 def evaluate(config: DictConfig) -> Path:
     """Evaluate one composed experiment and persist its metrics."""
+    # The preset decides what to score; the run being scored decides what the
+    # model is, so every model.* section comes from the resolved config saved
+    # beside its checkpoint rather than from the preset's defaults.
+    config = with_run_model_config(config)
     options = config.evaluation
     phase = str(options.get("phase", "regen"))
     if phase not in ("regen", *_DETECTION_PHASES):

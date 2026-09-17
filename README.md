@@ -88,7 +88,7 @@ bash bash_scripts/train.bash preset=regen/base \
 # Its detection/regeneration evaluation phases.
 python -m src.edit_regen.evaluate preset=regen/base \
   evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/<run>/best_validation/model.pth
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 ```
 
 Training uses one root config that selects a complete `preset`. Every setting

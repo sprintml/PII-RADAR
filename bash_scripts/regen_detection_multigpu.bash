@@ -11,22 +11,21 @@
 #   bash bash_scripts/regen_detection_multigpu.bash experiment_name=regen_ignore \
 #       evaluation.output_dir=evaluation_outputs/regen_ignore_detection  # one node
 #
-# Naming experiment_name= is enough: the preset a run trained under is a
-# Hydra composition, not a field the run's own resolved_config.yaml records,
-# but every preset derived from regen/base (detection, ignore,
-# replacement_warmup, init_warmed_up, ...) shares regen/base's
-# model.architecture.llm_name, and each standalone preset (naive_ctc,
-# text_profile_ctc) has its own -- so llm_name alone picks the right eval
-# preset. model.trainable.components and model.lora.{rank,alpha} are read as
-# leaf values from the same resolved_config.yaml, not reselected by group
-# name, because an ablation run (a full-fine-tune variant, a different LoRA
-# rank, ...) can override those fields on top of a preset's default group,
-# and the checkpoint's decoder_state or LoRA shapes must then match what
-# gets built, not what the named group alone would produce.
-# evaluation.target_ckpt_path prefers the run's best_validation checkpoint
-# when one was written. Pass preset=, model.trainable.components=,
-# model.lora.rank=/model.lora.alpha= and/or evaluation.target_ckpt_path=
-# directly to skip any of this and use exactly what you name.
+# Naming experiment_name= is enough. The model itself is not composed here:
+# `src.edit_regen.evaluate` rebuilds every model.* section from the
+# resolved_config.yaml the run saved beside its checkpoint, so the topology,
+# upsample factor, LoRA shape and trainable set are the ones that were
+# trained, whatever the preset defaults to. What the preset still decides is
+# the data section the benchmarks are tokenized under, and that follows
+# model.architecture.llm_name: every preset derived from regen/base
+# (detection, ignore, replacement_warmup, init_warmed_up, ...) shares
+# regen/base's llm_name, and each standalone preset (naive_ctc,
+# text_profile_ctc) has its own.
+# evaluation.target_ckpt_path is the run's final checkpoint,
+# outputs/regen/<run>/model.pth, not the best_validation snapshot: the
+# snapshot is a mid-training pick on the validation objective, and what gets
+# benchmarked is the model the run ended at. Pass preset= and/or
+# evaluation.target_ckpt_path= directly to use exactly what you name.
 #
 # This is the detection counterpart of ddim_generate_multigpu.bash and takes
 # the same place in a launcher invocation: no torchrun, no collectives, one
@@ -58,16 +57,11 @@ if [[ $# -eq 0 ]]; then
     exit 2
 fi
 
-# Resolve preset=, model.trainable.components=, model.lora.{rank,alpha}=
-# and evaluation.target_ckpt_path= from experiment_name=, unless the caller
-# already named them. llm_name alone picks the eval preset (see the header
-# comment); components/rank/alpha are pinned as leaf values, not by
-# reselecting a named model/trainable or model/lora group, because an
-# ablation run can override those fields on top of a group's default (a
-# lora/rank8 group whose rank was itself overridden to 64 at train time, for
-# instance) and the group name alone would silently rebuild the wrong
-# topology. dropout and targets are fixed elsewhere in the codebase
-# (DecoderLoRAConfig.validate), so they need no override.
+# Resolve preset= and evaluation.target_ckpt_path= from experiment_name=,
+# unless the caller already named them. Only the preset is derived, from
+# llm_name: the model topology is restored by the evaluator from the same
+# resolved_config.yaml, so nothing about LoRA shape, trainability or the
+# upsample factor has to be replayed on the command line.
 declare -A LLM_NAME_TO_PRESET=(
     [profile_conditioned_regen_qwen3]=regen/base
     [non_conditioned_regen_qwen3]=regen/naive_ctc
@@ -75,23 +69,19 @@ declare -A LLM_NAME_TO_PRESET=(
 )
 HAS_PRESET=0
 HAS_TARGET_CKPT=0
-HAS_TRAINABLE=0
-HAS_LORA=0
 EXPERIMENT_NAME=
 for arg in "$@"; do
     case "$arg" in
         preset=*) HAS_PRESET=1 ;;
         experiment_name=*) EXPERIMENT_NAME="${arg#experiment_name=}" ;;
         evaluation.target_ckpt_path=*) HAS_TARGET_CKPT=1 ;;
-        model/trainable=*|model.trainable.*) HAS_TRAINABLE=1 ;;
-        model/lora=*|model.lora.*) HAS_LORA=1 ;;
     esac
 done
 
 RESOLVED_ARGS=()
-if [[ $HAS_PRESET -eq 0 || $HAS_TRAINABLE -eq 0 || $HAS_LORA -eq 0 ]]; then
+if [[ $HAS_PRESET -eq 0 ]]; then
     if [[ -z "$EXPERIMENT_NAME" ]]; then
-        echo "Pass experiment_name=<run> (to auto-resolve preset=/model.trainable.components=/model.lora.rank=,alpha=) or name them directly." >&2
+        echo "Pass experiment_name=<run> (to auto-resolve preset=) or name preset= directly." >&2
         exit 2
     fi
     RESOLVED_CONFIG="outputs/regen/${EXPERIMENT_NAME}/resolved_config.yaml"
@@ -99,46 +89,20 @@ if [[ $HAS_PRESET -eq 0 || $HAS_TRAINABLE -eq 0 || $HAS_LORA -eq 0 ]]; then
         echo "No ${RESOLVED_CONFIG}; pass preset=<preset> directly." >&2
         exit 2
     fi
-    read -r LLM_NAME LORA_RANK LORA_ALPHA TRAINABLE_COMPONENTS <<<"$("$PYTHON_BIN" - "$RESOLVED_CONFIG" <<'PY'
-import sys
-import yaml
-
-with open(sys.argv[1]) as handle:
-    config = yaml.safe_load(handle)
-architecture = config["model"]["architecture"]
-lora = config["model"]["lora"]
-trainable = config["model"]["trainable"]
-print(
-    architecture["llm_name"],
-    lora["rank"],
-    lora["alpha"],
-    ",".join(trainable["components"]),
-)
-PY
-    )"
-    if [[ $HAS_PRESET -eq 0 ]]; then
-        PRESET=${LLM_NAME_TO_PRESET[$LLM_NAME]:-}
-        if [[ -z "$PRESET" ]]; then
-            echo "No known eval preset for llm_name=${LLM_NAME} (from ${RESOLVED_CONFIG}); pass preset=<preset> directly." >&2
-            exit 2
-        fi
-        echo "Resolved preset=${PRESET} for experiment_name=${EXPERIMENT_NAME} (llm_name=${LLM_NAME})"
-        RESOLVED_ARGS+=("preset=${PRESET}")
+    LLM_NAME=$("$PYTHON_BIN" -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["model"]["architecture"]["llm_name"])' "$RESOLVED_CONFIG")
+    PRESET=${LLM_NAME_TO_PRESET[$LLM_NAME]:-}
+    if [[ -z "$PRESET" ]]; then
+        echo "No known eval preset for llm_name=${LLM_NAME} (from ${RESOLVED_CONFIG}); pass preset=<preset> directly." >&2
+        exit 2
     fi
-    if [[ $HAS_LORA -eq 0 ]]; then
-        echo "Resolved model.lora.rank=${LORA_RANK} model.lora.alpha=${LORA_ALPHA} for experiment_name=${EXPERIMENT_NAME}"
-        RESOLVED_ARGS+=("model.lora.rank=${LORA_RANK}" "model.lora.alpha=${LORA_ALPHA}")
-    fi
-    if [[ $HAS_TRAINABLE -eq 0 ]]; then
-        echo "Resolved model.trainable.components=[${TRAINABLE_COMPONENTS}] for experiment_name=${EXPERIMENT_NAME}"
-        RESOLVED_ARGS+=("model.trainable.components=[${TRAINABLE_COMPONENTS}]")
-    fi
+    echo "Resolved preset=${PRESET} for experiment_name=${EXPERIMENT_NAME} (llm_name=${LLM_NAME})"
+    RESOLVED_ARGS+=("preset=${PRESET}")
 fi
 if [[ $HAS_TARGET_CKPT -eq 0 && -n "$EXPERIMENT_NAME" ]]; then
-    BEST_CKPT="outputs/regen/${EXPERIMENT_NAME}/best_validation/model.pth"
-    if [[ -f "$BEST_CKPT" ]]; then
-        echo "Resolved evaluation.target_ckpt_path=${BEST_CKPT} (best_validation over the final checkpoint)"
-        RESOLVED_ARGS+=("evaluation.target_ckpt_path=${BEST_CKPT}")
+    FINAL_CKPT="outputs/regen/${EXPERIMENT_NAME}/model.pth"
+    if [[ -f "$FINAL_CKPT" ]]; then
+        echo "Resolved evaluation.target_ckpt_path=${FINAL_CKPT} (the run's final checkpoint)"
+        RESOLVED_ARGS+=("evaluation.target_ckpt_path=${FINAL_CKPT}")
     fi
 fi
 ARGS=("$@" "${RESOLVED_ARGS[@]}")

@@ -37,6 +37,11 @@ from ._argument_types import (
     TextTrainingArguments,
     TrainableComponentsConfig,
 )
+from ._run_config import (
+    RESOLVED_CONFIG_FILENAME,
+    run_config_path,
+    with_run_model_config,
+)
 
 ModelArguments = TextModelArguments
 DataArguments = TextDataArguments
@@ -44,6 +49,7 @@ TrainingArguments = TextTrainingArguments
 
 __all__ = [
     "OPTIONAL_COMPONENT_SECTIONS",
+    "RESOLVED_CONFIG_FILENAME",
     "ROOT_KEYS",
     "SECTION_SCHEMAS",
     "DataArguments",
@@ -78,6 +84,8 @@ __all__ = [
     "profile_encoder_config_from_config",
     "profile_projector_config_from_config",
     "profile_vae_config_from_config",
+    "run_config_path",
     "trainable_components_config_from_config",
     "save_args",
+    "with_run_model_config",
 ]
