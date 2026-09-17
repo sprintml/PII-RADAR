@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Build a template-profile cache on CISPA. Absolute entrypoint, as above; the
+# template and profile corpora live under data/sources, copied from the
+# storage1 box where they are /storage4/scronion/dataset_{templates,training}.
+#
+# CPU only. Submit it with, e.g.:
+#   sbatch --partition=wdr,xe8545 --nodes=1 --ntasks=1 --cpus-per-task=128 \
+#          --gres=none --time=2-00:00:00 --job-name=tmpl_v5 \
+#          bash_scripts/cispa_run.bash \
+#          /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train/bash_scripts/cispa_template_cache.bash \
+#          --workers 128 --ignore-personas --text-profile --upsample-factor 10 \
+#          --output data/profile_conditioned_templates/<name>
+
+set -euo pipefail
+
+REPOSITORY_ROOT=/home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train
+cd "$REPOSITORY_ROOT"
+
+export PYTHONPATH="$REPOSITORY_ROOT"
+export TOKENIZERS_PARALLELISM=false
+export PYTHONUNBUFFERED=1
+
+exec /opt/venv/bin/python -m src.edit_regen.data.commands.precompute_template_profiles \
+    --templates-root "$REPOSITORY_ROOT/data/sources/dataset_templates" \
+    --profile-root "$REPOSITORY_ROOT/data/sources/dataset_training" \
+    "$@"
