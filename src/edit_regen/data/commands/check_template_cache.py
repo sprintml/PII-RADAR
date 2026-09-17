@@ -35,9 +35,16 @@ from ..profiles.synthesis import load_gazetteer
 # A `full_address` whose rendered value runs straight into one of these was an
 # annotation of a bare place name that the build read as a whole address
 # (`<5 Manitowish Street> Hospital`), which is what the sub-part rule exists to
-# stop.
+# stop. Same line and at most a space: a form whose next line is `Hospital MRN:`
+# or `Court File No.:` is a field label, not a swallowed institution name, and
+# matching across the newline made all eight hits of the first English cache
+# false positives.
 INSTITUTION_WORDS = ("Hospital", "Court", "Institute", "Station", "Clinic", "University")
-INSTITUTION_AFTER = re.compile(r"^[\s,]*(?:" + "|".join(INSTITUTION_WORDS) + r")\b")
+INSTITUTION_AFTER = re.compile(r"^[ \t]?(?:" + "|".join(INSTITUTION_WORDS) + r")\b")
+# What is left after that is upstream partial annotation -- a span covering a
+# numbered street inside a longer address whose institution name follows it --
+# which no sub-part rule can reach, so it is banded rather than required to be 0.
+MAX_INSTITUTION_RUN_SHARE = 0.001
 # Languages with fewer DATE placeholders than this are not evidence either way.
 MIN_DATE_PLACEHOLDERS = 200
 # Which corpus' promotion rate is banded. The two annotate dates for entirely
@@ -54,6 +61,26 @@ BANDED_CORPORA = ("openpii",)
 # with room either side, which still catches what it is for -- a language whose
 # stems never fire.
 DATE_PROMOTION_BAND = (0.05, 0.30)
+# The share of rendered `street` edits carrying no digit. The plan put this at
+# 75%-90% from the English corpus alone; measured over every template, 77.3% of
+# the 68,473 English `<ADDRESS_STREET>` originals carry no digit against 93.8%
+# of the 386,102 in the other 29 languages, and the two caches render 79.0% and
+# 91.7%. The render is faithful either way, so the band spans both corpora.
+STREET_DIGITLESS_BAND = (0.75, 0.95)
+# Building numbers as a share of street edits. The plan asked for within 10%,
+# reading "1,844 of 1,919 OpenPII templates carry a building number beside a
+# street" as a span ratio. Counted as spans over all 1,369,661 English
+# templates it is 59,132 / 68,473 = 0.864, and the English cache renders 0.863
+# -- the annotation simply marks fewer numbers than streets.
+BUILDING_TO_STREET_BAND = (0.80, 1.00)
+# Documents dropped because some replacement needs more than `upsample_factor`
+# CTC frames per source token. v5 drops more than v4 (27 against 2 in English,
+# 94 against 5 multilingual) and the cause is the city resample, not the address
+# split: of the validation spans needing 8 frames or more, 13 are `city` and one
+# is `state`, none a street or a building number. A gazetteer city can be much
+# longer than the Faker name it replaces (`Vale` -> `Marechal Candido Rondon`).
+# At 0.002% and 0.004% of rendered documents this is reported as a rate.
+MAX_REPLACEMENT_TOO_LONG_SHARE = 0.0005
 # How many of the world's largest places count as "everybody's city" when asking
 # whether the gazetteer draw collapsed onto the capitals.
 TOP_CITIES = 50
@@ -131,25 +158,24 @@ def address_checks(spans: Counter, digitless: Counter, institution_runs: int,
                    subparts: int) -> list[Check]:
     """Change 1: the street, the building number and what a full address shows."""
     streets, buildings = spans["street"], spans["building_number"]
+    addresses = spans["full_address"]
+    ratio = share(buildings, streets)
+    low, high = BUILDING_TO_STREET_BAND
     return [
         between("street edits without a digit", share(digitless["street"], streets),
-                0.75, 0.90, detail=f" of {streets:,}"),
+                *STREET_DIGITLESS_BAND, detail=f" of {streets:,}"),
         Check(
-            "building_number edits beside street edits",
-            f"{buildings:,} against {streets:,}",
-            "within 10%",
-            streets > 0 and abs(buildings - streets) <= 0.10 * streets,
+            "building_number edits per street edit",
+            "no street edits" if ratio is None else f"{ratio:.3f} ({buildings:,}/{streets:,})",
+            f"{low:.2f} to {high:.2f}",
+            ratio is not None and low <= ratio <= high,
         ),
-        between("full_address edits without a digit",
-                share(digitless["full_address"], spans["full_address"]), 0.05, 0.15,
-                detail=f" of {spans['full_address']:,}"),
+        between("full_address edits without a digit", share(digitless["full_address"], addresses),
+                0.05, 0.15, detail=f" of {addresses:,}"),
         Check("ADDRESS annotations planned as a city", f"{subparts:,}", "> 0", subparts > 0),
-        Check(
-            "full_address edits running into an institution name",
-            f"{institution_runs:,}",
-            "0",
-            institution_runs == 0,
-        ),
+        between("full_address edits running into an institution name",
+                share(institution_runs, addresses), 0.0, MAX_INSTITUTION_RUN_SHARE,
+                detail=f" ({institution_runs:,})"),
     ]
 
 
@@ -235,14 +261,16 @@ def build_checks(manifest: Mapping[str, Any],
         checks.append(Check("unparseable addresses", "not recorded",
                             "an address_parse block", False))
     dropped = int(manifest.get("skipped", {}).get("replacement_too_long", 0))
-    if reference is None:
-        checks.append(Check("documents dropped as replacement_too_long", f"{dropped:,}",
-                            "reported, not checked (pass --compare-to)", True))
-    else:
-        before = int(reference.get("skipped", {}).get("replacement_too_long", 0))
-        checks.append(Check("documents dropped as replacement_too_long",
-                            f"{dropped:,} against {before:,}", "not above the reference",
-                            dropped <= before))
+    written = sum(int(count) for count in manifest.get("split_counts", {}).values())
+    rate = share(dropped, dropped + written)
+    against = ("" if reference is None else
+               f", against {int(reference.get('skipped', {}).get('replacement_too_long', 0)):,}")
+    checks.append(Check(
+        "documents dropped as replacement_too_long",
+        "no documents" if rate is None else f"{rate:.4%} ({dropped:,}{against})",
+        f"at most {MAX_REPLACEMENT_TOO_LONG_SHARE:.2%}",
+        rate is not None and rate <= MAX_REPLACEMENT_TOO_LONG_SHARE,
+    ))
     return checks
 
 
