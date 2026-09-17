@@ -1,15 +1,31 @@
 # @package data
 
-# The multilingual twin of `templates_ignore_personas_v5_text_profile_upsample10`:
-# the same v5 mixture built with `--language all`, so OpenPII contributes all 30
-# of its languages (~2.5M documents) beside English Privasis. The birth cue is
-# the change this cache has most to gain from: its predecessor promoted 0% of
-# the `Geburtsdatum:`, `Date de naissance :` and `fecha de nacimiento` dates to
-# `date_of_birth` against 14% of the English ones, because the cue was English
-# only. Built on CISPA and kept there: the cache resolves inside the az6
-# checkout, not on storage1.
+# The v5 data mixture of
+# `templates_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6`: the
+# same 30 languages, ~2.5M documents, personas policy, text prefix, per-document
+# seeds and upsample_factor 10, with mixed IP versions as before -- `_ipv6` has
+# left the name because half the profiles' addresses are v6 in every v5 build.
+# Three changes to what the rendered documents say:
 #
-# Train it under `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`, e.g.
+# * A street and its building number are two targeted spans, cut out of the
+#   profile's `address`, instead of one merged `<ADDRESS_STREET>` that always
+#   carried a digit. Measured on the first English v5 cache: 83% of rendered
+#   streets carry no digit, against 100% before, and AI4Privacy annotates 88%
+#   of its STREET spans without one.
+# * A DATE placeholder is read for a birth cue in the document's own language.
+#   This is the change this cache has most to gain from. Measured over 204,673
+#   OpenPII rows, the share of DATE placeholders that become `date_of_birth`
+#   goes 0.2% -> 25.3% (de), 0.2% -> 17.9% (fr), 0.0% -> 17.9% (es),
+#   0.6% -> 16.6% (ja), 0.1% -> 15.1% (zh), 0.5% -> 10.7% (ko),
+#   2.8% -> 21.3% (pl), and 14.9% -> 15.1% (en, which already had the cue).
+#   Every one of the 30 languages lands between 6.4% and 25.3%.
+# * Six profiles in ten have their `city` redrawn from a population-weighted
+#   GeoNames gazetteer of their own country, so the subject lives somewhere a
+#   reader has heard of rather than in `Melissamouth`.
+#
+# Built on CISPA and kept there: the cache resolves inside the az6 checkout, not
+# on storage1. Train it under
+# `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`, e.g.
 # `preset=regen/text_profile_ctc_multilingual_v5`.
 name: template_profile_multilingual_ignore_personas_v5_text_profile_upsample10
 tasks:
