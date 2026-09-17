@@ -1,9 +1,11 @@
 """Profiles fabricated when a sample is rendered, not when the pool was built.
 
-Three rewrites the template build applies to the profiles it draws. None
-touches the 10M parquet, and none changes what
-:mod:`src.edit_regen.data.profiles.pool` caches, so the paired 10M cache and
-every evaluation that conditions on unmodified pool rows are unaffected.
+Four rewrites applied to the profiles a sample is rendered from. None touches
+the 10M parquet. Three of them are the template build's alone, so the paired
+10M cache and every evaluation conditioning on pool rows are unaffected by
+them; ``resample_profile_city`` is the exception and is registered in
+:data:`~.pool.ROW_NORMALIZERS`, so it rewrites the pool cache too and the
+reader refuses a cache built before it.
 
 ``resample_profile_street`` replaces the street of an ``ours`` address. Every
 row of that subset writes its address as ``<street-type word> <city>,
@@ -24,6 +26,15 @@ and national_id belonging to another country -- this generates whole
 consistent en_GB/en_US/en_CA/en_AU/en_IE profiles and the build draws them
 alongside the real subsets.
 
+``resample_profile_city`` redraws a share of every subset's ``city`` from a
+population-weighted gazetteer of the row's own country. The pool's cities are
+Faker inventions for 38% of the Privasis training text (``Melissamouth``) and
+uniform over a country's places for the rest, while 25,459 of the 25,860
+well-known city names in that text are third-party copy targets, so the subject
+almost never lives anywhere a reader has heard of. This is the one rewrite that
+also belongs to the pool cache's contract (``pool.ROW_NORMALIZERS``), because
+the cities have to be the same ones wherever a profile is read.
+
 ``mix_profile_ip_version`` rewrites half of every subset's ``ip_address`` as
 IPv6. Both pool subsets and the generated rows state a dotted quad, so a cache
 built without it carries no v6 address at all: an IP edit was always v4 -> v4,
@@ -31,7 +42,7 @@ and a document annotating a v6 address had only a v4 one to be rewritten to.
 Unlike the other two it applies to every subset, so it is chained onto whatever
 rewrite a subset already has (see ``render_row_normalizer``).
 
-All three are seeded from the row's ``profile_id``: a profile drawn into many
+All four are seeded from the row's ``profile_id``: a profile drawn into many
 documents, and drawn as both a source and a target, renders the same values
 every time, so ``input_profile_id``/``label_profile_id`` still determine what
 the cache says.
@@ -39,6 +50,7 @@ the cache says.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import ipaddress
 import random
@@ -46,13 +58,17 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import faker
 from faker import Faker
 
+from src.edit_regen.config.arguments import PROJECT_ROOT
+
 from .pool import (
     ADDRESS_STREET_NUMBER_NORMALIZER,
+    CITY_RESAMPLE_NORMALIZER,
     IDENTITY_COLUMN,
     ROW_NORMALIZERS,
     prune_profile_address,
@@ -126,8 +142,124 @@ def resample_profile_street(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "address": f"{generator.street_name()}, {number}"}
 
 
-def _prune_and_resample(row: Mapping[str, Any]) -> dict[str, Any]:
-    return resample_profile_street(prune_profile_address(row))
+def _prune_resample_street_and_city(row: Mapping[str, Any]) -> dict[str, Any]:
+    return resample_profile_city(resample_profile_street(prune_profile_address(row)))
+
+
+# --------------------------------------------------------------------------
+# Population-weighted cities
+# --------------------------------------------------------------------------
+
+# GeoNames `cities15000` (CC BY 4.0): every place above 15,000 inhabitants, one
+# tab-separated row each. Pinned by content hash rather than by date because the
+# dump is regenerated daily and a build must draw from the same 34,145 places on
+# every machine it runs on. The file is under the gitignored `data/` tree, so a
+# fresh checkout fetches it once; the loader prints how.
+GAZETTEER_PATH = "data/sources/gazetteer/cities15000.txt"
+GAZETTEER_SOURCE = "https://download.geonames.org/export/dump/cities15000.zip"
+GAZETTEER_SHA256 = "b0394657b839a6a480a0af5fc0220e04b723fa1c7207ef42fedb36d9f6264176"
+GAZETTEER_LICENSE = "CC BY 4.0"
+# Columns of the dump this reads: the place's own name, its ASCII form, the ISO
+# 3166-1 alpha-2 country code, and the population the weights come from.
+GAZETTEER_COLUMNS = {"name": 1, "asciiname": 2, "country": 8, "population": 14}
+# How often a row's `city` is redrawn. The remaining share keeps the pool's own
+# small towns and Faker inventions, which is what a document naming a place
+# nobody has heard of still has to be rewritten to.
+CITY_RESAMPLE_SHARE = 0.6
+# Population raised to this before the draw. Below 1 it keeps a capital frequent
+# without making it the only city a country ever has: at 0.75 Berlin is 9 times
+# likelier than a 15,000-person town, not 228 times.
+CITY_POPULATION_EXPONENT = 0.75
+
+_GAZETTEER: dict[str, tuple[tuple[str, ...], tuple[float, ...]]] | None = None
+
+
+def gazetteer_path() -> Path:
+    """Where the pinned GeoNames snapshot lives, relative to the repository."""
+    path = Path(GAZETTEER_PATH)
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def load_gazetteer() -> dict[str, tuple[tuple[str, ...], tuple[float, ...]]]:
+    """The pinned snapshot as ``country -> (city names, cumulative weights)``.
+
+    Read once per process and kept, because every row of a 10M build draws from
+    it. The weights are cumulative so a draw is one `bisect` rather than a walk
+    over a country's places.
+    """
+    global _GAZETTEER
+    if _GAZETTEER is not None:
+        return _GAZETTEER
+    path = gazetteer_path()
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"The population-weighted city gazetteer is missing at {path}. It is "
+            "under the gitignored data/ tree, so fetch the pinned snapshot once "
+            f"per checkout:\n  curl -sSo /tmp/cities15000.zip {GAZETTEER_SOURCE}\n"
+            f"  python -c \"import zipfile; zipfile.ZipFile('/tmp/cities15000.zip')"
+            f".extractall('{path.parent}')\"\n"
+            f"and check it hashes to {GAZETTEER_SHA256}."
+        )
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != GAZETTEER_SHA256:
+        raise ValueError(
+            f"{path} hashes to {digest}, not the pinned {GAZETTEER_SHA256}. "
+            "GeoNames regenerates the dump daily; copy the snapshot a cache was "
+            "built from rather than re-downloading it, or repin the hash and "
+            "rebuild every cache that records this normalizer."
+        )
+    names: dict[str, list[str]] = {}
+    weights: dict[str, list[float]] = {}
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            country = fields[GAZETTEER_COLUMNS["country"]]
+            population = int(fields[GAZETTEER_COLUMNS["population"]] or 0)
+            if not country or population <= 0:
+                continue
+            name = fields[GAZETTEER_COLUMNS["name"]] or fields[GAZETTEER_COLUMNS["asciiname"]]
+            if not name:
+                continue
+            country_weights = weights.setdefault(country, [])
+            names.setdefault(country, []).append(name)
+            country_weights.append((country_weights[-1] if country_weights else 0.0)
+                                   + population ** CITY_POPULATION_EXPONENT)
+    _GAZETTEER = {country: (tuple(names[country]), tuple(weights[country]))
+                  for country in names}
+    return _GAZETTEER
+
+
+def resample_profile_city(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Redraw a `CITY_RESAMPLE_SHARE` share of rows' cities from their country.
+
+    The country is the row's `region`, which all three subsets state as an ISO
+    3166-1 alpha-2 code (0 of 400,000 rows leave it empty). A region the
+    gazetteer does not cover keeps its city.
+
+    `postcode` and `state` are left alone, which is the consistency the pool has
+    today: its postcodes are format-only Faker values and never agreed with the
+    city. What is repaired is the `profiles` subset's address, whose street is
+    the old city with a street-type word in front (`Alameda Lagoa Real`): where
+    the old city appears inside the address, the new one replaces it, so a pool
+    cache built without `resample_profile_street` does not end up stating two
+    different cities in one row. The render-time chain resamples the street
+    first, so by then there is nothing to replace.
+    """
+    region = str(row.get("region") or "").upper()
+    city = str(row.get("city") or "")
+    entry = load_gazetteer().get(region)
+    if not city or entry is None:
+        return dict(row)
+    rng = random.Random(profile_seed(row, CITY_RESAMPLE_NORMALIZER))
+    if rng.random() >= CITY_RESAMPLE_SHARE:
+        return dict(row)
+    names, cumulative = entry
+    drawn = names[bisect.bisect_right(cumulative, rng.random() * cumulative[-1])]
+    resampled = {**row, "city": drawn}
+    address = row.get("address")
+    if address:
+        resampled["address"] = str(address).replace(city, drawn)
+    return resampled
 
 
 # --------------------------------------------------------------------------
@@ -217,8 +349,9 @@ def mix_profile_ip_version(row: Mapping[str, Any]) -> dict[str, Any]:
 # named separately and the template cache's algorithm string is what goes stale.
 RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
     "profiles": (
-        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}",
-        _prune_and_resample,
+        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
+        f"+{CITY_RESAMPLE_NORMALIZER}",
+        _prune_resample_street_and_city,
     ),
 }
 
@@ -484,6 +617,12 @@ def anglophone_manifest(profiles: AnglophoneProfiles) -> dict[str, Any]:
 
 __all__ = [
     "ANGLOPHONE_GENERATOR",
+    "CITY_POPULATION_EXPONENT",
+    "CITY_RESAMPLE_SHARE",
+    "GAZETTEER_LICENSE",
+    "GAZETTEER_PATH",
+    "GAZETTEER_SHA256",
+    "GAZETTEER_SOURCE",
     "ANGLOPHONE_LOCALES",
     "ANGLOPHONE_SUBSET",
     "DEFAULT_ANGLOPHONE_SEED",
@@ -497,8 +636,11 @@ __all__ = [
     "STREET_RESAMPLE_NORMALIZER",
     "AnglophoneProfiles",
     "anglophone_manifest",
+    "gazetteer_path",
+    "load_gazetteer",
     "mix_profile_ip_version",
     "profile_seed",
     "render_row_normalizer",
+    "resample_profile_city",
     "resample_profile_street",
 ]

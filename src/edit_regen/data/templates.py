@@ -104,8 +104,10 @@ from .cache_utils import (
 )
 from .contracts import (
     COMPOSED_FIELDS,
+    DERIVED_FIELDS,
     PII_TAXONOMY_FIELDS,
     TEN_M_PROFILE_SCHEMA,
+    source_fields,
 )
 from .formats import (
     DATE_ORDERS,
@@ -131,8 +133,14 @@ from .profiles.pool import (
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
     IDENTITY_COLUMN,
+    MAX_UNPARSEABLE_ADDRESS_SHARE,
+    STREET_LINE_ORDERS,
+    UnparseableAddress,
     bounded_imap,
+    parse_address,
     require_source_columns,
+    split_address,
+    street_line,
     subset_shards,
     validation_flags,
 )
@@ -145,37 +153,45 @@ from .profiles.synthesis import (
     render_row_normalizer,
 )
 
-# Every generation's version was bumped once more when
-# `synthesis.mix_profile_ip_version` joined the render-time chain: half of every
-# subset's `ip_address` is now IPv6, where before no cache carried a v6 address
-# anywhere. Like the v3 -> v4 bump this changed only what the rendered documents
-# say, so each generation's earlier versions still satisfy the row layout and the
-# upsampling contract their reader checks and stay trainable side by side. Which
-# render produced a given cache is in its manifest, under
-# `subsets.<name>.row_normalizer` -- the chain now ends `+ip-address-v6-half-v1`.
+# Every generation's version was bumped once more for the v5 mixture: a street
+# and its building number are two targeted spans cut out of the profile's
+# `address` instead of one merged `<ADDRESS_STREET>`, the birth cue reads the
+# other 29 languages of the multilingual cache, and the profiles' cities are
+# redrawn from a population-weighted gazetteer. Like the IPv6 and v3 -> v4 bumps
+# before it this changed only what the rendered documents say, so each
+# generation's earlier versions still satisfy the row layout and the upsampling
+# contract their reader checks and stay trainable side by side. Which render
+# produced a given cache is in its manifest, under
+# `subsets.<name>.row_normalizer` -- the chain now ends
+# `+city-population-weighted-v1+ip-address-v6-half-v1` -- and under
+# `templates.address_parts` and `templates.birth_cue`.
 #
-# The `_v4` in the cache directory names is the address-fix generation and was
-# left alone, so a directory's suffix no longer tracks the algorithm version.
-TEMPLATE_ALGORITHM = "template-profile-independent-spans-v5"
+# The `_v4`/`_v5` in the cache directory names is the mixture generation and is
+# not the algorithm version; a directory's suffix has never tracked it.
+TEMPLATE_ALGORITHM = "template-profile-independent-spans-v6"
 TEMPLATE_ALGORITHMS = ("template-profile-independent-spans-v3",
-                       "template-profile-independent-spans-v4", TEMPLATE_ALGORITHM)
+                       "template-profile-independent-spans-v4",
+                       "template-profile-independent-spans-v5", TEMPLATE_ALGORITHM)
 # The text-conditioned generation renders the same documents, but every row is
 # ``[target profile in Qwen tokens, EOS, document, EOS]`` with labels -100 over
 # the profile. Its row layout differs, so only its own reader loads it.
-TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v2"
+TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v3"
 TEXT_PROFILE_TEMPLATE_ALGORITHMS = ("template-profile-text-prefix-v1",
+                                    "template-profile-text-prefix-v2",
                                     TEXT_PROFILE_TEMPLATE_ALGORITHM)
 # The per-persona generation pairs every person in a document with their own two
 # profiles and records which person each span belongs to, so its `char_spans`
 # carry one field the other generations' do not and its own readers load it.
-PER_PERSONA_TEMPLATE_ALGORITHM = "template-profile-per-persona-v6"
+PER_PERSONA_TEMPLATE_ALGORITHM = "template-profile-per-persona-v7"
 PER_PERSONA_TEMPLATE_ALGORITHMS = ("template-profile-per-persona-v5",
+                                   "template-profile-per-persona-v6",
                                    PER_PERSONA_TEMPLATE_ALGORITHM)
 # Its text-conditioned sibling: every persona's target profile in the prefix,
 # the document's subject first, newline-joined and closed by one EOS.
-PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-per-persona-text-prefix-v2"
+PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM = "template-profile-per-persona-text-prefix-v3"
 PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHMS = (
     "template-profile-per-persona-text-prefix-v1",
+    "template-profile-per-persona-text-prefix-v2",
     PER_PERSONA_TEXT_PROFILE_TEMPLATE_ALGORITHM,
 )
 PROFILE_PREFIX_SEPARATOR = "\n"
@@ -346,14 +362,124 @@ KEPT_FIELDS: dict[str, str] = {
     "IP_ADDRESS": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
     "IPV4": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
 }
-# OpenPII labels birth dates DATE like any other date; a DATE is a birth date
-# only when the text right before it says so.
-BIRTH_CUE = re.compile(r"(?i)\b(?:birth|born|dob|d\.o\.b\.?|birthday|birthdate)")
-BIRTH_CUE_WINDOW = 40
-# What may sit between a building number and a street for the two to be one
-# address: whitespace, a comma, `#`, `No.`.
-ADDRESS_PART_GAP = re.compile(r"^[\s,  ]*(?:#|No\.?)?[\s  ]*$", re.I)
-ADDRESS_PARTS = frozenset({"ADDRESS_BUILDINGNUM", "ADDRESS_STREET"})
+# OpenPII labels birth dates DATE like any other date -- no BOD label exists
+# upstream -- so a DATE is a birth date only when the text around it says so,
+# in the document's own language. A stem is matched case-insensitively and
+# needs a word boundary in front of it, which is what keeps `ur.` from firing
+# inside a word; the CJK stems are matched as plain substrings, because every
+# CJK character is a word character and nothing separates them.
+BIRTH_CUE_STEMS: dict[str, tuple[str, ...]] = {
+    "en": ("birth", "born", "birthday", "birthdate"),
+    "de": ("geburtsdatum", "geburtstag", "geboren", "geb."),
+    "fr": ("naissance", "né(e) le", "née le", "né le"),
+    "es": ("nacimiento", "nacido", "nacida", "nació", "f. nac"),
+    "pt": ("nascimento", "nascido", "nascida", "nasceu"),
+    "it": ("nascita", "nato il", "nata il", "nacque"),
+    "nl": ("geboortedatum", "geboren", "geb."),
+    "da": ("fødselsdato", "født", "fødselsdag"),
+    "sv": ("födelsedatum", "född", "födelsedag"),
+    "fi": ("syntymäaika", "syntynyt", "synt."),
+    "et": ("sünniaeg", "sündinud", "sünnikuupäev"),
+    "lv": ("dzimšanas", "dzimis", "dzimusi", "dz."),
+    "lt": ("gimimo", "gimė", "gim."),
+    "pl": ("urodzenia", "urodzony", "urodzona", "urodził", "ur."),
+    "cs": ("narození", "narozen", "narozena", "nar."),
+    "sk": ("narodenia", "narodený", "narodená", "nar."),
+    "sl": ("rojstva", "rojen", "rojena", "rojstni"),
+    "hr": ("rođenja", "rođen", "rođena", "rodjenja", "rođ."),
+    "sr": ("rođenja", "rođen", "rođena", "rodjenja", "rođ.",
+           "рођења", "рођен", "рођена"),
+    "bg": ("рождена", "роден", "родена", "дата на раждане", "рождение"),
+    "ro": ("naștere", "nașterii", "născut", "născută", "nasterii"),
+    "hu": ("születés", "született", "szül."),
+    "el": ("γέννησης", "γεννήθηκε", "γεννηθείς", "ημερομηνία γέννησης"),
+    "id": ("lahir", "tanggal lahir", "kelahiran"),
+    "ms": ("lahir", "tarikh lahir", "kelahiran"),
+    "tl": ("kapanganakan", "ipinanganak", "kaarawan"),
+    "vi": ("ngày sinh", "sinh ngày", "sinh nhật", "năm sinh"),
+    "ja": ("生年月日", "誕生日", "生まれ"),
+    "ko": ("생년월일", "생일", "출생"),
+    "zh": ("出生日期", "出生", "生日", "生於", "生于"),
+}
+# Added to every language: the corpora write the English abbreviation inside
+# non-English forms (`DOB:` on a German registration card).
+BIRTH_CUE_UNIVERSAL_STEMS = ("dob", "d.o.b")
+# Languages whose stems have no word boundary to anchor to.
+BIRTH_CUE_SUBSTRING_LANGUAGES = frozenset({"ja", "ko", "zh"})
+BIRTH_CUE_ALL = "all"
+# Code points searched before the date, on its own line. 48 rather than 40
+# because `Ημερομηνία γέννησης:` and `Tanggal lahir yang tercatat:` overflow 40.
+BIRTH_CUE_WINDOW = 48
+# ... and after it, on its own line, for `12/03/1970 (date of birth)` and
+# `</strong>: Date of Birth`, which is 1% of the English BOD spans.
+BIRTH_CUE_TRAILING_WINDOW = 24
+# When a date stands alone on its line -- only whitespace or markup in front of
+# it -- the line above is its label (`<birth_date>` above a bare value, a form's
+# `Date of birth:` then the value), another 1%.
+BIRTH_CUE_BARE_LINE = re.compile(r"^(?:<[^<>]*>|[\s*#|>`\-])*$")
+
+
+def _compile_birth_cue(stems: Sequence[str], *,
+                       substrings: Sequence[str] = ()) -> re.Pattern:
+    """One language's cue: bounded stems, plus unbounded ones where needed."""
+    def body(items: Sequence[str]) -> str:
+        return "|".join(re.escape(item)
+                        for item in sorted(set(items), key=len, reverse=True))
+
+    branches = [rf"(?<!\w)(?:{body([*stems, *BIRTH_CUE_UNIVERSAL_STEMS])})"]
+    if substrings:
+        branches.append(f"(?:{body(substrings)})")
+    return re.compile("|".join(branches), re.IGNORECASE)
+
+
+BIRTH_CUE: dict[str, re.Pattern] = {
+    language: _compile_birth_cue(
+        () if language in BIRTH_CUE_SUBSTRING_LANGUAGES else stems,
+        substrings=stems if language in BIRTH_CUE_SUBSTRING_LANGUAGES else (),
+    )
+    for language, stems in BIRTH_CUE_STEMS.items()
+}
+# The fallback for a row whose language the table does not name: every stem of
+# every language at once. It is what a caller with no language gets.
+BIRTH_CUE[BIRTH_CUE_ALL] = _compile_birth_cue(
+    [stem for language, stems in BIRTH_CUE_STEMS.items() for stem in stems
+     if language not in BIRTH_CUE_SUBSTRING_LANGUAGES],
+    substrings=[stem for language in sorted(BIRTH_CUE_SUBSTRING_LANGUAGES)
+                for stem in BIRTH_CUE_STEMS[language]],
+)
+
+
+def birth_cue(language: str | None) -> re.Pattern:
+    """The cue pattern one document's language is read with."""
+    return BIRTH_CUE.get(str(language or "").lower(), BIRTH_CUE[BIRTH_CUE_ALL])
+
+
+def has_birth_cue(template: str, start: int, end: int, cue: re.Pattern) -> bool:
+    """Does the text around ``template[start:end]`` say this date is a birth date?
+
+    Three places are read, all bounded so that a form's `Date of Birth:` label
+    cannot claim an unrelated date further down: the same line before the date,
+    the same line after it, and -- only where the date stands alone on its line
+    -- the line above.
+    """
+    line_start = template.rfind("\n", 0, start) + 1
+    if cue.search(template[max(line_start, start - BIRTH_CUE_WINDOW):start]):
+        return True
+    newline = template.find("\n", end)
+    line_end = len(template) if newline == -1 else newline
+    if cue.search(template[end:min(line_end, end + BIRTH_CUE_TRAILING_WINDOW)]):
+        return True
+    if line_start and BIRTH_CUE_BARE_LINE.match(template[line_start:start]):
+        previous = template.rfind("\n", 0, line_start - 1) + 1
+        return bool(cue.search(template[previous:line_start - 1]))
+    return False
+
+
+# A Privasis ADDRESS annotation whose value is one or two words with no digit is
+# a sub-part of the record's address -- a bare city, a district -- not the whole
+# thing. Rendering it as a `full_address` produced `<5 Manitowish Street>
+# Hospital` in every shard inspected, so it is planned as a `city` slot instead.
+ADDRESS_SUBPART_WORDS = 2
 # How a `full_address` placeholder is laid out, and how often. The first cache
 # rendered every one of its 1.2M ADDRESS edits as `street, postcode, city,
 # country` (the last shape here), so the model only ever saw an address written
@@ -366,18 +492,37 @@ ADDRESS_PARTS = frozenset({"ADDRESS_BUILDINGNUM", "ADDRESS_STREET"})
 # for 23%), so no address is rendered with an empty part. `{address}` names
 # only a field every full_address slot already requires, so a shape can always
 # be drawn.
+#
+# The seven original layouts are written over `{street_line}` -- the street and
+# its building number joined the way the row's region writes them -- rather
+# than over the raw `address`, which said `Lübsstraße, 115` whatever the locale.
+# Four more came with the part split: a bare `{street}`, the two orders of a
+# street and a number written apart, and a two-line European form. The original
+# weights are renormalised by the 1.25 the four add.
 ADDRESS_SHAPES: tuple[tuple[str, float], ...] = (
-    ("{address}", 0.30),
-    ("{address}, {city}", 0.15),
-    ("{address}, {city}, {postcode}", 0.10),
-    ("{address}, {postcode} {city}", 0.10),
-    ("{address}, {city}, {state} {postcode}", 0.10),
-    ("{address}\n{city}, {state} {postcode}\n{country}", 0.05),
-    ("{address}, {postcode}, {city}, {country}", 0.20),
+    ("{street_line}", 0.24),
+    ("{street_line}, {city}", 0.12),
+    ("{street_line}, {city}, {postcode}", 0.08),
+    ("{street_line}, {postcode} {city}", 0.08),
+    ("{street_line}, {city}, {state} {postcode}", 0.08),
+    ("{street_line}\n{city}, {state} {postcode}\n{country}", 0.04),
+    ("{street_line}, {postcode}, {city}, {country}", 0.16),
+    ("{street}", 0.08),
+    ("{street} {building_number}", 0.04),
+    ("{building_number}, {street}", 0.04),
+    ("{street_line}\n{postcode} {city}", 0.04),
 )
 ADDRESS_SHAPE_FIELDS: dict[str, tuple[str, ...]] = {
     shape: tuple(field for _, field, _, _ in Formatter().parse(shape) if field)
     for shape, _ in ADDRESS_SHAPES
+}
+# What a shape asks a profile to state. `street_line`, `street` and
+# `building_number` are cut out of `address` at render time, so a shape naming
+# them requires nothing that the bare `address` did not.
+ADDRESS_SHAPE_SOURCE_FIELDS: dict[str, tuple[str, ...]] = {
+    shape: tuple(dict.fromkeys(source for field in fields
+                               for source in source_fields(field)))
+    for shape, fields in ADDRESS_SHAPE_FIELDS.items()
 }
 ADDRESS_SHAPE_INDEX: dict[str, int] = {
     shape: index for index, (shape, _) in enumerate(ADDRESS_SHAPES)
@@ -412,7 +557,7 @@ class Slot:
 
 
 def required_fields(pii_type: str) -> tuple[str, ...]:
-    return COMPOSED_FIELDS.get(pii_type, (pii_type,))
+    return source_fields(pii_type)
 
 
 def _recase(value: str, like: str) -> str:
@@ -434,7 +579,7 @@ def address_shape(rng: random.Random, *profiles: Mapping[str, Any]) -> str:
         for shape, weight in ADDRESS_SHAPES
         if all(
             profile.get(field) not in (None, "")
-            for field in ADDRESS_SHAPE_FIELDS[shape]
+            for field in ADDRESS_SHAPE_SOURCE_FIELDS[shape]
             for profile in profiles
         )
     ]
@@ -500,6 +645,14 @@ def address_shapes(rng: random.Random, slots: Sequence[Slot],
     return shapes
 
 
+def address_part(profile: Mapping[str, Any], field: str) -> str:
+    """One derived half of a profile's address, or the two of them joined."""
+    if field == "street_line":
+        return street_line(profile)
+    building_number, street = split_address(profile)
+    return building_number if field == "building_number" else street
+
+
 def slot_value(profile: Mapping[str, Any], slot: Slot, shape: str | None = None) -> str:
     """Render the profile's value for a slot, matching the template's surface form."""
     if slot.pii_type == "name":
@@ -508,8 +661,17 @@ def slot_value(profile: Mapping[str, Any], slot: Slot, shape: str | None = None)
         if shape is None:
             raise ValueError("A full_address slot needs a shape from `address_shape`")
         return shape.format_map({
-            field: str(profile[field]) for field in ADDRESS_SHAPE_FIELDS[shape]
+            field: address_part(profile, field) if field in DERIVED_FIELDS
+            else str(profile[field])
+            for field in ADDRESS_SHAPE_FIELDS[shape]
         })
+    if slot.pii_type in DERIVED_FIELDS:
+        # The 17% of `<ADDRESS_STREET>` annotations whose original already
+        # carried the number keep the shape their author gave them; the rest
+        # are the bare street the upstream corpora annotate four times in five.
+        if slot.pii_type == "street" and any(char.isdigit() for char in slot.original):
+            return street_line(profile)
+        return address_part(profile, slot.pii_type)
     value = str(profile[slot.pii_type])
     if slot.pii_type == "sex":
         if len(slot.original) == 1:
@@ -538,26 +700,6 @@ def _span_persona(span: Mapping[str, Any]) -> Any:
     return span[PERSONA_KEY_FIELD] if PERSONA_KEY_FIELD in span else span["persona"]
 
 
-def _merge_address_parts(spans: list[dict], template: str, subject: int | None) -> list[dict]:
-    """Join a subject's adjacent building number and street into one street span."""
-    merged: list[dict] = []
-    for span in spans:
-        previous = merged[-1] if merged else None
-        gap = "" if previous is None else template[previous["end"]:span["start"]]
-        if (
-            previous is not None
-            and _span_persona(span) == _span_persona(previous)
-            and _is_subject(span["persona"], subject)
-            and {span["type"], previous["type"]} == ADDRESS_PARTS
-            and ADDRESS_PART_GAP.match(gap)
-        ):
-            merged[-1] = {**previous, "end": span["end"], "type": "ADDRESS_STREET",
-                          "value": f"{previous['value']}{gap}{span['value']}"}
-            continue
-        merged.append(dict(span))
-    return merged
-
-
 def annotates_other_personas(row: Mapping[str, Any], *, subject: int = SUBJECT_PERSONA) -> bool:
     """Does the upstream annotation attribute any PII to someone but the subject?"""
     return any(
@@ -566,14 +708,28 @@ def annotates_other_personas(row: Mapping[str, Any], *, subject: int = SUBJECT_P
     )
 
 
-def mapped_field(span: Mapping[str, Any], template: str) -> str | None:
+def address_subpart_is_city(value: str) -> bool:
+    """Is this ADDRESS annotation a bare place name rather than a whole address?"""
+    words = value.split()
+    return (0 < len(words) <= ADDRESS_SUBPART_WORDS
+            and not any(character.isdigit() for character in value))
+
+
+def mapped_field(span: Mapping[str, Any], template: str,
+                 language: str | None = None) -> str | None:
+    """Which profile field replaces one annotated span, if any.
+
+    ``language`` selects the birth-cue vocabulary the surrounding text is read
+    with; without one every language's stems are tried at once.
+    """
     if span["type"] == "DATE":
-        # Same line only: a form's `Date of Birth:` label must not claim the
-        # date on the line below it.
-        context = template[max(0, span["start"] - BIRTH_CUE_WINDOW):span["start"]]
-        context = context.rsplit("\n", 1)[-1]
-        return "date_of_birth" if BIRTH_CUE.search(context) else None
-    return SPAN_FIELDS.get(span["type"])
+        return ("date_of_birth"
+                if has_birth_cue(template, span["start"], span["end"], birth_cue(language))
+                else None)
+    field = SPAN_FIELDS.get(span["type"])
+    if field == "full_address" and address_subpart_is_city(str(span.get("value") or "")):
+        return "city"
+    return field
 
 
 def persona_numbers(keys: Sequence[str]) -> dict[str, int]:
@@ -595,7 +751,8 @@ def persona_numbers(keys: Sequence[str]) -> dict[str, int]:
 def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
                   subject: int | None = SUBJECT_PERSONA,
-                  source: str | None = None) -> tuple[str, list[Slot], Counter]:
+                  source: str | None = None,
+                  language: str | None = None) -> tuple[str, list[Slot], Counter]:
     """Fill every placeholder that is not the subject's with its template value.
 
     Returns the filled text, the subject slots left to render from a profile
@@ -605,6 +762,11 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
     ``subject=None`` reads the document as one person's: every mapped
     placeholder becomes a slot, whichever persona the annotation named.
+
+    ``language`` is the code the template row carries. It selects the birth-cue
+    vocabulary a ``DATE`` is read against (:func:`birth_cue`) and is what the
+    per-language ``field_date_of_birth_<lang>`` and ``unmapped_DATE_<lang>``
+    tallies are keyed on; without one every language's stems are tried at once.
 
     ``source`` names the corpus and turns on the per-persona reading: every
     mapped placeholder still becomes a slot, but each carries the person it
@@ -621,15 +783,25 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
     if per_persona:
         for span in ordered:
             span[PERSONA_KEY_FIELD] = persona_key(span, source)
-    for span in _merge_address_parts(ordered, template, subject):
-        field = mapped_field(span, template)
+    tag = language or ALL_LANGUAGES
+    for span in ordered:
+        field = mapped_field(span, template, language)
         if field is not None and _is_subject(span["persona"], subject):
+            # A Privasis ADDRESS annotation that is really a bare place name
+            # (`address_subpart_is_city`); counted so the build says how many
+            # `<5 Manitowish Street> Hospital` renders it stopped producing.
+            if field == "city" and span["type"] == "ADDRESS":
+                counts["address_subpart_as_city"] += 1
+            if field == "date_of_birth" and span["type"] == "DATE":
+                counts[f"field_date_of_birth_{tag}"] += 1
             items.append((span["start"], span["end"], "slot", field,
                           str(span.get("value") or ""), span.get(PERSONA_KEY_FIELD)))
         else:
             items.append((span["start"], span["end"], "fill", span["value"], "", None))
             if field is None:
                 counts[f"unmapped_{span['type']}"] += 1
+                if span["type"] == "DATE":
+                    counts[f"unmapped_DATE_{tag}"] += 1
             else:
                 counts["third_party_mapped"] += 1
     for kept in kept_pii:
@@ -723,6 +895,11 @@ class ProfilePool:
             self._ordinals["validation"][subset] = held_out.nonzero()[0]
             self._ordinals["train"][subset] = (~held_out).nonzero()[0]
         self._normalizers = {subset: render_row_normalizer(subset)[1] for subset in self._rows}
+        # Address draws and the ones the parser could not cut, per subset. A
+        # worker drains this into its chunk's statistics (`_render_chunk`), so
+        # the build can refuse a source whose addresses stopped having the
+        # shape `split_address` reads without walking the pool twice.
+        self.counts: Counter = Counter()
 
     def row(self, subset: str, ordinal: int) -> tuple[str, dict[str, Any]]:
         row = self._rows[subset][int(ordinal)]
@@ -781,6 +958,18 @@ class ProfilePool:
                 continue
             if any(row.get(field) in (None, "") for field in required):
                 continue
+            # Every address slot -- a bare street, a building number, and every
+            # `ADDRESS_SHAPES` layout -- is rendered from the parts cut out of
+            # `address`, so a row whose address will not cut is not usable
+            # wherever one is required, and is redrawn rather than rendered
+            # whole (`pool.UnparseableAddress`).
+            if "address" in required:
+                self.counts[f"address_draws_{subset}"] += 1
+                try:
+                    parse_address(row)
+                except UnparseableAddress:
+                    self.counts[f"unparseable_address_{subset}"] += 1
+                    continue
             if match is not None and not match(row):
                 continue
             return identity, row
@@ -1265,6 +1454,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             text, slots, plan_counts = plan_template(
                 row["template"], row["spans"], row["kept_pii"], subject=_WORKER["subject"],
                 source=row["source"] if per_persona else None,
+                language=row["language"],
             )
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1
@@ -1367,6 +1557,10 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             bump(split, "max_source_tokens", len(pair["input_ids"]))
             bump(split, "max_target_tokens", len(pair["target_input_ids"]))
             bump(split, "max_document_tokens", document_tokens)
+    # Per-subset address draws and parse failures, accumulated over every draw
+    # this chunk made (`ProfilePool.sample`).
+    counts.update(pool.counts)
+    pool.counts.clear()
     return chunk_index, records, counts, maxima
 
 
@@ -1619,6 +1813,32 @@ def build_template_profile_cache(
             }
             for split in SPLITS
         }
+        # The draws are made per document, not per split, so they are reported
+        # once for the build rather than under either split.
+        address_parse = {
+            subset: {
+                "draws": int(counts[f"address_draws_{subset}"]),
+                "unparseable": int(counts[f"unparseable_address_{subset}"]),
+            }
+            for subset in sorted(
+                key[len("address_draws_"):] for key in counts if key.startswith("address_draws_")
+            )
+        }
+        refused = {
+            subset: entry["unparseable"] / entry["draws"]
+            for subset, entry in address_parse.items()
+            if entry["draws"] and entry["unparseable"] / entry["draws"]
+            > MAX_UNPARSEABLE_ADDRESS_SHARE
+        }
+        if refused:
+            raise RuntimeError(
+                "The pool's addresses no longer have the shape `split_address` reads: "
+                + "; ".join(f"{subset} {share:.3%} unparseable" for subset, share in
+                            sorted(refused.items()))
+                + f" (at most {MAX_UNPARSEABLE_ADDRESS_SHARE:.1%} allowed). Every street, "
+                "building number and address shape is rendered from those parts, so this "
+                "would silently drop the rows it cannot cut."
+            )
         manifest = {
             "complete": True,
             "schema_version": NATURAL_SCHEMA_VERSION,
@@ -1734,8 +1954,46 @@ def build_template_profile_cache(
                     },
                     "max_target_redraws": int(max_target_redraws),
                 } if per_persona else {}),
-                "birth_cue": BIRTH_CUE.pattern,
-                "birth_cue_window": BIRTH_CUE_WINDOW,
+                "birth_cue": {
+                    "stems": {language: list(stems)
+                              for language, stems in sorted(BIRTH_CUE_STEMS.items())},
+                    "universal_stems": list(BIRTH_CUE_UNIVERSAL_STEMS),
+                    "substring_languages": sorted(BIRTH_CUE_SUBSTRING_LANGUAGES),
+                    "window": BIRTH_CUE_WINDOW,
+                    "trailing_window": BIRTH_CUE_TRAILING_WINDOW,
+                    "policy": (
+                        "a DATE placeholder becomes date_of_birth when a stem of the "
+                        "row's own language (plus DOB/D.O.B everywhere) occurs in the "
+                        f"{BIRTH_CUE_WINDOW} code points before it on its line, the "
+                        f"{BIRTH_CUE_TRAILING_WINDOW} after it on its line, or -- only "
+                        "where nothing but whitespace or markup precedes it on its line "
+                        "-- on the line above; a row whose language is not in the table "
+                        "is read with every language's stems at once "
+                        "(statistics.field_date_of_birth_<lang>, unmapped_DATE_<lang>)"
+                    ),
+                },
+                "address_parts": {
+                    "derived_fields": {field: list(sources)
+                                       for field, sources in DERIVED_FIELDS.items()},
+                    "street_line_orders": dict(sorted(STREET_LINE_ORDERS.items())),
+                    "policy": (
+                        "ADDRESS_STREET renders the bare street and ADDRESS_BUILDINGNUM "
+                        "the number, both cut out of the row's `address` "
+                        "(profiles.pool.split_address); a street whose upstream original "
+                        "already carried a digit renders the region-joined street line "
+                        "instead, so the document keeps the shape its author gave it; a "
+                        "secondary unit is dropped from both parts and shown only through "
+                        "a composed full_address; a row whose address will not cut is "
+                        "redrawn (statistics.unparseable_address_<subset> against "
+                        "address_draws_<subset>)"
+                    ),
+                    "address_subpart_as_city": (
+                        "an ADDRESS annotation of at most "
+                        f"{ADDRESS_SUBPART_WORDS} words with no digit is a bare place "
+                        "name and is planned as a city slot "
+                        "(statistics.address_subpart_as_city)"
+                    ),
+                },
                 "limit_per_source": limit_per_source,
                 "shards": {source: [source_identity(path, include_hash=True) for path in shards]
                            for source, shards in shards_by_source.items()},
@@ -1806,7 +2064,14 @@ def build_template_profile_cache(
             "filled": {key: int(value) for key, value in sorted(counts.items())
                        if key.startswith(("unmapped_", "third_party_mapped",
                                           "unattributed_kept"))},
+            # Decided once per template, before any profile is drawn, so these
+            # are counts of upstream annotations rather than of rendered rows
+            # and do not multiply with `renders_per_document`.
+            "planning": {key: int(value) for key, value in sorted(counts.items())
+                         if key.startswith(("address_subpart_as_city",
+                                            "field_date_of_birth_"))},
             "statistics": statistics,
+            "address_parse": address_parse,
             "upsample_factor": int(upsample_factor),
             "max_required_upsample_factor": max(
                 (maxima[split].get("max_required_upsample_factor", 0) for split in SPLITS), default=0
@@ -1887,9 +2152,18 @@ class CachedPerPersonaTextProfileTemplateDataset(CachedTextProfileTemplateDatase
 __all__ = [
     "ADDRESS_SHAPES",
     "ADDRESS_SHAPE_FIELDS",
+    "ADDRESS_SHAPE_SOURCE_FIELDS",
+    "ADDRESS_SUBPART_WORDS",
     "ALL_LANGUAGES",
     "BIRTH_CUE",
+    "BIRTH_CUE_ALL",
+    "BIRTH_CUE_STEMS",
+    "BIRTH_CUE_SUBSTRING_LANGUAGES",
+    "BIRTH_CUE_TRAILING_WINDOW",
+    "BIRTH_CUE_UNIVERSAL_STEMS",
+    "BIRTH_CUE_WINDOW",
     "COMPOSED_FIELDS",
+    "DERIVED_FIELDS",
     "DEFAULT_RENDERS_PER_DOCUMENT",
     "DEFAULT_TEMPLATES_ROOT",
     "DEFAULT_TEMPLATE_SOURCES",
@@ -1920,8 +2194,12 @@ __all__ = [
     "PreparedDocument",
     "ProfilePool",
     "Slot",
+    "address_part",
+    "address_subpart_is_city",
     "annotates_other_personas",
+    "birth_cue",
     "build_template_profile_cache",
+    "has_birth_cue",
     "document_split",
     "encoder_profile_ids",
     "fill_slots",

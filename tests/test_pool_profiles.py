@@ -26,10 +26,23 @@ from src.edit_regen.data.contracts import (
 from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 from src.edit_regen.data.profiles.pool import (
     ADDRESS_STREET_NUMBER_NORMALIZER,
+    CITY_RESAMPLE_NORMALIZER,
     CachedPooledProfileDataset,
+    UnparseableAddress,
     build_pooled_profile_cache,
+    parse_address,
     prune_profile_address,
+    split_address,
+    street_line,
     verify_pool_sources,
+)
+from src.edit_regen.data.profiles.synthesis import gazetteer_path
+
+# Every subset's rows now go through `resample_profile_city`, which reads the
+# pinned GeoNames snapshot; it lives under the gitignored data/ tree.
+needs_gazetteer = pytest.mark.skipif(
+    not gazetteer_path().is_file(),
+    reason=f"the pinned GeoNames snapshot is not at {gazetteer_path()}",
 )
 from src.edit_regen.data.profiles.serialization import (
     annotate_offsets,
@@ -214,6 +227,8 @@ def test_annotate_offsets_rejects_a_token_spanning_two_fields():
 
 @pytest.fixture(scope="module")
 def pool_cache(tmp_path_factory):
+    if not gazetteer_path().is_file():
+        pytest.skip(f"the pinned GeoNames snapshot is not at {gazetteer_path()}")
     source = tmp_path_factory.mktemp("pool_source")
     _write_parquet(source, "profiles", [_row(index) for index in range(64)])
     _write_parquet(
@@ -655,13 +670,15 @@ def test_build_prunes_ours_addresses_and_leaves_mockaroo_alone(pool_cache):
 
 
 def test_manifest_records_the_row_normalizer_per_subset(pool_cache):
+    chained = f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}"
     subsets = pool_cache.manifest["subsets"]
-    assert subsets["profiles"]["row_normalizer"] == ADDRESS_STREET_NUMBER_NORMALIZER
-    assert subsets["mockaroo_profiles"]["row_normalizer"] is None
+    assert subsets["profiles"]["row_normalizer"] == chained
+    assert subsets["mockaroo_profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
     ours = json.loads((pool_cache.root / "profiles" / "manifest.json").read_text())
-    assert ours["row_normalizer"] == ADDRESS_STREET_NUMBER_NORMALIZER
+    assert ours["row_normalizer"] == chained
 
 
+@needs_gazetteer
 def test_build_refuses_an_ours_address_off_template(tmp_path):
     source = tmp_path / "source"
     rows = [_row(index) for index in range(8)]
@@ -679,20 +696,63 @@ def test_build_refuses_an_ours_address_off_template(tmp_path):
         )
 
 
-def test_reader_refuses_an_ours_cache_built_without_the_normalizer(
+def test_reader_refuses_a_cache_built_without_the_subsets_normalizer(
     pool_cache, tmp_path
 ):
     import shutil
 
     copy = tmp_path / "cache"
     shutil.copytree(pool_cache.root, copy)
-    manifest_path = copy / "profiles" / "manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    del manifest["row_normalizer"]
-    manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError, match="row_normalizer=None"):
-        CachedPooledProfileDataset(args=None, cache_path=copy / "profiles", split="train")
-    # The untouched subset does not need one and still loads.
-    CachedPooledProfileDataset(
-        args=None, cache_path=copy / "mockaroo_profiles", split="train"
-    )
+    # Every subset now carries one, so a cache predating the city resample is
+    # refused for each of them rather than only for `profiles`.
+    for subset in ("profiles", "mockaroo_profiles"):
+        manifest_path = copy / subset / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        del manifest["row_normalizer"]
+        manifest_path.write_text(json.dumps(manifest))
+        with pytest.raises(RuntimeError, match="row_normalizer=None"):
+            CachedPooledProfileDataset(args=None, cache_path=copy / subset, split="train")
+
+
+# --------------------------------------------------------------------------
+# Address parts
+# --------------------------------------------------------------------------
+
+
+def test_split_address_reads_every_subsets_own_format():
+    """`street, number` for the pruned pool rows, `number street` for the rest."""
+    assert split_address({"address": "Lübsstraße, 115"}) == ("115", "Lübsstraße")
+    assert split_address({"address": "2977 International Junction"}) == \
+        ("2977", "International Junction")
+    # The anglophone rows put a secondary unit in front; it belongs to neither
+    # part and only `street_line` puts it back.
+    assert split_address({"address": "Flat 12B, 5 High St"}) == ("5", "High St")
+    assert split_address({"address": "Apt. 4, 5 High St"}) == ("5", "High St")
+    # A street that begins with a digit is not a building number: the comma
+    # form is read first.
+    assert split_address({"address": "3 Maja, 115"}) == ("115", "3 Maja")
+    # Numbers as the sources write them.
+    for number in ("12A", "12/14", "115-117"):
+        assert split_address({"address": f"High St, {number}"}) == (number, "High St")
+
+
+def test_an_address_that_will_not_cut_is_refused_rather_than_rendered_whole():
+    for address in ("", None, "Hauptstrasse", "Flat 12B, High St", "Some Place, Leeds"):
+        with pytest.raises(UnparseableAddress):
+            split_address({"address": address})
+
+
+def test_street_line_joins_the_parts_the_way_the_region_writes_them():
+    parts = {"address": "Lübsstraße, 115"}
+    assert street_line({**parts, "region": "DE"}) == "Lübsstraße 115"
+    assert street_line({**parts, "region": "ES"}) == "Lübsstraße, 115"
+    assert street_line({**parts, "region": "GB"}) == "115 Lübsstraße"
+    # A region the table does not name keeps the order its own address was
+    # written in, which is all the pool says about it.
+    assert street_line({**parts, "region": "CN"}) == "Lübsstraße, 115"
+    assert street_line({"address": "2977 International Junction", "region": "CN"}) == \
+        "2977 International Junction"
+    # The unit comes back in front, so a composed full_address still shows it.
+    assert street_line({"address": "Flat 12B, 5 High St", "region": "GB"}) == \
+        "Flat 12B, 5 High St"
+    assert parse_address({"address": "Flat 12B, 5 High St"}).unit == "Flat 12B, "

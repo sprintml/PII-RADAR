@@ -51,14 +51,14 @@ def test_privasis_scores_the_taxonomy_the_templates_rewrite():
     """The benchmark speaks the training taxonomy, minus what it never annotates.
 
     A type the editor is trained to rewrite but the benchmark leaves unlabelled
-    is silently reported as a copy target, which is why the three that cannot be
+    is silently reported as a copy target, which is why the four that cannot be
     scored are pinned here rather than left to drift.
     """
     scored = set(privasis_evaluation.PII_TYPE_ATTRIBUTES)
     assert set(PII_TAXONOMY_FIELDS) - scored == {
-        # Never annotated by Privasis-Zero; a street reaches the annotation
-        # only inside a whole address.
-        "ADDRESS_STREET", "CREDIT_CARD", "DRIVER_LICENSE",
+        # Never annotated by Privasis-Zero; a street and a building number reach
+        # the annotation only inside a whole address.
+        "ADDRESS_STREET", "ADDRESS_BUILDINGNUM", "CREDIT_CARD", "DRIVER_LICENSE",
     }
     # Everything else the corpus annotates is PII with no profile field, which
     # the templates keep verbatim and this task scores as a copy target.

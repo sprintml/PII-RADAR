@@ -196,11 +196,10 @@ TEN_M_IDENTIFIER_FIELDS = (
 # reported, so a per-type metric means the same thing on every task.
 #
 # `name` and `full_address` are composed from several fields (see
-# `templates.COMPOSED_FIELDS`). Two taxonomy types are deliberately absent: a
-# `DATE` is a birth date only when the surrounding text says so, and an
-# `ADDRESS_BUILDINGNUM` is replaced only when it merges into a street. PII
-# outside this map is copy supervision in training and a copy target in
-# evaluation.
+# `COMPOSED_FIELDS`); `street` and `building_number` are derived from one (see
+# `DERIVED_FIELDS`). One taxonomy type is deliberately absent: a `DATE` is a
+# birth date only when the surrounding text says so. PII outside this map is
+# copy supervision in training and a copy target in evaluation.
 PII_TAXONOMY_FIELDS: dict[str, str] = {
     "FULL_NAME": "name",
     "GIVEN_NAME": "given_name",
@@ -208,9 +207,14 @@ PII_TAXONOMY_FIELDS: dict[str, str] = {
     "EMAIL": "email",
     "PHONE": "phone_number",
     "ADDRESS": "full_address",
-    # The pool's `address` is `street, number` / `number street`, i.e. exactly
-    # a street placeholder, or a building number and street merged.
-    "ADDRESS_STREET": "address",
+    # The pool's `address` is `street, number` / `number street`, i.e. a street
+    # and a building number written together. Both halves are targeted
+    # separately, parsed out of `address` at render time
+    # (`profiles.pool.split_address`): an upstream corpus annotates the street
+    # without its number four times out of five, and merging the two into one
+    # `<ADDRESS_STREET>` taught the gate that a street always carries a digit.
+    "ADDRESS_STREET": "street",
+    "ADDRESS_BUILDINGNUM": "building_number",
     "ADDRESS_CITY": "city",
     "ADDRESS_STATE": "state",
     "ADDRESS_ZIPCODE": "postcode",
@@ -233,12 +237,37 @@ COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
     "name": ("given_name", "last_name"),
     "full_address": ("address", "city", "country"),
 }
+# Values parsed out of one profile field rather than stated by the schema. The
+# 21-key vocabulary is unchanged -- the pool, its caches, the hub export and
+# the profile LM/VAE artefacts never see these names -- so a slot of a derived
+# type asks the row for nothing but the field it is cut from.
+#
+# `street_line` is not a taxonomy type: it is how `templates.ADDRESS_SHAPES`
+# writes a street and its number together, region-correctly, inside a composed
+# `full_address`.
+DERIVED_FIELDS: dict[str, tuple[str, ...]] = {
+    "street": ("address",),
+    "building_number": ("address",),
+    "street_line": ("address",),
+}
+
+
+def source_fields(field: str) -> tuple[str, ...]:
+    """The profile fields a rendered value is built from.
+
+    A schema field stands for itself; a composed or derived one names the
+    fields a row has to state for it to be renderable. Every caller that asks
+    "what must this profile carry" -- the template build's draw conditions and
+    the evaluation datasets' -- reads this, so a field cannot be composed in
+    one place and required in another.
+    """
+    return COMPOSED_FIELDS.get(field) or DERIVED_FIELDS.get(field) or (field,)
+
 
 # Every type the annotation can carry, replaced or kept.
 PII_TAXONOMY: tuple[str, ...] = (
     *PII_TAXONOMY_FIELDS,
     "DATE",
-    "ADDRESS_BUILDINGNUM",
 )
 
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
@@ -341,6 +370,7 @@ class ProfileConditionedReGenSample(ReGenSample):
 
 __all__ = [
     "COMPOSED_FIELDS",
+    "DERIVED_FIELDS",
     "PII_TAXONOMY",
     "PII_TAXONOMY_FIELDS",
     "PRIVASIS_PROFILE_SCHEMA",
@@ -368,5 +398,6 @@ __all__ = [
     "profile_grammar",
     "profile_schema",
     "resolve_profile_keys",
+    "source_fields",
     "validate_profile_keys",
 ]

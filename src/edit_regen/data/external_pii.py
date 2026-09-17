@@ -49,7 +49,7 @@ from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 from src.edit_regen.config import DataArguments
 
 from .base import TaskDataset
-from .contracts import COMPOSED_FIELDS, PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA
+from .contracts import PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA, source_fields
 from .pii_positions import CharacterSpan, token_positions_for_spans
 
 # The 10M profile splits an evaluation record is conditioned on, and how many
@@ -291,7 +291,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         for pii_type in spans_by_type:
             field_name = self.targeted_field(pii_type)
             if field_name is not None:
-                fields.update(COMPOSED_FIELDS.get(field_name, (field_name,)))
+                fields.update(source_fields(field_name))
         return sorted(fields)
 
     def _draw_profile(

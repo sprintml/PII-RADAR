@@ -16,7 +16,6 @@ from src.edit_regen.config import DataArguments
 from src.edit_regen.config.arguments import PROJECT_ROOT
 
 from .external_pii import RECORD_KINDS, ExternalPIIEvalDataset, ResolvedRecord
-from .templates import ADDRESS_PART_GAP
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
 PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
@@ -27,8 +26,7 @@ PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
 # the conditioning profile all speak the taxonomy instead, so they line up with
 # what the training templates replace. A type the taxonomy has no field for
 # (TIME, TITLE, USERNAME, PASSWORD, GEOCOORD, ORGANIZATION, ADDRESS_SECONDARY,
-# DATE without a birth cue, a standalone ADDRESS_BUILDINGNUM) is PII the editor
-# is trained to copy.
+# DATE without a birth cue) is PII the editor is trained to copy.
 LABEL_TYPES: dict[str, str] = {
     "GIVENNAME": "GIVEN_NAME",
     "MIDDLENAME": "GIVEN_NAME",
@@ -36,6 +34,9 @@ LABEL_TYPES: dict[str, str] = {
     "EMAIL": "EMAIL",
     "TEL": "PHONE",
     "STREET": "ADDRESS_STREET",
+    # Targeted in its own right since the v5 mixture: the training templates
+    # render `<ADDRESS_BUILDINGNUM>` from the `building_number` cut out of the
+    # profile's address rather than merging it into the street beside it.
     "BUILDING": "ADDRESS_BUILDINGNUM",
     # A secondary unit designator (`Flat 494`, `Room 26`, `Box 596`) is not a
     # full address: the profile's `full_address` is `street, postcode, city,
@@ -75,39 +76,6 @@ _DEFAULT_ENGLISH_VALIDATION_FILE = (
 # Header keys a frozen membership manifest pins, and which the loader checks
 # against the task it is loaded into.
 _MANIFEST_PROVENANCE = ("dataset", "revision", "data_file")
-
-
-def _attach_building_to_street(
-    masks: Sequence[tuple[int, int, str, str]],
-    text: str,
-) -> list[tuple[int, int, str, str]]:
-    """Relabel a building number that adjoins a street as part of that street.
-
-    Both labels are taxonomy types here, as they are everywhere downstream.
-
-    The training templates merge the two into one ``<ADDRESS_STREET>``
-    placeholder whenever only whitespace, a comma or a ``No.`` separates them,
-    so ``12 Baker Street`` is a single replaced span there. A building number
-    standing alone keeps its template value, and stays a copy target here.
-    """
-    adjusted = list(masks)
-    for index, (start, end, label, value) in enumerate(masks):
-        if label != "ADDRESS_BUILDINGNUM":
-            continue
-        before = masks[index - 1] if index else None
-        after = masks[index + 1] if index + 1 < len(masks) else None
-        adjoins = (
-            before is not None
-            and before[2] == "ADDRESS_STREET"
-            and ADDRESS_PART_GAP.match(text[before[1] : start])
-        ) or (
-            after is not None
-            and after[2] == "ADDRESS_STREET"
-            and ADDRESS_PART_GAP.match(text[end : after[0]])
-        )
-        if adjoins:
-            adjusted[index] = (start, end, "ADDRESS_STREET", value)
-    return adjusted
 
 
 def resolve_manifest_path(manifest: str | Path) -> Path:
@@ -323,9 +291,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             masks.append((start, end, cls.canonical_type(label.strip()), value))
 
         spans_by_type: dict[str, set[tuple[int, int]]] = {}
-        for start, end, pii_type, value in _attach_building_to_street(
-            sorted(masks), text
-        ):
+        for start, end, pii_type, _ in sorted(masks):
             spans_by_type.setdefault(pii_type, set()).add((start, end))
         # Nothing to rewrite means every one of the record's tokens is a copy
         # target: either it annotates no PII at all, or only PII outside the

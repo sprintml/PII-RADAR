@@ -1,0 +1,272 @@
+"""Accept or refuse a template-profile cache before anything trains on it.
+
+The v5 mixture changed what the rendered documents say -- a street and its
+building number are two spans cut out of the profile's address, a DATE is read
+for a birth cue in the document's own language, and the profiles' cities are
+redrawn from a population-weighted gazetteer -- and every one of those changes
+can fail quietly: a parser that cuts the wrong half still renders a street, a
+cue table that misses a language still renders a date, and a gazetteer that
+never loaded still renders a city. Each check below is a number the plan
+predicted, read off the cache's own validation split and its manifest.
+
+Reads only; builds nothing; CPU only. A failing check exits non-zero and names
+what it measured against what was expected.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+
+from ..cache_utils import CACHE_MANIFEST_FILENAME
+from ..profiles.pool import MAX_UNPARSEABLE_ADDRESS_SHARE
+from ..profiles.synthesis import load_gazetteer
+
+
+# A `full_address` whose rendered value runs straight into one of these was an
+# annotation of a bare place name that the build read as a whole address
+# (`<5 Manitowish Street> Hospital`), which is what the sub-part rule exists to
+# stop.
+INSTITUTION_WORDS = ("Hospital", "Court", "Institute", "Station", "Clinic", "University")
+INSTITUTION_AFTER = re.compile(r"^[\s,]*(?:" + "|".join(INSTITUTION_WORDS) + r")\b")
+# Languages with fewer DATE placeholders than this are not evidence either way.
+MIN_DATE_PLACEHOLDERS = 200
+# How many of the world's largest places count as "everybody's city" when asking
+# whether the gazetteer draw collapsed onto the capitals.
+TOP_CITIES = 50
+
+
+@dataclass
+class Check:
+    """One acceptance row: what was measured, what was expected, and whether it holds."""
+
+    name: str
+    measured: str
+    expected: str
+    ok: bool
+
+
+def between(name: str, value: float | None, low: float, high: float, *,
+            detail: str = "") -> Check:
+    measured = "no data" if value is None else f"{value:.1%}{detail}"
+    return Check(name, measured, f"{low:.0%} to {high:.0%}",
+                 value is not None and low <= value <= high)
+
+
+def share(part: int, whole: int) -> float | None:
+    return None if whole == 0 else part / whole
+
+
+def read_manifest(cache: Path) -> dict[str, Any]:
+    path = cache / CACHE_MANIFEST_FILENAME
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; {cache} is not a built cache")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not manifest.get("complete"):
+        raise SystemExit(f"{path} says the build did not finish")
+    return manifest
+
+
+def iter_spans(cache: Path, split: str) -> Iterator[tuple[str, str, str, str]]:
+    """Every rendered span of a split as ``(pii_type, source, target, after)``.
+
+    ``after`` is the text that follows the span in the target document, which is
+    what tells a bare place name rendered as a whole address from a real one.
+    """
+    path = cache / f"{split}.arrow"
+    if not path.is_file():
+        raise SystemExit(f"{path} does not exist; the cache has no {split!r} split")
+    columns = ["char_spans", "source_text", "target_text"]
+    with pa.memory_map(str(path), "rb") as handle:
+        for batch in pa.ipc.open_stream(handle):
+            rows = batch.select(columns).to_pylist()
+            for row in rows:
+                source_text, target_text = row["source_text"], row["target_text"]
+                for span in row["char_spans"]:
+                    yield (
+                        span["pii_type"],
+                        source_text[span["source_start"]:span["source_end"]],
+                        target_text[span["target_start"]:span["target_end"]],
+                        target_text[span["target_end"]:span["target_end"] + 32],
+                    )
+
+
+def has_digit(value: str) -> bool:
+    return any(character.isdigit() for character in value)
+
+
+def address_checks(spans: Counter, digitless: Counter, institution_runs: int,
+                   subparts: int) -> list[Check]:
+    """Change 1: the street, the building number and what a full address shows."""
+    streets, buildings = spans["street"], spans["building_number"]
+    return [
+        between("street edits without a digit", share(digitless["street"], streets),
+                0.75, 0.90, detail=f" of {streets:,}"),
+        Check(
+            "building_number edits beside street edits",
+            f"{buildings:,} against {streets:,}",
+            "within 10%",
+            streets > 0 and abs(buildings - streets) <= 0.10 * streets,
+        ),
+        between("full_address edits without a digit",
+                share(digitless["full_address"], spans["full_address"]), 0.05, 0.15,
+                detail=f" of {spans['full_address']:,}"),
+        Check("ADDRESS annotations planned as a city", f"{subparts:,}", "> 0", subparts > 0),
+        Check(
+            "full_address edits running into an institution name",
+            f"{institution_runs:,}",
+            "0",
+            institution_runs == 0,
+        ),
+    ]
+
+
+def birth_cue_checks(manifest: Mapping[str, Any]) -> list[Check]:
+    """Change 2: how many DATE placeholders each language promoted."""
+    planning = manifest.get("planning", {})
+    filled = manifest.get("filled", {})
+    languages = sorted(
+        {key[len("field_date_of_birth_"):] for key in planning
+         if key.startswith("field_date_of_birth_")}
+        | {key[len("unmapped_DATE_"):] for key in filled if key.startswith("unmapped_DATE_")}
+    )
+    checks: list[Check] = []
+    thin: list[str] = []
+    for language in languages:
+        promoted = int(planning.get(f"field_date_of_birth_{language}", 0))
+        unmapped = int(filled.get(f"unmapped_DATE_{language}", 0))
+        total = promoted + unmapped
+        if total < MIN_DATE_PLACEHOLDERS:
+            thin.append(f"{language}={total}")
+            continue
+        checks.append(between(f"DATE promoted to date_of_birth [{language}]",
+                              share(promoted, total), 0.08, 0.20,
+                              detail=f" of {total:,}"))
+    if not checks:
+        checks.append(Check("DATE promoted to date_of_birth", "no language above "
+                            f"{MIN_DATE_PLACEHOLDERS} placeholders", "at least one", False))
+    if thin:
+        checks.append(Check("languages below the evidence threshold",
+                            ", ".join(thin), "reported, not checked", True))
+    return checks
+
+
+def city_checks(city_values: Counter) -> list[Check]:
+    """Change 3: whether the cities are the gazetteer's and not only its capitals."""
+    gazetteer = load_gazetteer()
+    known = {name for names, _ in gazetteer.values() for name in names}
+    biggest = {
+        name for name, _ in sorted(
+            ((name, weight - previous)
+             for names, weights in gazetteer.values()
+             for name, weight, previous in zip(names, weights, (0.0, *weights), strict=True)),
+            key=lambda entry: entry[1], reverse=True,
+        )[:TOP_CITIES]
+    }
+    total = sum(city_values.values())
+    from_gazetteer = sum(count for value, count in city_values.items() if value in known)
+    concentrated = sum(count for value, count in city_values.items() if value in biggest)
+    return [
+        between("city edits drawn from the gazetteer", share(from_gazetteer, total),
+                0.55, 0.65, detail=f" of {total:,}"),
+        Check(
+            f"city edits naming one of the world's {TOP_CITIES} largest",
+            "no data" if total == 0 else f"{concentrated / total:.1%}",
+            "at most 15%",
+            total > 0 and concentrated / total <= 0.15,
+        ),
+    ]
+
+
+def build_checks(manifest: Mapping[str, Any],
+                 reference: Mapping[str, Any] | None) -> list[Check]:
+    """What the build itself recorded: dropped documents and unparseable rows."""
+    checks: list[Check] = []
+    for subset, entry in sorted(manifest.get("address_parse", {}).items()):
+        rate = share(int(entry["unparseable"]), int(entry["draws"]))
+        checks.append(Check(
+            f"unparseable addresses [{subset}]",
+            "no address draws" if rate is None else f"{rate:.3%} of {entry['draws']:,}",
+            f"at most {MAX_UNPARSEABLE_ADDRESS_SHARE:.1%}",
+            rate is not None and rate <= MAX_UNPARSEABLE_ADDRESS_SHARE,
+        ))
+    if not checks:
+        checks.append(Check("unparseable addresses", "not recorded",
+                            "an address_parse block", False))
+    dropped = int(manifest.get("skipped", {}).get("replacement_too_long", 0))
+    if reference is None:
+        checks.append(Check("documents dropped as replacement_too_long", f"{dropped:,}",
+                            "reported, not checked (pass --compare-to)", True))
+    else:
+        before = int(reference.get("skipped", {}).get("replacement_too_long", 0))
+        checks.append(Check("documents dropped as replacement_too_long",
+                            f"{dropped:,} against {before:,}", "not above the reference",
+                            dropped <= before))
+    return checks
+
+
+def collect(cache: Path, split: str) -> tuple[Counter, Counter, Counter, int]:
+    """One pass over the split: span tallies, digitless tallies, cities, bad addresses."""
+    spans: Counter = Counter()
+    digitless: Counter = Counter()
+    cities: Counter = Counter()
+    institution_runs = 0
+    for pii_type, _, target, after in iter_spans(cache, split):
+        spans[pii_type] += 1
+        if not has_digit(target):
+            digitless[pii_type] += 1
+        if pii_type == "city":
+            cities[target] += 1
+        elif pii_type == "full_address" and INSTITUTION_AFTER.match(after):
+            institution_runs += 1
+    return spans, digitless, cities, institution_runs
+
+
+def report(checks: Sequence[Check]) -> bool:
+    width = max(len(check.name) for check in checks)
+    measured = max(len(check.measured) for check in checks)
+    for check in checks:
+        print(f"  {'ok  ' if check.ok else 'FAIL'}  {check.name:<{width}}  "
+              f"{check.measured:>{measured}}  (expected {check.expected})")
+    return all(check.ok for check in checks)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("cache", help="A template-profile cache directory.")
+    parser.add_argument("--split", default="validation",
+                        help="Which split to read (default: %(default)s).")
+    parser.add_argument("--compare-to", default=None,
+                        help="An earlier cache whose skipped counts this one must not "
+                             "exceed; typically the v4 build of the same documents.")
+    args = parser.parse_args()
+
+    cache = Path(args.cache)
+    manifest = read_manifest(cache)
+    reference = read_manifest(Path(args.compare_to)) if args.compare_to else None
+    print(f"Checking {cache} ({manifest['algorithm']}, {args.split} split)", flush=True)
+
+    spans, digitless, cities, institution_runs = collect(cache, args.split)
+    subparts = int(manifest.get("planning", {}).get("address_subpart_as_city", 0))
+    checks = [
+        *address_checks(spans, digitless, institution_runs, subparts),
+        *birth_cue_checks(manifest),
+        *city_checks(cities),
+        *build_checks(manifest, reference),
+    ]
+    passed = report(checks)
+    print(f"\n{sum(check.ok for check in checks)}/{len(checks)} checks pass")
+    raise SystemExit(0 if passed else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,9 @@
-"""Render-time profile fabrication: streets, IP versions and anglophone rows.
+"""Render-time profile fabrication: streets, cities, IP versions, anglophone rows.
 
-All three rewrite what a sample is rendered from, never the pool on disk, so
-the paired 10M cache's own normalizer contract has to stay exactly where it was.
+All four rewrite what a sample is rendered from, never the pool parquet. Three
+of them are the template build's alone, so the paired 10M cache's own normalizer
+contract has to stay exactly where it was for those; the city resample is the
+one that belongs to both chains.
 """
 
 import collections
@@ -12,20 +14,30 @@ import pytest
 from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
 from src.edit_regen.data.profiles.pool import (
     ADDRESS_STREET_NUMBER_NORMALIZER,
+    CITY_RESAMPLE_NORMALIZER,
     ROW_NORMALIZERS,
     row_normalizer_name,
 )
 from src.edit_regen.data.profiles.synthesis import (
     ANGLOPHONE_LOCALES,
+    CITY_RESAMPLE_SHARE,
     IP_VERSION_NORMALIZER,
     IPV6_SHARE,
     STREET_LOCALES,
     STREET_RESAMPLE_NORMALIZER,
     AnglophoneProfiles,
     anglophone_manifest,
+    gazetteer_path,
+    load_gazetteer,
     mix_profile_ip_version,
     render_row_normalizer,
+    resample_profile_city,
     resample_profile_street,
+)
+
+needs_gazetteer = pytest.mark.skipif(
+    not gazetteer_path().is_file(),
+    reason=f"the pinned GeoNames snapshot is not at {gazetteer_path()}",
 )
 
 
@@ -35,21 +47,27 @@ def _row(**overrides):
     return {**row, **overrides}
 
 
-def test_the_pool_cache_normalizer_is_untouched_by_the_render_time_chain():
-    """Renaming it there would refuse the 10M paired cache for that subset."""
-    assert row_normalizer_name("profiles") == ADDRESS_STREET_NUMBER_NORMALIZER
-    assert set(ROW_NORMALIZERS) == {"profiles"}
+def test_the_pool_cache_chain_carries_the_city_resample_and_nothing_else_new():
+    """What a subset's pool cache records; renaming it refuses that cache."""
+    assert row_normalizer_name("profiles") == (
+        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}")
+    # The street resample and the IP mixing stay the template build's alone --
+    # naming them here would refuse the 10M paired cache for a change the pool
+    # cache never made.
+    for subset in ("mockaroo_profiles", "anglophone_profiles"):
+        assert row_normalizer_name(subset) == CITY_RESAMPLE_NORMALIZER
     name, normalize = render_row_normalizer("profiles")
     assert name == (f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
-                    f"+{IP_VERSION_NORMALIZER}")
+                    f"+{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}")
     assert normalize is not ROW_NORMALIZERS["profiles"][1]
 
 
+@needs_gazetteer
 def test_every_subset_mixes_ip_versions_whether_or_not_it_has_another_rewrite():
     """A subset left out of the chain would render IPv4 only for its rows."""
     for subset in ("mockaroo_profiles", "anglophone_profiles"):
         name, normalize = render_row_normalizer(subset)
-        assert name == IP_VERSION_NORMALIZER
+        assert name == f"{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}"
         assert normalize is not None
     # The `profiles` chain still prunes and resamples before it mixes, so it
     # takes the unpruned `street, number, postcode, city, country` address.
@@ -96,6 +114,44 @@ def test_an_address_off_the_template_is_passed_through():
     assert resample_profile_street(_row(address=None))["address"] is None
     with pytest.raises(ValueError, match="profile_id"):
         resample_profile_street({"region": "BR", "address": "Alameda Lagoa Real, 217"})
+
+
+@needs_gazetteer
+def test_cities_are_redrawn_from_the_rows_own_country_by_population():
+    gazetteer = load_gazetteer()
+    drawn = collections.Counter(
+        resample_profile_city(_row(profile_id=f"br_{index:05d}"))["city"]
+        for index in range(8_000)
+    )
+    kept = drawn.pop("Lagoa Real")
+    assert 1 - kept / 8_000 == pytest.approx(CITY_RESAMPLE_SHARE, abs=0.03)
+    # Every redrawn city is a real Brazilian one, and the big ones come up more
+    # often than the small ones without crowding them out.
+    assert set(drawn) <= set(gazetteer["BR"][0])
+    assert drawn["São Paulo"] > drawn.most_common()[-1][1]
+    assert len(drawn) > 200
+
+
+@needs_gazetteer
+def test_a_profiles_city_is_stable_and_replaces_the_city_inside_its_address():
+    """Otherwise a pool cache built without the street resample states two cities."""
+    row = _row(profile_id="br_00001")
+    resampled = resample_profile_city(row)
+    assert resampled == resample_profile_city(dict(row))
+    if resampled["city"] != row["city"]:
+        assert resampled["address"] == f"Alameda {resampled['city']}, 217"
+    # The render-time chain resamples the street first, so there is nothing of
+    # the old city left in the address by the time this runs.
+    faked = resample_profile_city({**row, "address": "Rua Silva, 217"})
+    assert faked["address"] == "Rua Silva, 217"
+
+
+@needs_gazetteer
+def test_a_region_the_gazetteer_does_not_cover_keeps_its_city():
+    assert resample_profile_city(_row(region="ZZ"))["city"] == "Lagoa Real"
+    assert resample_profile_city(_row(city=""))["city"] == ""
+    with pytest.raises(ValueError, match="profile_id"):
+        resample_profile_city({"region": "BR", "city": "Lagoa Real"})
 
 
 def _mixed(count=4000):
@@ -175,6 +231,7 @@ def test_the_manifest_records_what_the_generated_subset_was():
     assert manifest["seed"] == 5
     # Generated rows are rewritten before rendering too, so the subset records
     # the chain rather than claiming it went through none.
-    assert manifest["row_normalizer"] == IP_VERSION_NORMALIZER
+    assert manifest["row_normalizer"] == (
+        f"{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}")
     assert sum(manifest["locales"].values()) == pytest.approx(1.0)
     assert manifest["faker_version"]

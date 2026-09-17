@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -93,6 +95,111 @@ def paired_arrow_schema() -> pa.Schema:
 
 ADDRESS_SUFFIX_FIELDS = ("postcode", "city", "country")
 ADDRESS_STREET_NUMBER_NORMALIZER = "address-street-number-v1"
+CITY_RESAMPLE_NORMALIZER = "city-population-weighted-v1"
+# How many of a subset's drawn rows may state an address the parser cannot cut
+# into a street and a number before the template build refuses its own output.
+# Measured at 0 of 400,000 rows over both pool subsets, so anything above this
+# means the source changed shape, not that a few rows are odd.
+MAX_UNPARSEABLE_ADDRESS_SHARE = 0.001
+
+# A secondary unit written in front of the street, which is what
+# `synthesis.AnglophoneProfiles` puts there for one row in eight (`Flat 12B,
+# 5 High St`). It belongs to neither part: a `<ADDRESS_STREET>` placeholder is
+# never a unit and no corpus has a placeholder for one, so it is cut off before
+# the number is found and put back only by `street_line`, which is what a
+# composed `full_address` renders.
+ADDRESS_UNIT_PREFIX = re.compile(
+    r"(?i)^(?:flat|apt\.?|apartment|unit|suite|ste\.?|room|rm\.?)\s+\S+,\s*"
+)
+# A building number, as the three subsets write one: digits, possibly with a
+# letter, a slash or a dash after them (`217`, `12A`, `12/14`, `115-117`).
+ADDRESS_NUMBER = re.compile(r"^\d[\w./-]*$")
+# How a street and its building number are written together, by the region the
+# row states. `profiles` renders every locale as `street, number`, so without
+# this a German row would keep saying `Lübsstraße, 115`; a region outside the
+# table keeps the order its own `address` was written in, which is the only
+# evidence the pool offers for the regions only `mockaroo_profiles` covers.
+STREET_LINE_ORDERS: dict[str, str] = {
+    **{region: "{number} {street}"
+       for region in ("US", "GB", "IE", "CA", "AU", "BR", "FR")},
+    **{region: "{street} {number}"
+       for region in ("DE", "NL", "PL", "SE", "DK")},
+    **{region: "{street}, {number}" for region in ("ES", "IT", "PT")},
+}
+
+
+class UnparseableAddress(ValueError):
+    """A row states an address that is neither `street, number` nor `number street`.
+
+    Raised rather than passed through, for the same reason
+    :func:`prune_profile_address` raises: a build that silently rendered the
+    whole address where a bare street was asked for would teach the gate that a
+    street carries a postcode. The build counts these per subset
+    (`statistics.unparseable_address_<subset>`) and refuses above
+    :data:`MAX_UNPARSEABLE_ADDRESS_SHARE`.
+    """
+
+
+@dataclass(frozen=True)
+class AddressParts:
+    """One row's ``address`` cut into the parts a placeholder can ask for.
+
+    ``unit`` is the secondary designator and its separator, verbatim and
+    including the trailing comma and space, or ``""``. ``order`` is the join
+    the row itself was written with, used where :data:`STREET_LINE_ORDERS` does
+    not name the region.
+    """
+
+    unit: str
+    building_number: str
+    street: str
+    order: str
+
+
+def parse_address(row: Mapping[str, Any]) -> AddressParts:
+    """Cut a row's ``address`` into its unit, building number and street.
+
+    The three subsets write two forms between them -- ``street, number`` for
+    ``profiles`` (after :func:`prune_profile_address`) and ``number street``
+    for ``mockaroo_profiles`` and the generated anglophone rows, the latter
+    behind an occasional unit. The comma form is tried first: a street may
+    begin with a digit (`3 Maja` in Polish) but a building number is never a
+    whole comma-separated tail of several words.
+    """
+    address = str(row.get("address") or "")
+    if not address:
+        raise UnparseableAddress("row states no address")
+    unit = ""
+    body = address
+    match = ADDRESS_UNIT_PREFIX.match(body)
+    if match is not None:
+        unit, body = body[: match.end()], body[match.end():]
+    street, separator, number = body.rpartition(", ")
+    if separator and street and ADDRESS_NUMBER.match(number):
+        return AddressParts(unit, number, street, "{street}, {number}")
+    number, separator, street = body.partition(" ")
+    if separator and street and ADDRESS_NUMBER.match(number):
+        return AddressParts(unit, number, street, "{number} {street}")
+    raise UnparseableAddress(
+        f"address {address!r} is neither `street, number` nor `number street`"
+    )
+
+
+def split_address(row: Mapping[str, Any]) -> tuple[str, str]:
+    """The row's building number and street, without any secondary unit."""
+    parts = parse_address(row)
+    return parts.building_number, parts.street
+
+
+def street_line(row: Mapping[str, Any]) -> str:
+    """The row's street and building number written together, region-correctly.
+
+    The unit prefix is put back in front, so a composed ``full_address`` still
+    shows the ``Flat 12B,`` a bare ``<ADDRESS_STREET>`` drops.
+    """
+    parts = parse_address(row)
+    order = STREET_LINE_ORDERS.get(str(row.get("region") or "").upper(), parts.order)
+    return parts.unit + order.format(number=parts.building_number, street=parts.street)
 
 
 def prune_profile_address(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -136,8 +243,29 @@ def prune_profile_address(row: Mapping[str, Any]) -> dict[str, Any]:
 # records under ``row_normalizer``. The reader checks that name, so a cache
 # built before a normalizer existed (or with a different one) is refused as
 # stale for that subset only; the other subset's cache stays loadable.
+def _resample_city(row: Mapping[str, Any]) -> dict[str, Any]:
+    # Imported per call rather than at module scope: `synthesis` reads this
+    # module's normalizer names, pruning helper and registry, so importing it
+    # from here at import time would make the two modules import each other.
+    # `sys.modules` caches it, so this costs a dictionary lookup per row.
+    from .synthesis import resample_profile_city
+
+    return resample_profile_city(row)
+
+
+def _prune_and_resample_city(row: Mapping[str, Any]) -> dict[str, Any]:
+    return _resample_city(prune_profile_address(row))
+
+
 ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
-    "profiles": (ADDRESS_STREET_NUMBER_NORMALIZER, prune_profile_address),
+    "profiles": (f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}",
+                 _prune_and_resample_city),
+    "mockaroo_profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
+    # Generated rather than read off disk, and so never cached by this module,
+    # but the render-time chain falls back to this registry (see
+    # `synthesis.render_row_normalizer`) and the generated rows need the same
+    # gazetteer cities the pool rows get.
+    "anglophone_profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
 }
 
 
@@ -943,12 +1071,21 @@ __all__ = [
     "DEFAULT_VALIDATION_SIZE",
     "POOL_CACHE_ALGORITHM",
     "ADDRESS_STREET_NUMBER_NORMALIZER",
+    "ADDRESS_UNIT_PREFIX",
+    "CITY_RESAMPLE_NORMALIZER",
+    "MAX_UNPARSEABLE_ADDRESS_SHARE",
     "ROW_NORMALIZERS",
+    "STREET_LINE_ORDERS",
+    "AddressParts",
+    "UnparseableAddress",
     "CachedPooledProfileDataset",
     "build_pooled_profile_cache",
     "paired_arrow_schema",
+    "parse_address",
     "prune_profile_address",
     "row_normalizer_name",
+    "split_address",
+    "street_line",
     "require_source_columns",
     "shard_missing_columns",
     "bounded_imap",

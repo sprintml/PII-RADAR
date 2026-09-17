@@ -16,8 +16,10 @@ import pyarrow.parquet as pq
 import pytest
 
 from src.edit_regen.data.natural import render_replacements
+from src.edit_regen.data.profiles.synthesis import gazetteer_path
 from src.edit_regen.data.templates import (
     ALL_LANGUAGES,
+    BIRTH_CUE_STEMS,
     CachedTextProfileTemplateDataset,
     ADDRESS_SHAPES,
     address_groups,
@@ -26,9 +28,17 @@ from src.edit_regen.data.templates import (
     CachedTemplateProfileDataset,
     Slot,
     build_template_profile_cache,
+    mapped_field,
     plan_template,
     required_fields,
     slot_value,
+)
+
+# Every profile a build draws goes through `resample_profile_city`, which reads
+# the pinned GeoNames snapshot under the gitignored data/ tree.
+needs_gazetteer = pytest.mark.skipif(
+    not gazetteer_path().is_file(),
+    reason=f"the pinned GeoNames snapshot is not at {gazetteer_path()}",
 )
 
 
@@ -69,7 +79,68 @@ def test_birth_cue_turns_a_date_into_a_date_of_birth():
     assert text[slots[1].start:slots[1].end] == "<DATE>"
 
 
-def test_building_number_and_street_merge_into_one_address_slot():
+def test_the_birth_cue_reads_the_documents_own_language():
+    """The multilingual cache promoted 0% of its non-English dates before this."""
+    labelled = {
+        "de": "Geburtsdatum: <DATE>",
+        "fr": "Né(e) le <DATE>",
+        "es": "Fecha de nacimiento: <DATE>",
+        "pl": "Data ur. <DATE>",
+        "el": "Ημερομηνία γέννησης: <DATE>",
+        "bg": "Дата на раждане: <DATE>",
+        "vi": "Ngày sinh: <DATE>",
+        "ja": "生年月日: <DATE>",
+        "ko": "생년월일: <DATE>",
+        "zh": "出生日期: <DATE>",
+        "hu": "Születési idő: <DATE>",
+        "id": "Tanggal lahir yang tercatat: <DATE>",
+    }
+    for language, template in labelled.items():
+        start = template.index("<DATE>")
+        span = _span(start, start + 6, "DATE", "01/02/1970")
+        _, slots, _ = plan_template(template, [span], [], language=language)
+        assert [slot.pii_type for slot in slots] == ["date_of_birth"], language
+        # A language's own stems only: a German label in a Polish document is
+        # not what the corpus writes, and reading every language at once is the
+        # fallback for a row that states none.
+        _, other, _ = plan_template(template, [span], [], language="fi")
+        assert [slot.pii_type for slot in other] == ([] if language != "fi" else
+                                                     ["date_of_birth"]), language
+        _, every, _ = plan_template(template, [span], [])
+        assert [slot.pii_type for slot in every] == ["date_of_birth"], language
+
+    # Every language of the multilingual cache has a table entry, and the
+    # English abbreviation is added to all of them.
+    assert len(BIRTH_CUE_STEMS) >= 30
+    dob = "DOB: <DATE>"
+    for language in BIRTH_CUE_STEMS:
+        _, slots, _ = plan_template(dob, [_span(5, 11, "DATE", "01/02/1970")], [],
+                                    language=language)
+        assert [slot.pii_type for slot in slots] == ["date_of_birth"], language
+
+
+def test_the_birth_cue_reads_after_the_date_and_the_line_above_a_bare_value():
+    def promoted(template, language="en"):
+        start = template.index("<DATE>")
+        _, slots, _ = plan_template(template, [_span(start, start + 6, "DATE", "x")], [],
+                                    language=language)
+        return [slot.pii_type for slot in slots] == ["date_of_birth"]
+
+    assert promoted("Signed <DATE> (date of birth)")
+    assert promoted("<strong><DATE></strong>: Date of Birth")
+    # A value alone on its line takes the label above it ...
+    assert promoted("<birth_date>\n  <DATE>")
+    assert promoted("Date of birth:\n<DATE>")
+    # ... and a date with text of its own in front of it does not.
+    assert not promoted("Date of birth: 01/01/1970\nAdmitted on <DATE>")
+    assert not promoted("Appointment <DATE>")
+    # The windows are bounded, so a label far up the same line cannot claim it.
+    assert not promoted("Date of birth: " + "x" * 60 + " <DATE>")
+    assert not promoted("Signed <DATE>" + " " * 30 + "(date of birth)")
+
+
+def test_a_building_number_and_a_street_are_two_slots_of_their_own():
+    """Merging them taught the gate that a street always carries a digit."""
     template = "At <ADDRESS_BUILDINGNUM> <ADDRESS_STREET>, <ADDRESS_CITY>. Unit <ADDRESS_BUILDINGNUM>."
     spans = [
         _span(3, 24, "ADDRESS_BUILDINGNUM", "12"),
@@ -78,13 +149,32 @@ def test_building_number_and_street_merge_into_one_address_slot():
         _span(64, 85, "ADDRESS_BUILDINGNUM", "7"),
     ]
     text, slots, counts = plan_template(template, spans, [])
-    assert [slot.pii_type for slot in slots] == ["address", "city"]
-    assert text[slots[0].start:slots[0].end] == "<ADDRESS_BUILDINGNUM> <ADDRESS_STREET>"
-    # The merged slot keeps both annotated values, not the placeholder run.
-    assert slots[0].original == "12 High St"
-    # A lone building number has no pool field and stays verbatim.
-    assert text.endswith("Unit 7.")
-    assert counts["unmapped_ADDRESS_BUILDINGNUM"] == 1
+    assert [slot.pii_type for slot in slots] == \
+        ["building_number", "street", "city", "building_number"]
+    assert text[slots[0].start:slots[0].end] == "<ADDRESS_BUILDINGNUM>"
+    assert text[slots[1].start:slots[1].end] == "<ADDRESS_STREET>"
+    assert [slot.original for slot in slots[:2]] == ["12", "High St"]
+    # A standalone building number is now an edit too, so nothing is unmapped.
+    assert not [key for key in counts if key.startswith("unmapped_")]
+    # Both halves are cut out of the one `address` the profile states, so a
+    # document with them asks the pool for no field it did not ask for before.
+    assert required_fields("street") == ("address",)
+    assert required_fields("building_number") == ("address",)
+
+
+def test_a_bare_place_name_annotated_as_an_address_is_planned_as_a_city():
+    """Privasis marks `Manitowish` ADDRESS; as a full_address it swallowed the
+    institution name after it (`<5 Manitowish Street> Hospital`)."""
+    template = "Referred to <ADDRESS> Hospital from <ADDRESS>."
+    spans = [_span(12, 21, "ADDRESS", "Manitowish"),
+             _span(36, 45, "ADDRESS", "12 High St, Leeds LS1 1AA")]
+    _, slots, counts = plan_template(template, spans, [])
+    assert [slot.pii_type for slot in slots] == ["city", "full_address"]
+    assert counts["address_subpart_as_city"] == 1
+    # Two words with no digit is still a place; anything with one is an address.
+    assert mapped_field(_span(0, 1, "ADDRESS", "Sao Paulo"), "x") == "city"
+    assert mapped_field(_span(0, 1, "ADDRESS", "5 Manitowish Street"), "x") == "full_address"
+    assert mapped_field(_span(0, 1, "ADDRESS", "Rua do Carmo Velho"), "x") == "full_address"
 
 
 def test_kept_age_and_sex_of_the_subject_become_slots():
@@ -97,17 +187,28 @@ def test_kept_age_and_sex_of_the_subject_become_slots():
 
 def test_slot_values_compose_and_match_surface_form():
     profile = dict(given_name="Maria", last_name="Dias", address="Alameda Real, 217",
-                   postcode="46425-000", city="Lagoa Real", state="Bahia", country="Brazil",
-                   sex="non-binary", age="69")
+                   region="BR", postcode="46425-000", city="Lagoa Real", state="Bahia",
+                   country="Brazil", sex="non-binary", age="69")
     assert slot_value(profile, Slot(0, 1, "name", "")) == "Maria Dias"
     address = Slot(0, 1, "full_address", "")
-    assert slot_value(profile, address, "{address}, {postcode}, {city}, {country}") == \
-        "Alameda Real, 217, 46425-000, Lagoa Real, Brazil"
-    assert slot_value(profile, address, "{address}") == "Alameda Real, 217"
-    assert slot_value(profile, address, "{address}\n{city}, {state} {postcode}\n{country}") == \
-        "Alameda Real, 217\nLagoa Real, Bahia 46425-000\nBrazil"
+    # The region joins the parts; the pool wrote `street, number` for every
+    # locale, and BR is one of the regions that writes the number first.
+    assert slot_value(profile, address, "{street_line}, {postcode}, {city}, {country}") == \
+        "217 Alameda Real, 46425-000, Lagoa Real, Brazil"
+    assert slot_value(profile, address, "{street_line}") == "217 Alameda Real"
+    assert slot_value(profile, address, "{street}") == "Alameda Real"
+    assert slot_value(profile, address, "{building_number}, {street}") == "217, Alameda Real"
+    assert slot_value(profile, address,
+                      "{street_line}\n{city}, {state} {postcode}\n{country}") == \
+        "217 Alameda Real\nLagoa Real, Bahia 46425-000\nBrazil"
     with pytest.raises(ValueError, match="shape"):
         slot_value(profile, address)
+    # A bare street placeholder renders the street alone ...
+    assert slot_value(profile, Slot(0, 1, "street", "High St")) == "Alameda Real"
+    assert slot_value(profile, Slot(0, 1, "building_number", "12")) == "217"
+    # ... unless the upstream annotation already covered the number, in which
+    # case the document keeps the shape its author gave it.
+    assert slot_value(profile, Slot(0, 1, "street", "12 High St")) == "217 Alameda Real"
     assert slot_value(profile, Slot(0, 1, "sex", "Female")) == "Non-binary"
     assert slot_value(profile, Slot(0, 1, "sex", "MALE")) == "NON-BINARY"
     assert slot_value(profile, Slot(0, 1, "sex", "M")) == "O"
@@ -117,7 +218,7 @@ def test_slot_values_compose_and_match_surface_form():
 
 
 def test_address_shape_is_drawn_once_and_shared_by_both_profiles():
-    rich = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+    rich = dict(address="12 High St", region="GB", city="Leeds", state="West Yorkshire",
                 postcode="LS1 1AA", country="United Kingdom")
     other = {**rich, "address": "9 Low Rd", "city": "Hull", "state": "East Riding",
              "postcode": "HU1 1AA", "country": "United Kingdom"}
@@ -132,15 +233,16 @@ def test_address_shape_is_drawn_once_and_shared_by_both_profiles():
             slot_value(other, slots[0], shape).count(",")
 
     # A shape naming a field either profile leaves unstated is never drawn; the
-    # bare street needs only `address`, which every full_address slot requires.
+    # street shapes need only `address`, which every full_address slot requires.
     thin = {**other, "state": None, "postcode": ""}
     drawn = {address_shape(random.Random(seed), rich, thin) for seed in range(200)}
-    assert drawn <= {"{address}", "{address}, {city}"}
+    assert drawn <= {"{street_line}", "{street_line}, {city}", "{street}",
+                     "{street} {building_number}", "{building_number}, {street}"}
 
 
 def test_one_shape_is_drawn_per_annotated_address_not_per_slot():
     """Privasis annotates one address in several surface variants, often adjacent."""
-    profile = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+    profile = dict(address="12 High St", region="GB", city="Leeds", state="West Yorkshire",
                    postcode="LS1 1AA", country="United Kingdom")
     slots = [Slot(0, 1, "full_address", "12 High St"),
              Slot(2, 3, "full_address", "12 High St, Apt 4, Leeds, LS1 1AA"),
@@ -168,7 +270,7 @@ def test_one_shape_is_drawn_per_annotated_address_not_per_slot():
 
 
 def test_address_shapes_are_weighted_towards_the_bare_street():
-    rich = dict(address="12 High St", city="Leeds", state="West Yorkshire",
+    rich = dict(address="12 High St", region="GB", city="Leeds", state="West Yorkshire",
                 postcode="LS1 1AA", country="United Kingdom")
     rng = random.Random(0)
     drawn = Counter(address_shape(rng, rich, rich) for _ in range(20_000))
@@ -333,7 +435,8 @@ def test_build_and_load_miniature_cache(tmp_path):
     form = by_document["openpii:0:openpii0"]
     assert form["user_id"] != form["label_user_id"]
     types = {span["pii_type"] for span in form["char_spans"]}
-    assert types == {"name", "date_of_birth", "address", "city", "postcode", "email", "age", "sex"}
+    assert types == {"name", "date_of_birth", "street", "building_number", "city",
+                     "postcode", "email", "age", "sex"}
     assert "Referee: Bob Roy" in form["source_text"] and "Referee: Bob Roy" in form["target_text"]
     for row in by_document.values():
         spliced, cursor = [], 0
@@ -346,7 +449,7 @@ def test_build_and_load_miniature_cache(tmp_path):
     assert by_document["openpii:2:openpii2"]["edit_spans"] == []
     with (cache / "manifest.json").open() as handle:
         recorded = json.load(handle)
-    assert recorded["algorithm"] == "template-profile-independent-spans-v5"
+    assert recorded["algorithm"] == "template-profile-independent-spans-v6"
 
     # The earlier generations load through the same reader: each changed what
     # the documents say -- v4 the addresses, v5 the IP versions -- and not the
@@ -443,13 +546,15 @@ def test_generated_anglophone_profiles_are_drawn_alongside_the_pool(tmp_path):
     generated = manifest["profiles"]["subsets"]["anglophone_profiles"]
     assert generated["record_count"] == 200
     assert generated["generator"] == "faker-anglophone-profiles-v1"
-    # Generated rows are rewritten too -- they state IPv4 like the pool does --
-    # so their chain is the IP mix on its own.
-    assert generated["row_normalizer"] == "ip-address-v6-half-v1"
-    # The pool's own subset still records the render-time chain, which is the
-    # pool cache's normalizer plus the street resampling, then the IP mix.
-    assert manifest["profiles"]["subsets"]["profiles"]["row_normalizer"] == \
-        "address-street-number-v1+address-street-resampled-v1+ip-address-v6-half-v1"
+    # Generated rows are rewritten too -- they state a Faker city and IPv4 like
+    # the pool does -- so their chain is the two rewrites every subset gets.
+    assert generated["row_normalizer"] == \
+        "city-population-weighted-v1+ip-address-v6-half-v1"
+    # The pool's own subset records the render-time chain: the pool cache's
+    # pruning plus the street resampling, then the shared city and IP rewrites.
+    assert manifest["profiles"]["subsets"]["profiles"]["row_normalizer"] == (
+        "address-street-number-v1+address-street-resampled-v1"
+        "+city-population-weighted-v1+ip-address-v6-half-v1")
 
     statistics = manifest["statistics"]["train"]
     drawn = {key: value for key, value in statistics.items() if key.startswith("source_profiles_")}
@@ -624,7 +729,7 @@ def test_build_and_load_text_profile_cache(tmp_path):
         cache_path=tmp_path / "text", text_profile=True, **shared
     )
     assert manifest["split_counts"] == plain["split_counts"] == {"train": 3, "validation": 0}
-    assert manifest["algorithm"] == "template-profile-text-prefix-v2"
+    assert manifest["algorithm"] == "template-profile-text-prefix-v3"
     assert manifest["profile_tokenizer"] == "qwen"
     assert "encoder_tokenizer_fingerprint" not in manifest
     assert manifest["templates"]["text_profile"] is True
@@ -977,7 +1082,7 @@ def test_per_persona_build_gives_every_person_their_own_surrogate(tmp_path):
 
     cache = tmp_path / "cache"
     manifest = _per_persona_cache(tmp_path, cache_path=cache)
-    assert manifest["algorithm"] == "template-profile-per-persona-v6"
+    assert manifest["algorithm"] == "template-profile-per-persona-v7"
     assert manifest["split_counts"] == {"train": 2, "validation": 0}
     assert manifest["templates"]["per_persona"] is True
     assert manifest["templates"]["subject_persona"] is None
@@ -1104,7 +1209,7 @@ def test_per_persona_text_prefix_carries_every_target_before_one_eos(tmp_path):
 
     plain = _per_persona_cache(tmp_path, cache_path=tmp_path / "plain")
     manifest = _per_persona_cache(tmp_path, cache_path=tmp_path / "text", text_profile=True)
-    assert manifest["algorithm"] == "template-profile-per-persona-text-prefix-v2"
+    assert manifest["algorithm"] == "template-profile-per-persona-text-prefix-v3"
     assert manifest["split_counts"] == plain["split_counts"]
     assert "encoder_tokenizer_fingerprint" not in manifest
 

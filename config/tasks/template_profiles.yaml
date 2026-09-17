@@ -291,3 +291,42 @@ template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --renders-per-document 4 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
+
+# ---------------------------------------------------------------------------
+# The v5 data mixture (addresses, multilingual birth cue, population-weighted
+# cities). Same row layout and reader as the v4 text-profile caches -- only what
+# the rendered documents say changed -- so the two train side by side and a
+# v4/v5 comparison is a comparison of the corpus. The manifests record which
+# mixture produced them under `templates.address_parts`, `templates.birth_cue`
+# and `profiles.subsets.<name>.row_normalizer` (now ending
+# `+city-population-weighted-v1+ip-address-v6-half-v1`).
+#
+# Both are built against the city-resampled 10M pool cache, and accepted with
+# `bash bash_scripts/regen/check_template_cache.bash <cache> --compare-to <v4 cache>`
+# before anything trains on them.
+template_profile_ignore_personas_v5_text_profile_upsample10_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
+
+template_profile_ignore_personas_v5_text_profile_upsample10_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
+
+# The 30-language twin. The birth cue is what this one has most to gain from:
+# before it, `Geburtsdatum: X` and `fecha de nacimiento X` promoted 0% of their
+# dates to `date_of_birth` against 14% of the English ones.
+template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
+
+template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10

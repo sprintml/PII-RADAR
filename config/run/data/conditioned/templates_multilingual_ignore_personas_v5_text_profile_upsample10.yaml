@@ -1,0 +1,22 @@
+# @package data
+
+# The multilingual twin of `templates_ignore_personas_v5_text_profile_upsample10`:
+# the same v5 mixture built with `--language all`, so OpenPII contributes all 30
+# of its languages (~2.5M documents) beside English Privasis. The birth cue is
+# the change this cache has most to gain from: its predecessor promoted 0% of
+# the `Geburtsdatum:`, `Date de naissance :` and `fecha de nacimiento` dates to
+# `date_of_birth` against 14% of the English ones, because the cue was English
+# only. Built on CISPA and kept there: the cache resolves inside the az6
+# checkout, not on storage1.
+#
+# Train it under `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`, e.g.
+# `preset=regen/text_profile_ctc_multilingual_v5`.
+name: template_profile_multilingual_ignore_personas_v5_text_profile_upsample10
+tasks:
+  - template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_validation
+eval_num_samples: null
