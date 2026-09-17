@@ -752,7 +752,8 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
                   subject: int | None = SUBJECT_PERSONA,
                   source: str | None = None,
-                  language: str | None = None) -> tuple[str, list[Slot], Counter]:
+                  language: str | None = None,
+                  corpus: str | None = None) -> tuple[str, list[Slot], Counter]:
     """Fill every placeholder that is not the subject's with its template value.
 
     Returns the filled text, the subject slots left to render from a profile
@@ -764,9 +765,14 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
     placeholder becomes a slot, whichever persona the annotation named.
 
     ``language`` is the code the template row carries. It selects the birth-cue
-    vocabulary a ``DATE`` is read against (:func:`birth_cue`) and is what the
-    per-language ``field_date_of_birth_<lang>`` and ``unmapped_DATE_<lang>``
-    tallies are keyed on; without one every language's stems are tried at once.
+    vocabulary a ``DATE`` is read against (:func:`birth_cue`); without one every
+    language's stems are tried at once. With ``corpus``, the row's source, it is
+    also what the ``field_date_of_birth_<corpus>_<lang>`` and
+    ``unmapped_DATE_<corpus>_<lang>`` tallies are keyed on. Both are needed to
+    read them: the two corpora annotate dates for entirely different reasons --
+    15% of OpenPII's English dates are birth dates against 0.3% of Privasis',
+    whose records are mostly appointment and admission dates -- so one rate over
+    both says nothing about whether the cue fired.
 
     ``source`` names the corpus and turns on the per-persona reading: every
     mapped placeholder still becomes a slot, but each carries the person it
@@ -783,7 +789,7 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
     if per_persona:
         for span in ordered:
             span[PERSONA_KEY_FIELD] = persona_key(span, source)
-    tag = language or ALL_LANGUAGES
+    tag = "_".join(part for part in (corpus, language or ALL_LANGUAGES) if part)
     for span in ordered:
         field = mapped_field(span, template, language)
         if field is not None and _is_subject(span["persona"], subject):
@@ -1454,7 +1460,7 @@ def _render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             text, slots, plan_counts = plan_template(
                 row["template"], row["spans"], row["kept_pii"], subject=_WORKER["subject"],
                 source=row["source"] if per_persona else None,
-                language=row["language"],
+                language=row["language"], corpus=row["source"],
             )
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1

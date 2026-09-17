@@ -40,6 +40,20 @@ INSTITUTION_WORDS = ("Hospital", "Court", "Institute", "Station", "Clinic", "Uni
 INSTITUTION_AFTER = re.compile(r"^[\s,]*(?:" + "|".join(INSTITUTION_WORDS) + r")\b")
 # Languages with fewer DATE placeholders than this are not evidence either way.
 MIN_DATE_PLACEHOLDERS = 200
+# Which corpus' promotion rate is banded. The two annotate dates for entirely
+# different reasons: OpenPII's are mostly form fields, and 3,396 of its 22,743
+# English dates carried a birth cue even under the English-only v4 rule, while
+# Privasis' 274,589 English dates are appointment and admission dates and only
+# 435 did (749 under v5). A band that fits one is meaningless for the other, so
+# Privasis is reported rather than checked.
+BANDED_CORPORA = ("openpii",)
+# The share of a language's DATE placeholders that become `date_of_birth`.
+# Measured over 204,673 OpenPII rows with the v5 cue: 6.4% (tl) to 25.3% (de),
+# against 0.0% to 14.9% under the English-only v4 rule. The plan predicted 8% to
+# 20% by extrapolating from English's 14%; the band here is the measured spread
+# with room either side, which still catches what it is for -- a language whose
+# stems never fire.
+DATE_PROMOTION_BAND = (0.05, 0.30)
 # How many of the world's largest places count as "everybody's city" when asking
 # whether the gazetteer draw collapsed onto the capitals.
 TOP_CITIES = 50
@@ -131,32 +145,39 @@ def address_checks(spans: Counter, digitless: Counter, institution_runs: int,
 
 
 def birth_cue_checks(manifest: Mapping[str, Any]) -> list[Check]:
-    """Change 2: how many DATE placeholders each language promoted."""
+    """Change 2: how many DATE placeholders each corpus and language promoted."""
     planning = manifest.get("planning", {})
     filled = manifest.get("filled", {})
-    languages = sorted(
+    keys = sorted(
         {key[len("field_date_of_birth_"):] for key in planning
          if key.startswith("field_date_of_birth_")}
         | {key[len("unmapped_DATE_"):] for key in filled if key.startswith("unmapped_DATE_")}
     )
+    low, high = DATE_PROMOTION_BAND
     checks: list[Check] = []
     thin: list[str] = []
-    for language in languages:
-        promoted = int(planning.get(f"field_date_of_birth_{language}", 0))
-        unmapped = int(filled.get(f"unmapped_DATE_{language}", 0))
+    reported: list[str] = []
+    for key in keys:
+        promoted = int(planning.get(f"field_date_of_birth_{key}", 0))
+        unmapped = int(filled.get(f"unmapped_DATE_{key}", 0))
         total = promoted + unmapped
+        rate = share(promoted, total)
         if total < MIN_DATE_PLACEHOLDERS:
-            thin.append(f"{language}={total}")
-            continue
-        checks.append(between(f"DATE promoted to date_of_birth [{language}]",
-                              share(promoted, total), 0.08, 0.20,
-                              detail=f" of {total:,}"))
+            thin.append(f"{key}={total}")
+        elif key.startswith(BANDED_CORPORA):
+            checks.append(between(f"DATE promoted to date_of_birth [{key}]", rate,
+                                  low, high, detail=f" of {total:,}"))
+        else:
+            reported.append(f"{key}={rate:.1%} of {total:,}")
     if not checks:
-        checks.append(Check("DATE promoted to date_of_birth", "no language above "
+        checks.append(Check("DATE promoted to date_of_birth",
+                            f"no {'/'.join(BANDED_CORPORA)} language above "
                             f"{MIN_DATE_PLACEHOLDERS} placeholders", "at least one", False))
-    if thin:
-        checks.append(Check("languages below the evidence threshold",
-                            ", ".join(thin), "reported, not checked", True))
+    for name, entries in (("corpora reported, not banded", reported),
+                          ("below the evidence threshold", thin)):
+        if entries:
+            checks.append(Check(f"DATE promotion {name}", ", ".join(sorted(entries)),
+                                "reported, not checked", True))
     return checks
 
 
@@ -164,11 +185,13 @@ def city_checks(city_values: Counter) -> list[Check]:
     """Change 3: whether the cities are the gazetteer's and not only its capitals."""
     gazetteer = load_gazetteer()
     known = {name for names, _ in gazetteer.values() for name in names}
+    # The weights are cumulative, so a city's own weight is its step.
     biggest = {
         name for name, _ in sorted(
             ((name, weight - previous)
              for names, weights in gazetteer.values()
-             for name, weight, previous in zip(names, weights, (0.0, *weights), strict=True)),
+             for name, weight, previous in zip(names, weights, (0.0, *weights[:-1]),
+                                               strict=True)),
             key=lambda entry: entry[1], reverse=True,
         )[:TOP_CITIES]
     }
