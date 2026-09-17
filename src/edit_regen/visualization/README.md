@@ -117,7 +117,27 @@ detection-rate file; `mia_paper.yaml` holds the recipes. Inputs are selected by
 recipe (`csvs`, `members_glob`, `members_globs`); each of those may name one
 input or a list pooled into one panel, and new files under the live symlinks
 appear immediately, with no collection step. Every visual relates PII
-removal FNR (100 − detection TPR) to a membership-inference score.
+removal FNR (100 − detection TPR) to **leakage gain**.
+
+Leakage gain is the attack on a treatment's own models divided by the attack on
+the same leftover PII in the unscrubbed (`scenario0`) models, so 1.0 means a
+treatment's residue is no more exposed than it would be with no scrubbing at
+all. It is reported for whichever attack metric the recipe selects, so
+`TPR@1%FPR`, `TPR@5%FPR` (the default) and `AUC` give different gains, and the
+`*_by_metric` visuals show all three. Raw attack scores are never plotted; both
+halves of the ratio stay in the exported table as `mia_pct`/`baseline_pct`.
+
+The denominator is not declared in the recipe. For CSVs it is the
+`*_scenario0_fn_raw.csv` sibling that `eval_reference_pii_rmia_privasis.py`
+writes beside each `*_raw.csv`, whose models are always the baseline and whose
+datasets name the treatment whose false negatives were attacked; both runs
+bootstrap the same rows from the same seed, so the attacks divide draw for draw.
+For pickles it is the `scenario0` member/non-member pair among the selected
+globs, restricted to the strategy's own `(user_id, pii_type)` keys in the
+strategy's row order, so one permutation draws the same PII from both. Deriving
+the pair rather than declaring it makes it impossible to divide a treatment by
+another run's baseline; the baseline is read whatever `strategies` selects for
+display, and a glob that matches none of its pickles is an error.
 
 Two splits share these implementations. The **tag** split compares scrubbers that
 detect and mask PII with the same scrubbers followed by random replacement. The
@@ -131,24 +151,34 @@ rendered visual the same way; the rewrite recipes still attack and load them, so
 
 | Visual | Input and view |
 | --- | --- |
-| `mia_detection_by_reference` | pickles: detection FNR versus the loss attack, one panel per treatment and metric; `panels: reference` faces by target model index instead (plus the pooled `all`) |
-| `mia_rmia_detection_relation` | CSVs, tag split: detection FNR versus RMIA, one panel per treatment |
+| `mia_detection_by_reference` | pickles: detection FNR versus the loss attack's leakage gain, one panel per treatment and metric; `panels: reference` faces by target model index instead (plus the pooled `all`) |
+| `mia_rmia_detection_relation` | CSVs, tag split: detection FNR versus RMIA leakage gain, one panel per treatment |
 | `mia_rmia_detection_relation_by_metric` | the same, one column per metric |
 | `mia_rewrite_detection_by_reference` | pickles, rewrite split: the same loss attack over the rewritten producers pooled with the PrivASIS cleaner |
-| `mia_rewrite_detection_relation` | CSVs, rewrite split: detection FNR versus RMIA in one panel, one series per PII type |
+| `mia_rewrite_detection_relation` | CSVs, rewrite split: detection FNR versus RMIA leakage gain in one panel, one series per PII type |
 | `mia_rewrite_detection_relation_by_metric` | the same data faceted by metric and PII type, one series per model (`panels: pii_type`) |
 
 Conventions the readers enforce: CSV scores stay in producer units (percent) and
-the recipe declares the `metric` because older CSVs omit it; pair pooling matches
-adjacent references by identity and draw, using writer order when `bootstrap_idx`
-is absent; SD summarizes reference/resampling draws and is not a confidence
-interval. A cohort may pool several CSVs that share a baseline: rows repeated
+the recipe declares the `metric` because older CSVs omit it; an N-reference RMIA
+attack is one attack, not N, so every reference is averaged by identity and draw
+on *both* halves — using writer order when `bootstrap_idx` is absent — before the
+ratio is taken, leaving resampling as the only spread the error bars report; the
+reported gain is the mean of the per-draw ratios, never the ratio of the two
+means; a draw whose baseline attack resolves nothing at the operating point is
+dropped rather than reported as an infinite gain; SD summarizes resampling draws
+and is not a confidence interval. The per-reference rows of
+`mia_detection_by_reference` are single-reference attacks and keep their own
+spread, but its pooled `all` row is not their average: it pools inside each draw
+like every other gain, so it carries no between-reference variance. A cohort may pool several CSVs that share a baseline: rows repeated
 verbatim are counted once, and the same identity carrying different scores is an
 error, never a silent average. Model labels lose their treatment prefix
 (`privasis_`, `privasis_random_`, `privasis_rewritten_`) so one scrubber joins
-its detection rate under one name. Pickles may carry `pii_type` as a column or
-index level; whole-text losses use `signal_column: all_token_losses`. Loss
-attacks sum tokens and treat `in_out == -1` as membership. Detection rates come
+its detection rate under one name; a treatment is named by the CSV's `dataset`,
+not its `model`, because the transfer CSV attacks every treatment with the same
+baseline models. Pickles may carry `pii_type` as a column or index level;
+whole-text losses use `signal_column: all_token_losses` and have no PII key, so
+they support no gain. Loss attacks sum tokens and treat `in_out == -1` as
+membership. Detection rates come
 from `mia_detection.yaml` and are joined by name; a known rate stays visible when
 the MIA measurement is absent, and a missing measurement stays N/A rather than
 zero. Correlations are descriptive; none of these plots supports a causal

@@ -2,8 +2,12 @@
 
 The input boundary is the output of prepare_reference_losses.py and the two
 eval_reference_pii_rmia scripts. No upstream imports, inference or raw text are
-needed. The cached pickle projection keeps numeric losses and membership masks;
-source text is never retained.
+needed. The cached pickle projection keeps numeric losses, membership masks and
+the PII key; source text is never retained.
+
+Every visual reports **leakage gain**: a treatment's attack on its own models,
+over the attack on the same leftover PII in the unscrubbed baseline's models.
+Raw attack scores are the two halves of that ratio, never the plotted quantity.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from __future__ import annotations
 import io
 import pickle
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import numpy as np
 import pandas as pd
@@ -23,6 +27,37 @@ from .paper import LiveFiles
 DEFAULT_CONFIG = REPO / "config/visualization/mia.yaml"
 METRICS = ("AUC", "TPR@1%FPR", "TPR@5%FPR")
 IDENTITY = ["model", "dataset", "pii_type"]
+# The unscrubbed strategy (FNR = 100%), whose models saw every PII of every
+# other treatment and therefore carry the denominator of the leakage gain.
+BASELINE_STRATEGY = "scenario0"
+RAW_SUFFIX = "_raw.csv"
+
+
+def fn_csv(csv, baseline=BASELINE_STRATEGY):
+    """The false-negative transfer CSV eval_reference_pii_rmia_privasis writes beside an RMIA CSV.
+
+    Its models are always the unscrubbed baseline and its datasets name the
+    treatment whose leftover PII was attacked, so it is the denominator of the
+    leakage gain. Deriving the name rather than declaring it in the recipe makes
+    it impossible to pair a treatment with another run's baseline.
+    """
+    path = PurePosixPath(str(csv))
+    if not path.name.endswith(RAW_SUFFIX):
+        raise DataError(f"RMIA CSVs must be named *{RAW_SUFFIX} to locate their baseline transfer CSV: {csv}")
+    return str(path.with_name(f"{path.name[: -len(RAW_SUFFIX)]}_{baseline}_fn{RAW_SUFFIX}"))
+
+
+def leakage_gain(mia, baseline):
+    """Attack on the treated models over the same false negatives on the unscrubbed models.
+
+    1.0 means the treatment's residual PII is no more exposed than it would be
+    with no scrubbing at all. A baseline that resolves no attack at this
+    operating point leaves the ratio undefined, so the draw is dropped rather
+    than reported as an infinite gain.
+    """
+    mia = pd.to_numeric(mia, errors="raise").astype(float)
+    baseline = pd.to_numeric(baseline, errors="raise").astype(float)
+    return mia / baseline.where(baseline > 0)
 
 
 def load_config(path=DEFAULT_CONFIG):
@@ -71,10 +106,10 @@ def normalize_results(frame, *, metric):
         frame = frame[frame.metric == metric].copy()
     else:
         frame["metric"] = metric
-    frame["score"] = pd.to_numeric(frame.score, errors="raise")
-    if not np.isfinite(frame.score).all():
+    frame["mia"] = pd.to_numeric(frame.pop("score"), errors="raise")
+    if not np.isfinite(frame.mia).all():
         raise DataError("RMIA scores must be finite")
-    if not frame.score.between(0, 100).all():
+    if not frame.mia.between(0, 100).all():
         raise DataError("RMIA scripts store scores in percent, in [0, 100]")
     frame["ref_idx"] = _integers(frame.ref_idx, "Reference IDs")
     if "bootstrap_idx" in frame:
@@ -87,20 +122,37 @@ def normalize_results(frame, *, metric):
         frame["bootstrap_alignment"] = "within-reference row order"
     if frame.duplicated([*IDENTITY, "ref_idx", "bootstrap_idx"]).any():
         raise DataError("Duplicate RMIA reference/resample identities")
-    frame["strategy"] = frame.model.map({value: scenario(value) for value in frame.model.unique()})
+    # The treatment is named by the dataset, not the model: the transfer CSV
+    # attacks every treatment's leftover PII with the same baseline models.
+    frame["strategy"] = frame.dataset.map({value: scenario(value) for value in frame.dataset.unique()})
     return frame
 
 
-def pool_pairs(frame):
-    """Average adjacent reference pairs by identity and draw, never row position."""
-    frame = frame.assign(pair_idx=frame.ref_idx // 2, pair_side=frame.ref_idx % 2)
-    keys = [*IDENTITY, "metric", "pair_idx", "bootstrap_idx"]
-    paired = frame.pivot(index=keys, columns="pair_side", values="score")
-    if set(paired.columns) != {0, 1} or paired.isna().any().any():
-        raise DataError("Pair pooling requires both adjacent references for every draw")
-    metadata = frame.drop_duplicates(IDENTITY)[[*IDENTITY, "strategy", "bootstrap_alignment"]]
-    paired["score"] = (paired[0] + paired[1]) / 2
-    return paired[["score"]].reset_index().merge(metadata, on=IDENTITY, validate="many_to_one")
+def pool_references(frame, keys=IDENTITY):
+    """Average every reference's attack scores within one draw, by identity, never row position.
+
+    An N-reference RMIA attack is one attack, not N: the references are internal
+    to the estimator, so both halves of the leakage gain pool as attack scores
+    and the ratio is taken afterwards. What remains between draws is the
+    uncertainty of resampling the PII, which is what the error bars report.
+
+    Columns constant within a key are carried through. One that varies describes
+    a single reference's attack rather than the pooled one, so it does not survive.
+    """
+    values = [name for name in ("mia", "baseline") if name in frame]
+    index = [*keys, "bootstrap_idx"]
+    wide = frame.pivot(index=index, columns="ref_idx", values=values)
+    if wide["mia"].isna().any().any():
+        raise DataError("Reference pooling requires every reference for every draw")
+    # A baseline absent for one reference stays absent: the gain is undefined, never partly pooled.
+    pooled = pd.DataFrame({name: wide[name].mean(axis=1, skipna=False) for name in values}).reset_index()
+    grouped = frame.groupby(keys, sort=False, dropna=False)
+    carried = [
+        name
+        for name in frame.columns
+        if name not in {*index, "ref_idx", *values} and grouped[name].nunique(dropna=False).eq(1).all()
+    ]
+    return pooled.merge(frame.drop_duplicates(keys)[[*keys, *carried]], on=keys, validate="many_to_one")
 
 
 def attack_metrics(scores, labels):
@@ -137,12 +189,17 @@ def _project_losses(raw, path, signal_column):
         raise DataError(f"Incomplete or invalid prepared pickle: {path}") from exc
     if not isinstance(frame, pd.DataFrame) or not {signal_column, "in_out"} <= set(frame):
         raise DataError(f"Expected prepared {signal_column}/in_out arrays: {path}")
-    if "pii_type" in frame.index.names and "pii_type" not in frame:
-        frame = frame.reset_index("pii_type")
+    if any(name is not None for name in frame.index.names):
+        frame = frame.reset_index()
     if "pii_type" not in frame:
         frame = frame.assign(pii_type="all_tokens")
+    if "user_id" not in frame:
+        # Whole-text pickles carry no PII key; the split and position identify the sample.
+        frame = frame.assign(user_id=[f"{Path(path).stem}-{i}" for i in range(len(frame))])
     rows = []
-    for pii, losses, labels in zip(frame.pii_type, frame[signal_column], frame.in_out, strict=True):
+    for user, pii, losses, labels in zip(
+        frame.user_id, frame.pii_type, frame[signal_column], frame.in_out, strict=True
+    ):
         losses, labels = np.asarray(losses), np.asarray(labels)
         if (
             losses.ndim != 2
@@ -156,7 +213,7 @@ def _project_losses(raw, path, signal_column):
         ):
             raise DataError(f"Malformed reference losses/membership arrays: {path}")
         # MIA scores sum a sample's token losses before ranking.
-        rows.append({"pii_type": pii, "loss": losses.sum(axis=1), "in_out": labels})
+        rows.append({"user_id": user, "pii_type": pii, "loss": losses.sum(axis=1), "in_out": labels})
     if not rows:
         raise DataError(f"Prepared pickle contains no samples: {path}")
     return pd.DataFrame(rows)
@@ -176,6 +233,33 @@ class MIAData(LiveFiles):
     def results(self, csv, *, metric):
         frame = self.read(csv, lambda raw: pd.read_csv(io.BytesIO(raw)), kind="csv")
         return normalize_results(frame, metric=metric)
+
+    def gains(self, csv, *, metric):
+        """One RMIA CSV's self-attacks joined to the baseline transfer attack on the same draws.
+
+        Both runs bootstrap the same rows from the same seed, so a draw of the
+        treatment's own attack and the same draw of the baseline's attack cover
+        the same leftover PII and divide directly. The gain itself is left to the
+        caller, which pools reference pairs first.
+        """
+        own = self.results(csv, metric=metric)
+        own = own[own.model.eq(own.dataset)].reset_index(drop=True)
+        if own.empty:
+            raise DataError(f"{csv} has no self-attack rows (model == dataset)")
+        transfer = self.results(fn_csv(csv), metric=metric)
+        if not transfer.model.map(scenario).eq(BASELINE_STRATEGY).all():
+            raise DataError(f"{fn_csv(csv)} must attack only the {BASELINE_STRATEGY} models")
+        keys = ["dataset", "pii_type", "ref_idx", "bootstrap_idx"]
+        merged = own.merge(
+            transfer[[*keys, "mia"]].rename(columns={"mia": "baseline"}),
+            on=keys,
+            how="left",
+            validate="one_to_one",
+        )
+        # The baseline is its own denominator; the producer omits that row
+        # because it would repeat the self-attack verbatim.
+        merged["baseline"] = merged.baseline.where(merged.strategy.ne(BASELINE_STRATEGY), merged.mia)
+        return merged
 
     def detection(self):
         def parse(raw):
@@ -199,6 +283,25 @@ class MIAData(LiveFiles):
         return self.read(
             path, lambda raw: _project_losses(raw, path, signal_column), kind=f"pickle:{signal_column}"
         ).copy()
+
+    @staticmethod
+    def _baseline_arrays(baseline, group, pii, num_refs, member, strategy):
+        """The unscrubbed losses for one group's PII keys, aligned to its row order."""
+        if baseline is None:
+            return None, None
+        keys = [(pii, user) for user in group.user_id]
+        if missing := [key for key in keys if key not in baseline.index]:
+            raise DataError(
+                f"The unscrubbed baseline is missing {len(missing)} of {strategy}'s {pii} keys "
+                f"({member}); it must cover every treatment's false negatives"
+            )
+        aligned = baseline.loc[keys]
+        if any(len(value) < num_refs for value in aligned.loss):
+            raise DataError(f"The unscrubbed baseline has fewer than {num_refs} reference models")
+        return (
+            np.stack([value[:num_refs] for value in aligned.loss]),
+            np.stack([value[:num_refs] == -1 for value in aligned.in_out]),
+        )
 
     def loss_trials(
         self,
@@ -261,6 +364,23 @@ class MIAData(LiveFiles):
             )
             for m, n, strategy in selections
         ]
+        # The unscrubbed models are the denominator of every leakage gain, so they
+        # are read whatever ``strategies`` selects for display.
+        baselines = [m for m in members if scenario(m.stem.replace("_members", "")) == BASELINE_STRATEGY]
+        if len(baselines) > 1:
+            raise DataError(f"Several {BASELINE_STRATEGY} baselines match {members_glob}: {baselines}")
+        baseline = None
+        if baselines:
+            path = baselines[0]
+            baseline = pd.concat(
+                [
+                    self._losses(path, signal_column),
+                    self._losses(path.with_name(path.name.replace("_members", "_non_members", 1)), signal_column),
+                ],
+                ignore_index=True,
+            ).set_index(["pii_type", "user_id"])
+            if baseline.index.has_duplicates:
+                raise DataError(f"Baseline {path} repeats a (pii_type, user_id) key")
         types = {pii for _, _, frame in frames for pii in frame.pii_type}
         if pii_types != "all" and (missing := set(pii_types) - types):
             raise DataError(f"Unavailable PII types: {sorted(missing)}")
@@ -288,6 +408,12 @@ class MIAData(LiveFiles):
                     raise DataError(f"{member} has fewer than {num_refs} reference models")
                 losses = np.stack([value[:num_refs] for value in group.loss])
                 labels = np.stack([value[:num_refs] == -1 for value in group.in_out])
+                # The baseline restricted to this strategy's surviving PII, in the
+                # strategy's own row order, so one permutation draws the same keys
+                # from both and the two attacks divide draw for draw.
+                base_losses, base_labels = self._baseline_arrays(
+                    baseline, group, pii, num_refs, member, strategy
+                )
                 sample_size = int(len(group) * sample_fraction)
                 if not sample_size:
                     raise DataError(f"No rows remain after subsampling {member}/{pii}")
@@ -295,6 +421,16 @@ class MIAData(LiveFiles):
                     rng = np.random.RandomState(seed)
                     for draw in range(int(resamples)):
                         indices = rng.permutation(len(group))[:sample_size]
+                        transfer = (
+                            {f"{name}_baseline": np.nan for name in METRICS}
+                            if base_losses is None
+                            else {
+                                f"{name}_baseline": value
+                                for name, value in attack_metrics(
+                                    -base_losses[indices, ref], base_labels[indices, ref]
+                                ).items()
+                            }
+                        )
                         results.append(
                             {
                                 "model": member.parent.name,
@@ -306,6 +442,7 @@ class MIAData(LiveFiles):
                                 "samples": len(group),
                                 "member_samples": int(labels[:, ref].sum()),
                                 **attack_metrics(-losses[indices, ref], labels[indices, ref]),
+                                **transfer,
                             }
                         )
         if not results:

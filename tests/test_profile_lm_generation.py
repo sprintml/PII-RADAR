@@ -21,6 +21,7 @@ from src.edit_regen.evaluation.profile_lm import (
     save_reference_cohort,
     PROFILE_LM_HASH_KEY,
     GeneratedProfileSink,
+    merge_format_summaries,
     merge_shard_metrics,
     annotate_parsed_profile,
     parse_generation,
@@ -575,3 +576,17 @@ def test_a_cohort_of_a_different_size_or_inventory_is_refused(tokenizer, tmp_pat
             path, profile_keys=TEN_M_PROFILE_KEYS, count=len(profiles),
             format_inventories=["b.json"],
         )
+
+
+def test_pooled_format_rates_weight_by_the_values_each_shard_scored():
+    """Averaging shard rates directly would misweight an unevenly stated field."""
+    merged = merge_format_summaries(
+        [
+            {"format/postcode/template_rate": 1.0, "format/postcode/values": 900.0},
+            {"format/postcode/template_rate": 0.0, "format/postcode/values": 100.0},
+        ],
+        sample_counts=[1000, 1000],
+    )
+    assert merged["format/postcode/values"] == 1000.0
+    # 0.9, not the 0.5 an average of the two rates would give.
+    assert merged["format/postcode/template_rate"] == pytest.approx(0.9)

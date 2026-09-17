@@ -795,6 +795,52 @@ def _checkpoint_objective(checkpoint: Path) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 
 
+def merge_format_summaries(
+    summaries: Sequence[Mapping[str, float]],
+    *,
+    sample_counts: Sequence[int],
+) -> dict[str, float]:
+    """Pool per-shard format rates back into the rates over the whole cohort.
+
+    Every rate in a format summary is emitted next to the count it was taken
+    over -- `<field>/values` for the template checks, `<field>/semantic_checked`
+    for the semantic ones -- so pooling is a count-weighted mean, not an
+    average of averages, which would misweight a field that some shards state
+    more often than others.
+
+    `profile_template_valid_rate` is the one rate whose denominator the payload
+    does not carry (it is the number of profiles stating any identifier field),
+    so it is weighted by the shard's sample count instead. With equal-sized
+    shards the difference is negligible, and it is the only approximation here.
+    """
+    if len(summaries) != len(sample_counts):
+        raise ValueError("every format summary needs its shard's sample count")
+    totals: dict[str, float] = {}
+    weighted: dict[str, float] = {}
+    weights: dict[str, float] = {}
+    for summary, samples in zip(summaries, sample_counts):
+        for name, value in summary.items():
+            if name.endswith("/values") or name.endswith("/semantic_checked"):
+                totals[name] = totals.get(name, 0.0) + float(value)
+                continue
+            if name.endswith("/semantic_rate"):
+                weight = float(summary.get(name[: -len("semantic_rate")] + "semantic_checked", 0.0))
+            elif name.endswith("/profile_template_valid_rate"):
+                weight = float(samples)
+            else:
+                # A field's template rates are taken over the values it stated.
+                stem = name.rsplit("/", 1)[0]
+                weight = float(summary.get(f"{stem}/values", 0.0))
+            if weight <= 0:
+                continue
+            weighted[name] = weighted.get(name, 0.0) + float(value) * weight
+            weights[name] = weights.get(name, 0.0) + weight
+    merged = dict(totals)
+    for name, total in weighted.items():
+        merged[name] = total / weights[name]
+    return merged
+
+
 def merge_shard_metrics(paths: Sequence[str | Path]) -> dict[str, Any]:
     """Reduce one sharded run's metrics documents into the unsharded answer.
 
@@ -839,6 +885,14 @@ def merge_shard_metrics(paths: Sequence[str | Path]) -> dict[str, Any]:
         "collision_evaluated": sum(int(d["collision_evaluated"]) for d in documents),
         "shard_count": len(documents),
         "generation": merged.finalize(),
+        "format": merge_format_summaries(
+            [document.get("format") or {} for document in documents],
+            sample_counts=[int(document["sample_count"]) for document in documents],
+        ),
+        # Every shard calibrated against the same cohort, so the reference
+        # summary is taken from one shard rather than pooled -- pooling would
+        # count the same held-out profiles once per shard.
+        "format_reference": dict(documents[0].get("format_reference") or {}),
     }
 
 
@@ -946,6 +1000,7 @@ __all__ = [
     "REFERENCE_COHORT_VERSION",
     "build_configured_reference_cohort",
     "load_reference_cohort",
+    "merge_format_summaries",
     "save_reference_cohort",
     "PROFILE_LM_GENERATION_SCHEMA",
     "GeneratedProfileSink",

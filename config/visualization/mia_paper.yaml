@@ -46,7 +46,6 @@ visuals:
     metric: TPR@5%FPR
     pii_types: all
     strategies: all
-    pair_pooling: true
     error_scale: 1.96
     style: {height_in: 2.4, sharey: true}
 
@@ -55,7 +54,6 @@ visuals:
     metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
     pii_types: all
     strategies: all
-    pair_pooling: true
     error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
     style: {height_in: 4.3, width_pt: 640, sharey: true}
 
@@ -93,13 +91,12 @@ visuals:
       Rewriters:
         - privasis_rewritten/reference_pii_losses/privasis_rmia_4refs_raw.csv
         - privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
-    strategies: &rewrite_strategies [scenario0, privasis, openpipe_regen, anonymizer_4b, regen]
+    strategies: &rewrite_strategies [scenario0, privasis, openpipe_regen, anonymizer_4b, regen, regen_text]
     hide_detection: []
     hide_regen: true          # ReGen is measured but not drawn; set false to render it.
     panels: cohort            # One panel for the split, as in the tag relation.
     metric: TPR@5%FPR
     pii_types: all
-    pair_pooling: true
     error_scale: 1.96
     style: {height_in: 2.4, width_pt: 400, sharey: true}
 
@@ -111,6 +108,5 @@ visuals:
     panels: pii_type
     metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
     pii_types: all
-    pair_pooling: true
     error_scale: 1.96
     style: {height_in: 5.2, width_pt: 640}

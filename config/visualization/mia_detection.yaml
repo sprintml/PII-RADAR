@@ -17,6 +17,7 @@ rates:
     openpipe_regen: 0.3327739998233684
     anonymizer_4b: 0.8893402808442992
     regen: 1.0
+    regen_text: 1.0
   email:
     scenario0: 0.0
     openpipe: 0.96
@@ -28,6 +29,7 @@ rates:
     openpipe_regen: 0.9644087256027555
     anonymizer_4b: 0.9770820453943301
     regen: 0.9999558420913186
+    regen_text: 0.9732844652477258
   public_ipv4:
     scenario0: 0.0
     openpipe: 0.86
@@ -39,6 +41,7 @@ rates:
     openpipe_regen: 0.8619623774618034
     anonymizer_4b: 0.8450057405281286
     regen: 0.9066060231387442
+    regen_text: 0.994436103506138
   phone_number:
     scenario0: 0.0
     openpipe: 0.69
@@ -50,6 +53,7 @@ rates:
     openpipe_regen: 0.6931025346639583
     anonymizer_4b: 0.9102711295593041
     regen: 0.9906826812682151
+    regen_text: 0.994038682328005
   # No MIA measurement covers names yet; these rates are recorded, never joined.
   name:
     scenario0: 0.0

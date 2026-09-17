@@ -651,13 +651,16 @@ def run(args):
     previous = None
     try:
         while True:
-            if state() != previous:
+            # Record what triggered this render before running it, so a save that
+            # lands mid-render is seen on the next tick instead of being swallowed.
+            current = state()
+            if current != previous:
+                previous = current
                 try:
                     render()
                 except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
                     # Keep the last successful preview; a partial YAML save is not fatal.
                     print(f"Preview unchanged: {exc}", flush=True)
-                previous = state()
             time.sleep(0.2)
     except KeyboardInterrupt:
         print("Stopped watching.", flush=True)

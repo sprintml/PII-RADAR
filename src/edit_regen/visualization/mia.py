@@ -3,6 +3,13 @@
 Ports scrub.ipynb and new_mias.ipynb (cells 2–41) into the recipe/watch loop.
 RMIA CSVs already contain the reference-ratio attack; the loss attack is
 recomputed here from prepared arrays. No inference is rerun.
+
+Every visual plots **leakage gain**: the attack on a treatment's own models over
+the attack on the same leftover PII in the unscrubbed baseline's models. A
+treatment that removes most PII leaves a small, distinctive residue, and the gain
+is how much more exposed that residue is than it would have been with no
+scrubbing at all. The two attack scores stay in the exported table; the raw
+attack is never the plotted quantity.
 """
 
 from __future__ import annotations
@@ -16,7 +23,17 @@ import pandas as pd
 from matplotlib.lines import Line2D
 
 from .data import DataError
-from .mia_data import IDENTITY, METRICS, MIAData, attack_metrics, load_config, pool_pairs  # noqa: F401 (load_config: family hook)
+from .mia_data import (  # noqa: F401 (load_config: family hook)
+    BASELINE_STRATEGY,
+    IDENTITY,
+    METRICS,
+    MIAData,
+    attack_metrics,
+    fn_csv,
+    leakage_gain,
+    load_config,
+    pool_references,
+)
 from .paper import PaperPlot, PaperStyle, PaperTable, grid, rc
 from .style import COLORS, MARKERS, PII_LABELS, PII_ORDER, paper_style
 
@@ -33,7 +50,7 @@ COMPARISON_MEMBERS = {"Scrubbers": MEMBERS, "Random replacement": RANDOM_MEMBERS
 # The rewrite split: models that rewrite the document. PrivASIS rewrites too, so
 # it joins them from the scrubber CSV rather than the tag split's panels.
 REWRITE_CSVS = {"Rewriters": [REWRITTEN_CSV, PRIVASIS_CSV]}
-REWRITE_STRATEGIES = ["scenario0", "privasis", "openpipe_regen", "anonymizer_4b", "regen"]
+REWRITE_STRATEGIES = ["scenario0", "privasis", "openpipe_regen", "anonymizer_4b", "regen", "regen_text"]
 REWRITE_MEMBERS = {
     "Rewriters": [
         "privasis_rewritten/reference_pii_losses/*/*_members.pkl",
@@ -51,6 +68,7 @@ LABELS = {
     **PII_LABELS,
     "scenario0": "No scrubbing",
     "regen": "ReGen",
+    "regen_text": "ReGen-Text",
     "de_regen": "ReGen (DE)",
     "jap_regen": "ReGen (JA)",
     "redacted": "Redacted",
@@ -68,7 +86,7 @@ LABELS = {
     "Random replacement": "Random",
 }
 ORDER = [
-    "scenario0", "redacted", "removed", "random", "shuffle", "regen", "de_regen", "jap_regen",
+    "scenario0", "redacted", "removed", "random", "shuffle", "regen", "regen_text", "de_regen", "jap_regen",
     "openpipe", "piiranha", "presidio", "privacy_filter", "privasis", "scrubadub",
     "openpipe_regen", "anonymizer_4b",
 ]  # fmt: skip
@@ -130,9 +148,17 @@ def _select(frame, *, pii_types, strategies):
 
 
 def _summary(frame, keys, *, metric):
+    """Per-draw leakage gains and their two halves, averaged over the draws of one cell."""
     result = (
         frame.groupby(keys, dropna=False, sort=False)
-        .score.agg(mean_pct="mean", std_pct="std", valid_draws="count", total_draws="size")
+        .agg(
+            gain=("gain", "mean"),
+            gain_sd=("gain", "std"),
+            mia_pct=("mia", "mean"),
+            baseline_pct=("baseline", "mean"),
+            valid_draws=("gain", "count"),
+            total_draws=("gain", "size"),
+        )
         .reset_index()
     )
     result["metric"] = metric
@@ -148,7 +174,13 @@ def _summary_columns(frame):
     columns += [("strategy", "Strategy"), ("pii_type", "PII type")]
     if "ref_idx" in frame:
         columns.append(("ref_idx", "Reference"))
-    columns += [("mean_pct", "MIA %"), ("std_pct", "SD (pp)"), ("valid_draws", "Draws")]
+    columns += [
+        ("gain", "Leakage gain"),
+        ("gain_sd", "SD"),
+        ("mia_pct", "MIA on treated %"),
+        ("baseline_pct", "MIA on unscrubbed %"),
+        ("valid_draws", "Draws"),
+    ]
     if "detection_pct" in frame:
         columns.append(("detection_pct", "Detection TPR %"))
     return columns
@@ -199,13 +231,13 @@ def _shown(frame, hide_regen):
 
 
 def _correlations(frame, groups):
-    """Descriptive Pearson r between MIA and detection within each group; never causal."""
+    """Descriptive Pearson r between leakage gain and detection within each group; never causal."""
     frame = frame.copy()
     frame["pearson_r"], frame["correlation_points"] = np.nan, 0
     for _, group in frame.groupby(groups, dropna=False, sort=False):
-        valid = group[["mean_pct", "detection_pct"]].dropna()
+        valid = group[["gain", "detection_pct"]].dropna()
         if len(valid) >= 2 and (valid.std() > 0).all():
-            frame.loc[group.index, "pearson_r"] = np.corrcoef(valid.mean_pct, valid.detection_pct)[0, 1]
+            frame.loc[group.index, "pearson_r"] = np.corrcoef(valid.gain, valid.detection_pct)[0, 1]
         frame.loc[group.index, "correlation_points"] = len(valid)
     return frame
 
@@ -255,27 +287,27 @@ def _sources(value):
     return sources
 
 
-def _cohort_frame(data, *, csvs, metric, pair_pooling):
+def _cohort_frame(data, *, csvs, metric):
     """Summarise one cohort, which may pool producers that share a baseline.
 
     A baseline repeated verbatim by several CSVs is counted once; the same
-    identity carrying different scores is a conflict, not a duplicate.
+    identity carrying different scores is a conflict, not a duplicate. Every
+    reference is pooled as attack scores within a draw, and the gain is the
+    pooled ratio, so the spread over draws is resampling alone.
     """
-    frame = pd.concat([data.results(csv, metric=metric) for csv in csvs], ignore_index=True).drop_duplicates(
-        ignore_index=True
+    frame = pd.concat([data.gains(csv, metric=metric) for csv in csvs], ignore_index=True).drop_duplicates(
+        subset=[*IDENTITY, "ref_idx", "bootstrap_idx", "mia", "baseline"], ignore_index=True
     )
     if frame.duplicated([*IDENTITY, "ref_idx", "bootstrap_idx"]).any():
         raise DataError("Pooled CSVs disagree about the same model/dataset/reference/draw")
-    if pair_pooling:
-        frame = pool_pairs(frame)
+    frame = pool_references(frame)
+    frame["gain"] = leakage_gain(frame.mia, frame.baseline)
     return _summary(frame, ["model", "dataset", "pii_type", "strategy"], metric=metric)
 
 
-def _rmia_comparison(data, *, csvs, metric, pii_types, strategies, pair_pooling):
+def _rmia_comparison(data, *, csvs, metric, pii_types, strategies):
     frames = [
-        _cohort_frame(data, csvs=_sources(sources), metric=metric, pair_pooling=pair_pooling).assign(
-            cohort=label
-        )
+        _cohort_frame(data, csvs=_sources(sources), metric=metric).assign(cohort=label)
         for label, sources in csvs.items()
     ]
     return _comparison_grid(
@@ -283,10 +315,17 @@ def _rmia_comparison(data, *, csvs, metric, pii_types, strategies, pair_pooling)
     )
 
 
-def _comparison_caption(metric, pair_pooling):
+def _comparison_caption(metric):
     return (
-        f"RMIA {metric} (%) for each treatment, averaged over {'paired ' if pair_pooling else ''}reference/resampling draws. "
-        "Panels share a 0–100% scale. Missing treatment/strategy/PII measurements remain N/A. "
+        f"Leakage gain from RMIA {metric} for each treatment, averaged over resampling draws. "
+        "Each draw averages every reference's score on both halves before dividing, so an N-reference "
+        "attack counts once and the spread between draws is resampling uncertainty alone. "
+        "Gain divides the attack on a treatment's own models by the attack on the same leftover PII in the "
+        "unscrubbed models, drawn from the producer's scenario0 false-negative transfer CSV; both runs bootstrap "
+        "the same rows from the same seed, so the two attacks divide draw for draw. "
+        "1.0 is the unscrubbed baseline, which is its own denominator by construction. "
+        "Missing treatment/strategy/PII measurements remain N/A, as does a draw whose baseline attack resolves "
+        "nothing at this operating point. "
         "Strategy names are retained from each producer; privasis_cleaner is not assumed to be privasis. "
         "The recipe declares the metric for CSVs that omit its name; SD is descriptive, not a confidence interval."
     )
@@ -295,7 +334,8 @@ def _comparison_caption(metric, pair_pooling):
 def _require_metrics(data, csvs, metrics):
     """Several metrics need a metric column or one score column per metric; an unlabeled
     score column would otherwise be silently reused under every requested name."""
-    for csv in [source for value in csvs.values() for source in _sources(value)]:
+    sources = [source for value in csvs.values() for source in _sources(value)]
+    for csv in [*sources, *(fn_csv(source) for source in sources)]:
         raw = data.read(csv, lambda payload: pd.read_csv(io.BytesIO(payload)), kind="csv")
         long = "metric" in raw and set(metrics) <= set(raw.metric.dropna())
         wide = set(metrics) <= set(raw.columns)
@@ -314,7 +354,6 @@ def table_mia_rmia_detection_relation(
     csvs=None,
     pii_types="all",
     strategies="all",
-    pair_pooling=False,
     hide_detection=None,
     hide_regen=True,
     panels="cohort",
@@ -328,9 +367,7 @@ def table_mia_rmia_detection_relation(
     if len(metrics) > 1:
         _require_metrics(data, csvs, metrics)
     frames = [
-        _rmia_comparison(
-            data, csvs=csvs, metric=m, pii_types=pii_types, strategies=strategies, pair_pooling=pair_pooling
-        )
+        _rmia_comparison(data, csvs=csvs, metric=m, pii_types=pii_types, strategies=strategies)
         for m in metrics
     ]
     frame, withheld = _shown(pd.concat(frames, ignore_index=True), hide_regen)
@@ -339,8 +376,8 @@ def table_mia_rmia_detection_relation(
         data,
         "mia_rmia_detection_relation",
         frame,
-        _comparison_caption(", ".join(metrics), pair_pooling)
-        + f" PII Removal FNR versus RMIA; bars are {error_scale:g}×SD, not confidence intervals. "
+        _comparison_caption(", ".join(metrics))
+        + f" PII Removal FNR versus leakage gain; bars are {error_scale:g}×SD over draws, not confidence intervals. "
         "Pearson r pools available strategy/PII points within each treatment. "
         + _detection_caption(hidden)
         + withheld,
@@ -350,7 +387,6 @@ def table_mia_rmia_detection_relation(
             metrics=metrics,
             pii_types=pii_types,
             strategies=strategies,
-            pair_pooling=pair_pooling,
             error_scale=error_scale,
             hide_detection=hidden,
             hide_regen=hide_regen,
@@ -380,11 +416,16 @@ def _loss_caption(options):
     caption = (
         "Loss attack on prepared arrays: score = negative summed token loss; "
         "in_out=-1 denotes membership in the reference being attacked. "
+        "Each draw is run twice, on the scrubber's own models and on the unscrubbed baseline's models "
+        "restricted to the same (user_id, PII type) keys in the same row order, so one permutation draws "
+        "the same leftover PII from both and the leakage gain is their ratio. "
         f"{options['num_refs']} references; {options['resamples']} draws each subsample "
         f"{100 * options['sample_fraction']:g}% of all rows without replacement, "
         f"resetting seed {options['seed']} for each reference/PII group. "
         "TPR linearly interpolates the ROC at the requested FPR. "
-        "SD across resampling/reference draws is descriptive, not a confidence interval. "
+        "The reference-pooled rows average every reference's score on both halves within a draw and divide "
+        "once, so they are not the mean of the per-reference rows and carry no between-reference spread. "
+        "SD across resampling draws is descriptive, not a confidence interval. "
         "Draws with only one membership class are unavailable and counted in total_draws. "
     )
     if options["exclude"]:
@@ -397,43 +438,27 @@ def _loss_caption(options):
 
 
 def _loss_summary(data, *, metric, by_ref, **options):
+    """One row per cell, either per reference or with every reference pooled into ``all``.
+
+    The pooled row is not an average of the per-reference rows: it averages the
+    references' scores inside each draw and divides once, so an N-reference
+    attack counts as one attack and the remaining spread is resampling alone.
+    """
     if metric not in METRICS:
         raise ValueError(f"metric must be one of {METRICS}")
     trials = data.loss_trials(**options)
-    keys = ["model", "dataset", "strategy", "pii_type"] + (["ref_idx"] if by_ref else [])
-    return _summary(trials.assign(score=trials[metric]), keys, metric=metric)
-
-
-def _pool_references(frame):
-    """Pool per-reference draw summaries into one ``all`` row without discarding between-reference variance."""
-    keys = [
-        c
-        for c in ("cohort", "model", "dataset", "strategy", "pii_type", "metric", "detection_pct")
-        if c in frame
-    ]
-    rows = []
-    for values, group in frame.groupby(keys, dropna=False, sort=False):
-        valid = group.valid_draws.to_numpy(float) > 0
-        counts, means = group.valid_draws.to_numpy(float)[valid], group.mean_pct.to_numpy(float)[valid]
-        stds = group.std_pct.fillna(0).to_numpy(float)[valid]
-        total = counts.sum()
-        mean = np.average(means, weights=counts) if total else np.nan
-        variance = (
-            np.sum((counts - 1) * stds**2 + counts * (means - mean) ** 2) / (total - 1)
-            if total > 1
-            else np.nan
+    mia, baseline = trials[metric], trials[f"{metric}_baseline"]
+    if baseline.isna().all():
+        raise DataError(
+            f"No {BASELINE_STRATEGY} baseline pickles match the selected member globs; leakage gain is undefined. "
+            "Add the unscrubbed strategy's pickles to members_glob."
         )
-        rows.append(
-            {
-                **dict(zip(keys, values)),
-                "ref_idx": "all",
-                "mean_pct": mean,
-                "std_pct": np.sqrt(variance),
-                "valid_draws": int(total),
-                "total_draws": int(group.total_draws.sum()),
-            }
-        )
-    return pd.DataFrame(rows)
+    keys = ["model", "dataset", "strategy", "pii_type"]
+    frame = trials[[*keys, "ref_idx", "bootstrap_idx"]].assign(mia=mia, baseline=baseline)
+    if not by_ref:
+        frame = pool_references(frame, keys).assign(ref_idx="all")
+    frame["gain"] = leakage_gain(frame.mia, frame.baseline)
+    return _summary(frame, [*keys, "ref_idx"], metric=metric)
 
 
 def table_mia_detection_relation(
@@ -465,20 +490,27 @@ def table_mia_detection_relation(
     frames = []
     for m in metrics:
         for cohort, pattern in cohorts.items():
-            summary = _merge_detection(
-                data, _loss_summary(data, metric=m, by_ref=True, members_glob=pattern, **options), hidden
+            rows = pd.concat(
+                [
+                    _loss_summary(data, metric=m, by_ref=by_ref, members_glob=pattern, **options)
+                    for by_ref in (True, False)
+                ],
+                ignore_index=True,
             )
+            summary = _merge_detection(data, rows, hidden)
             if cohort is not None:
                 summary.insert(0, "cohort", cohort)
-            frames.append(pd.concat([summary, _pool_references(summary)], ignore_index=True))
+            frames.append(summary)
     frame, withheld = _shown(pd.concat(frames, ignore_index=True), hide_regen)
     frame = _correlations(frame, [c for c in ("metric", "cohort", "pii_type", "ref_idx") if c in frame])
     return _table(
         data,
         "mia_detection_relation",
         frame,
-        f"PII detection FNR (100 − TPR) (%) versus loss-attack {', '.join(metrics)} (%), joined by scrubber and PII type. "
-        f"Bars are {error_scale:g}×resampling SD, not confidence intervals. "
+        f"PII detection FNR (100 − TPR) (%) versus the leakage gain of the loss attack's {', '.join(metrics)}, "
+        "joined by scrubber and PII type. Gain divides the attack on the scrubber's own models by the attack on "
+        "the same false negatives in the unscrubbed models; 1.0 is the unscrubbed baseline, which is its own "
+        f"denominator. Bars are {error_scale:g}×resampling SD, not confidence intervals. "
         "Pearson r is descriptive across the displayed scrubbers within each reference/PII group; "
         "missing detection or attack measurements are omitted from the scatter and retained as N/A in the CSV. "
         "Reference 'all' pools the per-reference draws. "
@@ -519,10 +551,12 @@ def _relation_plot(
     ylim=None,
     ylabel_all=False,
 ):
-    """Detection FNR (x) against MIA (y) in a grid of ``rows`` × ``cols`` panels.
+    """Detection FNR (x) against leakage gain (y) in a grid of ``rows`` × ``cols`` panels.
 
     A single row wraps its panels into ``columns``. Panels of the same metric
-    share y-limits, which are set explicitly, so grids never share axes.
+    share y-limits, which are set explicitly, so grids never share axes. Every
+    panel marks gain 1.0, where a treatment's residue is no more exposed than it
+    would be without any scrubbing.
     """
     error_scale = table.parameters["error_scale"]
 
@@ -558,15 +592,16 @@ def _relation_plot(
                     else frame[(frame[rows] == row) & (frame[cols] == col)]
                 )
                 panels.append((ax, panel))
+                ax.axhline(1.0, color="0.55", linewidth=0.8, linestyle=(0, (4, 3)), zorder=0)
                 for i, key in enumerate(series_values):
-                    points = panel[panel[series] == key].dropna(subset=["mean_pct", "detection_pct"])
+                    points = panel[panel[series] == key].dropna(subset=["gain", "detection_pct"])
                     if points.empty:
                         continue
                     label = series_label(key, points)
                     artist = ax.errorbar(
                         100 - points.detection_pct,
-                        points.mean_pct,
-                        yerr=error_scale * points.std_pct,
+                        points.gain,
+                        yerr=error_scale * points.gain_sd,
                         fmt=MARKERS[i % len(MARKERS)],
                         linestyle="none",
                         capsize=2,
@@ -580,7 +615,7 @@ def _relation_plot(
                         for point in points.itertuples():
                             ax.annotate(
                                 _label(point.strategy, style),
-                                (100 - point.detection_pct, point.mean_pct),
+                                (100 - point.detection_pct, point.gain),
                                 fontsize=style.font_size - 2,
                             )
                 ax.set(
@@ -594,13 +629,14 @@ def _relation_plot(
             selected = [(ax, panel) for ax, panel in panels if (panel.metric == metric).all()]
             limits = style.ylim or ylim
             if limits is None:
-                shown = pd.concat([panel for _, panel in selected]).dropna(
-                    subset=["mean_pct", "detection_pct"]
+                shown = pd.concat([panel for _, panel in selected]).dropna(subset=["gain", "detection_pct"])
+                error = error_scale * shown.gain_sd.fillna(0)
+                # Gain 1.0 is the reference every panel draws, so it is always in view.
+                low, high = float(min(1.0, (shown.gain - error).min())), float(
+                    max(1.0, (shown.gain + error).max())
                 )
-                error = error_scale * shown.std_pct.fillna(0)
-                low, high = float((shown.mean_pct - error).min()), float((shown.mean_pct + error).max())
-                padding = max(0.5, 0.08 * (high - low))
-                limits = (max(0, low - padding), min(100, high + padding))
+                padding = max(0.05, 0.08 * (high - low))
+                limits = (max(0, low - padding), high + padding)
             for ax, _ in selected:
                 ax.set_ylim(limits)
         ordered = sorted(legend.items(), key=lambda item: item[1][0])
@@ -616,7 +652,8 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
 
     def metric_label(value):
         # Single-metric layouts have no metric row; label them with the one metric.
-        return f"{parameters['metrics'][0] if value is None else value} (%)"
+        # Two lines, so the metric still fits beside a short panel.
+        return f"Leakage Gain\n({parameters['metrics'][0] if value is None else value})"
 
     def reference_label(value):
         return "All Models" if value == "all" else f"Target Model Index {value}"
@@ -632,7 +669,10 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
         shown, series = frame[frame.ref_idx.eq("all")], "pii_type"
         if multi:
             layout = dict(
-                rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str
+                rows="cohort",
+                cols="metric",
+                row_label=lambda c: f"{_label(c, style)} Leakage Gain",
+                col_label=str,
             )
         else:
             layout = dict(
@@ -680,7 +720,8 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
 
     def metric_label(value):
         # A single-metric layout has no metric row; label it with the one metric.
-        return f"RMIA {metrics[0] if value is None else value} (%)"
+        # Two lines, so the metric still fits beside a short panel.
+        return f"Leakage Gain\n({metrics[0] if value is None else value})"
 
     if table.parameters["panels"] == "pii_type":
         # Few treatments, many strategies: name the strategies in the legend.
@@ -695,7 +736,10 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
     elif multi:
         series, heading = "pii_type", "PII Type:"
         layout = dict(
-            rows="cohort", cols="metric", row_label=lambda c: f"{_label(c, style)} (%)", col_label=str
+            rows="cohort",
+            cols="metric",
+            row_label=lambda c: f"{_label(c, style)} Leakage Gain",
+            col_label=str,
         )
     else:
         series, heading = "pii_type", "PII Type:"
@@ -704,7 +748,6 @@ def plot_mia_rmia_detection_relation(data=None, *, style=None, **options):
             cols="cohort",
             row_label=metric_label,
             col_label=lambda c: _label(c, style),
-            ylim=(-3, 103),
             ylabel_all=not style.sharey,
         )
     return _relation_plot(

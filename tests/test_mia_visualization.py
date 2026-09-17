@@ -25,10 +25,13 @@ from src.edit_regen.visualization.mia_data import (
     attack_metrics,
     load_config as load_mia_config,
     normalize_results,
-    pool_pairs,
+    pool_references,
     scenario,
 )
 from src.edit_regen.visualization.paper import render_one
+
+
+BASELINE_MODEL = "privasis_scenario0"
 
 
 def _csv_rows(models, *, explicit=True):
@@ -43,6 +46,24 @@ def _csv_rows(models, *, explicit=True):
     return frame if explicit else frame.drop(columns="bootstrap_idx")
 
 
+def _fn_rows(frame):
+    """The baseline transfer CSV: the unscrubbed models on every other treatment's false negatives."""
+    transfer = frame[frame.dataset != BASELINE_MODEL].copy()
+    transfer["model"] = BASELINE_MODEL
+    # Varies with the draw as well as the reference, so a mean of ratios is not a ratio of means.
+    transfer["score"] = 5 + transfer.ref_idx + transfer.bootstrap_idx
+    return transfer
+
+
+def _write_pair(directory, name, frame, *, wide=False):
+    """An RMIA CSV and the ``*_scenario0_fn_raw.csv`` sibling its leakage gain divides by."""
+    for part, rows in (("", frame), ("_scenario0_fn", _fn_rows(frame))):
+        if wide:
+            rows = rows.assign(**{"AUC": rows.score + 1, "TPR@5%FPR": rows.score}).drop(columns="score")
+        rows.to_csv(directory / f"{name}{part}_raw.csv", index=False)
+    return f"{name}_raw.csv"
+
+
 @pytest.fixture
 def mia_inputs(tmp_path):
     source = tmp_path / "processed"
@@ -52,16 +73,14 @@ def mia_inputs(tmp_path):
     (root / "live").symlink_to(source, target_is_directory=True)
     scrub = _csv_rows(["privasis_scenario0", "privasis_openpipe", "privasis_privasis"])
     scrub = scrub[~((scrub.model == "privasis_openpipe") & (scrub.pii_type == "email"))]
-    scrub.to_csv(source / "scrub.csv", index=False)
+    _write_pair(source, "scrub", scrub)
     # The rewrite treatment repeats the baseline rows of the scrubber CSV verbatim.
     rewritten = _csv_rows(["privasis_scenario0", "privasis_rewritten_regen",
                            "privasis_rewritten_anonymizer_4b"])
-    rewritten.to_csv(source / "rewritten.csv", index=False)
+    _write_pair(source, "rewritten", rewritten)
     # One score column per metric: the layout multi-metric relations require.
-    for frame, name in ((scrub, "scrub_wide.csv"), (rewritten, "rewritten_wide.csv")):
-        frame.assign(**{"AUC": frame.score + 1, "TPR@5%FPR": frame.score}).drop(columns="score").to_csv(
-            source / name, index=False
-        )
+    for frame, name in ((scrub, "scrub_wide"), (rewritten, "rewritten_wide")):
+        _write_pair(source, name, frame, wide=True)
     def _pickles(directory, strategy):
         directory.mkdir(parents=True)
         for part in ("members", "non_members"):
@@ -94,10 +113,10 @@ def mia_inputs(tmp_path):
         data_root=str(root), output_root=str(tmp_path / "out"), detection_rates=str(detection))))
     loss = dict(members_glob="live/*/*_members.pkl", resamples=5, num_refs=4,
                 sample_fraction=0.95, seed=42)
-    csvs = {"Scrubbers": "live/scrub.csv", "Random": "live/scrub.csv"}
-    rewrite = {"csvs": {"Rewriters": ["live/rewritten.csv", "live/scrub.csv"]},
+    csvs = {"Scrubbers": "live/scrub_raw.csv", "Random": "live/scrub_raw.csv"}
+    rewrite = {"csvs": {"Rewriters": ["live/rewritten_raw.csv", "live/scrub_raw.csv"]},
                "strategies": ["scenario0", "privasis", "regen", "anonymizer_4b"],
-               "hide_detection": [], "hide_regen": False, "panels": "pii_type", "pair_pooling": True}
+               "hide_detection": [], "hide_regen": False, "panels": "pii_type"}
     rewrite_members = {"Rewriters": ["live/olmo_privasis_scenario0/*_members.pkl",
                                      "live/rewritten/*/*_members.pkl"]}
     recipe = tmp_path / "recipe.yaml"
@@ -110,12 +129,12 @@ def mia_inputs(tmp_path):
             "mia_rewrite_detection_by_reference": {
                 **loss, "hide_detection": [], "members_globs": rewrite_members},
             "mia_rmia_detection_relation": {"csvs": csvs},
-            "mia_rmia_detection_relation_by_metric": {"csvs": {"Scrubbers": "live/scrub_wide.csv", "Random": "live/scrub_wide.csv"},
+            "mia_rmia_detection_relation_by_metric": {"csvs": {"Scrubbers": "live/scrub_wide_raw.csv", "Random": "live/scrub_wide_raw.csv"},
                                                       "metrics": ["AUC", "TPR@5%FPR"]},
             "mia_rewrite_detection_relation": rewrite,
             "mia_rewrite_detection_relation_by_metric": {
                 **rewrite, "metrics": ["AUC", "TPR@5%FPR"],
-                "csvs": {"Rewriters": ["live/rewritten_wide.csv", "live/scrub_wide.csv"]}},
+                "csvs": {"Rewriters": ["live/rewritten_wide_raw.csv", "live/scrub_wide_raw.csv"]}},
         },
     }))
     return dict(config=config, recipe=recipe, source=source, root=root, output=tmp_path / "out",
@@ -128,14 +147,15 @@ def test_default_mia_catalog_uses_shared_plot_data_root(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_pair_pooling_matches_notebook_but_aligns_explicit_ids(explicit):
+def test_reference_pooling_leaves_one_row_per_draw_and_aligns_explicit_ids(explicit):
     raw = _csv_rows(["privasis_openpipe"], explicit=explicit)
     if explicit:
         raw = raw.sample(frac=1, random_state=17)
-    pooled = pool_pairs(normalize_results(raw, metric="TPR@5%FPR"))
-    assert len(pooled) == 12
+    pooled = pool_references(normalize_results(raw, metric="TPR@5%FPR"))
+    # Two PII types times three draws: the four references are one attack, not four.
+    assert len(pooled) == 6 and "ref_idx" not in pooled
     for row in pooled.itertuples():
-        assert row.score == 11 + 4 * row.pair_idx + row.bootstrap_idx
+        assert row.mia == 13 + row.bootstrap_idx
     assert set(pooled.bootstrap_alignment) == {
         "bootstrap_idx" if explicit else "within-reference row order"
     }
@@ -143,8 +163,8 @@ def test_pair_pooling_matches_notebook_but_aligns_explicit_ids(explicit):
 
 def test_missing_reference_draw_and_duplicate_ids_are_rejected():
     raw = _csv_rows(["privasis_openpipe"])
-    with pytest.raises(DataError, match="both adjacent references"):
-        pool_pairs(normalize_results(raw.iloc[1:], metric="AUC"))
+    with pytest.raises(DataError, match="every reference for every draw"):
+        pool_references(normalize_results(raw.iloc[1:], metric="AUC"))
     with pytest.raises(DataError, match="Duplicate"):
         normalize_results(pd.concat([raw, raw.iloc[:1]]), metric="AUC")
 
@@ -185,13 +205,15 @@ def test_privasis_detection_is_loaded_but_withheld_by_default(mia_inputs):
     data = MIAData(mia_inputs["config"])
     rates = data.detection().set_index(["strategy", "pii_type"])
     assert rates.loc[("privasis", "email"), "detection_pct"] == 95
-    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub.csv"})
+    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub_raw.csv"})
     hidden = table.data
     assert hidden.loc[hidden.strategy == "privasis", "detection_pct"].isna().all()
-    assert hidden.loc[hidden.strategy == "privasis", "mean_pct"].notna().all()
+    assert hidden.loc[hidden.strategy == "privasis", "gain"].notna().all()
     assert hidden.loc[hidden.strategy == "scenario0", "detection_pct"].eq(0).all()
+    # The unscrubbed baseline is its own denominator, so its gain is exactly one.
+    assert hidden.loc[hidden.strategy == "scenario0", "gain"].eq(1).all()
     shown = table_mia_rmia_detection_relation(
-        data, csvs={"Scrubbers": "live/scrub.csv"}, hide_detection=[]
+        data, csvs={"Scrubbers": "live/scrub_raw.csv"}, hide_detection=[]
     )
     assert shown.data.loc[shown.data.strategy == "privasis", "detection_pct"].eq(95).all()
     assert "withheld from this visual: privasis" in table.caption
@@ -200,9 +222,9 @@ def test_privasis_detection_is_loaded_but_withheld_by_default(mia_inputs):
 
 def test_detection_remains_known_when_a_measurement_is_missing(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub.csv"})
+    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub_raw.csv"})
     row = table.data.set_index(["strategy", "pii_type"]).loc[("openpipe", "email")]
-    assert np.isnan(row.mean_pct)
+    assert np.isnan(row.gain)
     assert row.detection_pct == 96.0
     assert row.valid_draws == 0
     assert "N/A" in table.latex()
@@ -213,17 +235,17 @@ def test_pooled_cohort_counts_a_shared_baseline_once(mia_inputs):
     table = table_mia_rmia_detection_relation(data, **mia_inputs["rewrite"])
     frame = table.data.set_index(["strategy", "pii_type"])
     assert set(table.data.cohort) == {"Rewriters"}
-    # Both CSVs carry the same 12 baseline draws per PII type; pooling keeps 6 pairs.
-    assert frame.loc[("scenario0", "email"), "valid_draws"] == 6
-    assert frame.loc[("regen", "email"), "valid_draws"] == 6
+    # Both CSVs carry the same 12 baseline draws per PII type; pooling keeps 3 draws.
+    assert frame.loc[("scenario0", "email"), "valid_draws"] == 3
+    assert frame.loc[("regen", "email"), "valid_draws"] == 3
     assert frame.loc[("regen", "email"), "detection_pct"] == 99
     assert frame.loc[("privasis", "email"), "detection_pct"] == 95
-    conflicting = pd.read_csv(mia_inputs["source"] / "rewritten.csv")
+    conflicting = pd.read_csv(mia_inputs["source"] / "rewritten_raw.csv")
     conflicting.loc[conflicting.model == "privasis_scenario0", "score"] += 1
-    conflicting.to_csv(mia_inputs["source"] / "conflict.csv", index=False)
+    _write_pair(mia_inputs["source"], "conflict", conflicting)
     with pytest.raises(DataError, match="disagree"):
         table_mia_rmia_detection_relation(
-            data, csvs={"Rewriters": ["live/conflict.csv", "live/scrub.csv"]}
+            data, csvs={"Rewriters": ["live/conflict_raw.csv", "live/scrub_raw.csv"]}
         )
 
 
@@ -244,7 +266,7 @@ def test_regen_is_withheld_from_rewrite_visuals_but_still_loads(mia_inputs):
     default = table_mia_rmia_detection_relation(data, **options)
     assert "regen" not in set(default.data.strategy)
     assert "ReGen is measured but withheld" in default.caption
-    assert data.results("live/rewritten.csv", metric="TPR@5%FPR").strategy.eq("regen").any()
+    assert data.results("live/rewritten_raw.csv", metric="TPR@5%FPR").strategy.eq("regen").any()
     shown = table_mia_rmia_detection_relation(data, **options, hide_regen=False)
     assert shown.data.strategy.eq("regen").any()
     assert "withheld" not in shown.caption
@@ -291,8 +313,12 @@ def test_member_globs_pool_producers_without_reusing_a_cached_selection(mia_inpu
         **{**mia_inputs["loss"], "members_glob": ["live/olmo_privasis_openpipe/*_members.pkl"]}
     )
     assert set(one.strategy) == {"openpipe"}
+    # Without the unscrubbed pickles the attack is unchanged but has no denominator.
+    assert one["AUC_baseline"].isna().all()
+    columns = [c for c in one.columns if not c.endswith("_baseline")]
     pd.testing.assert_frame_equal(
-        one.reset_index(drop=True), both[both.strategy == "openpipe"].reset_index(drop=True)
+        one[columns].reset_index(drop=True),
+        both.loc[both.strategy == "openpipe", columns].reset_index(drop=True),
     )
     pooled = data.loss_trials(
         **{**mia_inputs["loss"],
@@ -345,22 +371,33 @@ def test_unknown_loss_selection_does_not_silently_drop_requested_data(mia_inputs
 
 def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
     data = MIAData(mia_inputs["config"])
-    options = dict(csvs={"Scrubbers": "live/scrub.csv"}, pair_pooling=False)
+    options = dict(csvs={"Scrubbers": "live/scrub_raw.csv"})
     before = table_mia_rmia_detection_relation(data, **options)
     stamp = data.watch_stamp()
-    path = mia_inputs["source"] / "scrub.csv"
+    path = mia_inputs["source"] / "scrub_raw.csv"
     frame = pd.read_csv(path)
     frame["score"] += 5
     frame.to_csv(path, index=False)
     assert stamp != data.watch_stamp()
     after = table_mia_rmia_detection_relation(data, **options)
-    measured = after.data.mean_pct.notna()
-    assert np.allclose(after.data.mean_pct[measured], before.data.mean_pct[measured] + 5)
+    measured = after.data.gain.notna()
+    # Only the treated half moved; the untouched transfer CSV still divides it.
+    assert np.allclose(after.data.mia_pct[measured], before.data.mia_pct[measured] + 5)
+    treated = measured & after.data.strategy.ne("scenario0")
+    assert np.allclose(after.data.baseline_pct[treated], before.data.baseline_pct[treated])
+    assert after.data.loc[after.data.strategy.eq("scenario0"), "gain"].eq(1).all()
+    # Each draw pools its references on both halves, then divides: the gain is the
+    # mean of the per-draw ratios, never the ratio of the two means.
+    cell = after.data.set_index(["strategy", "pii_type"]).loc[("openpipe", "phone_number")]
+    assert np.isclose(cell.mia_pct, 19.0) and np.isclose(cell.baseline_pct, 7.5)
+    assert np.isclose(cell.gain, np.mean([(18 + d) / (6.5 + d) for d in range(3)]))
+    assert not np.isclose(cell.gain, cell.mia_pct / cell.baseline_pct)
     assert before.sources != after.sources
-    assert data.csv_reads == 2
+    # Both halves are read once, and only the replaced one is read again.
+    assert data.csv_reads == 3
     assert data.pickle_reads == 0
     table_mia_rmia_detection_relation(data, **options)
-    assert data.csv_reads == 2
+    assert data.csv_reads == 3
 
 
 @pytest.mark.parametrize("name", list(PLOTS))
@@ -390,7 +427,8 @@ def test_detection_relation_can_facet_by_reference(mia_inputs):
         assert all("AUC" in ax.get_ylabel() for ax in visible)
         pooled = plot.data[plot.data.ref_idx.eq("all")]
         assert set(pooled.strategy) == {"scenario0", "openpipe"}
-        assert pooled.valid_draws.eq(4 * mia_inputs["loss"]["resamples"]).all()
+        # The pooled row is one attack per draw, not one per reference and draw.
+        assert pooled.valid_draws.eq(mia_inputs["loss"]["resamples"]).all()
     finally:
         plot.close()
 
@@ -404,7 +442,9 @@ def test_detection_relation_compares_treatments_per_metric(mia_inputs):
     try:
         assert plot.axes.shape == (2, 2)  # treatments × metrics
         assert [ax.get_title() for ax in plot.axes[0]] == ["AUC", "TPR@5%FPR"]
-        assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == ["Scrubbers (%)", "Random (%)"]
+        assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == [
+            "Scrubbers Leakage Gain", "Random Leakage Gain",
+        ]
         assert set(plot.data.metric) == {"AUC", "TPR@5%FPR"} and set(plot.data.cohort) == {"Scrubbers", "Random"}
     finally:
         plot.close()
@@ -435,7 +475,7 @@ def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs
             mia_inputs["recipe"].write_text(recipe)
             wait_for(lambda: image.stat().st_mtime_ns != old)
             old = image.stat().st_mtime_ns
-            path = mia_inputs["source"] / "scrub.csv"
+            path = mia_inputs["source"] / "scrub_raw.csv"
             frame = pd.read_csv(path)
             frame["score"] += 7
             frame.to_csv(path, index=False)
@@ -451,12 +491,15 @@ def test_recipe_watch_updates_from_csv_and_recovers_from_invalid_yaml(mia_inputs
 
 def test_rmia_detection_comparisons_join_named_strategies(mia_inputs):
     raw = _csv_rows(["privasis_random_openpipe", "privasis_random_privasis_cleaner"])
-    raw.sample(frac=1, random_state=7).to_csv(mia_inputs["source"] / "random.csv", index=False)
+    _write_pair(mia_inputs["source"], "random", raw.sample(frac=1, random_state=7))
     data = MIAData(mia_inputs["config"])
-    table = table_mia_rmia_detection_relation(data, csvs={"Scrubbers": "live/scrub.csv", "Random": "live/random.csv"})
+    table = table_mia_rmia_detection_relation(
+        data, csvs={"Scrubbers": "live/scrub_raw.csv", "Random": "live/random_raw.csv"}
+    )
     frame = table.data
     assert frame.loc[frame.strategy == "privasis_cleaner", "detection_pct"].isna().all()
     assert frame.loc[(frame.strategy == "openpipe") & (frame.pii_type == "email"), "detection_pct"].eq(96).all()
-    assert frame.loc[(frame.cohort == "Scrubbers") & (frame.strategy == "privasis_cleaner"), "mean_pct"].isna().all()
-    assert len(table.sources) == 3  # Both CSVs and measured detection YAML.
+    assert frame.loc[(frame.cohort == "Scrubbers") & (frame.strategy == "privasis_cleaner"), "gain"].isna().all()
+    # Both CSVs, the transfer CSV each one divides by, and the measured detection YAML.
+    assert len(table.sources) == 5
     assert table.parameters["error_scale"] == 1.96
