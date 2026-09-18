@@ -10,12 +10,18 @@ num_samples: null
 # the profile with EOS and hold PAD across the remaining positions.
 #
 # The collator raises when a batch's longest profile exceeds this width, so it
-# is a hard floor, not a hint. The 402-token maximum this was set against was
-# measured when a `profiles` address was pruned to `street, number`; a profile
-# now states the whole address, which is 10-15 Qwen tokens more for that half
-# of the pool, so 512 restores the headroom 448 had. Re-scan and re-pin this
-# after a pool rebuild rather than trusting the old number. The Privasis
-# `sampled_canvas` variant keeps 256, which suits its much shorter profiles.
+# is a hard floor, not a hint.
+#
+# Measured over the whole rebuilt full-address pool (10,673,829 rows): the
+# longest profile is 302 Qwen tokens (`profiles`; mockaroo tops out at 239) and
+# the means are 236.7 and 197.6. That is well under the 402 the 448 here was
+# once set against, so the unpruned address did not make the widest profile
+# wider -- it is the city resample that moved, and shorter city names came with
+# it. 512 is kept rather than tightened to ~320: the canvas is what teaches the
+# decoder to close with EOS and hold PAD, so the slack past the longest real
+# profile is the lesson, not waste. Re-measure after a pool rebuild rather than
+# trusting this number. The Privasis `sampled_canvas` variant keeps 256, which
+# suits its much shorter profiles.
 canvas_max_length: 512
 canvas_padding_multiple: 8
 full_canvas_probability: 0.15

@@ -25,6 +25,10 @@ reports/
 *.csv
 *.json
 *.out
+# ...except the pinned benchmark inputs, which are part of the benchmark:
+# which records it holds, and which identities its records are rewritten
+# towards. Code reads these at import, so they must ship with the repo.
+!config/benchmarks/*.json
 
 # Reproducible paper inputs and rendered artifacts (generated, potentially large).
 /plot_data/

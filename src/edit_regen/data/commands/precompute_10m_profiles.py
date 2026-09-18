@@ -17,9 +17,13 @@ from ..profiles.pool import (
 )
 
 
+# `full_address_v1` is the pruning being gone: a `profiles` row states the whole
+# `street, number, postcode, city, country` its source gave it, and a consumer
+# that wants a part cuts it out itself. That changed
+# `ROW_NORMALIZERS["profiles"]`, so every cache built before it is refused.
 DEFAULT_OUTPUT = (
     "data/10M_profiles/cache/"
-    "10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
+    "10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
 )
 
 
