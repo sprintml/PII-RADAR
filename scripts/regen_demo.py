@@ -6,7 +6,7 @@
     python scripts/regen_demo.py --sample-profile --required-field email
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
-directory ``hub/ReGen-Text`` written by ``python -m src.edit_regen.hub.export``;
+directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
 pass any other export directory, or a Hub id once one carries weights.  The model brings its own modeling code
 (``trust_remote_code=True``), so this script imports nothing from this
 repository and needs only ``torch`` and ``transformers``.
@@ -19,8 +19,8 @@ import argparse
 import torch
 from transformers import AutoModel
 
-# The Hub repo (SprintML/ReGen-Text) carries the code and tokenizers only.
-MODEL = "hub/ReGen-Text"
+# The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
+MODEL = "hub/ReGen"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
 )

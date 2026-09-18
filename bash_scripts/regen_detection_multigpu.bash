@@ -11,7 +11,14 @@
 #   bash bash_scripts/regen_detection_multigpu.bash experiment_name=regen_ignore \
 #       evaluation.output_dir=evaluation_outputs/regen_ignore_detection  # one node
 #
-# Naming experiment_name= is enough. The model itself is not composed here:
+#   bash bash_scripts/regen_detection_multigpu.bash revision=lora_rank64 \
+#       evaluation.output_dir=evaluation_outputs/regen_lora_detection   # a registered build
+#
+# Naming experiment_name= is enough, and revision=<name> is enough for a build
+# registered in src/edit_regen/hub/releases.py: it expands to that revision's
+# experiment_name=, preset= and evaluation.target_ckpt_path=, which is how two
+# ReGen versions are benchmarked against each other without retyping paths.
+# `python -m src.edit_regen.hub.releases` lists what is registered. The model itself is not composed here:
 # `src.edit_regen.evaluate` rebuilds every model.* section from the
 # resolved_config.yaml the run saved beside its checkpoint, so the topology,
 # upsample factor, LoRA shape and trainable set are the ones that were
@@ -50,9 +57,25 @@ export PYTHONUNBUFFERED=${PYTHONUNBUFFERED:-1}
 PYTHON_BIN=${PYTHON_BIN:-python}
 
 if [[ $# -eq 0 ]]; then
-    echo "Usage: bash $0 experiment_name=<run> [HYDRA OVERRIDE ...]" >&2
+    echo "Usage: bash $0 {revision=<name>|experiment_name=<run>} [HYDRA OVERRIDE ...]" >&2
     exit 2
 fi
+
+# revision=<name> is the registry's shorthand; it is not a Hydra key, so it is
+# replaced here by the overrides the row resolves to.
+ARGV=()
+for arg in "$@"; do
+    case "$arg" in
+        revision=*)
+            REVISION_ARGS=$("$PYTHON_BIN" -m src.edit_regen.hub.releases --overrides "${arg#revision=}") || exit 2
+            echo "Resolved ${arg} -> ${REVISION_ARGS}"
+            # shellcheck disable=SC2206
+            ARGV+=($REVISION_ARGS)
+            ;;
+        *) ARGV+=("$arg") ;;
+    esac
+done
+set -- "${ARGV[@]}"
 
 # Resolve preset= and evaluation.target_ckpt_path= from experiment_name=,
 # unless the caller already named them. Only the preset is derived, from

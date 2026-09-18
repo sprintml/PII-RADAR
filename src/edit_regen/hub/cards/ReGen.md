@@ -3,7 +3,7 @@ license: apache-2.0
 library_name: transformers
 pipeline_tag: other
 language:
-  - en
+  - multilingual
 tags:
   - pii
   - anonymization
@@ -13,9 +13,9 @@ base_model:
   - Qwen/Qwen3-0.6B
 ---
 
-# ReGen-Text
+# ReGen
 
-ReGen-Text rewrites the personally identifiable information (PII) in a document so that it describes
+ReGen rewrites the personally identifiable information (PII) in a document so that it describes
 a *different* person, and copies every other token verbatim. The target identity is a profile written
 as plain text in front of the document: either one you supply, or one sampled from the 10.67M-profile
 pool the model was trained on. The model is released for inference only.
@@ -33,7 +33,7 @@ and `modeling_regen.py` as this repo plus `model.safetensors`. That directory is
 from transformers import AutoModel
 
 # a local export directory, not the Hub id: this repo carries no weights
-model = AutoModel.from_pretrained("/path/to/ReGen-Text", trust_remote_code=True).to("cuda").eval()
+model = AutoModel.from_pretrained("/path/to/ReGen", trust_remote_code=True).to("cuda").eval()
 
 docs = ["Contact Ann Lee at ann.lee@example.org or +1 415 555 0134."]
 
@@ -93,10 +93,13 @@ first EOS.
 `profile_pool_subsets` and `profile_pool_splits`): 10 673 829 synthetic profiles across the
 `profiles` and `mockaroo_profiles` subsets and both their splits. Each cached row already holds the
 Qwen3 tokens of the profile's serialization closed by EOS, which is exactly the prefix the model was
-trained on, so a sampled profile needs no rendering or tokenization. `required_fields` rejection-samples
-until the drawn profile states every named field (up to 1000 draws). Reading the cache needs
-`pyarrow`; the files are memory-mapped, so opening the pool touches only their headers. On a host
-without the cache, sampling raises `FileNotFoundError` and `profiles=` remains available.
+trained on — the cache is rendered through the same chain the training documents were, so a sampled
+profile states its address whole, writes about a quarter of the postcodes with letters in and about
+half of the IP addresses as IPv6, in the proportions training saw. A sampled profile therefore needs
+no rendering or tokenization. `required_fields` rejection-samples until the drawn profile states
+every named field (up to 1000 draws). Reading the cache needs `pyarrow`; the files are memory-mapped,
+so opening the pool touches only their headers. On a host without the cache, sampling raises
+`FileNotFoundError` and `profiles=` remains available.
 
 ## Architecture
 
@@ -105,51 +108,60 @@ without the cache, sampling raises `FileNotFoundError` and `profiles=` remains a
 | Decoder | Qwen3-0.6B run **bidirectionally**, fully fine-tuned (dense, no adapters), bf16 |
 | Conditioning | The serialized target profile as decoder tokens before the document, closed by EOS; positions count from the start of the profile |
 | Copy gate | `Linear(1024, 1)` on every document position; edit iff `sigmoid(logit) < copy_thr` |
-| Replacement | One pass: `frame_expand` turns each token state of a detected span into `upsample_factor = 2` CTC frames, the tied Qwen3 output head scores those frames, and they are greedily CTC-decoded (collapse repeats, then drop PAD blanks) |
+| Replacement | One pass: `frame_expand` turns each token state of a detected span into `upsample_factor = 10` CTC frames, the tied Qwen3 output head scores those frames, and they are greedily CTC-decoded (collapse repeats, then drop PAD blanks) |
 
 The decoder reads one position per source token: a CTC frame is a transform of a token's own state,
 not a sequence position, so nothing is carried through attention merely to be decoded from. Copied
 source tokens are preserved exactly; only the tokens inside edited spans change. A span may change
-length, up to `upsample_factor` (2) tokens per source token — a longer replacement cannot be
+length, up to `upsample_factor` (10) tokens per source token — a longer replacement cannot be
 expressed. The gate and the CTC decode read only the document after the row's first EOS; the profile
 is never edited or returned as output.
 
 ## Training data
 
-The model was trained for one epoch on 1 156 425 documents built from OpenPII and Privasis-Zero
-placeholder templates, read as if every document were about one person. Each template is rendered
-twice from two independently drawn profiles of the 10.67M-profile synthetic pool (plus generated
-anglophone profiles for the English benchmarks' postcodes and state codes): the source profile fills
-the input, the target profile fills the label and is written, serialized as above, before the input.
-Placeholder types outside the 21 fields keep their template value in both renderings and so supervise
-copying. Documents needing more than two CTC frames per source token to state their replacement were
-dropped when the corpus was built. The whole decoder, the copy gate and `frame_expand` were trained;
-the loss weights of the copy and edit terms were 1.0 each.
+The model was trained for one epoch on 300 000 documents drawn as an even stride over a 2 477 661-document
+corpus built from OpenPII and Privasis-Zero placeholder templates, read as if every document were about
+one person. The corpus spans **30 languages** (bg, cs, da, de, el, en, es, et, fi, fr, hr, hu, id, it,
+ja, ko, lt, lv, ms, nl, pl, pt, ro, sk, sl, sr, sv, tl, vi, zh); 52 % of its documents come from OpenPII
+and 48 % from the English Privasis-Zero templates, so 54 % of them are English. The stride is what makes
+the slice representative: the corpus is written in source order, so its first 300 000 rows would have been
+all OpenPII.
+
+Each template is rendered twice from two independently drawn profiles of the 10.67M-profile synthetic
+pool: the source profile fills the input, the target profile fills the label and is written, serialized
+as above, before the input. Placeholder types outside the 21 fields keep their template value in both
+renderings and so supervise copying. Documents needing more than ten CTC frames per source token to
+state their replacement were dropped when the corpus was built. The whole decoder, the copy gate and
+`frame_expand` were trained (constant learning rate 1e-4, global batch 128); the loss weights of the
+copy and edit terms were 0.1 each.
 
 ## Evaluation
 
 Both tables are this run's own end-of-epoch validation of exactly these weights, not a separate
-benchmark run; the sample counts are small.
+benchmark run; the sample counts are small, and the gate is scored per **token** rather than per
+annotated span.
 
-Gate decisions on the AI4Privacy `pii-masking-300k` English validation split (512 documents, scored
-in source-token coordinates, conditioned on a pool profile that states the record's annotated fields):
+Gate decisions on the AI4Privacy `pii-masking-300k` **English** validation split (512 documents, scored
+in source-token coordinates, conditioned on a pool profile that states the record's annotated fields) —
+the training mixture is multilingual, this benchmark is not:
 
 | copy_thr | Precision | Recall | F1 | FPR |
 |---:|---:|---:|---:|---:|
-| 0.25 | 0.911 | 0.641 | 0.753 | 0.022 |
-| 0.35 | 0.907 | 0.656 | 0.762 | 0.023 |
-| 0.50 | 0.900 | 0.674 | 0.771 | 0.026 |
-| 0.65 | 0.890 | 0.691 | 0.778 | 0.030 |
-| 0.75 | 0.881 | 0.704 | 0.783 | 0.033 |
+| 0.25 | 0.893 | 0.810 | 0.850 | 0.034 |
+| 0.35 | 0.883 | 0.835 | 0.858 | 0.039 |
+| 0.50 | 0.871 | 0.864 | 0.867 | 0.045 |
+| 0.65 | 0.858 | 0.888 | 0.873 | 0.052 |
+| 0.75 | 0.846 | 0.904 | 0.874 | 0.058 |
 
-Replacement quality **given gold spans**, over the 194 spans of 32 held-out template documents:
-97.4 % of spans are reproduced exactly, token error rate 0.007 against the target values, no empty
+Replacement quality **given gold spans**, over the 212 spans of 32 held-out template documents:
+87.3 % of spans are reproduced exactly, token error rate 0.036 against the target values, no empty
 replacements, output/target length ratio 1.00. This isolates the CTC head from the gate; end-to-end
 regeneration additionally depends on the spans the gate finds.
 
 These gate numbers are conditioned on a profile and do not measure unconditioned PII detection.
-AI4Privacy annotates types (e.g. `TIME`, `TITLE`, `PASS`, `USERNAME`) that the 21-field pool does
-not cover; those count as copy targets.
+AI4Privacy annotates types (e.g. `TIME`, `TITLE`, `PASSWORD`, `USERNAME`) that the 21-field pool does
+not cover; those count as copy targets, and at `copy_thr = 0.5` the model edits 25 % of their tokens
+anyway — most often `USERNAME` (67 %) and `ADDRESS_SECONDARY` (49 %), least often `DATE` (1.5 %).
 
 ## Notes
 
@@ -160,5 +172,6 @@ not cover; those count as copy targets.
   `AutoTokenizer.from_pretrained` as well.
 - Loading with the default `dtype="auto"` reproduces the training numerics: bf16 throughout.
 - Requires `transformers>=5` and `torch`; `pyarrow` only for `sample_profiles=True`.
-- `config.json["source_checkpoints"]` records the training checkpoint (path and sha256), the decoder
-  revision and the pool cache's manifest summary.
+- `config.json["source_checkpoints"]` records which revision of ReGen the directory holds, the
+  training checkpoint (path and sha256), the decoder revision and the pool cache's manifest summary.
+  This card describes the `main` revision; read that key before trusting it of another build.

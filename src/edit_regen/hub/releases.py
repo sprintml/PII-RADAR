@@ -1,0 +1,166 @@
+"""The ReGen builds this repository keeps, one row per revision.
+
+A *revision* names one training run: the checkpoint an evaluation scores and,
+when the run is worth publishing, the standalone Hub directory the exporter
+writes from it.  ``main`` is ReGen; every other row is an alternative kept
+because it is worth comparing against ``main`` -- another topology, another
+mixture, another budget.
+
+Registering a run is the whole of "this model is worth evaluating": the
+evaluators restore every ``model.*`` section from the ``resolved_config.yaml``
+the run saved beside its checkpoint, so a row only has to name the run, the
+preset whose *data* section the benchmarks are read under, and what the run is.
+Every revision exports, ``card`` defaulting to ReGen's: an export is a build
+under evaluation, and only a revision actually published to the Hub needs a
+card written for it.
+
+    python -m src.edit_regen.hub.releases                           # what is registered
+    python -m src.edit_regen.hub.export --revision lora_rank64
+    bash bash_scripts/regen_detection_multigpu.bash revision=lora_rank64 ...
+
+`--overrides` prints the same expansion for any other evaluator:
+
+    python -m src.edit_regen.evaluate \
+        $(python -m src.edit_regen.hub.releases --overrides lora_rank64) \
+        evaluation.phase=gate
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+# Runs live under this root, named by their experiment_name, which is also what
+# `trainer.output_dir` derives from: naming the experiment is enough for an
+# evaluator to find both the checkpoint and the config it was trained under.
+RUNS = Path("outputs/regen")
+CARDS = Path(__file__).with_name("cards")
+EXPORTS = Path("hub")
+
+# The 10M pool cache an exported model samples profiles from.
+#
+# `rendered_v1` is the cache whose rows are rendered through
+# `synthesis.render_row_normalizer`, which is what the template build renders a
+# drawn profile through -- so a sampled prefix is one the model was trained
+# against, down to the IPv6 addresses and the alphanumeric postcodes. A cache
+# built before that states IPv4 and digits only. A revision trained on another
+# pool names that one in its row: `inspect_pool` checks the schema and the
+# tokenizer, not the row normalizer, so nothing else would catch the mismatch.
+DEFAULT_POOL = "data/10M_profiles/cache/10M_profiles_rendered_v1_qwen3_0.6B"
+
+DEFAULT_REVISION = "main"
+
+
+@dataclass(frozen=True)
+class Release:
+    """One named ReGen build: which run it is, and what may be done with it."""
+
+    revision: str
+    run: str
+    description: str
+    # The preset decides the data section the benchmarks are tokenized under;
+    # the model topology comes from the run's own resolved_config.yaml.
+    preset: str = "regen/text_profile_ctc"
+    # The run's final checkpoint, not a mid-training snapshot: what is released
+    # and benchmarked is the model the run ended at.
+    checkpoint_file: str = "model.pth"
+    # Shipped as the export's README.md. The default describes `main`; a
+    # revision published on its own needs its own.
+    card: str = "ReGen.md"
+    pool: str = DEFAULT_POOL
+    export_directory: str | None = None
+
+    @property
+    def checkpoint(self) -> Path:
+        return RUNS / self.run / self.checkpoint_file
+
+    @property
+    def run_config(self) -> Path:
+        return RUNS / self.run / "resolved_config.yaml"
+
+    @property
+    def directory(self) -> Path:
+        """Where `hub.export` writes this revision (a symlink, on this cluster)."""
+        if self.export_directory is not None:
+            return Path(self.export_directory)
+        return EXPORTS / ("ReGen" if self.revision == DEFAULT_REVISION else f"ReGen-{self.revision}")
+
+    @property
+    def card_path(self) -> Path:
+        return CARDS / self.card
+
+    def overrides(self) -> list[str]:
+        """The Hydra overrides that point an evaluator at this revision."""
+        return [
+            f"experiment_name={self.run}",
+            f"preset={self.preset}",
+            f"evaluation.target_ckpt_path={self.checkpoint}",
+        ]
+
+
+RELEASES: dict[str, Release] = {
+    release.revision: release
+    for release in (
+        Release(
+            revision="main",
+            run="regen_text_profile_ctc_multilingual_300k",
+            description="ReGen: dense Qwen3-0.6B, 300k documents of the 30-language mixture",
+        ),
+        Release(
+            revision="lora_rank64",
+            run="regen_text_profile_ctc_multilingual_300k_lora",
+            description="the same mixture and budget with rank-64 LoRA adapters instead of a dense decoder",
+        ),
+    )
+}
+
+if DEFAULT_REVISION not in RELEASES:
+    raise RuntimeError(f"the default revision {DEFAULT_REVISION!r} is not registered")
+
+
+def resolve(revision: str | None = None) -> Release:
+    """The registered build named ``revision``; ``None`` is the default one."""
+    name = DEFAULT_REVISION if revision is None else revision
+    try:
+        return RELEASES[name]
+    except KeyError:
+        known = ", ".join(sorted(RELEASES))
+        raise KeyError(f"unknown ReGen revision {name!r}; registered: {known}") from None
+
+
+FIELDS = ("run", "description", "preset", "checkpoint", "run_config", "directory", "card", "pool")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("revision", nargs="?", help="a registered revision; omitted lists them all")
+    parser.add_argument("--overrides", action="store_true", help="print the evaluator overrides for the revision")
+    parser.add_argument("--field", choices=FIELDS, help="print one field of the revision")
+    args = parser.parse_args(argv)
+    if args.revision is None:
+        if args.overrides or args.field:
+            parser.error("--overrides and --field need a revision")
+        width = max(len(name) for name in RELEASES)
+        for name, release in RELEASES.items():
+            print(f"{name:<{width}}  {release.run}")
+            print(f"{'':<{width}}  {release.description}")
+        return 0
+    try:
+        release = resolve(args.revision)
+    except KeyError as error:
+        print(error.args[0], file=sys.stderr)
+        return 2
+    if args.overrides:
+        print(" ".join(release.overrides()))
+    elif args.field:
+        print(getattr(release, args.field) or "")
+    else:
+        for field_name in FIELDS:
+            print(f"{field_name}: {getattr(release, field_name) or ''}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

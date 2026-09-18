@@ -456,7 +456,7 @@ pyarrow reads the shard files as one dataset.
 ## Standalone Hub model
 
 `src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package.
-**ReGen-Text** (`ReGenTextModel`): the profile is tokenized by the decoder's tokenizer, closed by
+**ReGen** (`ReGenModel`): the profile is tokenized by the decoder's tokenizer, closed by
 EOS and placed before the document in one row; the dense decoder reads the row, `document_mask` cuts
 at the row's first EOS exactly as `TextProfileConditionedQwen3RegenLM` does, and the gate and the
 CTC decode of each detected span's expanded frames see only the document, with `copy_thr` (default
@@ -468,7 +468,12 @@ right-padded `input_ids`/`output_ids` in document coordinates, a copy mask (True
 per-document `(original_span, replacement)` edits, and `profile_ids`/`profile_texts`. The exporter
 (`src.edit_regen.hub.export`) writes the card from `src/edit_regen/hub/cards/` and verifies
 token-exact parity with `TextProfileConditionedQwen3RegenLM.generate` plus a pool-draw check before
-publishing.
+publishing. What it exports is a *revision* of `src/edit_regen/hub/releases.py`, the registry of
+ReGen builds: a row names the run, its preset, the pool cache and the card, and supplies both the
+export defaults and the overrides that point an evaluator at that build
+(`config.json["source_checkpoints"]["revision"]` records which one a directory holds). The card
+defaults to ReGen's, which is what an export under evaluation wants; a revision published on its own
+names a card written for it.
 
 ## Training reporting and memory
 

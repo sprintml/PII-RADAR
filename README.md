@@ -87,21 +87,31 @@ Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 ## Hub release
 
 `src/edit_regen/hub/modeling_regen.py` is the standalone inference code behind
-[`SprintML/ReGen-Text`](https://huggingface.co/SprintML/ReGen-Text): the profile as text before the
+[`SprintML/ReGen`](https://huggingface.co/SprintML/ReGen): the profile as text before the
 document, sampled from the 10M pool cache. It depends only on `torch` and `transformers` (`pyarrow`
 when sampling pool profiles) and is copied into the export together with the weights, the model card
 from `src/edit_regen/hub/cards/` and the tokenizer.
 
 ```bash
-# Re-serialize the released run into hub/ReGen-Text (the pool cache path is recorded absolutely)
-# and verify parity with the training code on a GPU.
-python -m src.edit_regen.hub.export --device cuda:0
-python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output hub/ReGen-Text-<run>-staging
+# The ReGen builds this repository keeps, one row per revision.
+python -m src.edit_regen.hub.releases
+
+# Re-serialize a revision into its own directory (the pool cache path is recorded
+# absolutely) and verify parity with the training code on a GPU.
+python -m src.edit_regen.hub.export --device cuda:0                          # main -> hub/ReGen
+python -m src.edit_regen.hub.export --revision <name> --device cuda:0        # -> hub/ReGen-<name>
+python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output hub/ReGen-<run>-staging
 
 # Then publish code, config, card and tokenizer (the weights stay local: org storage quota).
-hf upload SprintML/ReGen-Text hub/ReGen-Text . --exclude 'model.safetensors' --exclude '__pycache__/*'
+hf upload SprintML/ReGen hub/ReGen . --exclude 'model.safetensors' --exclude '__pycache__/*'
 ```
 
+`src/edit_regen/hub/releases.py` is that list: each revision names the training run, the pool cache
+it samples from and the model card it ships. Registering a run is how it becomes exportable *and*
+benchmarkable -- `bash_scripts/regen_detection_multigpu.bash revision=<name>` expands the row into
+the evaluator's `experiment_name=`, `preset=` and `evaluation.target_ckpt_path=`, so two ReGen
+versions are compared by name rather than by retyped paths. A row ships ReGen's model card unless it
+names its own, since an export is a build under evaluation until it is published.
 `python -m src.edit_regen.hub.export --help` lists the defaults. `scripts/regen_demo.py
 --sample-profile` runs one document through the export.
 

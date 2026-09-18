@@ -10,10 +10,11 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import AutoModel, PreTrainedTokenizerFast, Qwen3Config
 
 from src.edit_regen.hub import export as hub_export
+from src.edit_regen.hub import releases
 from src.edit_regen.hub.modeling_regen import (
     LoRALinear,
-    ReGenTextConfig,
-    ReGenTextModel,
+    ReGenConfig,
+    ReGenModel,
     collapse_ctc,
     contiguous_spans,
 )
@@ -24,7 +25,7 @@ VOCAB.update({word: 6 + index for index, word in enumerate(
     "ann lee john smith email phone call at the meeting is on monday given_name last_name : ; a b c".split()
 )})
 # Only torch and transformers may be imported at module level; pyarrow is imported
-# lazily when a ReGen-Text model first samples pool profiles.
+# lazily when a ReGen model first samples pool profiles.
 HARD_IMPORTS = {"math", "collections", "dataclasses", "typing", "torch", "transformers", "__future__"}
 LAZY_IMPORTS = {"pyarrow"}
 
@@ -54,8 +55,8 @@ def tiny_llm_config():
     )
 
 
-def tiny_text_config(pool_root):
-    return ReGenTextConfig(
+def tiny_config(pool_root):
+    return ReGenConfig(
         llm_config=tiny_llm_config(), upsample_factor=2, slot_token_id=0, pad_token_id=0, eos_token_id=1,
         profile_separator_id=1, profile_pool_path=None if pool_root is None else str(pool_root),
         profile_pool_splits=("train", "validation"),
@@ -117,14 +118,14 @@ def write_synthetic_pool(root: Path, *, splits=("train",), rows_per_split: int =
 
 
 @pytest.fixture(scope="module")
-def exported_text(tmp_path_factory):
+def exported(tmp_path_factory):
     torch.manual_seed(0)
     pool = tmp_path_factory.mktemp("pool_tiny")
     write_synthetic_pool(pool, splits=("train", "validation"), rows_per_split=20)
-    directory = tmp_path_factory.mktemp("regen_text_tiny")
-    model = ReGenTextModel(tiny_text_config(pool)).eval()
-    ReGenTextConfig.register_for_auto_class()
-    ReGenTextModel.register_for_auto_class("AutoModel")
+    directory = tmp_path_factory.mktemp("regen_tiny")
+    model = ReGenModel(tiny_config(pool)).eval()
+    ReGenConfig.register_for_auto_class()
+    ReGenModel.register_for_auto_class("AutoModel")
     model.save_pretrained(directory, safe_serialization=True)
     save_tiny_document_tokenizer(directory)
     return model, directory
@@ -151,7 +152,7 @@ def test_span_helpers():
 
 
 # --------------------------------------------------------------------------
-# ReGen-Text (text-conditioned)
+# ReGen (text-conditioned)
 # --------------------------------------------------------------------------
 
 # Row 0: profile [20, 7] + EOS, document [6, 7, 8] + EOS, two columns of left padding.
@@ -161,23 +162,23 @@ TEXT_MASK = torch.tensor([[0, 0, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1, 1, 1, 
 TEXT_DOCUMENT = [[0, 0, 0, 0, 0, 1, 1, 1, 1], [0, 0, 0, 0, 1, 1, 1, 1, 1]]
 
 
-def test_text_config_defaults_and_refusals(tmp_path):
-    config = tiny_text_config(None)
-    assert config.model_type == "regen_text" and config.lora_rank == 0 and config.lora_targets == ()
+def test_config_defaults_and_refusals(tmp_path):
+    config = tiny_config(None)
+    assert config.model_type == "regen" and config.lora_rank == 0 and config.lora_targets == ()
     assert config.profile_pool_subsets == hub_export.POOL_SUBSETS and config.profile_pool_path is None
     assert not any(key.startswith(("encoder", "ddim", "latent", "posterior", "projector")) for key in config.to_dict())
-    assert ReGenTextConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
+    assert ReGenConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
     with pytest.raises(ValueError, match="differ from PAD"):
-        ReGenTextConfig(llm_config=tiny_llm_config(), slot_token_id=0, pad_token_id=0, profile_separator_id=0)
+        ReGenConfig(llm_config=tiny_llm_config(), slot_token_id=0, pad_token_id=0, profile_separator_id=0)
     with pytest.raises(ValueError, match="rank and targets"):
-        ReGenTextConfig(llm_config=tiny_llm_config(), lora_rank=4, lora_targets=())
+        ReGenConfig(llm_config=tiny_llm_config(), lora_rank=4, lora_targets=())
     with pytest.raises(ValueError, match="rank and targets"):
-        ReGenTextConfig(llm_config=tiny_llm_config(), lora_rank=0, lora_targets=("q_proj",))
+        ReGenConfig(llm_config=tiny_llm_config(), lora_rank=0, lora_targets=("q_proj",))
 
 
-def test_text_round_trip_and_auto_model(exported_text):
-    model, directory = exported_text
-    loaded = ReGenTextModel.from_pretrained(directory)
+def test_round_trip_and_auto_model(exported):
+    model, directory = exported
+    loaded = ReGenModel.from_pretrained(directory)
     assert loaded.config.llm_config.is_causal is False
     assert {module.is_causal for module in loaded.model.modules() if hasattr(module, "is_causal")} == {False}
     assert not any(isinstance(module, LoRALinear) for module in loaded.modules())
@@ -187,15 +188,15 @@ def test_text_round_trip_and_auto_model(exported_text):
     assert set(original) == set(restored) and all(torch.equal(original[key], restored[key]) for key in original)
     assert loaded.tokenizer is not None and loaded.tokenizer.padding_side == "left"
     assert json.loads((directory / "config.json").read_text())["auto_map"] == {
-        "AutoConfig": "modeling_regen.ReGenTextConfig", "AutoModel": "modeling_regen.ReGenTextModel",
+        "AutoConfig": "modeling_regen.ReGenConfig", "AutoModel": "modeling_regen.ReGenModel",
     }
     auto = AutoModel.from_pretrained(directory, trust_remote_code=True)
-    assert type(auto).__name__ == "ReGenTextModel"
+    assert type(auto).__name__ == "ReGenModel"
     assert torch.equal(auto(TEXT_ROWS, TEXT_MASK).output_ids, model(TEXT_ROWS, TEXT_MASK).output_ids)
 
 
-def test_text_forward_contract(exported_text):
-    model, _ = exported_text
+def test_forward_contract(exported):
+    model, _ = exported
     assert model.document_mask(TEXT_ROWS, TEXT_MASK).int().tolist() == TEXT_DOCUMENT
     out = model(TEXT_ROWS, TEXT_MASK, copy_thr=0.5)
     # Document coordinates, right-padded: the profile is neither input nor output, and
@@ -204,7 +205,6 @@ def test_text_forward_contract(exported_text):
     assert out.attention_mask.tolist() == [[1, 1, 1, 1, 0], [1, 1, 1, 1, 1]]
     assert out.profile_ids.tolist() == [[20, 7, 1, 0], [21, 9, 10, 1]]
     assert out.profile_attention_mask.tolist() == [[1, 1, 1, 0], [1, 1, 1, 1]]
-    assert out.profile_latents is None
     assert not out.copy_mask[~out.attention_mask.bool()].any()
     assert out.copy_probabilities.shape == out.copy_mask.shape and out.copy_probabilities.dtype == torch.float32
     _assert_spans_rebuild_outputs(out)
@@ -229,9 +229,9 @@ def test_text_forward_contract(exported_text):
         model(TEXT_ROWS, TEXT_MASK, copy_thr=1.5)
 
 
-def test_text_regenerate_with_given_profiles(exported_text):
-    _, directory = exported_text
-    model = ReGenTextModel.from_pretrained(directory).eval()
+def test_regenerate_with_given_profiles(exported):
+    _, directory = exported
+    model = ReGenModel.from_pretrained(directory).eval()
     docs = ["ann lee is at the meeting", "call john smith on monday"]
     profiles = ["given_name : ann ; last_name : lee", {"given_name": "john"}]
     assert model.tokenize_profiles(profiles) == [[19, 21, 6, 22, 20, 21, 7, 1], [19, 21, 8, 1]]
@@ -254,9 +254,9 @@ def test_text_regenerate_with_given_profiles(exported_text):
         model.regenerate(docs[:1], ["given_name : ann <eos>"])
 
 
-def test_text_regenerate_with_sampled_profiles(exported_text):
-    _, directory = exported_text
-    model = ReGenTextModel.from_pretrained(directory).eval()
+def test_regenerate_with_sampled_profiles(exported):
+    _, directory = exported
+    model = ReGenModel.from_pretrained(directory).eval()
     docs = ["ann lee is at the meeting", "call john smith on monday", "email phone call"]
     out = model.regenerate(docs, sample_profiles=True, generator=torch.Generator().manual_seed(0))
     again = model.regenerate(docs, sample_profiles=True, generator=torch.Generator().manual_seed(0))
@@ -273,10 +273,10 @@ def test_text_regenerate_with_sampled_profiles(exported_text):
         model.sample_profile_ids(1, required_fields=["nickname"])
     with pytest.raises(RuntimeError, match="required fields"):
         model.sample_profile_ids(1, required_fields=["cvv"])
-    unpooled = ReGenTextModel(tiny_text_config(None)).eval()
+    unpooled = ReGenModel(tiny_config(None)).eval()
     with pytest.raises(ValueError, match="profile_pool_path"):
         unpooled.sample_profile_ids(1)
-    missing = ReGenTextModel(tiny_text_config(directory / "no-such-pool")).eval()
+    missing = ReGenModel(tiny_config(directory / "no-such-pool")).eval()
     assert missing(TEXT_ROWS, TEXT_MASK).output_ids.shape[0] == 2
     with pytest.raises(FileNotFoundError, match="no-such-pool"):
         missing.sample_profile_ids(1)
@@ -300,17 +300,17 @@ def test_inspect_pool_checks_the_manifests(tmp_path):
         hub_export.inspect_pool(tmp_path, qwen_repository="Qwen/Qwen3-0.6B", qwen_revision="other")
 
 
-REAL_TEXT_REGEN = Path(hub_export.DEFAULT_TEXT_REGEN)
-REAL_POOL = Path(hub_export.DEFAULT_POOL)
+RELEASED = releases.resolve()
+REAL_POOL = Path(RELEASED.pool)
 
 
 @pytest.mark.skipif(
-    not (REAL_TEXT_REGEN.is_file() and REAL_POOL.is_dir()),
-    reason="the released ReGen-Text checkpoint and the 10M pool cache are not both on this host",
+    not (RELEASED.checkpoint.is_file() and (REAL_POOL / "manifest.json").is_file()),
+    reason="the released ReGen checkpoint and the 10M pool cache are not both on this host",
 )
-def test_text_export_parity_with_training_code(tmp_path):
-    output = hub_export.export_text(output=tmp_path / "ReGen-Text")
+def test_export_parity_with_training_code(tmp_path):
+    output = hub_export.export_regen(RELEASED, output=tmp_path / "ReGen")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    report = hub_export.verify_text_export(output, device=device)
+    report = hub_export.verify_export(output, regen_path=RELEASED.checkpoint, device=device)
     assert report["gate_max_abs_diff"] <= 1e-2 and report["pool_draws_checked"] == 12
     assert (output / "README.md").is_file()

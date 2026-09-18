@@ -1,9 +1,9 @@
-"""ReGen-Text: profile-conditioned PII regeneration as a standalone Hugging Face model.
+"""ReGen: profile-conditioned PII regeneration as a standalone Hugging Face model.
 
 Inference only. Load with
 
     from transformers import AutoModel
-    model = AutoModel.from_pretrained("SprintML/ReGen-Text", trust_remote_code=True)  # ReGenTextModel
+    model = AutoModel.from_pretrained("SprintML/ReGen", trust_remote_code=True)  # ReGenModel
 
 Pipeline
 --------
@@ -100,20 +100,26 @@ HUB_KWARGS = ("revision", "token", "cache_dir", "local_files_only", "force_downl
 # --------------------------------------------------------------------------
 
 
-class ReGenPreTrainedConfig(PreTrainedConfig):
-    """The decoder side: the bidirectional Qwen3 backbone, its optional LoRA,
-    and the copy gate / CTC heads trained on top.  Never saved on its own; see
-    :class:`ReGenTextConfig`.
+class ReGenConfig(PreTrainedConfig):
+    """Configuration of :class:`ReGenModel`.
+
+    The decoder side is the bidirectional Qwen3 backbone, its optional LoRA and
+    the copy gate / CTC heads trained on top.  The profile is part of
+    ``input_ids``: ``[profile, profile_separator_id, document, eos_token_id]``.
+    ``profile_pool_path`` is the training pool cache the model samples profiles
+    from (``<path>/<subset>/<split>.arrow``), an absolute path on the exporting
+    host; without it, pass profiles explicitly.
     """
 
+    model_type = "regen"
     sub_configs = {"llm_config": Qwen3Config}
 
     llm_config: dict | PreTrainedConfig | None = None
 
     # Decoder adapters and heads.  ``lora_rank == 0`` is a dense decoder.
-    lora_rank: int = 64
-    lora_alpha: float = 64.0
-    lora_targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj")
+    lora_rank: int = 0
+    lora_alpha: float = 0.0
+    lora_targets: tuple[str, ...] = ()
     replacement_objective: str = REPLACEMENT_OBJECTIVE
     # CTC frames a source token expands into, which bounds how much longer a
     # replacement may be than the span it replaces.
@@ -123,6 +129,10 @@ class ReGenPreTrainedConfig(PreTrainedConfig):
     eos_token_id: int = 151645
     copy_thr: float = 0.5
     profile_fields: tuple[str, ...] = PROFILE_FIELDS
+    profile_separator_id: int = 151645
+    profile_pool_path: str | None = None
+    profile_pool_subsets: tuple[str, ...] = ("profiles", "mockaroo_profiles")
+    profile_pool_splits: tuple[str, ...] = ("train", "validation")
 
     # Provenance of the exported weights (paths, sha256, hub revisions).
     source_checkpoints: dict[str, Any] = field(default_factory=dict)
@@ -137,6 +147,8 @@ class ReGenPreTrainedConfig(PreTrainedConfig):
         self.llm_config.is_causal = False
         self.lora_targets = tuple(self.lora_targets)
         self.profile_fields = tuple(self.profile_fields)
+        self.profile_pool_subsets = tuple(self.profile_pool_subsets)
+        self.profile_pool_splits = tuple(self.profile_pool_splits)
         if isinstance(self.lora_rank, bool) or int(self.lora_rank) < 0:
             raise ValueError("lora_rank must be a non-negative integer (0 = dense decoder)")
         if (int(self.lora_rank) == 0) != (not self.lora_targets):
@@ -147,31 +159,6 @@ class ReGenPreTrainedConfig(PreTrainedConfig):
             raise ValueError("upsample_factor must be a positive integer")
         if not 0.0 <= self.copy_thr <= 1.0:
             raise ValueError("copy_thr must lie in [0, 1]")
-        super().__post_init__(**kwargs)
-
-
-class ReGenTextConfig(ReGenPreTrainedConfig):
-    """Configuration of :class:`ReGenTextModel`.
-
-    The profile is part of ``input_ids``: ``[profile, profile_separator_id,
-    document, eos_token_id]``.  ``profile_pool_path`` is the training pool cache
-    the model samples profiles from (``<path>/<subset>/<split>.arrow``), an
-    absolute path on the exporting host; without it, pass profiles explicitly.
-    """
-
-    model_type = "regen_text"
-
-    lora_rank: int = 0
-    lora_alpha: float = 0.0
-    lora_targets: tuple[str, ...] = ()
-    profile_separator_id: int = 151645
-    profile_pool_path: str | None = None
-    profile_pool_subsets: tuple[str, ...] = ("profiles", "mockaroo_profiles")
-    profile_pool_splits: tuple[str, ...] = ("train", "validation")
-
-    def __post_init__(self, **kwargs):
-        self.profile_pool_subsets = tuple(self.profile_pool_subsets)
-        self.profile_pool_splits = tuple(self.profile_pool_splits)
         if int(self.profile_separator_id) == int(self.slot_token_id):
             raise ValueError(
                 "profile_separator_id must differ from PAD, which pads the rows and is the CTC blank"
@@ -224,7 +211,7 @@ class ProfilePool:
 
     Each ``<root>/<subset>/<split>.arrow`` is an Arrow IPC stream whose rows
     carry ``input_ids`` (the ``key:value; key:value`` rendering in decoder
-    tokens, closed by EOS -- exactly the prefix ReGen-Text was trained on) and
+    tokens, closed by EOS -- exactly the prefix ReGen was trained on) and
     ``profile_field_ids`` (which of the 21 fields each token belongs to).  The
     files are memory-mapped, so opening the 10M-row pool touches only headers.
     """
@@ -247,7 +234,7 @@ class ProfilePool:
                     source = pa.memory_map(path, "r")
                 except OSError as error:
                     raise FileNotFoundError(
-                        f"profile pool file {path} is not on this host; ReGen-Text samples from the "
+                        f"profile pool file {path} is not on this host; ReGen samples from the "
                         "training pool cache recorded in config.profile_pool_path, pass profiles instead"
                     ) from error
                 table = pa.ipc.open_stream(source).read_all()
@@ -385,9 +372,8 @@ class ReGenOutput(ModelOutput):
     deletion).  ``texts``: the decoded outputs when the model tokenized the
     inputs itself.
 
-    ``profile_latents``: ReGen's conditioning latents.  ``profile_ids``/
-    ``profile_attention_mask``/``profile_texts``: ReGen-Text's profile prefixes
-    (EOS included) and their decoded text.
+    ``profile_ids``/``profile_attention_mask``/``profile_texts``: the profile
+    prefixes (EOS included) and their decoded text.
     """
 
     input_ids: Tensor | None = None
@@ -397,7 +383,6 @@ class ReGenOutput(ModelOutput):
     copy_mask: Tensor | None = None
     copy_probabilities: Tensor | None = None
     edits: list[list[tuple[Tensor, Tensor]]] | None = None
-    profile_latents: Tensor | None = None
     profile_ids: Tensor | None = None
     profile_attention_mask: Tensor | None = None
     profile_texts: list[str] | None = None
@@ -424,21 +409,23 @@ def _merge_chunks(chunks: Sequence[ReGenOutput], pad_id: int, tokenizer) -> ReGe
         "copy_probabilities": merge("copy_probabilities", 0.0),
         "edits": [edit for chunk in chunks for edit in chunk.edits],
     }
-    if chunks[0].profile_latents is not None:
-        fields["profile_latents"] = torch.cat([chunk.profile_latents for chunk in chunks], dim=0)
-    if chunks[0].profile_ids is not None:
-        fields["profile_ids"] = merge("profile_ids", pad_id)
-        fields["profile_attention_mask"] = merge("profile_attention_mask", 0)
-        fields["profile_texts"] = decode(fields["profile_ids"], fields["profile_attention_mask"])
+    fields["profile_ids"] = merge("profile_ids", pad_id)
+    fields["profile_attention_mask"] = merge("profile_attention_mask", 0)
+    fields["profile_texts"] = decode(fields["profile_ids"], fields["profile_attention_mask"])
     fields["texts"] = decode(fields["output_ids"], fields["output_attention_mask"])
     return ReGenOutput(**fields)
 
 
-class ReGenPreTrainedModel(PreTrainedModel):
-    """The decoder: bidirectional Qwen3 (dense or with LoRA), the copy gate,
-    ``frame_expand`` and the single-pass CTC span decode.
+class ReGenModel(PreTrainedModel):
+    """Text-conditioned document regeneration (inference only).
+
+    A bidirectional Qwen3 (dense or with LoRA), the copy gate, ``frame_expand``
+    and the single-pass CTC span decode.  Every row is ``[profile tokens, EOS,
+    document tokens, EOS]``; the columns after the row's first EOS are the
+    document, and every output is in the document's coordinates.
     """
 
+    config_class = ReGenConfig
     base_model_prefix = "regen"
     main_input_name = "input_ids"
     supports_gradient_checkpointing = False
@@ -446,7 +433,7 @@ class ReGenPreTrainedModel(PreTrainedModel):
     _supports_flash_attn = False
     _no_split_modules = ["Qwen3DecoderLayer"]
 
-    def __init__(self, config: ReGenPreTrainedConfig) -> None:
+    def __init__(self, config: ReGenConfig) -> None:
         super().__init__(config)
         config.llm_config.is_causal = False
         self.model = Qwen3Model(config.llm_config)
@@ -479,6 +466,8 @@ class ReGenPreTrainedModel(PreTrainedModel):
             bias=False,
         )
         self.tokenizer = None
+        self._profile_pool: ProfilePool | None = None
+        self.post_init()
 
     # -- weights -----------------------------------------------------------
 
@@ -538,32 +527,23 @@ class ReGenPreTrainedModel(PreTrainedModel):
         """
         return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
 
-    def _backbone(self, input_ids: Tensor, attention_mask: Tensor, prefix: Tensor | None = None) -> Tensor:
-        """Run ``[prefix | tokens]`` through the bidirectional decoder; return token-aligned states.
+    def _backbone(self, input_ids: Tensor, attention_mask: Tensor) -> Tensor:
+        """Run the row through the bidirectional decoder; return its token states.
 
         Positions count real tokens from the left of each row (``cummask - 1``),
-        so left padding is invisible and a soft or text prefix shifts the document.
+        so left padding is invisible and the profile prefix shifts the document.
         """
-        inputs_embeds = self.model.embed_tokens(input_ids)
-        mask = attention_mask
-        slots = 0
-        if prefix is not None:
-            batch_size, slots, _ = prefix.shape
-            inputs_embeds = torch.cat((prefix.to(dtype=inputs_embeds.dtype), inputs_embeds), dim=1)
-            prefix_mask = torch.ones((batch_size, slots), device=mask.device, dtype=mask.dtype)
-            mask = torch.cat((prefix_mask, mask), dim=1)
-        positions = mask.long().cumsum(dim=1) - 1
-        positions.masked_fill_(~mask.bool(), 0)
+        positions = attention_mask.long().cumsum(dim=1) - 1
+        positions.masked_fill_(~attention_mask.bool(), 0)
         limit = getattr(self.config.llm_config, "max_position_embeddings", None)
-        if limit is not None and int(mask.sum(dim=1).max()) > int(limit):
+        if limit is not None and int(attention_mask.sum(dim=1).max()) > int(limit):
             raise ValueError("document plus profile prefix exceeds the decoder position limit")
-        hidden = self.model(
-            inputs_embeds=inputs_embeds,
-            attention_mask=mask,
+        return self.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
             position_ids=positions,
             use_cache=False,
         ).last_hidden_state
-        return hidden[:, slots:, :]
 
     def _tokenize_documents(self, documents: Sequence[str]) -> list[list[int]]:
         """Decoder ids of each document with EOS appended and no BOS, as in training."""
@@ -581,8 +561,7 @@ class ReGenPreTrainedModel(PreTrainedModel):
         """Gate, span, CTC-decode and splice the ``document`` positions of each row.
 
         Returns the :class:`ReGenOutput` fields in document coordinates:
-        ``document`` selects the columns that are the document (all valid
-        columns for ReGen, the columns after the profile for ReGen-Text).
+        ``document`` selects the columns after each row's profile.
         """
         batch_size = input_ids.shape[0]
         device = input_ids.device
@@ -662,22 +641,6 @@ class ReGenPreTrainedModel(PreTrainedModel):
         if attention_mask is None:
             attention_mask = torch.ones_like(input_ids)
         return attention_mask.to(device=input_ids.device, dtype=torch.long), copy_thr
-
-
-class ReGenTextModel(ReGenPreTrainedModel):
-    """Text-conditioned document regeneration (inference only).
-
-    Every row is ``[profile tokens, EOS, document tokens, EOS]``; the columns
-    after the row's first EOS are the document, and every output is in the
-    document's coordinates.
-    """
-
-    config_class = ReGenTextConfig
-
-    def __init__(self, config: ReGenTextConfig) -> None:
-        super().__init__(config)
-        self._profile_pool: ProfilePool | None = None
-        self.post_init()
 
     # -- rows --------------------------------------------------------------
 
@@ -835,8 +798,8 @@ __all__ = [
     "REPLACEMENT_OBJECTIVE",
     "ProfilePool",
     "ReGenOutput",
-    "ReGenTextConfig",
-    "ReGenTextModel",
+    "ReGenConfig",
+    "ReGenModel",
     "collapse_ctc",
     "contiguous_spans",
 ]

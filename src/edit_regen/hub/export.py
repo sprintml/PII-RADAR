@@ -1,13 +1,19 @@
-"""Export a trained ReGen-Text run into the standalone Hub layout.
+"""Export a trained ReGen run into the standalone Hub layout.
 
     python -m src.edit_regen.hub.export --device cuda:0
-    python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --device cuda:0
+    python -m src.edit_regen.hub.export --revision lora_rank64 --device cuda:0
+    python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output hub/ReGen-staging
 
 The exporter re-serializes the training envelope (``model.pth``) into one
 ``model.safetensors`` next to ``config.json``, ``modeling_regen.py``, the model
 card and the tokenizer, and records the absolute path of the 10M pool cache the
 model samples profiles from.  By default it then verifies the exported model
 against the training-time code.
+
+What is exported is a *revision* of `releases.RELEASES`: the checkpoint, the
+pool, the card and the output directory all come from that row, and each
+`--flag` overrides one of them.  `config.json` records the revision under
+``source_checkpoints``, so an export directory says which build it holds.
 """
 
 from __future__ import annotations
@@ -27,30 +33,17 @@ from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 from src.edit_regen.hub.modeling_regen import (
     PROFILE_FIELDS,
     REPLACEMENT_OBJECTIVE,
-    ReGenTextConfig,
-    ReGenTextModel,
+    ReGenConfig,
+    ReGenModel,
     _pad_rows,
 )
+from src.edit_regen.hub.releases import DEFAULT_REVISION, RELEASES, Release, resolve
 
-# The released ReGen-Text: the dense text-conditioned editor.
-DEFAULT_TEXT_REGEN = "outputs/regen/regen_text_mult_ip_10/model.pth"
-DEFAULT_TEXT_OUTPUT = "hub/ReGen-Text"
-# The 10M pool cache the model samples profiles from.
-#
-# Deliberately still the pre-city, pre-full-address cache: it is the pool the
-# released checkpoint was trained against. A model trained on a rebuilt pool
-# has to be exported with `--pool-cache` naming that one, or it would sample
-# profiles it never saw. `inspect_pool` checks the schema and the tokenizer,
-# not the row normalizer, so nothing else would catch the mismatch.
-DEFAULT_POOL = (
-    "data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
-)
 POOL_SUBSETS = ("profiles", "mockaroo_profiles")
 POOL_SPLITS = ("train", "validation")
 POOL_SERIALIZATION = "plain-key-value-v2"
 
-TEXT_CHECKPOINT_TYPE = "text_profile_conditioned_regen"
-CARDS = Path(__file__).with_name("cards")
+CHECKPOINT_TYPE = "text_profile_conditioned_regen"
 
 
 def sha256_file(path: str | Path) -> str:
@@ -81,10 +74,6 @@ def _expect(metadata: dict[str, Any], **expected: Any) -> None:
         raise ValueError(f"checkpoint metadata mismatch (found, expected): {bad}")
 
 
-def is_text_checkpoint(metadata: dict[str, Any]) -> bool:
-    return metadata.get("checkpoint_type") == TEXT_CHECKPOINT_TYPE
-
-
 # --------------------------------------------------------------------------
 # Sources
 # --------------------------------------------------------------------------
@@ -98,20 +87,19 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
     """
     metadata, state = load_envelope(path)
     kind = metadata.get("checkpoint_type")
-    if kind == TEXT_CHECKPOINT_TYPE:
-        _expect(
-            metadata,
-            format_version=1,
-            qwen_attention_mode="bidirectional",
-            objective=REPLACEMENT_OBJECTIVE,
-            input_layout="text-profile-prefix-v1",
-        )
-        if metadata.get("decoder_state") not in ("merged_full", "explicit_lora"):
-            raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'merged_full' or 'explicit_lora')}}")
-        if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
-            raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
-    else:
-        raise ValueError(f"unsupported checkpoint_type {kind!r}; expected {TEXT_CHECKPOINT_TYPE!r}")
+    if kind != CHECKPOINT_TYPE:
+        raise ValueError(f"unsupported checkpoint_type {kind!r}; expected {CHECKPOINT_TYPE!r}")
+    _expect(
+        metadata,
+        format_version=1,
+        qwen_attention_mode="bidirectional",
+        objective=REPLACEMENT_OBJECTIVE,
+        input_layout="text-profile-prefix-v1",
+    )
+    if metadata.get("decoder_state") not in ("merged_full", "explicit_lora"):
+        raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'merged_full' or 'explicit_lora')}}")
+    if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
+        raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
         raise ValueError("the checkpoint does not record a usable CTC frame factor and blank")
     return metadata, state
@@ -148,7 +136,7 @@ def stock_qwen_state(metadata: dict[str, Any]) -> dict[str, torch.Tensor]:
 
 
 def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision: str) -> dict[str, Any]:
-    """Check the pool cache ReGen-Text will sample from and describe it for the config.
+    """Check the pool cache ReGen will sample from and describe it for the config.
 
     The pool's ``input_ids`` are the profile prefixes verbatim, so the cache
     must have been rendered with the model's field vocabulary and grammar and
@@ -197,7 +185,7 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
 # --------------------------------------------------------------------------
 
 
-def build_text_config(
+def build_config(
     *,
     regen_metadata: dict[str, Any],
     llm_config: Qwen3Config,
@@ -205,7 +193,7 @@ def build_text_config(
     eos_token_id: int,
     pool: dict[str, Any],
     provenance: dict[str, Any],
-) -> ReGenTextConfig:
+) -> ReGenConfig:
     if int(regen_metadata["slot_token_id"]) != pad_token_id:
         raise ValueError("the CTC blank is expected to be PAD")
     if int(regen_metadata["profile_separator_id"]) != eos_token_id:
@@ -214,7 +202,7 @@ def build_text_config(
     lora = regen_metadata.get("lora_topology") or {}
     if not dense and list(lora.get("targets", ())) != ["q_proj", "k_proj", "v_proj", "o_proj"]:
         raise ValueError(f"unexpected LoRA targets {lora.get('targets')}")
-    return ReGenTextConfig(
+    return ReGenConfig(
         llm_config=llm_config,
         lora_rank=0 if dense else int(lora["rank"]),
         lora_alpha=0.0 if dense else float(lora["alpha"]),
@@ -236,7 +224,7 @@ def build_text_config(
     )
 
 
-def assemble_text_state_dict(
+def assemble_state_dict(
     regen_metadata: dict[str, Any], regen_state: dict[str, torch.Tensor]
 ) -> dict[str, torch.Tensor]:
     """The dense decoder plus heads of a ``merged_full`` checkpoint, or stock Qwen3 plus adapters and heads."""
@@ -265,7 +253,7 @@ def _load_assembled(model: torch.nn.Module, assembled: dict[str, torch.Tensor]) 
     model.eval()
 
 
-def write_export(model, output: Path, tokenizer, *, card: str) -> None:
+def write_export(model, output: Path, tokenizer, card: Path) -> None:
     """Write config, weights, modeling file, model card and tokenizer into ``output``."""
     output.mkdir(parents=True, exist_ok=True)
     type(model.config).register_for_auto_class()
@@ -274,23 +262,30 @@ def write_export(model, output: Path, tokenizer, *, card: str) -> None:
     model.config.dtype = torch.bfloat16
     model.config.save_pretrained(output)
     tokenizer.save_pretrained(output)
-    shutil.copyfile(CARDS / card, output / "README.md")
+    shutil.copyfile(card, output / "README.md")
 
 
-def export_text(
+def export_regen(
+    release: Release,
     *,
-    regen_path: str | Path = DEFAULT_TEXT_REGEN,
-    pool_cache: str | Path = DEFAULT_POOL,
-    output: str | Path = DEFAULT_TEXT_OUTPUT,
+    regen_path: str | Path | None = None,
+    pool_cache: str | Path | None = None,
+    output: str | Path | None = None,
+    card: str | Path | None = None,
 ) -> Path:
-    """Write the standalone ReGen-Text directory and return its path.
+    """Write the standalone ReGen directory for ``release`` and return its path.
 
-    The exported config points at ``pool_cache`` by absolute path: the model
-    samples its profile prefixes from that cache's Qwen renderings.
+    Every argument defaults to the revision's own row; an explicit one replaces
+    it, which is how a run that is not registered yet gets staged. The exported
+    config points at the pool cache by absolute path: the model samples its
+    profile prefixes from that cache's Qwen renderings.
     """
     if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
         raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
-    output = Path(output)
+    regen_path = release.checkpoint if regen_path is None else regen_path
+    pool_cache = release.pool if pool_cache is None else pool_cache
+    card = release.card_path if card is None else Path(card)
+    output = Path(release.directory if output is None else output)
     regen_metadata, regen_state = load_regen(regen_path)
     pool = inspect_pool(
         pool_cache,
@@ -299,6 +294,8 @@ def export_text(
     )
     tokenizer, llm_config = qwen_tokenizer_and_config(regen_metadata)
     provenance = {
+        "revision": release.revision,
+        "revision_description": release.description,
         "regen_checkpoint": str(Path(regen_path).resolve()),
         "regen_sha256": sha256_file(regen_path),
         "regen_objective": regen_metadata["objective"],
@@ -309,7 +306,7 @@ def export_text(
         "qwen": {"repository": regen_metadata["base_model_name_or_path"], "revision": regen_metadata["qwen_revision"]},
         "profile_pool": pool,
     }
-    config = build_text_config(
+    config = build_config(
         regen_metadata=regen_metadata,
         llm_config=llm_config,
         pad_token_id=int(tokenizer.pad_token_id),
@@ -317,13 +314,13 @@ def export_text(
         pool=pool,
         provenance=provenance,
     )
-    model = ReGenTextModel(config).to(torch.bfloat16)
+    model = ReGenModel(config).to(torch.bfloat16)
     for name, parameter in model.model.named_parameters():
         if name.endswith(("lora_A", "lora_B")):
             parameter.data = parameter.data.float()
-    _load_assembled(model, assemble_text_state_dict(regen_metadata, regen_state))
-    write_export(model, output, tokenizer, card="ReGen-Text.md")
-    print(f"exported {output} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
+    _load_assembled(model, assemble_state_dict(regen_metadata, regen_state))
+    write_export(model, output, tokenizer, card)
+    print(f"exported {release.revision} to {output} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
     return output
 
 
@@ -398,7 +395,7 @@ def _compare_gate(probabilities: torch.Tensor, reference_probabilities: torch.Te
         raise AssertionError(f"copy probabilities differ: {report['gate_max_abs_diff']}")
 
 
-def _verify_text_batch(exported: ReGenTextModel, device: torch.device):
+def _verify_batch(exported: ReGenModel, device: torch.device):
     """``[profile, EOS, document, EOS]`` rows, left-padded: the contract the model builds itself."""
     prefixes = exported.tokenize_profiles(list(VERIFY_PROFILES))
     documents = exported._tokenize_documents(list(VERIFY_DOCUMENTS))
@@ -406,7 +403,7 @@ def _verify_text_batch(exported: ReGenTextModel, device: torch.device):
     return _pad_rows(rows, exported.config.pad_token_id, device, left=True)
 
 
-def verify_text_regen(exported: ReGenTextModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
+def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
     """Compare the document mask, gate probabilities and regenerated tokens with the training-time text ReGen."""
     regen_metadata = load_metadata(regen_path)
     trainable_group = {
@@ -421,10 +418,17 @@ def verify_text_regen(exported: ReGenTextModel, regen_path: str | Path, device: 
     ]
     lora = regen_metadata.get("lora_topology")
     if lora and trainable_group == "loras_heads":
-        # Leaf values, not the group name: a rank the preset did not choose stays pinned.
-        overrides += [f"model.lora.rank={int(lora['rank'])}", f"model.lora.alpha={float(lora['alpha'])}"]
+        # The preset composes no LoRA group at all, so one has to be selected
+        # before its leaves exist to be overridden; `none` carries the keys and
+        # the checkpoint's own rank and alpha are then pinned over them, which
+        # is what restores a rank no group file names.
+        overrides += [
+            "+model/lora=none",
+            f"model.lora.rank={int(lora['rank'])}",
+            f"model.lora.alpha={float(lora['alpha'])}",
+        ]
     reference = _load_reference(overrides + _cpu_overrides(device), regen_path, device)
-    input_ids, attention_mask = _verify_text_batch(exported, device)
+    input_ids, attention_mask = _verify_batch(exported, device)
     report: dict[str, Any] = {
         "objective": str(exported.config.replacement_objective),
         "upsample_factor": int(exported.config.upsample_factor),
@@ -456,7 +460,7 @@ def verify_text_regen(exported: ReGenTextModel, regen_path: str | Path, device: 
     return report
 
 
-def verify_profile_pool(exported: ReGenTextModel) -> dict[str, Any]:
+def verify_profile_pool(exported: ReGenModel) -> dict[str, Any]:
     """Draw pool profiles through the exported model and regenerate under them."""
     eos = int(exported.config.profile_separator_id)
     rows = exported.sample_profile_ids(8, generator=torch.Generator().manual_seed(7))
@@ -485,29 +489,38 @@ def verify_profile_pool(exported: ReGenTextModel) -> dict[str, Any]:
     }
 
 
-def verify_text_export(output: str | Path, *, regen_path: str | Path = DEFAULT_TEXT_REGEN, device: str = "cpu") -> dict[str, Any]:
-    """Compare the exported ReGen-Text with the training-time implementation; raise on mismatch."""
+def verify_export(output: str | Path, *, regen_path: str | Path, device: str = "cpu") -> dict[str, Any]:
+    """Compare the exported ReGen with the training-time implementation; raise on mismatch."""
     device = torch.device(device)
-    exported = ReGenTextModel.from_pretrained(str(output)).to(device).eval()
-    report = verify_text_regen(exported, regen_path, device)
+    exported = ReGenModel.from_pretrained(str(output)).to(device).eval()
+    report = verify_regen(exported, regen_path, device)
     report.update(verify_profile_pool(exported))
     return report
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--regen", default=DEFAULT_TEXT_REGEN, help=f"ReGen-Text model.pth ({TEXT_CHECKPOINT_TYPE})")
-    parser.add_argument("--pool-cache", default=DEFAULT_POOL, help="10M pool cache root the model samples profiles from")
-    parser.add_argument("--output", default=DEFAULT_TEXT_OUTPUT, help="output directory")
+    parser.add_argument(
+        "--revision", default=DEFAULT_REVISION, choices=sorted(RELEASES),
+        help="the registered build to export (python -m src.edit_regen.hub.releases lists them)",
+    )
+    parser.add_argument("--regen", help=f"ReGen model.pth ({CHECKPOINT_TYPE}); default: the revision's checkpoint")
+    parser.add_argument("--pool-cache", help="10M pool cache root the model samples profiles from")
+    parser.add_argument("--output", help="output directory; default: the revision's own")
+    parser.add_argument("--card", help="model card to ship as README.md; default: the revision's own")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-verify", action="store_true", help="skip the parity check against the training code")
     args = parser.parse_args(argv)
-    if not Path(args.regen).is_file():
-        print(f"missing checkpoint: {args.regen}", file=sys.stderr)
+    release = resolve(args.revision)
+    regen_path = args.regen or release.checkpoint
+    if not Path(regen_path).is_file():
+        print(f"missing checkpoint: {regen_path}", file=sys.stderr)
         return 2
-    output = export_text(regen_path=args.regen, pool_cache=args.pool_cache, output=args.output)
+    output = export_regen(
+        release, regen_path=regen_path, pool_cache=args.pool_cache, output=args.output, card=args.card
+    )
     if not args.no_verify:
-        print(json.dumps(verify_text_export(output, regen_path=args.regen, device=args.device), indent=2))
+        print(json.dumps(verify_export(output, regen_path=regen_path, device=args.device), indent=2))
     return 0
 
 
