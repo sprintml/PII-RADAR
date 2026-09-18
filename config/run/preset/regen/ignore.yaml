@@ -3,6 +3,7 @@
 defaults:
   - /preset/regen/base
   - override /data/conditioned: templates_ignore_personas
+  - override /model/trainable: full_decoder_heads
   - _self_
 
 experiment_name: regen_ignore
