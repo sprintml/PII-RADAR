@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.evaluation.regen.gate import DEGENERATE_FPR, DEGENERATE_RECALL
+from src.edit_regen.evaluation.regen.gate import DEGENERATE_FPR, DEGENERATE_RECALL, gate_rates
 from src.edit_regen.trainer.replacement_callbacks import ReplacementValidationCallback
 from src.edit_regen.trainer.reporting import (
     ReGenReportBatch,
@@ -128,12 +128,17 @@ def test_degenerate_gate_thresholds_are_the_recorded_ones():
 
 def _validation_result():
     """One validation event in the shape the callback writes to validation.jsonl."""
-    def row(threshold, f1, recall, fpr):
+    def row(threshold, found, spurious, missed, edited_copy):
+        # Built through `gate_rates`, so the keys the callback reads are the
+        # ones a real sweep row has: a hand-written fixture drifted from it
+        # once already and the drift only surfaced in training.
         return {
             "copy_threshold": threshold,
-            "true_positives": 6, "false_positives": 2,
-            "false_negatives": 2, "true_negatives": 90,
-            "precision": 0.75, "recall": recall, "f1": f1, "fpr": fpr,
+            **gate_rates(
+                true_positives=found, false_positives=spurious,
+                false_negatives=missed, copy_tokens_edited=edited_copy,
+                copy_tokens=100,
+            ),
             "off_target_edit_rate": 0.05, "off_target_tokens": 20,
             "pii_type_metrics": {
                 "EMAIL": {
@@ -152,7 +157,7 @@ def _validation_result():
     return {
         "sample_count": 512,
         "elapsed_seconds": 12.5,
-        "thresholds": [row(0.5, 0.6, 0.5, 0.02), row(0.75, 0.8, 0.9, 0.2)],
+        "thresholds": [row(0.5, 6, 2, 2, 2), row(0.75, 9, 1, 1, 20)],
         "ctc_diagnostic": {
             "scope": "gold-span-replacement-diagnostic",
             "spans": 40, "empty_spans": 4, "exact_spans": 10,
@@ -172,6 +177,18 @@ def _validation_result():
     }
 
 
+def test_every_count_a_sweep_row_carries_is_logged():
+    """The callback reads a row of the sweep, so its key set is that row's: a
+    count `gate_rates` stops emitting must stop being read in the same commit,
+    which is how the in-loop validation broke once."""
+    logs = replacement_validation_logs(_validation_result())
+    counts = set(gate_rates(
+        true_positives=6, false_positives=2, false_negatives=2,
+        copy_tokens_edited=2, copy_tokens=100,
+    )) - {"precision", "recall", "f1", "fpr"}
+    assert {f"valid_detect/{name}" for name in counts} <= set(logs)
+
+
 def test_validation_logs_split_detection_from_replacement():
     """The two questions -- found the span, rewrote it -- stay separately selectable,
     and each per-threshold / per-type family is its own W&B section."""
@@ -183,11 +200,11 @@ def test_validation_logs_split_detection_from_replacement():
     }
     assert not any(name.count("/") > 1 for name in logs)
     # The headline gate rates are the fixed 0.5 threshold's, not the sweep's best.
-    assert logs["valid_detect/f1"] == pytest.approx(0.6)
+    assert logs["valid_detect/f1"] == pytest.approx(0.75)
     assert logs["valid_detect/fpr"] == pytest.approx(0.02)
-    assert logs["valid_detect/best_f1"] == pytest.approx(0.8)
+    assert logs["valid_detect/best_f1"] == pytest.approx(0.9)
     assert logs["valid_detect/best_copy_threshold"] == pytest.approx(0.75)
-    assert logs["valid_detect_sweep/f1@0.75"] == pytest.approx(0.8)
+    assert logs["valid_detect_sweep/f1@0.75"] == pytest.approx(0.9)
     assert logs["valid_detect_pii_recall/EMAIL"] == pytest.approx(0.75)
     # PII the editor never rewrites is a copy target, reported as an off-target
     # edit rate rather than as a missed detection.

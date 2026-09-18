@@ -175,11 +175,16 @@ VALIDATION_DETECTION_OFF_TARGET_PREFIX = "valid_detect_off_target"
 VALIDATION_REPLACEMENT_PREFIX = "valid_replace"
 
 _GATE_RATE_KEYS = ("precision", "recall", "f1", "fpr")
+# The counts a sweep row carries, which is exactly what `gate_rates` emits.
+# Spans since detection is scored over whole PII; the two token counts are what
+# `fpr` is a ratio of, and there is no such thing as a true-negative span.
 _GATE_COUNT_KEYS = (
     "true_positives",
     "false_positives",
     "false_negatives",
-    "true_negatives",
+    "pii_count",
+    "false_positive_tokens",
+    "true_negative_tokens",
 )
 _REPLACEMENT_KEYS = (
     "empty_span_fraction",
