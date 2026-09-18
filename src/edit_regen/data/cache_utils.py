@@ -62,10 +62,23 @@ class ArrowRows:
 
 @dataclass(frozen=True)
 class DatasetIndex:
-    """Consistent bounded/duplicated indexing for cached datasets."""
+    """Consistent bounded/duplicated indexing for cached datasets.
+
+    ``num_samples`` takes the subset off the front of the cache. That is what a
+    cache written as one homogeneous stream wants, and it is the default. A
+    cache written in source order has no such prefix -- the multilingual
+    templates are every OpenPII language and then all of Privasis-Zero, so
+    their first 300k rows are one corpus in a handful of languages -- and
+    ``even_stride`` asks instead for a subset spread evenly over the whole
+    cache, which holds its mixture at whatever size was requested.
+    """
 
     base_length: int
     duplicates: int
+    # Cache rows the subset reaches across. Equal to `base_length` unless a
+    # stride is in play, when it is the whole cache: a caller reads this many
+    # rows of a column and hands them to `repeat`, which picks from them.
+    span: int
 
     @classmethod
     def create(
@@ -74,6 +87,7 @@ class DatasetIndex:
         *,
         num_samples: int | None,
         n_duplicates: int | None,
+        even_stride: bool = False,
     ) -> "DatasetIndex":
         available = int(available)
         if available < 0:
@@ -85,7 +99,20 @@ class DatasetIndex:
         else:
             base_length = available
         duplicates = max(1, int(n_duplicates or 1))
-        return cls(base_length=base_length, duplicates=duplicates)
+        span = available if even_stride and base_length else base_length
+        return cls(base_length=base_length, duplicates=duplicates, span=span)
+
+    def _source(self, position: int) -> int:
+        """The cache row one subset position reads.
+
+        The identity without a stride. With one, positions are spread over the
+        whole span rather than taken at a fixed step, so the tail of the cache
+        is covered too -- the same even-stride cohort the evaluation code takes
+        (`src.edit_regen.evaluation.profile_lm`).
+        """
+        if self.span == self.base_length:
+            return position
+        return min(position * self.span // self.base_length, self.span - 1)
 
     def __len__(self) -> int:
         return self.base_length * self.duplicates
@@ -97,10 +124,16 @@ class DatasetIndex:
             raise IndexError(index)
         if self.base_length == 0:
             raise IndexError(index)
-        return index % self.base_length
+        return self._source(index % self.base_length)
 
     def repeat(self, values: list[Any] | tuple[Any, ...]) -> tuple[Any, ...]:
-        base = tuple(values[: self.base_length])
+        # The uncapped case is every rank's startup over millions of rows, so it
+        # slices rather than walking `_source` a row at a time.
+        if self.span == self.base_length:
+            base = tuple(values[: self.base_length])
+        else:
+            base = tuple(values[self._source(position)]
+                         for position in range(self.base_length))
         return base * self.duplicates
 
 

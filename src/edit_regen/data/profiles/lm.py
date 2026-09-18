@@ -697,7 +697,7 @@ class CachedProfileLMDataset(TorchDataset):
             num_samples=num_samples,
             n_duplicates=kwargs.get("n_duplicates"),
         )
-        lengths = self._dataset.column_values("length", stop=self._index.base_length)
+        lengths = self._dataset.column_values("length", stop=self._index.span)
         self._sequence_lengths = self._index.repeat([int(value) for value in lengths])
 
     def _cache_error(self, reason: str) -> None:
@@ -729,7 +729,7 @@ class CachedProfileLMDataset(TorchDataset):
 
     def stable_source_indices(self) -> tuple[int, ...]:
         values = self._dataset.column_values(
-            "source_index", stop=self._index.base_length
+            "source_index", stop=self._index.span
         )
         return tuple(
             int(values[self._index.resolve(index)]) for index in range(len(self._index))

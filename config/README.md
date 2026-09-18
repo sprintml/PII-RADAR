@@ -220,6 +220,19 @@ bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --langua
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 ```
 
+`preset=regen/text_profile_ctc_multilingual_300k` is that run over 300,000 of
+the cache's 2,477,661 rows -- the same cache, read at a stride, so no second
+build. The stride is the point: the rows are written in source order, all of
+OpenPII and then all of Privasis-Zero, so the plain `data.num_samples` prefix
+would give 300k documents that are 100% OpenPII and 12% English, while the
+stride holds the corpus split (52/48) and every language's share to within a
+twentieth of a point. `even_stride: true` on the task is what asks for it;
+`data.num_samples` stays a prefix everywhere else, so no existing run moves.
+
+```bash
+bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_300k
+```
+
 ### Replacement warmup: a random profile as the document
 
 `preset=regen/replacement_warmup` trains the replacement half before any
@@ -618,6 +631,7 @@ config/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
 │       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
 │       └── conditioned/{natural_500k,templates_en,templates_multilingual,
+│                        templates_multilingual_300k,
 │                        replacement_warmup,replacement_one_m}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets

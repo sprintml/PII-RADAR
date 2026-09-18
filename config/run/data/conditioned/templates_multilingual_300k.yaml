@@ -1,0 +1,20 @@
+# @package data
+
+# `templates_multilingual` at 300,000 training rows instead of 2,477,661. The
+# same v7 cache, unchanged and unrebuilt -- the rows are a stride over it, so
+# the slice keeps the corpus split (52% OpenPII, 48% Privasis-Zero) and all 30
+# languages in their full proportions. A prefix would not: the cache is written
+# source by source, so its first 300k rows are OpenPII alone.
+#
+# The cap and the stride live on the task, not here: `data.num_samples` is a
+# prefix everywhere it is set, and leaving it null is what lets the task's own
+# 300,000 through. Validation is the whole held-out split, as for the full run.
+name: template_profile_multilingual_300k
+tasks:
+  - template_profile_multilingual_300k_train
+num_samples: null
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_validation
+eval_num_samples: null

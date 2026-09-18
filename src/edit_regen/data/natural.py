@@ -191,7 +191,8 @@ class CachedNaturalProfileDataset(Dataset):
     arrow_schema = staticmethod(natural_arrow_schema)
 
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
-                 encoder_tokenizer=None, split="train", num_samples=None, **kwargs):
+                 encoder_tokenizer=None, split="train", num_samples=None,
+                 even_stride=False, **kwargs):
         del args
         self.cache_path = Path(cache_path)
         self.manifest = read_cache_manifest(self.cache_path, fail=self._fail)
@@ -212,8 +213,13 @@ class CachedNaturalProfileDataset(Dataset):
             self._fail("Incorrect record count")
         if not self._rows._table.schema.equals(self.arrow_schema()):
             self._fail("Incorrect Arrow schema")
-        self._index = DatasetIndex.create(len(self._rows), num_samples=num_samples, n_duplicates=kwargs.get("n_duplicates"))
-        self.sequence_lengths = self._index.repeat(self._rows.column_values("length", self._index.base_length))
+        # `even_stride` is for a cache whose rows are in source order: a prefix
+        # of one would be the first corpus in the first few languages, while a
+        # stride holds the whole cache's mixture (src.edit_regen.data.cache_utils).
+        self._index = DatasetIndex.create(len(self._rows), num_samples=num_samples,
+                                          n_duplicates=kwargs.get("n_duplicates"),
+                                          even_stride=bool(even_stride))
+        self.sequence_lengths = self._index.repeat(self._rows.column_values("length", self._index.span))
 
     def _fail(self, message):
         raise RuntimeError(f"Natural profile cache at {self.cache_path}: {message}")

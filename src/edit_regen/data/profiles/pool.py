@@ -1194,7 +1194,7 @@ class CachedPooledProfileDataset(TorchDataset):
         # Materialize lengths once for group_by_length sampling. Deep content
         # verification belongs to the build, not to every rank's startup.
         lengths = self._dataset.column_values(
-            "qwen_length", stop=self._index.base_length
+            "qwen_length", stop=self._index.span
         )
         self._sequence_lengths = self._index.repeat(
             [int(value) for value in lengths]
@@ -1231,7 +1231,7 @@ class CachedPooledProfileDataset(TorchDataset):
 
     def stable_source_indices(self) -> tuple[int, ...]:
         values = self._dataset.column_values(
-            "source_index", stop=self._index.base_length
+            "source_index", stop=self._index.span
         )
         return tuple(
             int(values[self._index.resolve(index)]) for index in range(len(self._index))
