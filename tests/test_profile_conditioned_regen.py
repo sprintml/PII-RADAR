@@ -955,8 +955,10 @@ def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row(
     assert config.data.eval_tasks == [
         "template_profile_ignore_personas_v4_text_profile_validation"
     ]
-    assert tuple(config.model.trainable.components) == LORAS_HEADS
-    assert config.model.lora.rank == 64
+    # The text-conditioned run fine-tunes the dense decoder: with no adapters
+    # to inject, the preset carries no LoRA group at all.
+    assert tuple(config.model.trainable.components) == FULL_DECODER_HEADS
+    assert "lora" not in config.model
     assert config.trainer.name == "base"
 
     model_args, _, training = args_from_config(config)
@@ -970,8 +972,11 @@ def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row(
     components = component_configs_from_config(config)
     assert components["profile_encoder_config"] is None
     assert components["profile_projector_config"] is None
-    assert components["decoder_lora_config"].rank == 64
-    assert tuple(components["trainable_components_config"].components) == LORAS_HEADS
+    assert components["decoder_lora_config"] is None
+    assert (
+        tuple(components["trainable_components_config"].components)
+        == FULL_DECODER_HEADS
+    )
 
     for task in (*config.data.tasks, *config.data.eval_tasks):
         assert TASKS[task]["_target_"].endswith(".CachedTextProfileTemplateDataset")
@@ -992,6 +997,40 @@ def _text_model(components=LORAS_HEADS, separator=SEPARATOR):
     model.copy_token_id = 31
     model.finalize_trainability()
     return model
+
+
+def test_a_stack_free_regen_attaches_full_decoder_without_a_lora_group():
+    """`full_decoder` injects no adapters, so the run carries no LoRA group:
+    the preset names none and the attach must not demand one. Every other
+    trainability selection does inject them and still does."""
+    model = TextProfileConditionedQwen3RegenLM(_qwen_config())
+    model.attach_regen_heads(
+        decoder_lora_config=None,
+        trainable_config=TrainableComponentsConfig(components=FULL_DECODER_HEADS),
+        base_model_name_or_path="tiny-qwen",
+        qwen_revision=None,
+        tokenizer_fingerprint="f" * 64,
+        slot_token_id=0,
+        profile_separator_id=SEPARATOR,
+    )
+    model.copy_token_id = 31
+    model.finalize_trainability()
+    assert model.decoder_lora_inventory is None
+    assert model.checkpoint_metadata()["lora_topology"] is None
+    assert model.checkpoint_metadata()["decoder_state"] == "merged_full"
+    trainable = {name for name, value in model.named_parameters() if value.requires_grad}
+    assert trainable and not any(name.endswith((".lora_A", ".lora_B")) for name in trainable)
+
+    bare = NonConditionedQwen3RegenLM(_qwen_config())
+    with pytest.raises(ValueError, match="decoder_lora configuration group"):
+        bare.attach_regen_heads(
+            decoder_lora_config=None,
+            trainable_config=TrainableComponentsConfig(components=LORAS_HEADS),
+            base_model_name_or_path="tiny-qwen",
+            qwen_revision=None,
+            tokenizer_fingerprint="f" * 64,
+            slot_token_id=0,
+        )
 
 
 def _text_batch():

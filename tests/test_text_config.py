@@ -329,10 +329,15 @@ def test_component_configs_are_none_when_the_preset_omits_them():
     assert vae["decoder_lora_config"].rank == 64
     assert vae["profile_ddim_config"] is None
 
-    # The two stack-free ReGens keep only the decoder groups.
-    for preset in ("regen/naive_ctc", "regen/text_profile_ctc"):
+    # The two stack-free ReGens keep only the decoder groups: the LoRA ablation
+    # names a rank, the text-conditioned run trains the dense decoder and so
+    # carries no LoRA group at all.
+    for preset, rank in (("regen/naive_ctc", 64), ("regen/text_profile_ctc", None)):
         naive = component_configs_from_config(compose_config(overrides=[f"preset={preset}"]))
-        assert naive["decoder_lora_config"].rank == 64
+        if rank is None:
+            assert naive["decoder_lora_config"] is None
+        else:
+            assert naive["decoder_lora_config"].rank == rank
         assert naive["trainable_components_config"] is not None
         assert all(
             value is None
@@ -412,13 +417,14 @@ def test_evaluation_rebuilds_the_model_from_the_run_it_scores(tmp_path):
         overrides=[
             "preset=regen/text_profile_ctc",
             "model.architecture.upsample_factor=10",
-            "model.lora.rank=64",
-            "model.lora.alpha=64.0",
-            "model/trainable=full_decoder_heads",
+            # The preset trains the dense decoder and names no LoRA group, so
+            # this run adds one the composed preset cannot know about.
+            "+model/lora=rank64",
+            "model/trainable=loras_heads",
         ],
     )
-    # The eval side composes the preset's defaults: factor 2, and the LoRA
-    # topology the preset names rather than the one that was trained.
+    # The eval side composes the preset's defaults: factor 2, no LoRA group and
+    # the preset's trainables rather than the ones that were trained.
     composed = compose_config(
         config_name="evaluate",
         overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
@@ -428,10 +434,11 @@ def test_evaluation_rebuilds_the_model_from_the_run_it_scores(tmp_path):
     restored = with_run_model_config(composed, overrides=[])
     model_args, _, _ = args_from_config(restored)
     assert model_args.upsample_factor == 10
+    assert "lora" not in composed.model
     assert restored.model.lora.rank == 64
     assert restored.model.lora.alpha == pytest.approx(64.0)
     assert list(restored.model.trainable.components) == [
-        "full_decoder",
+        "loras",
         "copy_gate",
         "frame_expand",
     ]

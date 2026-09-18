@@ -530,10 +530,20 @@ def load_model_and_tokenizer(
         # Neither has a profile stack: the non-conditioned ablation reads the
         # document alone, the text-conditioned variant reads the profile as
         # tokens of the same row, closed by EOS.
-        if decoder_lora_config is None or trainable_components_config is None:
+        if trainable_components_config is None:
             raise ValueError(
-                "A ReGen without a profile stack requires decoder_lora and "
-                "trainable_components configuration groups"
+                "A ReGen without a profile stack requires a trainable_components "
+                "configuration group"
+            )
+        # ``full_decoder`` trains the dense decoder itself, so the attach
+        # creates no adapters and the run has no LoRA group to name; every
+        # other trainability selection injects them and needs its rank.
+        if decoder_lora_config is None and (
+            "full_decoder" not in set(trainable_components_config.components)
+        ):
+            raise ValueError(
+                "A ReGen without a profile stack requires a decoder_lora "
+                "configuration group unless full_decoder is trainable"
             )
         if model_args.initialization_ckpt_path is not None:
             raise ValueError(

@@ -974,7 +974,7 @@ class ProfileConditionedQwen3RegenLM(Qwen3ForCausalLM):
 def _attach_stack_free_heads(
     model: ProfileConditionedQwen3RegenLM,
     *,
-    decoder_lora_config: DecoderLoRAConfig,
+    decoder_lora_config: DecoderLoRAConfig | None,
     trainable_config: TrainableComponentsConfig,
     base_model_name_or_path: str,
     qwen_revision: str | None,
@@ -986,7 +986,8 @@ def _attach_stack_free_heads(
     """Attach the decoder LoRAs and the frame expansion to a ReGen with no profile stack."""
     if hasattr(model, "decoder_lora_inventory"):
         raise RuntimeError("ReGen heads are already attached")
-    decoder_lora_config.validate()
+    if decoder_lora_config is not None:
+        decoder_lora_config.validate()
     trainable_config.validate()
     needs_stack = {"encoder", "projector", "posterior", "fresh_loras"} & set(
         trainable_config.components
@@ -1003,6 +1004,11 @@ def _attach_stack_free_heads(
         # it has no use for.
         model.decoder_lora_inventory = None
     else:
+        if decoder_lora_config is None:
+            raise ValueError(
+                f"A {family} ReGen that does not train full_decoder injects "
+                "decoder LoRAs and needs the decoder_lora configuration group"
+            )
         model.decoder_lora_inventory = inject_qwen_attention_lora(
             model,
             rank=decoder_lora_config.rank,
@@ -1104,7 +1110,7 @@ class NonConditionedQwen3RegenLM(ProfileConditionedQwen3RegenLM):
     def attach_regen_heads(
         self,
         *,
-        decoder_lora_config: DecoderLoRAConfig,
+        decoder_lora_config: DecoderLoRAConfig | None,
         trainable_config: TrainableComponentsConfig,
         base_model_name_or_path: str,
         qwen_revision: str | None,
@@ -1188,7 +1194,7 @@ class TextProfileConditionedQwen3RegenLM(ProfileConditionedQwen3RegenLM):
     def attach_regen_heads(
         self,
         *,
-        decoder_lora_config: DecoderLoRAConfig,
+        decoder_lora_config: DecoderLoRAConfig | None,
         trainable_config: TrainableComponentsConfig,
         base_model_name_or_path: str,
         qwen_revision: str | None,
