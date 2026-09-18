@@ -9,7 +9,7 @@ postal block. So the profile is left alone and the *template* chooses, drawing
 one of :data:`ADDRESS_SHAPES` per annotated address and composing it from the
 parts.
 
-Two things are drawn rather than fixed, both once per document:
+Three things are drawn rather than fixed, all once per document:
 
 * the shape, which decides which parts appear and in what order. The first
   cache rendered every one of its 1.2M ADDRESS edits as ``street, postcode,
@@ -19,10 +19,18 @@ Two things are drawn rather than fixed, both once per document:
 * whether the state is written short. The pool always states it long
   (``New South Wales``, ``Bayern``) and the English benchmarks almost always
   write it short (``NSW``, ``BY``), and nothing but a lookup connects the two
-  (:mod:`~.subdivisions`).
+  (:mod:`~.subdivisions`);
+* whether the country is written as its ISO 3166-1 alpha-2 code. Same gap,
+  read off the row's own ``region`` rather than a table.
 
-Both are handed to *both* renderings of a slot: a source and a target address
-differ in their values, never in their layout.
+The postcode is the one part of a postal address this module does not reshape,
+because its short form is not a re-rendering of its long one: letters are put
+into a quarter of the pool's all-numeric postcodes by
+:func:`~..profiles.synthesis.mix_profile_postcode_format`, which rewrites the
+profile row so the text profile and the document keep saying the same thing.
+
+All three are handed to *both* renderings of a slot: a source and a target
+address differ in their values, never in their layout.
 """
 
 from __future__ import annotations
@@ -87,12 +95,25 @@ ADDRESS_SHAPE_INDEX: dict[str, int] = {
 # Letters of any script survive: an English Privasis record quite often carries
 # its address in the subject's own alphabet.
 ADDRESS_VALUE_NOISE = re.compile(r"\W+")
-# How often a document writes the state short where a short form exists. Below
-# a half so a model still sees the long name it is conditioned on more often
-# than not, and high enough that the short form is not a rarity: the English
-# benchmarks are 96% short, the pool is 100% long, and neither extreme is what
-# a document in the wild looks like.
-STATE_SHORTEN_SHARE = 0.4
+# How often a document writes the state short where a short form exists.
+#
+# 0.4 was set against a guess that a document in the wild sits between the
+# pool's 100% long and the benchmarks' 96% short. Measured, the benchmark is
+# not near the middle: of AI4Privacy's 1,999 English state spans, 41.4% are
+# `ENG` and almost all of the rest are two-letter US codes, and a gate trained
+# at 0.4 (32.3% realized, because the draw needs both profiles to have a short
+# form) recalled 0.11 of them. The long name is still what the profile states
+# and what the model is conditioned on, so it is seen on every one of these
+# documents whatever the document writes; only the document's own form moves.
+STATE_SHORTEN_SHARE = 0.75
+# How often a document writes the country as its ISO 3166-1 alpha-2 code where
+# the row states one. The same measurement: 46% of the benchmark's country
+# spans are a bare `GB` or `US` and another 41% are `United Kingdom` or
+# `United States`, against a pool that writes the code on 16.8% of its rows --
+# and the gate recalled 0.15. Held below the state's share because the code is
+# a harder read there: two capitals in running text are as often an acronym as
+# a country.
+COUNTRY_SHORTEN_SHARE = 0.5
 
 
 def address_shape(rng: random.Random, *profiles: Mapping[str, Any]) -> str:
@@ -200,12 +221,42 @@ def has_short_state(profile: Mapping[str, Any]) -> bool:
     return bool(name) and short_subdivision(profile.get("region") or "", name) is not None
 
 
+def country_value(profile: Mapping[str, Any], *, shorten: bool) -> str:
+    """The profile's country as the document writes it: its code where it has one.
+
+    The code is the row's own ``region``, which every pool row states as an ISO
+    3166-1 alpha-2 code, and which agrees with ``country`` on every one of the
+    16.8% of rows that already write the country as a code. So this is a lookup
+    the pool itself performs, not a table: nothing here can disagree with what
+    a row says about itself.
+    """
+    name = str(profile.get("country") or "")
+    if not shorten or not name:
+        return name
+    return _country_code(profile) or name
+
+
+def _country_code(profile: Mapping[str, Any]) -> str | None:
+    """The row's region as a country code, or ``None`` when it is not one."""
+    region = str(profile.get("region") or "").upper()
+    return region if len(region) == 2 and region.isalpha() else None
+
+
+def has_short_country(profile: Mapping[str, Any]) -> bool:
+    """Whether this profile's country has a short form that differs from its name."""
+    code = _country_code(profile)
+    name = str(profile.get("country") or "")
+    return bool(name) and code is not None and code != name.upper()
+
+
 def compose_address(profile: Mapping[str, Any], shape: str, *,
-                    shorten_state: bool = False) -> str:
+                    shorten_state: bool = False,
+                    shorten_country: bool = False) -> str:
     """Write one profile's address in ``shape``, cutting the parts it names."""
     return shape.format_map({
         field: (address_part(profile, field) if field in DERIVED_FIELDS
                 else state_value(profile, shorten=shorten_state) if field == "state"
+                else country_value(profile, shorten=shorten_country) if field == "country"
                 else str(profile[field]))
         for field in ADDRESS_SHAPE_FIELDS[shape]
     })
@@ -217,12 +268,15 @@ __all__ = [
     "ADDRESS_SHAPE_INDEX",
     "ADDRESS_SHAPE_SOURCE_FIELDS",
     "ADDRESS_VALUE_NOISE",
+    "COUNTRY_SHORTEN_SHARE",
     "STATE_SHORTEN_SHARE",
     "address_groups",
     "address_part",
     "address_shape",
     "address_shapes",
     "compose_address",
+    "country_value",
+    "has_short_country",
     "has_short_state",
     "state_value",
 ]

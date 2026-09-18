@@ -30,6 +30,8 @@ from src.edit_regen.data.templates.addresses import (
     address_shape,
     address_shapes,
     compose_address,
+    country_value,
+    has_short_country,
     state_value,
 )
 from src.edit_regen.data.templates.dates import (
@@ -182,6 +184,24 @@ def test_a_state_is_written_short_only_when_the_document_says_so():
     assert state_value(unknown, shorten=True) == "Nowhere Land"
 
 
+def test_a_country_is_written_as_its_code_only_when_the_document_says_so():
+    """The code is the row's own `region`, so nothing here can contradict it."""
+    assert country_value(BR_PROFILE, shorten=False) == "Brazil"
+    assert country_value(BR_PROFILE, shorten=True) == "BR"
+    assert has_short_country(BR_PROFILE)
+    assert compose_address(BR_PROFILE, "{street_line}, {postcode}, {city}, {country}",
+                           shorten_country=True).endswith("Lagoa Real, BR")
+    assert slot_value(BR_PROFILE, Slot(0, 1, "country", "Spain"),
+                      shorten_country=True) == "BR"
+    # A row that already writes the code has no shorter form to draw, so a
+    # document holding it never counts as one that could have shortened.
+    already = {**BR_PROFILE, "country": "BR"}
+    assert not has_short_country(already)
+    assert country_value(already, shorten=True) == "BR"
+    # Neither has one whose region is not a country code.
+    assert not has_short_country({**BR_PROFILE, "region": ""})
+
+
 @pytest.mark.parametrize("region,name,expected", [
     ("US", "Texas", "TX"), ("AU", "New South Wales", "NSW"), ("DE", "Bayern", "BY"),
     ("DE", "Bavaria", "BY"), ("BR", "São Paulo", "SP"), ("BR", "Sao Paulo", "SP"),
@@ -288,14 +308,14 @@ def test_a_date_slot_renders_the_drawn_layout_and_falls_back_verbatim():
 
 
 def test_the_cache_directory_names_only_the_options_that_differ():
-    assert cache_directory_name().endswith("openpii_privasis_en_v6")
+    assert cache_directory_name().endswith("openpii_privasis_en_v7")
     assert cache_directory_name(language=ALL_LANGUAGES).endswith(
-        "openpii_privasis_multilingual_v6")
+        "openpii_privasis_multilingual_v7")
     assert cache_directory_name(language=ALL_LANGUAGES, renders_per_document=4).endswith(
-        "openpii_privasis_multilingual_v6_x4")
+        "openpii_privasis_multilingual_v7_x4")
     assert cache_directory_name(upsample_factor=6, seed=7, limit_per_source=500).endswith(
-        "openpii_privasis_en_v6_upsample6_seed7_limit500")
-    assert cache_directory_name(sources=("openpii",), language="de").endswith("openpii_de_v6")
+        "openpii_privasis_en_v7_upsample6_seed7_limit500")
+    assert cache_directory_name(sources=("openpii",), language="de").endswith("openpii_de_v7")
 
 
 # --------------------------------------------------------------------------
@@ -603,7 +623,7 @@ def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--workers", "8",
                                       "--language", "all", "--renders-per-document", "4"])
     command.main()
-    assert recorded["cache_path"].endswith("openpii_privasis_multilingual_v6_x4")
+    assert recorded["cache_path"].endswith("openpii_privasis_multilingual_v7_x4")
     assert recorded["build_command"] == (
         "bash bash_scripts/regen/precompute_template_profiles.bash "
         "--workers 8 --language all --renders-per-document 4"

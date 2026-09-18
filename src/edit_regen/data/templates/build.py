@@ -61,8 +61,17 @@ from ..profiles.pool import (
     require_profile_cache,
 )
 from ..profiles.serialization import qwen_profile_ids
-from ..profiles.synthesis import render_row_normalizer
-from .addresses import ADDRESS_SHAPES, STATE_SHORTEN_SHARE
+from ..profiles.synthesis import (
+    ALPHANUMERIC_POSTCODE_LAYOUTS,
+    ALPHANUMERIC_POSTCODE_SHARE,
+    POSTCODE_LETTERS,
+    render_row_normalizer,
+)
+from .addresses import (
+    ADDRESS_SHAPES,
+    COUNTRY_SHORTEN_SHARE,
+    STATE_SHORTEN_SHARE,
+)
 from .corpus import (
     ALL_LANGUAGES,
     DEFAULT_CHUNK_SIZE,
@@ -110,7 +119,7 @@ DEFAULT_CACHE_ROOT = "data/profile_conditioned_templates"
 # The data mixture this package renders, as the directory name records it. It
 # is not the algorithm version: the algorithm is what the reader refuses on
 # (`dataset.TEMPLATE_ALGORITHM`), and a directory's suffix has never tracked it.
-MIXTURE_GENERATION = "v6"
+MIXTURE_GENERATION = "v7"
 
 
 def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
@@ -386,6 +395,32 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                     "long name; the draw is resolved against the pair, so a "
                     "document only shortens where both profiles have a short form "
                     "(statistics.state_shortened against state_slots)"
+                ),
+            },
+            "country_codes": {
+                "share": COUNTRY_SHORTEN_SHARE,
+                "policy": (
+                    f"{COUNTRY_SHORTEN_SHARE:.0%} of documents write the country as "
+                    "the ISO 3166-1 alpha-2 code the row already states in "
+                    "`region`, and the rest write the name; drawn per document "
+                    "against the pair like the state, and only where the code "
+                    "differs from what the row writes as `country` -- 16.8% of the "
+                    "pool's rows already write the code there "
+                    "(statistics.country_shortened against country_slots)"
+                ),
+            },
+            "postcode_formats": {
+                "share": ALPHANUMERIC_POSTCODE_SHARE,
+                "layouts": [{"layout": layout, "weight": weight}
+                            for layout, weight in ALPHANUMERIC_POSTCODE_LAYOUTS],
+                "letters": POSTCODE_LETTERS,
+                "policy": (
+                    f"{ALPHANUMERIC_POSTCODE_SHARE:.0%} of profiles have their "
+                    "all-numeric postcode rewritten into a letter-bearing national "
+                    "layout, spending the row's own digits first; this is a rewrite "
+                    "of the profile, not of the document, so the text profile and "
+                    "the document state the same postcode and the edit stays a copy "
+                    "(statistics.postcode_alphanumeric against postcode_slots)"
                 ),
             },
             "date_formats": {

@@ -24,7 +24,7 @@ from ..natural import (
 # formats, the shortened states and the unpruned profile address -- are refused
 # rather than listed here: they render different documents, and a run that
 # silently trained on one would be comparing two corpora.
-TEMPLATE_ALGORITHM = "template-profile-text-prefix-v4"
+TEMPLATE_ALGORITHM = "template-profile-text-prefix-v5"
 PRECOMPUTE_COMMAND = "bash bash_scripts/regen/precompute_template_profiles.bash"
 
 

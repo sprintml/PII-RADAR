@@ -23,13 +23,13 @@
 
 template_profile_en_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v6
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
   split: train
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
 template_profile_en_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v6
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
@@ -42,12 +42,12 @@ template_profile_en_validation:
 # build actually wrote is `statistics.<split>.documents_language_<code>`.
 template_profile_multilingual_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: train
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all

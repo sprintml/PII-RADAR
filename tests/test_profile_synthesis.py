@@ -20,8 +20,11 @@ from src.edit_regen.data.profiles.pool import (
 from src.edit_regen.data.profiles.synthesis import (
     ANGLOPHONE_LOCALES,
     CITY_RESAMPLE_SHARE,
-    IP_VERSION_NORMALIZER,
+    ALPHANUMERIC_POSTCODE_SHARE,
     IPV6_SHARE,
+    IP_VERSION_NORMALIZER,
+    POSTCODE_FORMAT_NORMALIZER,
+    RENDER_CHAIN_TAIL,
     STREET_LOCALES,
     STREET_RESAMPLE_NORMALIZER,
     AnglophoneProfiles,
@@ -29,6 +32,7 @@ from src.edit_regen.data.profiles.synthesis import (
     gazetteer_path,
     load_gazetteer,
     mix_profile_ip_version,
+    mix_profile_postcode_format,
     render_row_normalizer,
     resample_profile_city,
     resample_profile_street,
@@ -57,12 +61,12 @@ def test_the_pool_cache_chain_is_the_city_resample_and_nothing_else():
     """
     for subset in ("profiles", "mockaroo_profiles", "anglophone_profiles"):
         assert row_normalizer_name(subset) == CITY_RESAMPLE_NORMALIZER
-    # The street resample and the IP mixing stay the template build's alone --
-    # naming them here would refuse the 10M paired cache for a change the pool
-    # cache never made.
+    # The street resample, the postcode mixing and the IP mixing stay the
+    # template build's alone -- naming them here would refuse the 10M paired
+    # cache for a change the pool cache never made.
     name, normalize = render_row_normalizer("profiles")
     assert name == (f"{STREET_RESAMPLE_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}"
-                    f"+{IP_VERSION_NORMALIZER}")
+                    f"+{RENDER_CHAIN_TAIL}")
     assert normalize is not ROW_NORMALIZERS["profiles"][1]
 
 
@@ -71,16 +75,46 @@ def test_every_subset_mixes_ip_versions_whether_or_not_it_has_another_rewrite():
     """A subset left out of the chain would render IPv4 only for its rows."""
     for subset in ("mockaroo_profiles", "anglophone_profiles"):
         name, normalize = render_row_normalizer(subset)
-        assert name == f"{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}"
+        assert name == f"{CITY_RESAMPLE_NORMALIZER}+{RENDER_CHAIN_TAIL}"
         assert normalize is not None
     # The `profiles` chain redraws the street and the city before it mixes, and
     # leaves the address the shape the pool wrote it in.
     _, normalize = render_row_normalizer("profiles")
     rendered = normalize(_row(ip_address="8.8.4.4"))
     assert rendered["address"].count(",") == 4
-    assert ", 217, 46425-000, " in rendered["address"]
+    # The postcode may have been rewritten by the same chain, so the tail is
+    # checked against what the row ended up stating rather than against the
+    # pool's own value.
+    assert f", 217, {rendered['postcode']}, Lagoa Real, Brazil" in rendered["address"]
     assert not rendered["address"].startswith("Alameda Lagoa Real")
     assert ipaddress.ip_address(rendered["ip_address"])
+
+
+def test_a_quarter_of_the_postcodes_are_rewritten_with_letters_in():
+    """The gate saw 99% digits in the slot and 47% letters in the benchmark."""
+    rows = [_row(profile_id=f"profiles:{index}") for index in range(4_000)]
+    mixed = [mix_profile_postcode_format(row) for row in rows]
+    lettered = [row for row in mixed if any(c.isalpha() for c in row["postcode"])]
+    assert len(lettered) == pytest.approx(
+        ALPHANUMERIC_POSTCODE_SHARE * len(rows), rel=0.1
+    )
+    # A rewritten row states the one postcode everywhere, so the text profile
+    # and the document never disagree about it.
+    for row in lettered:
+        assert row["postcode"] in row["address"]
+        assert "46425-000" not in row["address"]
+    # The rest are passed through untouched, value and address alike.
+    for row in mixed:
+        if row not in lettered:
+            assert row["postcode"] == "46425-000"
+    # Stable per profile: the same row is rewritten the same way every time.
+    assert mix_profile_postcode_format(rows[0]) == mixed[0]
+    assert POSTCODE_FORMAT_NORMALIZER in RENDER_CHAIN_TAIL
+
+
+def test_a_row_stating_no_postcode_is_passed_through():
+    row = _row(postcode="")
+    assert mix_profile_postcode_format(row) == dict(row)
 
 
 def test_the_street_is_redrawn_and_everything_after_it_kept():
@@ -242,6 +276,6 @@ def test_the_manifest_records_what_the_generated_subset_was():
     # Generated rows are rewritten before rendering too, so the subset records
     # the chain rather than claiming it went through none.
     assert manifest["row_normalizer"] == (
-        f"{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}")
+        f"{CITY_RESAMPLE_NORMALIZER}+{RENDER_CHAIN_TAIL}")
     assert sum(manifest["locales"].values()) == pytest.approx(1.0)
     assert manifest["faker_version"]

@@ -380,20 +380,21 @@ reads identical to the profile an evaluation draws from the pool cache.
 
 The build names its own directory from the options that differ from the
 defaults, so the commands above pass no `--output`: `--language all` gives
-`openpii_privasis_multilingual_v6`, `--renders-per-document 4` appends `_x4`,
+`openpii_privasis_multilingual_v7`, `--renders-per-document 4` appends `_x4`,
 `--upsample-factor 6` appends `_upsample6`. Accept a cache before training on
 it:
 
 ```bash
 bash bash_scripts/regen/check_template_cache.bash \
-  data/profile_conditioned_templates/openpii_privasis_en_v6
+  data/profile_conditioned_templates/openpii_privasis_en_v7
 ```
 
 It reads the cache's own validation split and its manifest and reports one row
 per property the mixture predicts -- the street/building-number split, the
-birth-cue promotion rate per language, the date-format spread, the share of
-states written short, the gazetteer share of rendered cities, and the dropped
-documents -- exiting non-zero on the first that falls outside its band.
+birth-cue promotion rate per language, the date-format spread, the shares of
+states written short, countries written as a code and postcodes carrying a
+letter, the gazetteer share of rendered cities, and the dropped documents --
+exiting non-zero on the first that falls outside its band.
 
 Because there are no aligned token targets, the Hugging Face evaluation loop
 cannot score this recipe. `trainer/regen=base` instead runs

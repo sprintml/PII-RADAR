@@ -107,8 +107,21 @@ MIN_DATE_SLOTS = 200
 # ask for it and the code table covers 89% of the pool's state-stating rows, so
 # the product is what a split should show; the band is wide enough for a
 # corpus whose states are drawn from an unusual mix of regions.
-STATE_SHORTENED_BAND = (0.22, 0.48)
+STATE_SHORTENED_BAND = (0.45, 0.72)
 MIN_STATE_SLOTS = 100
+# Rendered countries written as their code. `addresses.COUNTRY_SHORTEN_SHARE`
+# of documents ask for it, and a document only shortens where the code differs
+# from what both its profiles write as `country` -- 16.8% of the pool's rows
+# already write the code, so roughly 69% of pairs are eligible.
+COUNTRY_SHORTENED_BAND = (0.24, 0.46)
+MIN_COUNTRY_SLOTS = 100
+# Rendered postcodes carrying a letter. Unlike the two above this is a property
+# of the drawn profile rather than of the document
+# (`profiles.synthesis.ALPHANUMERIC_POSTCODE_SHARE`), so a split should land on
+# the share itself; a collapse to zero means the render-time normalizer chain
+# stopped reaching the rows.
+POSTCODE_ALPHANUMERIC_BAND = (0.18, 0.32)
+MIN_POSTCODE_SLOTS = 100
 
 
 @dataclass
@@ -281,14 +294,34 @@ def date_format_checks(statistics: Mapping[str, Any]) -> list[Check]:
     ]
 
 
-def state_checks(statistics: Mapping[str, Any]) -> list[Check]:
-    """The state shortening: a real share of documents writes the code."""
-    slots = int(statistics.get("state_slots", 0))
-    if slots < MIN_STATE_SLOTS:
-        return [Check("states rendered", f"{slots:,}",
-                      f"at least {MIN_STATE_SLOTS:,} to judge the shortening", False)]
-    return [between("states written short", share(int(statistics.get("state_shortened", 0)), slots),
-                    *STATE_SHORTENED_BAND, detail=f" of {slots:,}")]
+# The three surface forms a postal address is written in, each measured as a
+# tally against the slots that could have carried it. They are checked together
+# because they were set together, against one measurement of the English
+# benchmark the in-loop detection validation scores: 96% of its states are
+# codes, 46% of its countries are, and 47% of its postcodes carry a letter,
+# against a pool that is 100% long states, 83% long countries and 99% digits.
+ADDRESS_FORM_CHECKS: tuple[tuple[str, str, str, tuple[float, float], int], ...] = (
+    ("states written short", "state_shortened", "state_slots",
+     STATE_SHORTENED_BAND, MIN_STATE_SLOTS),
+    ("countries written as a code", "country_shortened", "country_slots",
+     COUNTRY_SHORTENED_BAND, MIN_COUNTRY_SLOTS),
+    ("postcodes carrying a letter", "postcode_alphanumeric", "postcode_slots",
+     POSTCODE_ALPHANUMERIC_BAND, MIN_POSTCODE_SLOTS),
+)
+
+
+def address_form_checks(statistics: Mapping[str, Any]) -> list[Check]:
+    """The state, country and postcode forms: each is written short often enough."""
+    checks: list[Check] = []
+    for name, tally, total, band, minimum in ADDRESS_FORM_CHECKS:
+        slots = int(statistics.get(total, 0))
+        if slots < minimum:
+            checks.append(Check(name, f"{slots:,} rendered",
+                                f"at least {minimum:,} to judge the form", False))
+            continue
+        checks.append(between(name, share(int(statistics.get(tally, 0)), slots),
+                              *band, detail=f" of {slots:,}"))
+    return checks
 
 
 def build_checks(manifest: Mapping[str, Any],
@@ -368,7 +401,7 @@ def main() -> None:
         *address_checks(spans, digitless, institution_runs, subparts),
         *birth_cue_checks(manifest),
         *date_format_checks(statistics),
-        *state_checks(statistics),
+        *address_form_checks(statistics),
         *city_checks(cities),
         *build_checks(manifest, reference),
     ]

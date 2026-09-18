@@ -353,6 +353,93 @@ def mix_profile_ip_version(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**row, "ip_address": _ipv6_address(rng)}
 
 
+# --------------------------------------------------------------------------
+# Postcode format mixing
+# --------------------------------------------------------------------------
+
+POSTCODE_FORMAT_NORMALIZER = "postcode-alphanumeric-v1"
+# How often a profile's postcode is rewritten into a letter-bearing form.
+#
+# Every region the 10.67M pool covers but one writes its postcode in digits:
+# measured over 100,000 rows, 0.7% of the postcodes carry a letter and all of
+# them are Dutch (`6673 CZ`). The anglophone benchmarks are the other way up --
+# 47.3% of AI4Privacy's English validation postcodes are alphanumeric (`RG7`,
+# `TA2 7NJ`, `CT6 6JL`) -- and a gate trained only on digits scored 0.10 recall
+# on them while scoring 0.86 on the cities beside them. Letters are what it had
+# never seen in the slot.
+#
+# The pool cannot supply them: GB is 0.094% of its rows, CA 0.608% and IE
+# 0.220%, and those mockaroo rows state no postcode at all. So the form is
+# fabricated here, and deliberately without regard to the row's region -- a
+# Swedish profile can end up with `SW1A 1AA`. That is the same trade
+# `dates.draw_date_format` already makes when it writes a Swedish profile's
+# birth date `05/17/1992`: what a document in the wild writes does not follow
+# the subject's geography, and the editor has to read the slot, not the atlas.
+ALPHANUMERIC_POSTCODE_SHARE = 0.25
+# Real national layouts, `A` a letter and `9` a digit. The outward-only GB
+# forms are not an abbreviation but what the benchmark's records actually
+# carry: `TF6`, `SA1`, `GL54` and `BA15` are among its commonest postcodes.
+ALPHANUMERIC_POSTCODE_LAYOUTS: tuple[tuple[str, float], ...] = (
+    ("AA9 9AA", 0.18),   # GB, the commonest full form
+    ("A9 9AA", 0.10),    # GB
+    ("AA99 9AA", 0.07),  # GB
+    ("A99 9AA", 0.05),   # GB
+    ("AA9", 0.12),       # GB outward only
+    ("AA99", 0.12),      # GB outward only
+    ("A9", 0.05),        # GB outward only
+    ("A99", 0.05),       # GB outward only
+    ("A9A 9A9", 0.10),   # CA
+    ("9999 AA", 0.10),   # NL
+    ("A99 AAAA", 0.06),  # IE Eircode
+)
+# `I`, `O` and `Q` are left out: no real postcode alphabet uses all three,
+# because they are the ones that read as `1` and `0`.
+POSTCODE_LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"
+
+
+def _alphanumeric_postcode(rng: random.Random, digits: str) -> str:
+    """Fill one drawn layout, spending the row's own digits before inventing any."""
+    layout = _pick(rng, ALPHANUMERIC_POSTCODE_LAYOUTS)
+    supply = list(digits)
+    written = []
+    for character in layout:
+        if character == "A":
+            written.append(rng.choice(POSTCODE_LETTERS))
+        elif character == "9":
+            written.append(supply.pop(0) if supply else str(rng.randint(0, 9)))
+        else:
+            written.append(character)
+    return "".join(written)
+
+
+def mix_profile_postcode_format(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Rewrite an `ALPHANUMERIC_POSTCODE_SHARE` share of postcodes with letters in.
+
+    Seeded from the row's `profile_id` like every other fabricated value, so a
+    profile carries the one postcode everywhere it is drawn and the text profile
+    the model is conditioned on states exactly what the document says. The edit
+    stays a copy from the prefix; what changes is that the gate now sees a
+    postcode slot holding letters a quarter of the time.
+
+    The `profiles` subset restates the postcode inside `address`, so both move
+    together -- the same rule `resample_profile_city` follows for the city. A
+    row stating no postcode is passed through.
+    """
+    postcode = str(row.get("postcode") or "")
+    if not postcode:
+        return dict(row)
+    rng = random.Random(profile_seed(row, POSTCODE_FORMAT_NORMALIZER))
+    if rng.random() >= ALPHANUMERIC_POSTCODE_SHARE:
+        return dict(row)
+    digits = "".join(character for character in postcode if character.isdigit())
+    drawn = _alphanumeric_postcode(rng, digits)
+    mixed = {**row, "postcode": drawn}
+    address = row.get("address")
+    if address:
+        mixed["address"] = str(address).replace(postcode, drawn)
+    return mixed
+
+
 # Per-subset rewrites the *sample* build applies, by the name its manifest
 # records. `pool.ROW_NORMALIZERS` stays the pool cache's contract -- changing
 # a name there invalidates the 10M paired cache -- so the render-time chain is
@@ -365,19 +452,28 @@ RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[
 }
 
 
+# Chained onto every subset, with or without a per-subset rewrite of its own,
+# because what they fix holds for all of them: every subset states IPv4, and
+# every subset writes its postcode in digits.
+RENDER_CHAIN_TAIL = f"{POSTCODE_FORMAT_NORMALIZER}+{IP_VERSION_NORMALIZER}"
+
+
+def _mix_formats(row: Mapping[str, Any]) -> dict[str, Any]:
+    return mix_profile_ip_version(mix_profile_postcode_format(row))
+
+
 def render_row_normalizer(subset: str) -> tuple[str | None, Callable[[Mapping[str, Any]], dict[str, Any]] | None]:
     """The rewrite one subset's rows go through before rendering, and its name.
 
-    `mix_profile_ip_version` is chained onto every subset, with or without a
-    rewrite of its own, because every subset states IPv4; it is therefore what
-    the returned name always ends with.
+    :data:`RENDER_CHAIN_TAIL` is what the returned name always ends with, and
+    the postcode mix runs before the IP mix only so the name reads in the order
+    the fields do; the two touch different columns.
     """
     entry = RENDER_ROW_NORMALIZERS.get(subset) or ROW_NORMALIZERS.get(subset)
     if entry is None:
-        return IP_VERSION_NORMALIZER, mix_profile_ip_version
+        return RENDER_CHAIN_TAIL, _mix_formats
     name, normalize = entry
-    return (f"{name}+{IP_VERSION_NORMALIZER}",
-            lambda row: mix_profile_ip_version(normalize(row)))
+    return f"{name}+{RENDER_CHAIN_TAIL}", lambda row: _mix_formats(normalize(row))
 
 
 # --------------------------------------------------------------------------
@@ -630,6 +726,8 @@ def anglophone_manifest(profiles: AnglophoneProfiles) -> dict[str, Any]:
 
 
 __all__ = [
+    "ALPHANUMERIC_POSTCODE_LAYOUTS",
+    "ALPHANUMERIC_POSTCODE_SHARE",
     "ANGLOPHONE_GENERATOR",
     "CITY_POPULATION_EXPONENT",
     "CITY_RESAMPLE_SHARE",
@@ -645,6 +743,9 @@ __all__ = [
     "IPV6_SHARE",
     "IPV6_SHAPES",
     "IP_VERSION_NORMALIZER",
+    "POSTCODE_FORMAT_NORMALIZER",
+    "POSTCODE_LETTERS",
+    "RENDER_CHAIN_TAIL",
     "RENDER_ROW_NORMALIZERS",
     "REFERENCE_DATE",
     "STREET_LOCALES",
@@ -654,6 +755,7 @@ __all__ = [
     "gazetteer_path",
     "load_gazetteer",
     "mix_profile_ip_version",
+    "mix_profile_postcode_format",
     "profile_seed",
     "render_row_normalizer",
     "resample_profile_city",
