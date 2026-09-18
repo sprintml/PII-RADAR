@@ -3,60 +3,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.evaluation.regen import (
-    CopyEditMetrics,
-    _output_path,
-    _pii_type_masks,
-    evaluate_profile_conditioned_regen,
-    evaluate_regen_copy_gate,
-)
-
-
-def test_copy_edit_metrics_are_internally_consistent():
-    metrics = CopyEditMetrics()
-    metrics.update(
-        predicted_copy=torch.tensor([[True, False, False, True]]),
-        copy_mask=torch.tensor([[True, True, False, False]]),
-        edit_mask=torch.tensor([[False, False, True, True]]),
-    )
-    result = metrics.to_dict()
-    assert result["sample_count"] == 1
-    assert result["token_count"] == 4
-    assert result["true_positives"] + result["false_negatives"] == result["edit_count"]
-    assert result["true_negatives"] + result["false_positives"] == result["copy_count"]
-    assert result["tpr"] == 0.5
-    assert result["tnr"] == 0.5
-
-
-def test_copy_edit_metrics_split_edit_tokens_by_pii_type():
-    metrics = CopyEditMetrics()
-    predicted_copy = torch.tensor([[True, False, False, True]])
-    metrics.update(
-        predicted_copy=predicted_copy,
-        copy_mask=torch.tensor([[True, True, False, False]]),
-        edit_mask=torch.tensor([[False, False, True, True]]),
-        pii_type_masks={
-            "email": torch.tensor([[False, False, True, True]]),
-            "name": torch.tensor([[False, False, True, False]]),
-        },
-        replacement_correct=torch.tensor([[False, False, True, False]]),
-    )
-
-    result = metrics.to_dict()["pii_type_metrics"]
-    assert list(result) == ["email", "name"]
-    assert result["email"] == {
-        "true_positives": 1,
-        "false_negatives": 1,
-        "sample_count": 1,
-        "edit_count": 2,
-        "tpr": 0.5,
-        "fnr": 0.5,
-        "replacement_correct": 1,
-        "replacement_count": 2,
-        "replacement_accuracy": 0.5,
-    }
-    assert result["name"]["true_positives"] == 1
-    assert result["name"]["replacement_accuracy"] == 1.0
+from src.edit_regen.evaluation.regen.masks import _pii_type_masks
 
 
 @pytest.mark.parametrize(
@@ -154,86 +101,195 @@ def test_pii_type_masks_reject_a_type_that_is_half_edited():
         )
 
 
-class _EvaluationCollator:
-    tokenizer = SimpleNamespace(padding_side="left")
+def test_token_spans_keep_each_annotated_pii_apart():
+    """Two occurrences of one type are two PII, not one merged set of tokens."""
+    from src.edit_regen.data.pii_positions import (
+        token_positions_for_spans,
+        token_spans_for_spans,
+    )
 
-    def __init__(self, *, conditioned=False):
-        self.conditioned = conditioned
-
-    def __call__(self, features):
-        del features
-        batch = {
-            "input_ids": torch.tensor([[1, 2, 3], [0, 4, 5]]),
-            "attention_mask": torch.tensor([[1, 1, 1], [0, 1, 1]]),
-            "labels": torch.tensor([[10, 2, 3], [-100, 4, 10]]),
-            "other_fields": {
-                "pii_positions": [
-                    {"email": [1], "phone": [2]},
-                    {"name": [0]},
-                ]
-            },
-        }
-        return batch
+    offsets = [(0, 4), (4, 8), (9, 13), (13, 17), (18, 20)]
+    annotations = {"EMAIL": [(0, 8), (9, 17)], "TIME": [(18, 20)]}
+    grouped = token_spans_for_spans(offsets, annotations)
+    assert grouped == {"EMAIL": [[0, 1], [2, 3]], "TIME": [[4]]}
+    # The flattened view stays exactly the union of the grouped one, so the
+    # masks and the spans cannot disagree about which tokens are annotated.
+    flat = token_positions_for_spans(offsets, annotations)
+    for key, spans in grouped.items():
+        assert sorted({p for span in spans for p in span}) == flat[key]
 
 
-class _EvaluationModel:
-    copy_token_id = 10
+def test_token_spans_merge_annotations_that_share_a_token():
+    """One token cannot be two detections, so overlapping spans are one PII."""
+    from src.edit_regen.data.pii_positions import token_spans_for_spans
 
-    def __init__(self, *, conditioned=False):
-        self.conditioned = conditioned
+    offsets = [(0, 4), (4, 8)]
+    assert token_spans_for_spans(offsets, {"EMAIL": [(0, 6), (5, 8)]}) == {
+        "EMAIL": [[0, 1]]
+    }
 
-    def get_output_embeddings(self):
-        return SimpleNamespace(out_features=10)
+
+@pytest.mark.parametrize(
+    ("padding_side", "valid_mask", "expected"),
+    [
+        ("left", [[True] * 4, [False, False, True, True]], [(0, (0, 1)), (1, (2,))]),
+        ("right", [[True] * 4, [True, True, False, False]], [(0, (0, 1)), (1, (0,))]),
+    ],
+)
+def test_pii_type_spans_align_with_padding(padding_side, valid_mask, expected):
+    from src.edit_regen.evaluation.regen.masks import _pii_type_spans
+
+    spans = _pii_type_spans(
+        batch={"other_fields": {"pii_spans": [{"EMAIL": [[0, 1]]}, {"EMAIL": [[0]]}]}},
+        valid_mask=torch.tensor(valid_mask),
+        padding_side=padding_side,
+        keep_types={"EMAIL"},
+    )
+    assert spans == {"EMAIL": expected}
+
+
+def test_pii_type_spans_require_the_dataset_to_emit_them():
+    from src.edit_regen.evaluation.regen.masks import _pii_type_spans
+
+    with pytest.raises(ValueError, match="pii_spans"):
+        _pii_type_spans(
+            batch={"other_fields": {"pii_positions": [{"EMAIL": [0]}]}},
+            valid_mask=torch.tensor([[True, True]]),
+            padding_side="right",
+            keep_types={"EMAIL"},
+        )
+
+
+def test_a_pii_counts_only_when_all_of_its_tokens_are_detected():
+    """Three tokens of a four-token PII is a miss, not three quarters of a hit."""
+    from src.edit_regen.evaluation.regen.gate import _covered_spans
+
+    predicted_edit = torch.tensor([[[True], [True], [True], [False]]])
+    assert _covered_spans(
+        [(0, (0, 1, 2, 3))], predicted_edit=predicted_edit
+    ).tolist() == [0]
+    assert _covered_spans(
+        [(0, (0, 1, 2))], predicted_edit=predicted_edit
+    ).tolist() == [1]
+    assert _covered_spans([], predicted_edit=predicted_edit).tolist() == [0]
+
+
+def test_false_positives_count_predicted_runs_that_touch_no_annotated_pii():
+    from src.edit_regen.evaluation.regen.gate import _false_positive_runs
+
+    valid_mask = torch.tensor([[True] * 6])
+    edit_mask = torch.tensor([[False, True, True, False, False, False]])
+
+    def runs(predicted):
+        return _false_positive_runs(
+            predicted_edit=torch.tensor(predicted).unsqueeze(-1),
+            valid_mask=valid_mask,
+            edit_mask=edit_mask,
+        ).tolist()
+
+    # One run over the PII, one over copy tokens: only the second is spurious.
+    assert runs([[False, True, True, False, True, False]]) == [1]
+    # A run covering only part of the PII is already a false negative; charging
+    # precision for the same miss would double count one mistake.
+    assert runs([[False, True, False, False, False, False]]) == [0]
+    # Nor does spilling out of the PII into neighbouring copy tokens add one.
+    assert runs([[False, True, True, True, False, False]]) == [0]
+    assert runs([[False, False, False, False, False, False]]) == [0]
+
+
+class _GateStub:
+    """A gate whose verdict per token is fixed, so the scoring is what is tested."""
+
+    training = False
+    copy_token_id = 100
+
+    def __init__(self, logits):
+        self._logits = logits
 
     def eval(self):
         return self
 
-    def generate(self, **kwargs):
-        del kwargs
-        edit_mask = torch.tensor([[False, False, True], [False, True, False]])
-        return SimpleNamespace(edit_mask=edit_mask, sequences=[[1, 2, 9], [4, 5]])
+    def train(self, mode=True):
+        return self
+
+    def forward_backbone(self, input_ids, attention_mask):
+        return self._logits
+
+    def copy_gate(self, hidden):
+        return hidden
+
+    def get_output_embeddings(self):
+        return SimpleNamespace(out_features=100)
 
 
-def test_gate_evaluator_reports_per_type_recall():
-    metrics = evaluate_regen_copy_gate(
-        model=_EvaluationModel(),
-        dataset=[0, 1],
-        collator=_EvaluationCollator(),
-        device="cpu",
-        batch_size=2,
-        dataloader_num_workers=0,
-        show_progress=False,
-    ).to_dict()
+class _PassthroughCollator:
+    """Collate already-padded rows, keeping the annotations the masks need."""
 
-    assert metrics["pii_type_metrics"]["email"]["tpr"] == 0.0
-    assert metrics["pii_type_metrics"]["phone"]["tpr"] == 1.0
-    assert "replacement_accuracy" not in metrics["pii_type_metrics"]["phone"]
+    tokenizer = SimpleNamespace(padding_side="right")
 
-
-def test_conditioned_evaluator_scores_the_gate_only():
-    metrics = evaluate_profile_conditioned_regen(
-        model=_EvaluationModel(conditioned=True),
-        dataset=[0, 1],
-        collator=_EvaluationCollator(conditioned=True),
-        device="cpu",
-        batch_size=2,
-        dataloader_num_workers=0,
-        show_progress=False,
-    ).to_dict()
-    # Same-value catalog tasks cannot score variable-length replacements, so
-    # only the gate is reported; phase=paired scores regeneration end to end.
-    assert metrics["pii_type_metrics"]["email"]["tpr"] == 0.0
-    assert metrics["pii_type_metrics"]["phone"]["tpr"] == 1.0
-    assert metrics["replacement_accuracy"] is None
-    assert "replacement_accuracy" not in metrics["pii_type_metrics"]["phone"]
+    def __call__(self, features):
+        return {
+            "input_ids": torch.tensor([f["input_ids"] for f in features]),
+            "attention_mask": torch.ones(
+                (len(features), len(features[0]["input_ids"])), dtype=torch.long
+            ),
+            "labels": torch.tensor([f["labels"] for f in features]),
+            "other_fields": {
+                "pii_positions": [f["pii_positions"] for f in features],
+                "pii_spans": [f["pii_spans"] for f in features],
+            },
+        }
 
 
-def test_each_evaluation_task_has_a_distinct_output_path(tmp_path):
-    checkpoint = "models/smoke/run/model.pth"
-    local = _output_path(str(tmp_path), "model", checkpoint, "local_task")
-    remote = _output_path(str(tmp_path), "model", checkpoint, "remote_task")
-    assert local.name == "local_task_copy_edit_metrics.json"
-    assert remote.name == "remote_task_copy_edit_metrics.json"
-    assert local != remote
-    with pytest.raises(ValueError, match="named by its dataset task"):
-        _output_path(str(tmp_path), "model", checkpoint, "")
+def test_gate_scoring_counts_whole_pii_and_spurious_runs():
+    """Two documents, one PII each: one found in full, one missing a token.
+
+    Document 0 holds a three-token EMAIL at 1..3 and the gate marks only 1 and
+    2, so the EMAIL is a false negative even though two thirds of it was found
+    -- the old token-level score called that two true positives and one false
+    negative. It also edits token 5, a copy target adjacent to nothing
+    annotated, which is the one false positive. Document 1's two-token EMAIL is
+    marked in full and is the one true positive.
+    """
+    from src.edit_regen.evaluation.regen.gate import evaluate_gate_model
+
+    copy_id = _GateStub.copy_token_id
+    dataset = [
+        {
+            "input_ids": [1, 2, 3, 4, 5, 6],
+            "labels": [copy_id, 2, 3, 4, copy_id, copy_id],
+            "pii_positions": {"EMAIL": [1, 2, 3]},
+            "pii_spans": {"EMAIL": [[1, 2, 3]]},
+        },
+        {
+            "input_ids": [1, 2, 3, 4, 5, 6],
+            "labels": [copy_id, copy_id, 3, 4, copy_id, copy_id],
+            "pii_positions": {"EMAIL": [2, 3]},
+            "pii_spans": {"EMAIL": [[2, 3]]},
+        },
+    ]
+    edit, copy = -3.0, 3.0
+    logits = torch.tensor(
+        [
+            [[copy], [edit], [edit], [copy], [copy], [edit]],
+            [[copy], [copy], [edit], [edit], [copy], [copy]],
+        ]
+    )
+
+    result = evaluate_gate_model(
+        model=_GateStub(logits), dataset=dataset, collator=_PassthroughCollator(),
+        device="cpu", batch_size=2, show_progress=False,
+    )
+    row = result["thresholds"][0]
+    assert (row["true_positives"], row["false_negatives"]) == (1, 1)
+    assert row["recall"] == 0.5
+    # The run over tokens 1..2 partly covers an annotated EMAIL, so it is not
+    # charged again here; only the lone run on token 5 is spurious.
+    assert row["false_positives"] == 1
+    assert row["precision"] == 0.5
+    # fpr stays a token rate: one of the seven copy-target tokens was edited.
+    assert row["false_positive_tokens"] == 1
+    assert row["fpr"] == pytest.approx(1 / 7)
+    types = row["pii_type_metrics"]["EMAIL"]
+    assert (types["true_positives"], types["false_negatives"]) == (1, 1)
+    assert types["edit_count"] == 2 and types["sample_count"] == 2

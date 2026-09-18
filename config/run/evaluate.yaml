@@ -3,7 +3,7 @@
 # it, and pass the same experiment_name= if a script injected one: the
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
-#   python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate ...
+#   python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=detection ...
 #   python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m ...
 
 defaults:
@@ -19,39 +19,33 @@ evaluation:
   # adapter, which is occasionally what you want and never what you want by
   # accident.
   allow_untrained_initialization: false
-
-  # ReGen (python -m src.edit_regen.evaluate).
-  # regen      copy/edit gate metrics on a catalog task
-  # gate       source-coordinate detection metrics over a threshold grid
-  # paired     gate metrics plus variable-length regeneration on a paired cache
-  # detection  fixed-threshold detection across the transfer benchmarks,
-  #            and over the AI4Privacy tasks when evaluation.tasks names them
-  phase: regen
-  # A task from config/tasks/regen_eval.yaml; required for phase=regen.
-  dataset_task: null
   output_dir: evaluation_outputs
   seed: 42
-  batch_size: 16
-  dataloader_num_workers: 1
-  copy_threshold: 0.5
-  num_samples: null
-  # Detection phases. A threshold grid is only meaningful on the validation
-  # task; the frozen holdout runs at 0.5, or at a threshold selected on
-  # validation and frozen into selection_json.
+
+  # ReGen (python -m src.edit_regen.evaluate): PII detection, scored over whole
+  # annotated spans at the gate's original source positions. Nothing here
+  # scores what the editor writes.
+  # detection  fixed-threshold detection across the transfer benchmarks, and
+  #            over the AI4Privacy tasks when evaluation.tasks names them
+  # gate       one AI4Privacy task over a threshold grid, selecting a
+  #            threshold on English validation only
+  phase: detection
+  # phase=gate: the AI4Privacy task to score -- English validation by default,
+  # or the frozen 10k holdout.
+  dataset_task: null
+  # phase=detection: the tasks to score; null is the five transfer benchmarks.
+  tasks: null
+  # A threshold grid is only meaningful on the validation task; every other
+  # task runs at 0.5, or at the threshold a phase=gate run selected and froze
+  # into selection_json.
   thresholds: [0.5]
   selection_json: null
-  tasks: null
-  # Variable-length regeneration on a paired cache (phase=paired).
-  paired_cache: null
-  paired_num_samples: 256
-
-  # Per-run artifact directory: per-record Arrow counters, a provenance
-  # manifest, the report's CSV tables, and REPORT_INSTRUCTIONS.md. Reports are
-  # written from these rather than from Slurm logs. Set to null to disable; the
-  # <task>_*_metrics.json is written either way.
-  artifact_dir: ${evaluation.output_dir}/artifacts
+  # Cap a task's records; refused on the holdout, whose membership is pinned.
+  num_samples: null
+  batch_size: 16
+  dataloader_num_workers: 1
   # Hashing a multi-GB checkpoint costs ~10-30s per task; false for smoke runs.
-  artifact_checkpoint_sha256: true
+  checkpoint_sha256: true
 
   # Profile LM: sampling from the model's own prior, so there is no dataset
   # task -- the held-out split is only the reference cohort every rate is

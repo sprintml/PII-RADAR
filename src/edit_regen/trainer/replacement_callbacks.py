@@ -1,13 +1,18 @@
-"""In-loop validation for span replacement, on rank zero at a fixed cadence.
+"""In-loop validation for the ReGen recipes, on rank zero at a fixed cadence.
 
 The span objective has no aligned token targets, so the Hugging Face
 evaluation loop cannot score it. :class:`ReplacementValidationCallback` runs
 the detection benchmark, selects the saved checkpoint on it, and records the
-replacement diagnostic beside it. Both land in ``validation.jsonl`` in full
+gold-span CTC diagnostic beside it. Both land in ``validation.jsonl`` in full
 and in W&B as the ``valid_detect``/``valid_replace`` metric groups; only a
 collapse warning reaches the console. Detection is scored over the PII the
 editor targets -- the benchmark's other annotated types are PII it is trained
 to copy, reported as off-target edits instead of missed ones.
+
+The diagnostic is the only place replacement quality is measured at all:
+evaluation proper (``src.edit_regen.evaluate``) scores detection alone. It
+decodes the *gold* edit spans from one pass, so a weak gate cannot mask a
+working decoder or vice versa, and it is a training signal, not a benchmark.
 
 Rank zero does the work inside :func:`main_process_call`, so peers wait there
 rather than entering the next backward pass, and a reporting failure reaches
@@ -17,20 +22,23 @@ every rank instead of stranding them at a later collective.
 from __future__ import annotations
 
 import json
+from collections import Counter, defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import torch
+from torch.utils.data import DataLoader, Subset
 from transformers import TrainerCallback
 
 from src.edit_regen.evaluation.regen.gate import (
+    MODEL_INPUT_KEYS,
     VALIDATION_TASK,
     evaluate_gate_model,
     load_gate_dataset,
 )
-from src.edit_regen.evaluation.regen.replacement import (
-    evaluate_gold_span_replacement,
-)
 from src.edit_regen.models.checkpoints import save_model_checkpoint
+from src.edit_regen.models.regen import collapse_ctc
 from src.edit_regen.runtime.distributed import main_process_call
 from src.edit_regen.trainer.reporting import (
     log_validation_metrics,
@@ -58,14 +66,108 @@ _BROADCAST_STATE = (
 )
 
 
-def replacement_metadata(model) -> dict[str, Any]:
-    """Describe the objective a checkpoint was trained under (the sidecar contract)."""
-    return {
-        "objective": "single-pass-expanded-ctc-v1",
-        "upsample_factor": int(model.upsample_factor),
-        "blank_token_id": int(model.slot_token_id),
-        "decoder": "greedy-ctc-collapse",
-    }
+def source_mask(model, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+    """The columns of the source document, which spans are measured in.
+
+    The text-conditioned ReGen carries the profile in the same row and marks the
+    document itself; every other ReGen's row is the document.
+    """
+    document_mask = getattr(model, "document_mask", None)
+    if callable(document_mask):
+        return document_mask(inputs["input_ids"], inputs["attention_mask"])
+    return inputs["attention_mask"]
+
+
+def token_edit_distance(predicted: Sequence[int], target: Sequence[int]) -> int:
+    """Exact Levenshtein distance with O(min(lengths)) auxiliary memory."""
+    if len(predicted) < len(target):
+        predicted, target = target, predicted
+    previous = list(range(len(target) + 1))
+    for i, token in enumerate(predicted, 1):
+        current = [i]
+        for j, reference in enumerate(target, 1):
+            current.append(min(current[-1] + 1, previous[j] + 1,
+                               previous[j - 1] + (token != reference)))
+        previous = current
+    return previous[-1]
+
+
+@torch.inference_mode()
+def evaluate_gold_span_replacement(*, model, dataset, collator, device,
+                                   num_samples=32, batch_size=8):
+    """Diagnose replacement learning given GOLD spans.
+
+    Besides the aggregate counters, every span is tallied under its
+    ``pii_type`` (a profile field in the training caches) in ``per_field``:
+    ``exact`` compares the decoded *text* to the target's, so a non-canonical
+    BPE segmentation of the right string is not an error; ``changed_spans`` and
+    ``exact_changed`` leave out spans whose target equals the source, which are
+    copy-through targets that read as solved from step one; ``length_match`` is
+    the decoded token count equalling the target's. ``ctc_loss`` is the
+    cohort's mean-per-target-token replacement loss.
+    """
+    blank_token_id = int(model.slot_token_id)
+    data = Subset(dataset, range(min(num_samples, len(dataset))))
+    was_training = model.training
+    model.eval()
+    counts = dict(spans=0, empty_spans=0, exact_spans=0, blank_slots=0,
+                  slots=0, target_tokens=0, output_tokens=0, edit_distance=0)
+    per_field: dict[str, Counter] = defaultdict(Counter)
+    loss_total, loss_tokens = 0.0, 0
+    examples = []
+    decode = collator.tokenizer.decode
+    try:
+        for batch in DataLoader(data, batch_size=batch_size, collate_fn=collator):
+            inputs = {k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS}
+            hidden = model.forward_backbone(**inputs)
+            source = source_mask(model, inputs)
+            loss, tokens = model.replacement_loss(hidden, source, batch["edit_spans"])
+            loss_total += float(loss) * tokens
+            loss_tokens += tokens
+            unembedding = model.get_output_embeddings()
+            for row, spans in enumerate(batch["edit_spans"]):
+                for span in spans:
+                    start, end = model.span_bounds(
+                        source[row], int(span["source_start"]), int(span["source_end"])
+                    )
+                    frames = model.expand_frames(hidden[row, start:end])
+                    slots = unembedding(frames).argmax(-1).tolist()
+                    output = collapse_ctc(slots, blank_token_id)
+                    target = list(span["target_ids"])
+                    counts["spans"] += 1
+                    counts["empty_spans"] += not output
+                    counts["exact_spans"] += output == target
+                    counts["blank_slots"] += slots.count(blank_token_id)
+                    counts["slots"] += len(slots)
+                    counts["target_tokens"] += len(target)
+                    counts["output_tokens"] += len(output)
+                    counts["edit_distance"] += token_edit_distance(output, target)
+
+                    field = str(span["pii_type"])
+                    predicted_text, target_text = decode(output).strip(), decode(target).strip()
+                    changed = inputs["input_ids"][row, start:end].tolist() != target
+                    exact = predicted_text == target_text
+                    tally = per_field[field]
+                    tally["spans"] += 1
+                    tally["changed_spans"] += changed
+                    tally["exact"] += exact
+                    tally["exact_changed"] += exact and changed
+                    tally["length_match"] += len(output) == len(target)
+                    tally["output_tokens"] += len(output)
+                    tally["target_tokens"] += len(target)
+                    if len(examples) < 8:
+                        examples.append({"type": field, "target": target_text, "prediction": predicted_text})
+    finally:
+        model.train(was_training)
+    return {"scope": "gold-span-replacement-diagnostic", **counts,
+            "empty_span_fraction": counts["empty_spans"] / max(counts["spans"], 1),
+            "exact_span_rate": counts["exact_spans"] / max(counts["spans"], 1),
+            "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
+            "output_target_length_ratio": counts["output_tokens"] / max(counts["target_tokens"], 1),
+            "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
+            "ctc_loss": loss_total / max(loss_tokens, 1),
+            "per_field": {field: dict(tally) for field, tally in sorted(per_field.items())},
+            "examples": examples}
 
 
 def _compact(row: dict[str, Any]) -> dict[str, Any]:
@@ -73,15 +175,25 @@ def _compact(row: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in row.items() if key not in per_type}
 
 
-class _PeriodicValidationCallback(TrainerCallback):
-    """Run ``_validate`` on rank zero at step 1, every ``every`` steps, and at the end.
+class ReplacementValidationCallback(TrainerCallback):
+    """Validate detection, select the checkpoint, and warn on collapse.
 
-    ``_validate`` returns the attributes to broadcast back onto every rank, so
-    state that decides later behaviour (a best score, a warning count) stays
-    identical across ranks.
+    Runs on rank zero at step 1, every ``every`` steps, and at the end of
+    training. The state that decides later behaviour (the best score, the
+    collapse counters) is broadcast back onto every rank so it stays identical
+    across them.
     """
 
-    def __init__(self, *, paired_dataset, every: int, samples: int) -> None:
+    def __init__(
+        self,
+        data_args,
+        *,
+        paired_dataset,
+        every: int,
+        samples: int,
+        diagnostic_samples: int = 32,
+        replacement: bool = True,
+    ) -> None:
         if int(every) <= 0 or int(samples) <= 0:
             raise ValueError("Validation cadence and sample count must be positive")
         self.every = int(every)
@@ -90,6 +202,17 @@ class _PeriodicValidationCallback(TrainerCallback):
         self.trainer = None
         self._last_step: int | None = None
         self._force_validation = False
+        self.data_args = data_args
+        # A detection-only run leaves frame_expand at its identities, so the
+        # CTC diagnostic would score a head nothing trains -- and its empty-span
+        # collapse warning would fire on every validation for the whole run.
+        self.replacement = bool(replacement)
+        self.diagnostic_samples = int(diagnostic_samples)
+        self.best_f1 = -1.0
+        self.bad_gate_count = 0
+        self.bad_replacement_count = 0
+        self.last_health: dict[str, Any] | None = None
+        self.quality_warnings: list[dict[str, Any]] = []
 
     def on_step_end(self, args, state, control, **kwargs):
         if state.global_step == self._last_step:
@@ -113,36 +236,6 @@ class _PeriodicValidationCallback(TrainerCallback):
         if self.trainer is None:
             raise RuntimeError(f"{type(self).__name__} needs its trainer")
         return self.trainer.accelerator.unwrap_model(self.trainer.model)
-
-    def _validate(self, args, state) -> dict[str, Any]:
-        raise NotImplementedError
-
-
-class ReplacementValidationCallback(_PeriodicValidationCallback):
-    """Validate detection, select the checkpoint, and warn on collapse."""
-
-    def __init__(
-        self,
-        data_args,
-        *,
-        paired_dataset,
-        every: int,
-        samples: int,
-        diagnostic_samples: int = 32,
-        replacement: bool = True,
-    ) -> None:
-        super().__init__(paired_dataset=paired_dataset, every=every, samples=samples)
-        self.data_args = data_args
-        # A detection-only run leaves frame_expand at its identities, so the
-        # CTC diagnostic would score a head nothing trains -- and its empty-span
-        # collapse warning would fire on every validation for the whole run.
-        self.replacement = bool(replacement)
-        self.diagnostic_samples = int(diagnostic_samples)
-        self.best_f1 = -1.0
-        self.bad_gate_count = 0
-        self.bad_replacement_count = 0
-        self.last_health: dict[str, Any] | None = None
-        self.quality_warnings: list[dict[str, Any]] = []
 
     def _validate(self, args, state) -> dict[str, Any]:
         trainer = self.trainer
@@ -208,9 +301,9 @@ class ReplacementValidationCallback(_PeriodicValidationCallback):
             self.best_f1 = selected["f1"]
             snapshot = root / "best_validation"
             save_model_checkpoint(model, snapshot)
-            (snapshot / "replacement_objective.json").write_text(
-                json.dumps(replacement_metadata(model), indent=2)
-            )
+            # The frozen threshold a holdout run carries in as
+            # evaluation.selection_json; the checkpoint's own metadata records
+            # the objective it was trained under.
             (snapshot / "selection.json").write_text(
                 json.dumps(
                     {**result, "selected_threshold": selected["copy_threshold"]},
@@ -255,5 +348,6 @@ __all__ = [
     "EMPTY_REPLACEMENT_FRACTION",
     "MONITOR_THRESHOLDS",
     "ReplacementValidationCallback",
-    "replacement_metadata",
+    "evaluate_gold_span_replacement",
+    "token_edit_distance",
 ]

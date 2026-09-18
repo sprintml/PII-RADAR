@@ -270,10 +270,8 @@ Because there are no aligned token targets, the Hugging Face evaluation loop
 cannot score this recipe. `trainer/regen=base` instead runs
 source-coordinate detection on AI4Privacy English validation every
 `trainer.replacement_eval_steps` steps and writes the best eligible checkpoint
-to `<output_dir>/best_validation` with a `replacement_objective.json` sidecar
-recording the objective, upsample factor and decoder; the run's final
-`model.pth` gets the same sidecar, so the benchmarks score it under the same
-refusal. A threshold whose FPR is at least 0.98 or
+to `<output_dir>/best_validation` with a `selection.json` recording the
+threshold it selected. A threshold whose FPR is at least 0.98 or
 whose recall is at most 0.005 is a failed detector and is never eligible, even
 when its F1 is high on a PII-dense benchmark. A persistent gate or empty
 replacement collapse never truncates the run; each one is appended to
@@ -281,43 +279,40 @@ replacement collapse never truncates the run; each one is appended to
 `copy_loss`, `edit_loss`, `ctc_loss`, `gate_precision`, `gate_recall` and
 `gate_fpr`, with no decoded prediction tables.
 
-Evaluate a trained checkpoint with `evaluation.phase`:
+Evaluate a trained checkpoint with `evaluation.phase`. Both phases score
+detection only -- whether the gate marks each annotated PII in full -- and
+neither decodes a replacement:
 
 ```bash
+# Fixed-threshold detection across the five transfer benchmarks (the default).
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+
+# One task at a time, so a sweep can run one GPU per benchmark. The AI4Privacy
+# tasks score under this phase too, but only when named.
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+  'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+
 # Detection over a threshold grid, on the validation task only.
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
-
-# Detection plus end-to-end variable-length regeneration.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
-  evaluation.phase=paired \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
-  evaluation.paired_cache=data/profile_conditioned_500k/dclm_500k_v5
-
-# Fixed-threshold detection across the transfer benchmarks.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
-  evaluation.phase=detection \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
-
-# One task at a time, so a sweep can run one GPU per benchmark. AI4Privacy
-# scores under this phase too, but only when it is named.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
-  evaluation.phase=detection \
-  'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 ```
 
-`phase=paired` reads the checkpoint's `replacement_objective.json` and refuses
-to decode with a different objective or upsample factor than the one it was
-trained under. A threshold grid is rejected on any task but English
-validation; the frozen 10k holdout runs at 0.5, or at a threshold selected on
-validation and passed as `evaluation.selection_json`, over all 10,000 records.
-`evaluation.tasks` defaults to the five transfer benchmarks and also accepts
-the three AI4Privacy tasks (English validation, the frozen English 10k holdout,
-and the six-language validation set); `phase=detection` reports a fixed
-threshold on all of them and selects on none.
+`bash_scripts/regen_detection_multigpu.bash experiment_name=<run>` runs the
+whole sweep, one task per allocated GPU. A threshold grid is rejected on any
+task but English validation; the frozen 10k holdout runs at 0.5, or at a
+threshold selected on validation and passed as `evaluation.selection_json`,
+over all 10,000 records. `evaluation.tasks` defaults to the five transfer
+benchmarks and also accepts the three AI4Privacy tasks (English validation,
+the frozen English 10k holdout, and the six-language validation set);
+`phase=detection` reports a fixed threshold on all of them and selects on none.
+Every task writes `<task>_<phase>_metrics.json` under `evaluation.output_dir`:
+per-threshold precision, recall, F1 and token FPR, per-type recall over the
+targeted PII, per-type edit rates over the PII the editor copies, and the
+checkpoint's path, SHA-256 and metadata.
 
 ### Documents with nothing to rewrite
 
@@ -595,36 +590,9 @@ worth knowing before launching a long job:
 
 ## Other commands
 
-Precomputation and evaluation take the same selections:
-
 ```bash
 # The 10.67M profile pool every recipe draws its profiles from.
 bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
-
-python -m src.edit_regen.evaluate \
-  preset=regen/text_profile_ctc \
-  evaluation.dataset_task=privasis_zero_vanilla_validation
-
-python -m src.edit_regen.evaluate \
-  preset=regen/text_profile_ctc \
-  evaluation.dataset_task=ai4privacy_pii_masking_300k_english_validation
-```
-
-Each ReGen evaluation writes both the machine-readable
-`<task>_*_metrics.json` under `evaluation.output_dir` and an artifact directory
-under `evaluation.artifact_dir` (default `${evaluation.output_dir}/artifacts`)
-holding per-record Arrow counters, a provenance manifest, the report's CSV
-tables and `REPORT_INSTRUCTIONS.md`. Reports are written from the artifacts.
-Set `evaluation.artifact_dir=null` to skip them, or
-`evaluation.artifact_checkpoint_sha256=false` to skip hashing a multi-gigabyte
-checkpoint on a smoke run. The CSV phase needs no GPU and can be re-run:
-
-```bash
-python -m src.edit_regen.evaluation.regen metrics \
-  --run-dir evaluation_outputs/artifacts/<run>/<task>
-
-python -m src.edit_regen.evaluation.regen report \
-  --root evaluation_outputs/artifacts
 ```
 
 For what the models, datasets, and evaluators actually do at runtime — cache

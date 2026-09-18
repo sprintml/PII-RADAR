@@ -1,6 +1,5 @@
 """Trainer for the ReGen recipes: per-component optimizer groups and the adapter checkpoint."""
 
-import json
 from pathlib import Path
 
 import torch
@@ -12,7 +11,6 @@ from src.edit_regen.models.checkpoints import (
 )
 
 from .regen import ReGenTrainer
-from .replacement_callbacks import replacement_metadata
 
 
 class ProfileConditionedReGenTrainer(ReGenTrainer):
@@ -132,18 +130,3 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
                 self.state.best_model_checkpoint,
                 model=self.model_wrapped,
             )
-
-    def finalize_training_artifacts(self, checkpoint_path) -> Path:
-        """Write the objective sidecar beside the run's final checkpoint.
-
-        The validation snapshot gets one from ``_PeriodicValidationCallback``,
-        and evaluation reads it to refuse decoding a checkpoint under a
-        different objective or upsample factor than it was trained under. The
-        final checkpoint is the one the benchmarks score, so it carries the
-        same sidecar instead of falling through that check unchecked.
-        """
-        sidecar = Path(checkpoint_path).parent / "replacement_objective.json"
-        sidecar.write_text(
-            json.dumps(replacement_metadata(self._adapter_model()), indent=2)
-        )
-        return sidecar

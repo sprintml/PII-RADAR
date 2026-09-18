@@ -101,7 +101,6 @@ def test_spy_substitutes_placeholders_and_aligns_exact_spans(
         == TEN_M_PROFILE_SCHEMA.serialization
     )
     assert dataset.annotation_source == "placeholder_substitution"
-    assert dataset.same_value_targets is True
 
     record = dataset.samples[0]
     text = record["text"]

@@ -1,8 +1,9 @@
-"""Detection and variable-length regeneration evaluation phases.
+"""The detection evaluation phases: one checkpoint, one or more benchmark tasks.
 
 Detection benchmarks annotate spans, not aligned alternative profiles, so the
-gate metrics are the meaningful ones. Three rules are load bearing and are
-enforced here rather than left to the caller:
+gate metrics are the only ones measured; nothing here decodes what the editor
+would write. Three rules are load bearing and are enforced here rather than
+left to the caller:
 
 * A threshold grid is only computed on the AI4Privacy English validation task.
 * The frozen 10k holdout runs at 0.5, or at a threshold already selected on
@@ -17,6 +18,7 @@ carried in from a selection artifact, and selects nothing itself.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,7 +27,6 @@ from typing import Any
 from src.edit_regen.config import args_from_config
 from src.edit_regen.models import resolve_model_checkpoint
 
-from .configured import _file_sha256, load_evaluation_model
 from .gate import (
     DETECTION_ELIGIBLE_TASKS,
     DETECTION_TASKS,
@@ -36,16 +37,84 @@ from .gate import (
     select_validation_threshold,
     validate_thresholds,
 )
-from .replacement import (
-    evaluate_regeneration_model,
-    resolve_replacement_configuration,
-)
 
+DETECTION_PHASES = ("gate", "detection")
 # Records carrying targeted PII that the frozen holdout pins. Its manifest also
 # pins the edit-free documents in the same prefix, so the task is larger than
 # this and is checked against the manifest rather than against a total.
 HOLDOUT_RECORD_COUNT = 10_000
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+
+def load_evaluation_model(
+    config,
+    *,
+    model_args,
+    training_args,
+    target_ckpt_path: str | None,
+    seed: int,
+    allow_untrained_initialization: bool = False,
+):
+    """Load the checkpoint under evaluation, in eval mode, on the eval device.
+
+    ``pretrained_ckpt_path`` wins over the preset's warm-start import, so a
+    null ``target_ckpt_path`` would silently evaluate the *untrained*
+    initialization adapter. That mode is occasionally wanted — an untrained
+    copy-gate calibration — so it is available, but only when asked for by
+    name.
+    """
+    from src.edit_regen.config import (
+        decoder_lora_config_from_config,
+        trainable_components_config_from_config,
+    )
+    from src.edit_regen import models
+    from src.edit_regen.runtime import model_device, set_seed
+
+    if target_ckpt_path is not None:
+        model_args.pretrained_ckpt_path = target_ckpt_path
+    elif not allow_untrained_initialization:
+        raise ValueError(
+            "evaluation.target_ckpt_path is null, which would evaluate the "
+            "untrained initialization adapter. Set a checkpoint, or set "
+            "evaluation.allow_untrained_initialization=true to mean it."
+        )
+
+    regen_heads = str(model_args.llm_name).startswith((
+        "non_conditioned_regen_",
+        "text_profile_conditioned_regen_",
+    ))
+    set_seed(int(seed))
+    model_kwargs = {}
+    if regen_heads:
+        model_kwargs = {
+            "decoder_lora_config": decoder_lora_config_from_config(config),
+            "trainable_components_config": trainable_components_config_from_config(
+                config
+            ),
+        }
+    model, tokenizer = models.load_model_and_tokenizer(
+        model_args, training_args, **model_kwargs
+    )
+    device = model_device()
+    model = model.to(device)
+    try:
+        model.gradient_checkpointing_disable()
+    except Exception:
+        pass
+    model.eval()
+    model.config.use_cache = True
+    return model, tokenizer, device
+
+
+def _file_sha256(path: str | Path) -> str | None:
+    candidate = Path(path)
+    if not candidate.is_file():
+        return None
+    digest = hashlib.sha256()
+    with candidate.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _hydra_overrides() -> list[str] | None:
@@ -69,7 +138,7 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
         "record_manifest", "record_manifest_header",
         "conditioning_profile_serialization", "conditioning_profile_fields",
         "conditioning_profiles_path", "profile_seed",
-        "same_value_targets", "targeted_pii_types",
+        "targeted_pii_types",
     )
     metadata = {"task": task, "sample_count": len(dataset)}
     for field in fields:
@@ -79,7 +148,7 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
 
 
 def _write_result(path: Path, result: dict[str, Any]) -> None:
-    """Publish one result atomically, so a later phase cannot truncate it."""
+    """Publish one result atomically, so a crash cannot leave a truncated file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
@@ -131,12 +200,12 @@ def _verify_selection(
 def evaluate_detection_phase(
     config, *, phase: str, output_dir: str | Path, target_ckpt_path: str | None,
     dataset_task: str | None, tasks: Sequence[str] | None, thresholds: Sequence[float],
-    selection_json: str | None, num_samples: int | None, batch_size: int, seed: int,
-    paired_cache: str | None, paired_num_samples: int | None,
-    allow_untrained_initialization: bool, artifact_checkpoint_sha256: bool = True,
+    selection_json: str | None, num_samples: int | None, batch_size: int,
+    dataloader_num_workers: int = 0, seed: int,
+    allow_untrained_initialization: bool, hash_checkpoint: bool = True,
 ) -> list[Path]:
     """Run one detection phase and return the result paths it wrote."""
-    if phase not in {"gate", "paired", "detection"}:
+    if phase not in DETECTION_PHASES:
         raise ValueError(f"Unknown detection phase {phase!r}")
     if phase == "detection":
         requested = tuple(tasks) if tasks else DETECTION_TASKS
@@ -162,8 +231,6 @@ def evaluate_detection_phase(
             f"{HOLDOUT_TASK} is pinned by its membership manifest; "
             "evaluation.num_samples would resample it"
         )
-    if phase == "paired" and not paired_cache:
-        raise ValueError("phase=paired requires evaluation.paired_cache")
 
     selection = (
         json.loads(Path(selection_json).read_text()) if selection_json else None
@@ -180,7 +247,7 @@ def evaluate_detection_phase(
     )
     checkpoint_sha256 = (
         _file_sha256(checkpoint_path)
-        if artifact_checkpoint_sha256 and checkpoint_path is not None
+        if hash_checkpoint and checkpoint_path is not None
         else None
     )
     if selection is not None:
@@ -188,10 +255,6 @@ def evaluate_detection_phase(
             selection, checkpoint_path=checkpoint_path, model=model, seed=seed,
             checkpoint_sha256=checkpoint_sha256,
         )
-
-    decoder = resolve_replacement_configuration(
-        model=model, checkpoint_path=checkpoint_path
-    )
 
     root = Path(output_dir)
     written: list[Path] = []
@@ -216,22 +279,22 @@ def evaluate_detection_phase(
                 )
         result = evaluate_gate_model(
             model=model, dataset=dataset, collator=collator, device=device,
-            batch_size=batch_size, thresholds=resolved,
+            batch_size=batch_size, dataloader_num_workers=dataloader_num_workers,
+            thresholds=resolved,
         )
         result.update({
             "schema_version": SCHEMA_VERSION,
             "phase": phase,
-            "metric_scope": "original-source-token-detection",
+            "metric_scope": "original-source-span-detection",
             "checkpoint_path": checkpoint_path,
             "checkpoint_sha256": checkpoint_sha256,
             "model_metadata": model.checkpoint_metadata(),
             "dataset": _dataset_metadata(dataset, task),
-            "replacement_decoding": {**decoder, "applied": False},
             "seed": seed,
             "selection_json": selection_json,
             "hydra_overrides": _hydra_overrides(),
         })
-        if phase != "detection" and task == VALIDATION_TASK and selection is None:
+        if phase == "gate" and task == VALIDATION_TASK and selection is None:
             result["selected_threshold"] = select_validation_threshold(result)[
                 "copy_threshold"
             ]
@@ -240,46 +303,17 @@ def evaluate_detection_phase(
                 "copy_threshold"
             ]
             result["selection_json_sha256"] = _file_sha256(selection_json)
-        result["paired_regeneration_requested"] = phase == "paired"
 
         path = root / f"{task}_{phase}_metrics.json"
-        # Publish the gate benchmark before the optional regeneration pass, so
-        # a decoder failure cannot lose the detection work.
         _write_result(path, result)
         written.append(path)
-
-        if phase == "paired":
-            from src.edit_regen.data.cache_utils import read_cache_manifest
-            from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
-            from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
-
-            def _paired_failure(message: str) -> None:
-                raise RuntimeError(f"Paired cache at {paired_cache}: {message}")
-
-            # The paired cache is a template cache, which carries the profile
-            # inside its rows the way the model reads it. The cache's own
-            # algorithm is read here only so a mismatch says which generation
-            # it actually holds rather than failing on the schema.
-            if not getattr(model, "profile_prefix", False):
-                _paired_failure("only the text-conditioned ReGen reads a template cache")
-            reader = CachedTextProfileTemplateDataset
-            algorithm = read_cache_manifest(paired_cache, fail=_paired_failure).get("algorithm")
-            if algorithm not in reader.readable_algorithms:
-                _paired_failure(
-                    f"algorithm={algorithm!r}, but this model reads "
-                    f"{list(reader.readable_algorithms)}"
-                )
-            paired = reader(cache_path=paired_cache, split="validation", tokenizer=tokenizer)
-            paired.validate_upsample_factor(model.upsample_factor)
-            result["regeneration"] = evaluate_regeneration_model(
-                model=model, dataset=paired,
-                collator=ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False),
-                device=device, batch_size=batch_size, num_samples=paired_num_samples,
-            )
-            result["replacement_decoding"] = {**decoder, "applied": True}
-            result["paired_cache"] = str(paired_cache)
-            _write_result(path, result)
     return written
 
 
-__all__ = ["HOLDOUT_RECORD_COUNT", "evaluate_detection_phase"]
+__all__ = [
+    "DETECTION_PHASES",
+    "HOLDOUT_RECORD_COUNT",
+    "SCHEMA_VERSION",
+    "evaluate_detection_phase",
+    "load_evaluation_model",
+]

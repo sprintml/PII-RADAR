@@ -7,12 +7,8 @@ from typing import Any
 
 
 _EXPORTS = {
-    "CopyEditMetrics": ".regen",
-    "PIITypeMetrics": ".regen",
-    "ProfileConditionedMetrics": ".regen",
-    "evaluate_configured_regen": ".regen",
-    "evaluate_profile_conditioned_regen": ".regen",
-    "evaluate_regen_copy_gate": ".regen",
+    "evaluate_detection_phase": ".regen",
+    "evaluate_gate_model": ".regen",
     "DEFAULT_NEAR_COLLISION_THRESHOLD": ".generation",
     "DATE_FIELDS": ".generation",
     "DEPENDENCY_PAIRS": ".generation",

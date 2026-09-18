@@ -355,7 +355,7 @@ def _load_reference(overrides: list[str], regen_path: str | Path, device: torch.
         compose_config,
         with_run_model_config,
     )
-    from src.edit_regen.evaluation.regen.configured import load_evaluation_model
+    from src.edit_regen.evaluation.regen.detection import load_evaluation_model
 
     config = compose_config("evaluate", overrides)
     config = with_run_model_config(config, overrides=overrides)

@@ -5,7 +5,6 @@ rates it logs, and the eligibility rule that decides which checkpoint gets
 saved.
 """
 
-import json
 import sys
 from types import SimpleNamespace
 
@@ -16,7 +15,6 @@ from src.edit_regen.trainer.replacement_callbacks import (
     DEGENERATE_FPR,
     DEGENERATE_RECALL,
     ReplacementValidationCallback,
-    replacement_metadata,
 )
 from src.edit_regen.trainer.reporting import (
     ReGenReportBatch,
@@ -105,32 +103,6 @@ def test_reporting_skips_log_events_without_a_training_loss():
     logs = {"eval_loss": 1.0}
     strategy.flush(trainer=trainer, logs=logs)
     assert logs == {"eval_loss": 1.0}
-
-
-def test_sidecar_metadata_records_the_objective_contract():
-    metadata = replacement_metadata(_Model())
-    assert metadata == {
-        "objective": "single-pass-expanded-ctc-v1",
-        "upsample_factor": 2,
-        "blank_token_id": 151643,
-        "decoder": "greedy-ctc-collapse",
-    }
-    # It must round-trip through JSON unchanged; the evaluators hash the file.
-    assert json.loads(json.dumps(metadata)) == metadata
-
-
-def test_the_final_checkpoint_carries_the_same_sidecar(tmp_path):
-    """The benchmarks score <run>/model.pth, not the validation snapshot."""
-    from src.edit_regen.trainer.profile_conditioned_regen import (
-        ProfileConditionedReGenTrainer,
-    )
-
-    model = _Model()
-    trainer = object.__new__(ProfileConditionedReGenTrainer)
-    trainer._adapter_model = lambda: model
-    sidecar = trainer.finalize_training_artifacts(tmp_path / "model.pth")
-    assert sidecar == tmp_path / "replacement_objective.json"
-    assert json.loads(sidecar.read_text()) == replacement_metadata(model)
 
 
 def _callback(**kwargs):

@@ -1,10 +1,10 @@
 """Guard rails for the shared external-PII evaluation dataset base.
 
-`evaluate_configured_regen` reads some dataset metadata with a *filtering* loop
-(`if value not in (None, [], ())`) and the conditioning keys with a *defaulting*
-`getattr`. Hoisting either conditioning attribute, or `source_record_count`,
-into `ExternalPIIEvalDataset` would therefore silently rewrite the frozen
-Privasis metrics JSON. These tests pin that.
+The detection phases record dataset provenance with a `hasattr` loop over a
+fixed field list, so an attribute the base class declares appears in every
+corpus's metrics JSON whether or not the corpus has a value for it. Hoisting
+`source_record_count` into `ExternalPIIEvalDataset` would therefore silently
+rewrite the Privasis metrics JSON. These tests pin that.
 """
 
 import pytest
@@ -30,7 +30,7 @@ def test_every_external_pii_dataset_shares_the_base(dataset_class):
 
 
 def test_the_base_does_not_shadow_the_privasis_metadata_defaults():
-    """The Privasis metrics JSON relies on `getattr` falling back."""
+    """The Privasis metrics JSON relies on the base declaring no value."""
     assert not hasattr(ExternalPIIEvalDataset, "pii_types")
     assert not hasattr(ExternalPIIEvalDataset, "source_record_count")
     assert not hasattr(PrivasisEvalDataset, "pii_types")
@@ -45,12 +45,6 @@ def test_the_base_does_not_shadow_the_privasis_metadata_defaults():
     assert (
         PrivasisEvalDataset.conditioning_profile_fields == TEN_M_PROFILE_SCHEMA.keys
     )
-
-
-@pytest.mark.parametrize("dataset_class", _SUBCLASSES)
-def test_same_value_targets_is_advertised(dataset_class):
-    """Detection corpora target their own source tokens; the manifest says so."""
-    assert dataset_class.same_value_targets is True
 
 
 @pytest.mark.parametrize("dataset_class", _SUBCLASSES)

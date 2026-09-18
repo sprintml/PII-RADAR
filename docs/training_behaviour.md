@@ -18,11 +18,13 @@ documents are rendered whole, so a row can run to thousands of tokens.
 `templates_multilingual` is the same corpus over all 30 OpenPII languages.
 Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
-ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
-`metrics.pii_type_metrics`, keyed by the dataset's original PII annotation
-names. Each type reports edit-token TP, FN, TPR, and FNR; profile-conditioned
-runs additionally report replacement-token accuracy per type. Copy-token rates
-remain aggregate because non-PII tokens do not have a PII type.
+ReGen evaluation scores detection only. Each `<task>_<phase>_metrics.json`
+carries one entry per copy threshold: whole-PII precision, recall and F1 over
+the targeted types, the token-level `fpr` over copy targets,
+`pii_type_metrics` (recall per targeted type, under the shared taxonomy) and
+`off_target_metrics` (edit rate per annotated type the editor copies). Nothing
+decodes a replacement; the only replacement measurement is the training loop's
+gold-span CTC diagnostic.
 
 The AI4Privacy evaluation tasks use the pinned Hugging Face validation files.
 `ai4privacy_pii_masking_300k_english_validation` evaluates the English file;
@@ -75,35 +77,16 @@ Like Privasis and AI4Privacy, SPY supplies detection spans rather than
 token-aligned alternative profiles, so replacement accuracy on it is same-value
 reconstruction; TPR/TNR and per-type recall are the intended metrics.
 
-### Shared machinery and evaluation artifacts
+### Shared machinery
 
 All three external corpora share
 `src/edit_regen/data/external_pii.py::ExternalPIIEvalDataset`, which owns
 decoder tokenization with offsets, character-span-to-token alignment, copy/edit
 label construction and profile encoding. A dataset supplies only `add_samples`
-and `_resolve_record`. Note that `evaluate_configured_regen` reads
-`conditioning_profile_fields` and `conditioning_profile_serialization` with a
-*defaulting* `getattr`, so hoisting either into the base class would silently
-change the Privasis metrics JSON; `tests/test_external_pii_dataset.py` pins that.
-
-Every ReGen evaluation also writes an artifact directory under
-`evaluation.artifact_dir` (default `${evaluation.output_dir}/artifacts`): one
-Arrow row of counters per evaluated record, a provenance manifest including the
-checkpoint SHA-256, the report's CSV tables, and `REPORT_INSTRUCTIONS.md`.
-Reports are written from those files rather than from Slurm logs. The artifacts
-hold no story text, profile text or token ids. The per-record totals are
-reconciled against the metric containers before any shard is promoted, so a
-drifting reduction fails loudly instead of producing a wrong artifact. Tables can
-be re-derived on CPU with
-`python -m src.edit_regen.evaluation.regen metrics --run-dir <dir>`, and rolled
-up across tasks with `... regen report --root <artifact-root>`.
-
-The artifacts add two counters the metrics JSON cannot express:
-`replacement_correct_on_predicted_edit` and, from it,
-`attempted_replacement_accuracy` — accuracy among positions where the gate
-actually chose edit — plus `copied_contribution`, the share of the reported
-replacement accuracy that comes purely from false-negative copies. On a
-same-value task those are the only defensible replacement figures.
+and `_resolve_record`. The detection phases record provenance with a `hasattr`
+loop over a fixed field list, so an attribute the base class declares appears
+in every corpus's metrics JSON; `tests/test_external_pii_dataset.py` pins that
+`source_record_count` stays per corpus.
 
 ## Attention backend
 
@@ -193,10 +176,10 @@ mutually exclusive, since each claims the same weights:
   `pretrained_ckpt_path` that still holds explicit adapters is refused under
   this treatment rather than silently restored.
 
-The conditioned evaluator runs on the benchmark tasks in
-`config/tasks/regen_eval.yaml` and reports the normal copy/edit rates together
-with replacement-token accuracy, reconstructed-story token accuracy, story
-exact match, and per-PII-type gate and replacement accuracy.
+The detection phases run on the benchmark tasks in
+`config/tasks/regen_eval.yaml` and report whole-PII precision, recall and F1,
+token FPR, per-type recall and per-type off-target edit rates; replacement is
+not scored at evaluation time.
 
 ## Variable-length replacement
 

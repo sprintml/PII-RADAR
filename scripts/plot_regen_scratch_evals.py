@@ -40,8 +40,10 @@ RENDER_MODELS = [
     "regen_text_mult_ip_10",
     "regen_text_fft",
     "regen_text_profile_ctc_multilingual_300k",
+    "regen_text_profile_ctc_en_300k",
     "regen_text_fft_0.9",
     "regen_text_profile_ctc_multilingual_300k_0.9",
+    "regen_text_profile_ctc_en_300k_0.9",
 ]
 
 

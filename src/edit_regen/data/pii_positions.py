@@ -61,3 +61,43 @@ def token_positions_for_spans(
         )
         for key, spans in spans_by_key.items()
     }
+
+
+def token_spans_for_spans(
+    offset_mapping: Sequence[Offset],
+    spans_by_key: Mapping[str, Sequence[CharacterSpan]],
+) -> Dict[str, List[List[int]]]:
+    """Map every annotated character span to the token indices it covers.
+
+    :func:`token_positions_for_spans` returns the *union* of those indices per
+    key. That is all a token-level mask needs and is exactly what a span-level
+    score cannot reconstruct: two occurrences of one type collapse into a
+    single set, so "did the gate find every token of this PII" has no subject
+    left to ask about. Here each occurrence keeps its own token list.
+
+    Character spans of one key that share a token are merged first. One token
+    cannot be two separate detections, so scoring them apart would ask the gate
+    to find the same position twice. A span overlapping no token is dropped,
+    which keeps the union of the returned lists equal to
+    :func:`token_positions_for_spans` for the same arguments.
+    """
+
+    grouped: Dict[str, List[List[int]]] = {}
+    for key, spans in spans_by_key.items():
+        covered_spans = []
+        for span_start, span_end in spans:
+            covered = [
+                token_index
+                for token_index, (token_start, token_end) in enumerate(offset_mapping)
+                if token_start < span_end and token_end > span_start
+            ]
+            if covered:
+                covered_spans.append(covered)
+        merged: List[List[int]] = []
+        for covered in sorted(covered_spans, key=lambda c: (c[0], c[-1])):
+            if merged and not set(covered).isdisjoint(merged[-1]):
+                merged[-1] = sorted(set(merged[-1]).union(covered))
+            else:
+                merged.append(list(covered))
+        grouped[str(key)] = merged
+    return grouped

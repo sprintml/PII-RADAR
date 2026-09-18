@@ -52,7 +52,11 @@ from src.edit_regen.config.arguments import PROJECT_ROOT
 from .base import TaskDataset
 from .cache_utils import read_json
 from .contracts import PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA, source_fields
-from .pii_positions import CharacterSpan, token_positions_for_spans
+from .pii_positions import (
+    CharacterSpan,
+    token_positions_for_spans,
+    token_spans_for_spans,
+)
 
 # The profiles an evaluation record is conditioned on.
 #
@@ -109,26 +113,16 @@ class ExternalPIIEvalDataset(TaskDataset):
     """Token-aligned copy/edit targets from an externally annotated corpus.
 
     The source and target PII values are intentionally identical: these datasets
-    supply detection spans, not token-aligned alternative profiles. They are
-    therefore suitable for gate TPR/TNR evaluation, while a conditioned run's
-    replacement accuracy over them is only same-value reconstruction.
+    supply detection spans, not token-aligned alternative profiles, so they
+    score the gate and nothing else.
     """
 
-    # Provenance surfaced into the result JSON by
-    # ``evaluate_configured_regen``. A subclass must set
-    # ``conditioning_profile_serialization`` explicitly: declaring it here means
-    # the caller's ``getattr`` default no longer applies.
+    # Provenance the detection phases surface into the metrics JSON.
     annotation_source: str | None = None
     # One profile story for every external corpus: a 10M pool row, rendered and
     # tokenized by the pool cache exactly as training rendered its targets.
     conditioning_profile_serialization: str | None = TEN_M_PROFILE_SCHEMA.serialization
     conditioning_profile_fields: tuple[str, ...] = TEN_M_PROFILE_SCHEMA.keys
-
-    # These corpora supply detection spans, so each annotated position's target
-    # is its own source token. A missed edit that copies the input still matches
-    # the target, which makes replacement accuracy reward copying. The artifact
-    # manifest records this so a report cannot quote that number unqualified.
-    same_value_targets = True
 
     # A document with nothing to rewrite is a document the editor must leave
     # alone, and the only kind on which a false-positive rate means anything.
@@ -388,6 +382,9 @@ class ExternalPIIEvalDataset(TaskDataset):
         record = self._resolve_record(index)
         input_ids, offsets = self._tokenize(record.text, record_id=record.record_id)
         pii_positions = token_positions_for_spans(offsets, record.spans_by_type)
+        # The same annotations kept as individual instances rather than one set
+        # per type, which is what span-level detection scoring counts over.
+        pii_spans = token_spans_for_spans(offsets, record.spans_by_type)
         edit_positions = {
             position
             for pii_type, positions in pii_positions.items()
@@ -406,6 +403,20 @@ class ExternalPIIEvalDataset(TaskDataset):
             )
             for pii_type, positions in pii_positions.items()
         }
+        pii_spans = {
+            pii_type: (
+                spans
+                if self.targeted_field(pii_type) is not None
+                else [
+                    trimmed
+                    for trimmed in (
+                        [p for p in span if p not in edit_positions] for span in spans
+                    )
+                    if trimmed
+                ]
+            )
+            for pii_type, spans in pii_spans.items()
+        }
         if self.require_tokenized_pii and not edit_positions:
             raise ValueError(
                 f"Record {record.record_id!r} has no tokenized targeted PII positions"
@@ -420,6 +431,7 @@ class ExternalPIIEvalDataset(TaskDataset):
             "input_ids": input_ids,
             "labels": labels,
             "pii_positions": pii_positions,
+            "pii_spans": pii_spans,
         }
         sample.update(record.extra)
         if self.profile_prefix:

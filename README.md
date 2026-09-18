@@ -28,10 +28,6 @@ sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=regen/text_pr
 
 # JURECA keeps W&B files under ./wandb for login-node synchronization.
 
-# Evaluate a ReGen checkpoint's copy/edit decisions on a benchmark task.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
-  evaluation.dataset_task=privasis_zero_vanilla_validation
-
 # Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
 # replacement, the target profile as text before the document, so a replacement
 # may be up to 10x its span's token length. The template cache draws its
@@ -60,10 +56,15 @@ sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bas
 python -m src.edit_regen.evaluation.profile_lm merge \
   --shards 'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'
 
-# ReGen's detection/regeneration evaluation phases.
+# Score a ReGen checkpoint's PII detection: the fixed-threshold sweep over the
+# transfer benchmarks (one task per allocated GPU under Slurm), and the
+# threshold grid on AI4Privacy English validation.
+sbatch bash_scripts/cispa_run.bash bash_scripts/regen_detection_multigpu.bash \
+  experiment_name=<run>
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
+  'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
 ```
 
 Training uses one root config that selects a complete `preset`. Every setting

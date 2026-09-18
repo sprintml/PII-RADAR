@@ -463,19 +463,15 @@ def test_text_conditioned_optimizer_has_exactly_the_head_groups():
     }
 
 
-def test_span_evaluators_measure_the_text_conditioned_document():
-    """Gold spans resolve against the document mask, and the regeneration
-    length counter measures the document, not the row."""
-    from src.edit_regen.evaluation.regen.replacement import (
+def test_gold_span_diagnostic_measures_the_text_conditioned_document():
+    """Gold spans resolve against the document mask, not the whole row."""
+    from src.edit_regen.trainer.replacement_callbacks import (
         evaluate_gold_span_replacement,
-        evaluate_regeneration_model,
     )
 
     torch.manual_seed(6)
     model = _text_model()
     batch = _text_batch()
-    # Row 0's target is one token longer than its document; row 1's is not.
-    batch["other_fields"] = {"target_input_ids": [[2, 5, 6, 6, 1], [4, 2, 1]]}
 
     def collator(items):
         return batch
@@ -489,13 +485,6 @@ def test_span_evaluators_measure_the_text_conditioned_document():
     # Both spans differ from their source, read at the document's columns.
     assert diagnostic["per_field"]["name"]["changed_spans"] == 1
     assert diagnostic["per_field"]["email"]["changed_spans"] == 1
-    regeneration = evaluate_regeneration_model(
-        model=model, dataset=[None, None], collator=collator, device="cpu",
-        batch_size=2, num_samples=2, copy_threshold=0.0,
-    )
-    assert regeneration["sample_count"] == 2
-    assert regeneration["source_target_length_mismatch_count"] == 1
-    assert regeneration["predicted_token_count"] == 7
 
 
 def test_text_conditioned_checkpoint_round_trips_and_never_crosses_the_other_regens(tmp_path):

@@ -11,6 +11,19 @@ schema has a field for. These corpora also annotate types it is trained to copy
 (times, usernames, titles); those tokens are copy targets here, and how often
 the gate edits them anyway is reported per type as ``off_target_metrics``
 rather than as a missed edit.
+
+Detection is scored over whole PII, not over tokens. An annotated PII is a true
+positive only when the gate marks *every* token of it; miss one token of a
+four-token address and the address is one false negative, not three quarters of
+a detection. Scoring tokens instead flatters a gate that finds the easy half of
+every value -- a partly-detected identifier is still a disclosed identifier --
+and it weights each PII by how long it happens to tokenize. A false positive is
+a predicted-edit run that covers no annotated targeted PII at all; a run that
+covers only part of one is not counted again here, since that PII is already a
+false negative and one mistake should be charged once.
+
+``fpr`` and ``off_target_edit_rate`` have no span reading -- there is no such
+thing as a negative span -- and stay rates over copy-target *tokens*.
 """
 
 from __future__ import annotations
@@ -48,18 +61,39 @@ DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
 MODEL_INPUT_KEYS = {"input_ids", "attention_mask"}
 
 
-def gate_rates(counts: Sequence[int]) -> dict[str, int | float]:
-    """Turn one threshold's [tp, fp, fn, tn] into the reported rates."""
-    tp, fp, fn, tn = map(int, counts)
+def gate_rates(
+    *,
+    true_positives: int,
+    false_positives: int,
+    false_negatives: int,
+    copy_tokens_edited: int,
+    copy_tokens: int,
+) -> dict[str, int | float]:
+    """Turn one threshold's span counts and copy-token counts into rates.
+
+    ``true_positives`` are annotated PII the gate marked in full,
+    ``false_negatives`` those it left any token of unmarked, and
+    ``false_positives`` predicted-edit runs covering no annotated PII -- so
+    precision and recall count the same kind of thing and ``f1`` means
+    something. ``fpr`` is the token rate it has always been: the share of
+    copy-target tokens the gate edited.
+    """
+    tp = int(true_positives)
+    fp = int(false_positives)
+    fn = int(false_negatives)
+    edited = int(copy_tokens_edited)
+    total = int(copy_tokens)
     return {
         "true_positives": tp,
         "false_positives": fp,
         "false_negatives": fn,
-        "true_negatives": tn,
+        "pii_count": tp + fn,
+        "false_positive_tokens": edited,
+        "true_negative_tokens": total - edited,
         "precision": tp / (tp + fp) if tp + fp else 0.0,
         "recall": tp / (tp + fn) if tp + fn else 0.0,
         "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0,
-        "fpr": fp / (fp + tn) if fp + tn else 0.0,
+        "fpr": edited / total if total else 0.0,
     }
 
 
@@ -101,6 +135,89 @@ def _accumulate_types(
         samples[pii_type] += int(mask.any(dim=1).sum())
 
 
+def _covered_spans(
+    spans: Sequence[tuple[int, tuple[int, ...]]], *, predicted_edit: torch.Tensor
+) -> torch.Tensor:
+    """Per threshold, how many of these PII have every token predicted edit."""
+    n_thresholds = predicted_edit.shape[-1]
+    device = predicted_edit.device
+    if not spans:
+        return torch.zeros(n_thresholds, dtype=torch.long, device=device)
+    rows: list[int] = []
+    columns: list[int] = []
+    span_ids: list[int] = []
+    for span_id, (row, positions) in enumerate(spans):
+        rows.extend([row] * len(positions))
+        columns.extend(positions)
+        span_ids.extend([span_id] * len(positions))
+    marked = predicted_edit[
+        torch.tensor(rows, device=device), torch.tensor(columns, device=device)
+    ].long()
+    per_span = torch.zeros((len(spans), n_thresholds), dtype=torch.long, device=device)
+    per_span.index_add_(0, torch.tensor(span_ids, device=device), marked)
+    lengths = torch.tensor(
+        [len(positions) for _, positions in spans], device=device
+    ).unsqueeze(-1)
+    return (per_span == lengths).sum(0)
+
+
+def _false_positive_runs(
+    *,
+    predicted_edit: torch.Tensor,
+    valid_mask: torch.Tensor,
+    edit_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Per threshold, predicted-edit runs that touch no ground-truth PII token.
+
+    The gate emits no spans of its own, only a per-token verdict, so a
+    prediction is a maximal run of adjacent edited tokens. A run overlapping an
+    annotated PII is not counted, whether or not it covers the whole of it:
+    that PII is already a false negative unless fully covered, and charging the
+    same miss to precision as well would make the two metrics disagree about
+    how many mistakes were made.
+    """
+    active = predicted_edit & valid_mask.unsqueeze(-1)
+    previous = torch.zeros_like(active)
+    previous[:, 1:] = active[:, :-1]
+    starts = active & ~previous
+    batch_size, width, n_thresholds = active.shape
+    # Runs are numbered within a row, then offset so ids are unique batch-wide.
+    # Id 0 is reserved for the positions that are in no run at all.
+    row_offsets = torch.arange(batch_size, device=active.device).view(-1, 1, 1) * width
+    run_ids = (starts.cumsum(dim=1) + row_offsets) * active
+    overlaps = (active & edit_mask.unsqueeze(-1)).long()
+    flat_ids = run_ids.permute(2, 0, 1).reshape(n_thresholds, -1)
+    flat_overlaps = overlaps.permute(2, 0, 1).reshape(n_thresholds, -1)
+    total = starts.sum(dim=(0, 1))
+    matched = []
+    for index in range(n_thresholds):
+        per_run = torch.zeros(
+            batch_size * width + 1, dtype=torch.long, device=active.device
+        )
+        per_run.index_add_(0, flat_ids[index], flat_overlaps[index])
+        per_run[0] = 0
+        matched.append((per_run > 0).sum())
+    return total - torch.stack(matched)
+
+
+def _accumulate_span_types(
+    spans: dict[str, list[tuple[int, tuple[int, ...]]]],
+    *,
+    predicted_edit: torch.Tensor,
+    totals: dict[str, torch.Tensor],
+    samples: dict[str, int],
+) -> None:
+    """Add one batch's per-type [found, missed] PII counts, per threshold."""
+    for pii_type, type_spans in spans.items():
+        found = _covered_spans(type_spans, predicted_edit=predicted_edit)
+        pair = torch.stack((found, len(type_spans) - found), dim=-1)
+        if pii_type not in totals:
+            totals[pii_type] = torch.zeros_like(pair)
+            samples[pii_type] = 0
+        totals[pii_type] += pair
+        samples[pii_type] += len({row for row, _ in type_spans})
+
+
 @torch.inference_mode()
 def evaluate_gate_model(
     *, model, dataset, collator, device,
@@ -109,7 +226,10 @@ def evaluate_gate_model(
     max_batches: int | None = None,
 ) -> dict[str, Any]:
     """Score the original source positions without materializing vocabulary logits."""
-    from src.edit_regen.evaluation.regen.masks import _pii_type_masks
+    from src.edit_regen.evaluation.regen.masks import (
+        _pii_type_masks,
+        _pii_type_spans,
+    )
     from src.edit_regen.models.losses import label_masks
 
     thresholds = validate_thresholds(thresholds)
@@ -121,7 +241,8 @@ def evaluate_gate_model(
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False,
                         num_workers=dataloader_num_workers, collate_fn=collator)
     threshold_tensor = torch.tensor(thresholds, device=device)
-    counts = torch.zeros((len(thresholds), 4), dtype=torch.long, device=device)
+    # [found PII, missed PII, spurious runs, edited copy tokens, copy tokens]
+    counts = torch.zeros((len(thresholds), 5), dtype=torch.long, device=device)
     per_type: dict[str, torch.Tensor] = {}
     per_type_samples: dict[str, int] = {}
     per_off_type: dict[str, torch.Tensor] = {}
@@ -161,14 +282,36 @@ def evaluate_gate_model(
                 batch=batch, valid_mask=copy | edit, edit_mask=edit,
                 padding_side=collator.tokenizer.padding_side,
             )
-            predicted_edit = copy_probabilities.unsqueeze(-1) < threshold_tensor
-            tp = (predicted_edit & edit.unsqueeze(-1)).sum((0, 1))
-            fp = (predicted_edit & copy.unsqueeze(-1)).sum((0, 1))
-            counts += torch.stack(
-                (tp, fp, edit.sum() - tp, copy.sum() - fp), dim=-1
+            typed_spans = _pii_type_spans(
+                batch=batch, valid_mask=copy | edit,
+                padding_side=collator.tokenizer.padding_side,
+                keep_types=typed_masks.keys(),
             )
-            _accumulate_types(
-                typed_masks, predicted_edit=predicted_edit,
+            predicted_edit = copy_probabilities.unsqueeze(-1) < threshold_tensor
+            # Types can annotate the same PII twice -- FULL_NAME alongside
+            # GIVEN_NAME and SURNAME is the common case -- so the document-level
+            # count is over distinct token groups, not the sum over types.
+            instances = sorted(
+                {span for type_spans in typed_spans.values() for span in type_spans}
+            )
+            tp = _covered_spans(instances, predicted_edit=predicted_edit)
+            edited_copy = (predicted_edit & copy.unsqueeze(-1)).sum((0, 1))
+            counts += torch.stack(
+                (
+                    tp,
+                    len(instances) - tp,
+                    _false_positive_runs(
+                        predicted_edit=predicted_edit,
+                        valid_mask=copy | edit,
+                        edit_mask=edit,
+                    ),
+                    edited_copy,
+                    copy.sum().expand(len(thresholds)),
+                ),
+                dim=-1,
+            )
+            _accumulate_span_types(
+                typed_spans, predicted_edit=predicted_edit,
                 totals=per_type, samples=per_type_samples,
             )
             _accumulate_types(
@@ -201,6 +344,7 @@ def evaluate_gate_model(
             tp, fn = type_counts[i]
             types[name] = {
                 "true_positives": tp, "false_negatives": fn,
+                # Annotated PII of this type, not tokens: one value, one unit.
                 "edit_count": tp + fn, "recall": tp / (tp + fn),
                 "sample_count": per_type_samples[name],
             }
@@ -214,9 +358,16 @@ def evaluate_gate_model(
                 "sample_count": per_off_type_samples[name],
             }
         edited, copied = host_off_counts[i]
+        found, missed, spurious, edited_copy, copy_total = values
         rows.append({
             "copy_threshold": threshold,
-            **gate_rates(values),
+            **gate_rates(
+                true_positives=found,
+                false_positives=spurious,
+                false_negatives=missed,
+                copy_tokens_edited=edited_copy,
+                copy_tokens=copy_total,
+            ),
             # The share of PII the editor does not target that the gate edits
             # anyway; these tokens are copy targets, so this is part of `fpr`.
             "off_target_edit_rate": (

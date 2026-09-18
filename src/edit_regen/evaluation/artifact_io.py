@@ -1,33 +1,26 @@
-"""Storage primitives shared by the evaluation artifact packages.
+"""Storage primitives shared by the evaluators.
 
-Every evaluation that persists artifacts writes them the same way: Arrow IPC
-shards streamed through :class:`ShardWriter`, plus JSON and CSV documents. All
-three stage a ``*.partial`` file and promote it with :func:`os.replace`, so no
-reader ever observes a half-written file.
+The profile-LM evaluation streams its generations into Arrow IPC shards through
+:class:`ShardWriter` and names per-shard outputs with :func:`shard_path`; the
+format inventories are JSON documents written with :func:`write_json`. Every
+writer stages a ``*.partial`` file and promotes it with :func:`os.replace`, so
+no reader ever observes a half-written file.
 
-Durability is best-effort: files and their containing directories are
-``fsync``-ed where the platform allows, and where it does not, only atomic
-visibility is guaranteed — not survival of a power loss.
-
-Format-specific contracts — schemas, directory names, manifest keys — belong to
-each evaluation's own ``artifacts`` module, not here.
+Durability is best-effort: files are ``fsync``-ed where the platform allows,
+and where it does not, only atomic visibility is guaranteed — not survival of a
+power loss.
 """
 
 from __future__ import annotations
 
-import csv
 import json
 import os
-import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
 import pyarrow.ipc as ipc
-
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-
 
 def shard_suffix(shard_index: int, shard_count: int) -> str:
     """Name one shard's artifacts; an unsharded run keeps its plain names."""
@@ -83,8 +76,7 @@ class ShardWriter:
         self._handle.close()
         self._closed = True
         # Promote atomically so a killed worker never leaves a half shard that
-        # a reader would mistake for a complete one. Inside a bundle
-        # transaction this promotes only within the private staging directory.
+        # a reader would mistake for a complete one.
         os.replace(self._temporary, self.path)
 
     def discard(self) -> None:
@@ -106,33 +98,6 @@ class ShardWriter:
             self.discard()
 
 
-def read_shard_batches(directory: Path, pattern: str) -> Iterator[pa.RecordBatch]:
-    """Yield every record batch of the matching shards, in shard order."""
-    paths = sorted(Path(directory).glob(pattern))
-    if not paths:
-        raise FileNotFoundError(f"No shards matching {pattern!r} under {directory}")
-    for path in paths:
-        with pa.memory_map(str(path), "r") as source:
-            reader = ipc.open_file(source)
-            for index in range(reader.num_record_batches):
-                yield reader.get_batch(index)
-
-
-def git_commit() -> str | None:
-    """Return the current commit, or None outside a git checkout."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=_REPOSITORY_ROOT,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return result.stdout.strip() or None
-
-
 def write_json(path: Path, payload: Mapping[str, Any]) -> Path:
     """Write one JSON document atomically."""
     path = Path(path)
@@ -145,27 +110,4 @@ def write_json(path: Path, payload: Mapping[str, Any]) -> Path:
     return path
 
 
-def write_csv(
-    path: Path, fieldnames: Sequence[str], rows: Sequence[Mapping[str, Any]]
-) -> Path:
-    """Write one CSV with a stable column order."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".csv.partial")
-    with temporary.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(temporary, path)
-    return path
-
-
-__all__ = [
-    "ShardWriter",
-    "git_commit",
-    "read_shard_batches",
-    "shard_path",
-    "shard_suffix",
-    "write_csv",
-    "write_json",
-]
+__all__ = ["ShardWriter", "shard_path", "shard_suffix", "write_json"]
