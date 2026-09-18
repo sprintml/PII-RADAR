@@ -13,8 +13,7 @@ defaults:
   - /model/backbone: qwen3_0_6b
   - /data/conditioned: templates_ignore_personas_v4_text_profile
   - /trainer/regen: base
-  - /model/lora: rank64
-  - /model/trainable: loras_heads
+  - /model/trainable: full_decoder_heads
   - _self_
 
 experiment_name: regen_text_profile_ctc

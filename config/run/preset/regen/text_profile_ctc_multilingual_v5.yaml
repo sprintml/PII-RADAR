@@ -6,10 +6,9 @@
 # Nothing but the data group differs from the v4 preset.
 
 defaults:
-  - /preset/regen/base
+  - /preset/regen/text_profile_ctc
   - override /model/architecture: text_profile_conditioned_regen_qwen3_upsample10
   - override /data/conditioned: templates_multilingual_ignore_personas_v5_text_profile_upsample10
-  - override /model/trainable: full_decoder_heads
   - _self_
 
 experiment_name: regen_text_new_multiling_v5
