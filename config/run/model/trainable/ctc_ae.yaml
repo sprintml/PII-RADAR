@@ -1,8 +1,0 @@
-# @package model.trainable
-
-# The CTC autoencoder: the whole conditioning stack from scratch -- ModernBERT
-# encoder, projector, decoder LoRAs -- plus the CTC frame expansion. The copy
-# gate stays frozen and unsupervised, as in the replacement warmup, and the
-# checkpoint restores into loras_heads through pretrained_ckpt_path.
-name: ctc_ae
-components: [encoder, projector, loras, frame_expand]

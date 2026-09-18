@@ -4,9 +4,6 @@ from pathlib import Path
 import pytest
 
 from src.edit_regen.config import (
-    ProfileEncoderConfig,
-    ProfileProjectorConfig,
-    ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -14,36 +11,32 @@ from src.edit_regen.config import (
     compose_config,
     experiment_name,
     parse_args,
-    profile_encoder_config_from_config,
-    profile_projector_config_from_config,
-    profile_vae_config_from_config,
     save_args,
 )
 
 
 # train.yaml has no default preset; tests of preset-independent behaviour pin
-# the 10M-pool VAE reconstruction preset.
-VAE = "preset=profile_reconstruction/vae"
+# the text-conditioned ReGen preset.
+TEXT = "preset=regen/text_profile_ctc"
 
 
 def test_args_from_config_and_cli_precedence(tmp_path):
-    config = compose_config(overrides=[VAE])
+    config = compose_config(overrides=[TEXT])
     model, data, training = args_from_config(config)
     assert model.model_name_or_path == "Qwen/Qwen3-0.6B"
-    assert model.llm_name == "profile_encoding_qwen3"
+    assert model.llm_name == "text_profile_conditioned_regen_qwen3"
     assert model.attn_implementation == "sdpa"
-    assert data.tasks == ["ten_m_profiles_ours_train", "ten_m_profiles_mockaroo_train"]
+    assert data.tasks == ["template_profile_en_train"]
     assert training.learning_rate == pytest.approx(1e-4)
-    # A fraction of the run: trainer/profile/base warms up over the first 3%.
-    assert training.warmup_steps == pytest.approx(0.03)
-    assert training.gradient_accumulation_steps == 8
-    assert training.trainer_class == "VAEProfileEncodingTrainer"
-    assert training.vae_kl_beta_max == pytest.approx(0.001)
+    assert training.lr_scheduler_type == "constant"
+    # global_train_batch_size 128 over one rank of 8.
+    assert training.gradient_accumulation_steps == 16
+    assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.train_sampling_strategy == "group_by_length"
 
     config = compose_config(
         overrides=[
-            VAE,
+            TEXT,
             f"trainer.output_dir={tmp_path}",
             "trainer.learning_rate=0.5",
             "data.eval_num_samples=512",
@@ -58,28 +51,23 @@ def test_args_from_config_and_cli_precedence(tmp_path):
 
 @pytest.mark.parametrize(
     "trainer_class",
-    ["Trainer", "ReGenTrainer", "ProfileEncodingTrainer"],
+    ["Trainer", "ReGenTrainer", "ProfileLMTrainer"],
 )
 def test_explicit_trainer_class_bypasses_automatic_inference(trainer_class):
-    config = compose_config(overrides=[VAE, f"trainer.trainer_class={trainer_class}"])
+    config = compose_config(overrides=[TEXT, f"trainer.trainer_class={trainer_class}"])
     _, _, training = args_from_config(config)
     assert training.trainer_class == trainer_class
 
 
 def test_unknown_trainer_class_is_rejected():
-    config = compose_config(overrides=[VAE, "trainer.trainer_class=UnknownTrainer"])
+    config = compose_config(overrides=[TEXT, "trainer.trainer_class=UnknownTrainer"])
     with pytest.raises(ValueError, match="Unknown trainer_class"):
         args_from_config(config)
 
 
 def test_automatic_trainer_class_uses_standard_trainer_for_non_regen_model():
-    # The deterministic reconstruction recipe leaves trainer_class on `auto`.
-    config = compose_config(
-        overrides=[
-            "preset=profile_reconstruction/autoencoder",
-            "model.architecture.llm_name=qwen3",
-        ]
-    )
+    # The ReGen recipe leaves trainer_class on `auto`.
+    config = compose_config(overrides=[TEXT, "model.architecture.llm_name=qwen3"])
     _, _, training = args_from_config(config)
     assert training.trainer_class == "Trainer"
 
@@ -87,140 +75,17 @@ def test_automatic_trainer_class_uses_standard_trainer_for_non_regen_model():
 def test_orthogonal_groups_compose_on_top_of_a_preset():
     config = compose_config(
         overrides=[
-            VAE,
-            "data/profile_pairs=ten_m_smoke",
+            TEXT,
+            "data/conditioned=templates_multilingual_300k",
             "trainer.learning_rate=1e-5",
         ]
     )
     _, data, training = args_from_config(config)
     # The preset names its run explicitly; a data-group swap must not rename it.
-    assert experiment_name(config) == (
-        "profile_reconstruction_vae_modernbert_pretrained_bidirectional"
-    )
-    # The smoke group swaps in the 2,048-row tasks; the count is theirs.
-    assert data.tasks == [
-        "ten_m_profiles_ours_train_smoke",
-        "ten_m_profiles_mockaroo_train_smoke",
-    ]
-    assert data.eval_num_samples == 256
+    assert experiment_name(config) == "regen_text_profile_ctc"
+    assert data.tasks == ["template_profile_multilingual_300k_train"]
     assert training.learning_rate == pytest.approx(1e-5)
-    assert training.trainer_class == "VAEProfileEncodingTrainer"
-
-
-def test_profile_encoder_config_is_typed_and_opt_in():
-    # The DDIM presets carry no encoder or projector group of their own.
-    ddim = compose_config(overrides=["preset=ddim/vae"])
-    assert profile_encoder_config_from_config(ddim) is None
-    assert profile_projector_config_from_config(ddim) is None
-
-    config = compose_config(
-        overrides=[
-            VAE,
-            "model/encoder=scratch",
-            "model.encoder.depth=2",
-            "model.encoder.hidden_dim=128",
-            "model.encoder.num_attention_heads=4",
-        ]
-    )
-    encoder_config = profile_encoder_config_from_config(config)
-    assert encoder_config == ProfileEncoderConfig(
-        hidden_dim=128,
-        depth=2,
-        num_attention_heads=4,
-        max_position_embeddings=384,
-        decoder_is_causal=True,
-    )
-    assert len(args_from_config(config)) == 3
-
-    causal_config = compose_config(
-        overrides=[
-            VAE,
-            "model/encoder=scratch",
-            "model.encoder.decoder_is_causal=true",
-        ]
-    )
-    assert profile_encoder_config_from_config(causal_config).decoder_is_causal is True
-
-
-def test_profile_projector_config_and_profile_run_are_explicit():
-    config = compose_config(
-        overrides=[
-            "preset=profile_reconstruction/autoencoder",
-            "data/profile_pairs=ten_m_smoke",
-            "model.projector.intermediate_dim=64",
-        ]
-    )
-
-    projector_config = profile_projector_config_from_config(config)
-    assert projector_config == ProfileProjectorConfig(intermediate_dim=64)
-    model, data, training = args_from_config(config)
-    assert model.llm_name == "profile_encoding_qwen3"
-    assert data.tasks == [
-        "ten_m_profiles_ours_train_smoke",
-        "ten_m_profiles_mockaroo_train_smoke",
-    ]
-    assert training.trainer_class == "ProfileEncodingTrainer"
-
-
-@pytest.mark.parametrize(
-    "preset", ["profile_reconstruction/autoencoder", "profile_reconstruction/vae"]
-)
-def test_windowed_mean_profile_config_composes(preset):
-    config = compose_config(
-        overrides=[
-            f"preset={preset}",
-            "model.encoder.pooling=windowed_mean",
-            "+trainer.use_cpu=true",
-        ]
-    )
-    encoder = profile_encoder_config_from_config(config)
-    assert encoder.kind == "modernbert"
-    assert encoder.pooling == "windowed_mean"
-    args_from_config(config)
-
-
-@pytest.mark.parametrize("pooling", ["unknown", "attention"])
-def test_incompatible_modernbert_pooling_config_is_rejected(pooling):
-    preset = "profile_reconstruction/autoencoder"
-    config = compose_config(
-        overrides=[f"preset={preset}", f"model.encoder.pooling={pooling}"]
-    )
-    with pytest.raises(ValueError, match="pooling must be"):
-        profile_encoder_config_from_config(config)
-
-
-def test_profile_encoder_config_rejects_unknown_and_invalid_values():
-    with pytest.raises(ValueError, match="Unknown model.encoder keys"):
-        profile_encoder_config_from_config(
-            {"model": {"encoder": {"unknown_setting": 1}}}
-        )
-
-    with pytest.raises(ValueError, match="Unknown model.projector keys"):
-        profile_projector_config_from_config(
-            {"model": {"projector": {"unknown_setting": 1}}}
-        )
-
-    with pytest.raises(ValueError, match="positive finite"):
-        profile_projector_config_from_config(
-            {"model": {"projector": {"alpha_init": 0.0}}}
-        )
-
-    with pytest.raises(ValueError, match="must be divisible"):
-        profile_encoder_config_from_config(
-            {
-                "model": {
-                    "encoder": {
-                        "hidden_dim": 10,
-                        "num_attention_heads": 3,
-                    }
-                }
-            }
-        )
-
-    with pytest.raises(ValueError, match="decoder_is_causal must be a boolean"):
-        profile_encoder_config_from_config(
-            {"model": {"encoder": {"decoder_is_causal": "yes"}}}
-        )
+    assert training.trainer_class == "ProfileConditionedReGenTrainer"
 
 
 def test_validation_and_saved_config(tmp_path):
@@ -238,11 +103,11 @@ def test_validation_and_saved_config(tmp_path):
 
 
 def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):
-    # global_train_batch_size=256 over 8 ranks of 32 needs no accumulation.
-    monkeypatch.setenv("WORLD_SIZE", "8")
+    # global_train_batch_size=128 over 16 ranks of 8 needs no accumulation.
+    monkeypatch.setenv("WORLD_SIZE", "16")
     config = compose_config(
         overrides=[
-            VAE,
+            TEXT,
             f"trainer.output_dir={tmp_path}",
             "trainer.report_to=none",
         ]
@@ -253,25 +118,6 @@ def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):
     monkeypatch.setenv("WORLD_SIZE", "3")
     with pytest.raises(ValueError, match="must be divisible"):
         args_from_config(config)
-
-
-def test_bidirectional_deterministic_and_vae_reconstruction_stacks():
-    deterministic = compose_config(
-        overrides=["preset=profile_reconstruction/autoencoder"]
-    )
-    assert profile_encoder_config_from_config(deterministic).decoder_is_causal is False
-    assert profile_vae_config_from_config(deterministic) is None
-
-    fresh = compose_config(
-        overrides=["preset=profile_reconstruction/vae"]
-    )
-    model, _, training = args_from_config(fresh)
-    assert profile_encoder_config_from_config(fresh).decoder_is_causal is False
-    assert profile_vae_config_from_config(fresh) == ProfileVAEConfig()
-    assert model.initialization_ckpt_path is None
-    assert training.trainer_class == "VAEProfileEncodingTrainer"
-    assert training.vae_kl_warmup_ratio == pytest.approx(0.2)
-    assert training.vae_kl_beta_max == pytest.approx(0.001)
 
 
 PRESET_DIR = Path("config/run/preset")
@@ -298,13 +144,11 @@ def test_every_preset_composes_and_materializes(preset):
         ("max_steps=100", "trainer.max_steps"),
         ("eval_num_samples=10", "data.eval_num_samples"),
         ("lerning_rate=1e-5", "trainer.learning_rate"),
-        ("hidden_dim=64", "model.encoder.hidden_dim"),
+        ("upsample_factor=4", "model.architecture.upsample_factor"),
     ],
 )
 def test_root_level_override_is_rejected_with_the_right_path(override, expected_path):
-    config = compose_config(
-        overrides=["preset=profile_reconstruction/vae", f"+{override}"]
-    )
+    config = compose_config(overrides=[TEXT, f"+{override}"])
     with pytest.raises(ValueError) as error:
         args_from_config(config)
     message = str(error.value)
@@ -315,42 +159,23 @@ def test_root_level_override_is_rejected_with_the_right_path(override, expected_
 def test_component_configs_are_none_when_the_preset_omits_them():
     from src.edit_regen.config import component_configs_from_config
 
-    ddim = component_configs_from_config(compose_config(overrides=["preset=ddim/vae"]))
-    assert set(ddim) == {
-        "profile_encoder_config",
-        "profile_projector_config",
-        "profile_vae_config",
-        "profile_ddim_config",
-        "decoder_lora_config",
-        "trainable_components_config",
-    }
-    assert ddim["profile_ddim_config"] is not None
-    assert all(
-        value is None for key, value in ddim.items() if key != "profile_ddim_config"
-    )
-
-    vae = component_configs_from_config(
-        compose_config(overrides=["preset=profile_reconstruction/vae"])
-    )
-    assert vae["profile_vae_config"] == ProfileVAEConfig()
-    assert vae["decoder_lora_config"].rank == 64
-    assert vae["profile_ddim_config"] is None
-
     # The text-conditioned ReGen keeps only the decoder groups, and trains the
-    # dense decoder, so it carries no LoRA group at all; the warmup keeps one.
-    text = component_configs_from_config(
-        compose_config(overrides=["preset=regen/text_profile_ctc"]))
+    # dense decoder, so it carries no LoRA group at all.
+    text = component_configs_from_config(compose_config(overrides=[TEXT]))
+    assert set(text) == {"decoder_lora_config", "trainable_components_config"}
     assert text["decoder_lora_config"] is None
-    assert text["profile_encoder_config"] is None and text["profile_projector_config"] is None
-    warmup = component_configs_from_config(
-        compose_config(overrides=["preset=regen/replacement_warmup"]))
-    assert warmup["decoder_lora_config"].rank == 64
-    assert text["trainable_components_config"] is not None
-    assert all(
-        value is None
-        for key, value in text.items()
-        if key not in {"decoder_lora_config", "trainable_components_config"}
+    assert tuple(text["trainable_components_config"].components) == (
+        "full_decoder", "copy_gate", "frame_expand",
     )
+    with_lora = component_configs_from_config(
+        compose_config(overrides=[TEXT, "+model/lora=rank64", "model/trainable=loras_heads"])
+    )
+    assert with_lora["decoder_lora_config"].rank == 64
+    # The profile LM is a stock causal LM: every parameter trains, no group applies.
+    profile_lm = component_configs_from_config(
+        compose_config(overrides=["preset=profile_lm/smollm_135m"])
+    )
+    assert all(value is None for value in profile_lm.values())
 
 
 def test_list_params_marks_exactly_the_keys_needing_a_plus():
@@ -359,10 +184,10 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
     from src.edit_regen.config import config_to_dict
     from src.edit_regen.config.list_params import rows
 
-    overrides = ["preset=regen/replacement_warmup"]
+    overrides = [TEXT]
     payload = config_to_dict(compose_config(overrides=overrides))
     listed, unselected = rows(payload)
-    assert "model.ddim" in unselected
+    assert "model.lora" in unselected
     statuses = {path: status for path, _, _, status in listed}
     assert statuses["trainer.learning_rate"] == "set"
     assert statuses["trainer.max_steps"] == "needs +"
@@ -372,15 +197,12 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
     for path, status in [
         ("trainer.learning_rate", "set"),
         ("trainer.num_train_epochs", "set"),
-        ("model.lora.rank", "set"),
         ("model.architecture.upsample_factor", "set"),
         ("trainer.replacement_eval_steps", "set"),
-        ("trainer.replacement_validation", "set"),
-        # The warmup recipe names the inventories, so they are set under this
-        # preset; max_steps and the canvas cap are the ones no preset selects.
-        ("trainer.replacement_format_inventories", "set"),
+        ("trainer.lambda_copy", "set"),
+        # max_steps is the one no recipe writes.
         ("trainer.max_steps", "needs +"),
-        ("data.canvas_max_length", "needs +"),
+        ("trainer.decoder_lora_learning_rate", "needs +"),
     ]:
         assert statuses[path] == status
         try:
@@ -395,11 +217,11 @@ def test_list_params_groups_match_the_config_tree():
     from src.edit_regen.config.list_params import group_options
 
     groups = group_options()
-    assert {"regen/text_profile_ctc", "ddim/vae"} <= set(groups["preset"])
-    assert groups["trainer/regen"] == ["base", "replacement_warmup"]
+    assert {"regen/text_profile_ctc", "profile_lm/smollm_135m"} <= set(groups["preset"])
+    assert groups["trainer/regen"] == ["base"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups
-    assert "scratch" in groups["model/encoder"]
+    assert "rank64" in groups["model/lora"]
     # Shared parents are not selectable options.
     assert "trainer" not in groups
 

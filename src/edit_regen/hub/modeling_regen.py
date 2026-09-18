@@ -1,9 +1,8 @@
-"""ReGen: profile-conditioned PII regeneration as a standalone Hugging Face model.
+"""ReGen-Text: profile-conditioned PII regeneration as a standalone Hugging Face model.
 
 Inference only. Load with
 
     from transformers import AutoModel
-    model = AutoModel.from_pretrained("SprintML/ReGen", trust_remote_code=True)       # ReGenModel
     model = AutoModel.from_pretrained("SprintML/ReGen-Text", trust_remote_code=True)  # ReGenTextModel
 
 Pipeline
@@ -22,25 +21,14 @@ position whose only purpose is to be decoded from, and PAD is both the padding
 token and the CTC blank, so the objective adds one matrix and no vocabulary
 row.
 
-Two releases share this file and differ only in how the target profile reaches
-the decoder:
-
-* **ReGen** (``ReGenModel``): a ``key:value; key:value`` profile string is
-  encoded by a fine-tuned ModernBERT into four pooled slots, mapped to the VAE
-  posterior mean, and projected into the Qwen3 embedding space as a four-token
-  soft prefix; the decoder (rank-64 LoRA on the attention projections) reads
-  ``[prefix | document]``.  Instead of a profile string the model can *sample*
-  a profile latent from a DDIM prior trained on the same posterior space, whose
-  layout condition (per-field value-token counts plus the total profile length)
-  is drawn from a factorized categorical fitted on the training pool.
-* **ReGen-Text** (``ReGenTextModel``): the profile string itself, tokenized by
-  the decoder's own tokenizer and closed by EOS, is placed before the document
-  in the same row, ``[profile, EOS, document, EOS]``; the dense fully fine-tuned
-  decoder attends over it as ordinary context, and the gate and the CTC decode
-  read only the document after the row's first EOS.  Instead of a profile
-  string the model can *sample* a profile from the 10M training pool, whose
-  cached Qwen renderings are exactly such prefixes; ``config.profile_pool_path``
-  points at that cache on the exporting host.
+The target profile reaches the decoder as text: the ``key:value; key:value``
+profile string, tokenized by the decoder's own tokenizer and closed by EOS, is
+placed before the document in the same row, ``[profile, EOS, document, EOS]``;
+the dense fully fine-tuned decoder attends over it as ordinary context, and the
+gate and the CTC decode read only the document after the row's first EOS.
+Instead of a profile string the model can *sample* a profile from the 10M
+training pool, whose cached Qwen renderings are exactly such prefixes;
+``config.profile_pool_path`` points at that cache on the exporting host.
 
 This file depends only on ``torch`` and ``transformers``; sampling pool
 profiles additionally imports ``pyarrow`` when first used.
@@ -58,8 +46,6 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import (
     AutoTokenizer,
-    ModernBertConfig,
-    ModernBertModel,
     PreTrainedConfig,
     PreTrainedModel,
     Qwen3Config,
@@ -69,8 +55,7 @@ from transformers.utils import ModelOutput, logging
 
 logger = logging.get_logger(__name__)
 
-# The 21 profile fields of the training pool, in layout-vector order.  Field
-# ``i`` of a layout vector counts the Qwen3 tokens of that field's value.
+# The 21 profile fields of the training pool, in the order a profile is rendered.
 PROFILE_FIELDS = (
     "region",
     "sex",
@@ -97,8 +82,6 @@ PROFILE_FIELDS = (
 PROFILE_PAIR_SEPARATOR = ":"
 PROFILE_FIELD_SEPARATOR = "; "
 
-ENCODER_POOLINGS = {"windowed_mean": 4, "mean": 1}
-
 # The training objective this file implements; exported checkpoints record it.
 REPLACEMENT_OBJECTIVE = "single-pass-expanded-ctc-v1"
 
@@ -118,9 +101,9 @@ HUB_KWARGS = ("revision", "token", "cache_dir", "local_files_only", "force_downl
 
 
 class ReGenPreTrainedConfig(PreTrainedConfig):
-    """The decoder side both releases share: the bidirectional Qwen3 backbone,
-    its optional LoRA, and the copy gate / CTC heads trained on top.  Never
-    saved on its own; see :class:`ReGenConfig` and :class:`ReGenTextConfig`.
+    """The decoder side: the bidirectional Qwen3 backbone, its optional LoRA,
+    and the copy gate / CTC heads trained on top.  Never saved on its own; see
+    :class:`ReGenTextConfig`.
     """
 
     sub_configs = {"llm_config": Qwen3Config}
@@ -167,60 +150,6 @@ class ReGenPreTrainedConfig(PreTrainedConfig):
         super().__post_init__(**kwargs)
 
 
-class ReGenConfig(ReGenPreTrainedConfig):
-    """Configuration of :class:`ReGenModel`.
-
-    ``llm_config`` is the Qwen3 backbone (run bidirectionally), ``encoder_config``
-    the ModernBERT profile encoder.  Everything else describes the small heads
-    trained on top of them and the DDIM profile prior.
-    """
-
-    model_type = "regen"
-    sub_configs = {"llm_config": Qwen3Config, "encoder_config": ModernBertConfig}
-
-    encoder_config: dict | PreTrainedConfig | None = None
-
-    # Profile encoder -> latent
-    encoder_pooling: str = "windowed_mean"
-    latent_slots: int = 4
-    latent_dim: int = 768
-    posterior_intermediate_dim: int = 1024
-    posterior_min_log_variance: float = -30.0
-    posterior_max_log_variance: float = 20.0
-
-    # Latent -> Qwen3 soft prefix
-    projector_intermediate_dim: int = 1024
-    projector_rms_norm_eps: float = 1e-6
-
-    # DDIM profile prior
-    ddim_model_width: int = 1024
-    ddim_depth: int = 8
-    ddim_timestep_embedding_dim: int = 256
-    ddim_layout_fields: int = 21
-    ddim_diffusion_steps: int = 1000
-    ddim_sampling_steps: int = 50
-    layout_max_count: int = 64
-    layout_max_overhead: int = 128
-
-    def __post_init__(self, **kwargs):
-        if isinstance(self.encoder_config, dict):
-            self.encoder_config = ModernBertConfig(**self.encoder_config)
-        elif self.encoder_config is None:
-            self.encoder_config = ModernBertConfig()
-        if self.encoder_pooling not in ENCODER_POOLINGS:
-            raise ValueError(f"encoder_pooling must be one of {sorted(ENCODER_POOLINGS)}")
-        if self.latent_slots != ENCODER_POOLINGS[self.encoder_pooling]:
-            raise ValueError(
-                f"encoder_pooling={self.encoder_pooling!r} yields "
-                f"{ENCODER_POOLINGS[self.encoder_pooling]} slots, not {self.latent_slots}"
-            )
-        if self.ddim_layout_fields != len(tuple(self.profile_fields)):
-            raise ValueError("ddim_layout_fields must equal the number of profile_fields")
-        if self.ddim_sampling_steps <= 0 or self.ddim_sampling_steps > self.ddim_diffusion_steps:
-            raise ValueError("ddim_sampling_steps must lie in [1, ddim_diffusion_steps]")
-        super().__post_init__(**kwargs)
-
-
 class ReGenTextConfig(ReGenPreTrainedConfig):
     """Configuration of :class:`ReGenTextModel`.
 
@@ -248,122 +177,6 @@ class ReGenTextConfig(ReGenPreTrainedConfig):
                 "profile_separator_id must differ from PAD, which pads the rows and is the CTC blank"
             )
         super().__post_init__(**kwargs)
-
-
-# --------------------------------------------------------------------------
-# Profile encoder, posterior, projector
-# --------------------------------------------------------------------------
-
-
-class ProfileEncoder(nn.Module):
-    """ModernBERT with global or four-window mean pooling, in FP32."""
-
-    def __init__(self, config: ModernBertConfig, pooling: str) -> None:
-        super().__init__()
-        self.model = ModernBertModel(config)
-        self.pooling = pooling
-        self.output_slots = ENCODER_POOLINGS[pooling]
-
-    def forward(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
-        if attention_mask is None:
-            valid_mask = torch.ones_like(input_ids, dtype=torch.bool)
-        else:
-            valid_mask = attention_mask.to(device=input_ids.device, dtype=torch.bool)
-        if not valid_mask.any(dim=1).all():
-            raise ValueError("each profile must contain at least one valid token")
-        with torch.autocast(device_type=input_ids.device.type, enabled=False):
-            hidden = self.model(
-                input_ids=input_ids, attention_mask=valid_mask
-            ).last_hidden_state.float()
-            if self.pooling == "windowed_mean":
-                lengths = valid_mask.sum(dim=1, keepdim=True)
-                widths = (lengths + 1) // 2
-                # Rank valid tokens so padding never changes the windows.
-                ranks = valid_mask.long().cumsum(dim=1) - 1
-                middle_starts = (lengths - widths) // 2
-                windows = torch.stack(
-                    (
-                        valid_mask,
-                        valid_mask & (ranks < widths),
-                        valid_mask & (ranks >= lengths - widths),
-                        valid_mask
-                        & (ranks >= middle_starts)
-                        & (ranks < middle_starts + widths),
-                    ),
-                    dim=1,
-                ).to(dtype=hidden.dtype)
-                return torch.bmm(windows, hidden) / windows.sum(dim=2, keepdim=True)
-            pool_mask = valid_mask.unsqueeze(-1).to(dtype=hidden.dtype)
-            pooled = (hidden * pool_mask).sum(dim=1) / pool_mask.sum(dim=1)
-            return pooled.unsqueeze(1)
-
-
-class GaussianPosterior(nn.Module):
-    """Diagonal Gaussian over the pooled slots; the mean is a residual delta."""
-
-    def __init__(
-        self,
-        dim: int,
-        intermediate_dim: int,
-        min_log_variance: float,
-        max_log_variance: float,
-    ) -> None:
-        super().__init__()
-        self.min_log_variance = float(min_log_variance)
-        self.max_log_variance = float(max_log_variance)
-        self.mean_projector = self._projector(dim, intermediate_dim)
-        self.log_variance_projector = self._projector(dim, intermediate_dim)
-
-    @staticmethod
-    def _projector(dim: int, intermediate_dim: int) -> nn.Sequential:
-        return nn.Sequential(
-            nn.Linear(dim, intermediate_dim, dtype=torch.float32),
-            nn.SiLU(),
-            nn.Linear(intermediate_dim, dim, dtype=torch.float32),
-        )
-
-    def forward(
-        self,
-        encoded: Tensor,
-        *,
-        sample: bool = False,
-        generator: torch.Generator | None = None,
-    ) -> Tensor:
-        with torch.autocast(device_type=encoded.device.type, enabled=False):
-            encoded = encoded.float()
-            mean = encoded + self.mean_projector(encoded)
-            if not sample:
-                return mean
-            log_variance = self.log_variance_projector(encoded).clamp(
-                self.min_log_variance, self.max_log_variance
-            )
-            noise = _randn(mean.shape, generator, mean.device)
-            return mean + torch.exp(0.5 * log_variance) * noise
-
-
-class ProfileProjector(nn.Module):
-    """Map latent slots into the decoder embedding space: alpha * RMSNorm(MLP(z))."""
-
-    def __init__(self, input_dim: int, intermediate_dim: int, output_dim: int, eps: float) -> None:
-        super().__init__()
-        self.input_projection = nn.Linear(input_dim, intermediate_dim, dtype=torch.float32)
-        self.activation = nn.SiLU()
-        self.output_projection = nn.Linear(intermediate_dim, output_dim, dtype=torch.float32)
-        self.output_norm = nn.RMSNorm(output_dim, eps=eps, elementwise_affine=True, dtype=torch.float32)
-        self.alpha = nn.Parameter(torch.ones((), dtype=torch.float32))
-
-    def forward(self, latents: Tensor) -> Tensor:
-        with torch.autocast(device_type=latents.device.type, enabled=False):
-            projected = self.input_projection(latents.float())
-            projected = self.activation(projected)
-            projected = self.output_projection(projected)
-            projected = self.output_norm(projected)
-            return self.alpha * projected
-
-
-# --------------------------------------------------------------------------
-# LoRA
-# --------------------------------------------------------------------------
 
 
 class LoRALinear(nn.Linear):
@@ -402,199 +215,7 @@ class LoRALinear(nn.Linear):
 
 
 # --------------------------------------------------------------------------
-# DDIM profile prior
-# --------------------------------------------------------------------------
-
-
-def sinusoidal_timestep_embedding(timesteps: Tensor, dimension: int) -> Tensor:
-    half = dimension // 2
-    frequencies = torch.exp(
-        -math.log(10_000.0)
-        * torch.arange(half, device=timesteps.device, dtype=torch.float32)
-        / max(half - 1, 1)
-    )
-    angles = timesteps.float().unsqueeze(1) * frequencies.unsqueeze(0)
-    return torch.cat((angles.sin(), angles.cos()), dim=1)
-
-
-def cosine_alpha_bars(steps: int, offset: float = 0.008) -> Tensor:
-    """Nichol-Dhariwal cosine schedule: cumulative alpha per diffusion step."""
-    points = torch.linspace(0, int(steps), int(steps) + 1, dtype=torch.float64)
-    alpha_bar = torch.cos(((points / int(steps)) + offset) / (1.0 + offset) * math.pi / 2.0).square()
-    alpha_bar = alpha_bar / alpha_bar[0]
-    betas = (1.0 - alpha_bar[1:] / alpha_bar[:-1]).clamp(min=1.0e-8, max=0.999).float()
-    return torch.cumprod(1.0 - betas, dim=0)
-
-
-class FiLMResidualBlock(nn.Module):
-    def __init__(self, width: int) -> None:
-        super().__init__()
-        self.norm = nn.LayerNorm(width, dtype=torch.float32)
-        self.film = nn.Linear(width, 2 * width, dtype=torch.float32)
-        self.input_projection = nn.Linear(width, width, dtype=torch.float32)
-        self.output_projection = nn.Linear(width, width, dtype=torch.float32)
-
-    def forward(self, hidden: Tensor, context: Tensor) -> Tensor:
-        scale, shift = self.film(context).chunk(2, dim=-1)
-        values = self.norm(hidden) * (1.0 + scale) + shift
-        values = F.silu(self.input_projection(values))
-        return hidden + self.output_projection(values)
-
-
-class LayoutPrior(nn.Module):
-    """Factorized categorical over layout vectors.
-
-    ``count_probs[f]`` is the distribution of field ``f``'s value-token count
-    (index 0 = field absent).  ``overhead_probs[k]`` is the distribution of the
-    non-value tokens (keys, separators, EOS) of a profile with ``k`` present
-    fields; the total length is the sum of the counts plus that overhead.
-    """
-
-    def __init__(self, fields: int, max_count: int, max_overhead: int) -> None:
-        super().__init__()
-        self.register_buffer(
-            "count_probs", torch.full((fields, max_count + 1), 1.0 / (max_count + 1), dtype=torch.float32)
-        )
-        self.register_buffer(
-            "overhead_probs",
-            torch.full((fields + 1, max_overhead + 1), 1.0 / (max_overhead + 1), dtype=torch.float32),
-        )
-
-    @torch.no_grad()
-    def sample(self, n: int, generator: torch.Generator | None = None) -> tuple[Tensor, Tensor]:
-        if n <= 0:
-            raise ValueError("n must be positive")
-        device = generator.device if generator is not None else torch.device("cpu")
-        count_probs = self.count_probs.to(device=device, dtype=torch.float32)
-        overhead_probs = self.overhead_probs.to(device=device, dtype=torch.float32)
-        counts = torch.multinomial(count_probs, n, replacement=True, generator=generator).T
-        present = (counts > 0).sum(dim=1)
-        overhead = torch.multinomial(
-            overhead_probs[present], 1, replacement=True, generator=generator
-        ).squeeze(1)
-        totals = (counts.sum(dim=1) + overhead).clamp_min(1)
-        target = self.count_probs.device
-        return counts.to(device=target), totals.to(device=target)
-
-
-class ProfileDDIM(nn.Module):
-    """Layout-conditional velocity-prediction DDIM over posterior-mean latents."""
-
-    def __init__(self, config: ReGenConfig) -> None:
-        super().__init__()
-        width, slots = config.ddim_model_width, config.latent_slots
-        self.latent_slots = slots
-        self.latent_dim = config.latent_dim
-        self.layout_fields = config.ddim_layout_fields
-        self.diffusion_steps = config.ddim_diffusion_steps
-        self.sampling_steps = config.ddim_sampling_steps
-        self.timestep_embedding_dim = config.ddim_timestep_embedding_dim
-        self.latent_projection = nn.Linear(config.latent_dim, width, dtype=torch.float32)
-        self.time_projection = nn.Sequential(
-            nn.Linear(config.ddim_timestep_embedding_dim, width, dtype=torch.float32),
-            nn.SiLU(),
-            nn.Linear(width, width, dtype=torch.float32),
-        )
-        self.layout_projection = nn.Sequential(
-            nn.Linear(config.ddim_layout_fields + 1, width, dtype=torch.float32),
-            nn.SiLU(),
-            nn.Linear(width, width, dtype=torch.float32),
-        )
-        self.blocks = nn.ModuleList(FiLMResidualBlock(width) for _ in range(config.ddim_depth))
-        if slots > 1:
-            self.slot_embeddings = nn.Parameter(torch.empty(slots, width, dtype=torch.float32))
-            nn.init.normal_(self.slot_embeddings, mean=0.0, std=0.02)
-            self.slot_norms = nn.ModuleList(
-                nn.LayerNorm(width, dtype=torch.float32) for _ in range(config.ddim_depth)
-            )
-            self.slot_mixers = nn.ModuleList(
-                nn.MultiheadAttention(width, 1, dropout=0.0, batch_first=True, dtype=torch.float32)
-                for _ in range(config.ddim_depth)
-            )
-        else:
-            self.register_parameter("slot_embeddings", None)
-            self.slot_norms = nn.ModuleList()
-            self.slot_mixers = nn.ModuleList()
-        self.output_norm = nn.LayerNorm(width, dtype=torch.float32)
-        self.output_projection = nn.Linear(width, config.latent_dim, dtype=torch.float32)
-        self.layout_prior = LayoutPrior(
-            config.ddim_layout_fields, config.layout_max_count, config.layout_max_overhead
-        )
-        # Persistent so that it survives meta-device initialization in from_pretrained.
-        self.register_buffer("alpha_bars", cosine_alpha_bars(config.ddim_diffusion_steps))
-
-    def velocity(
-        self, noisy_latent: Tensor, timesteps: Tensor, layout_counts: Tensor, total_lengths: Tensor
-    ) -> Tensor:
-        with torch.autocast(device_type=noisy_latent.device.type, enabled=False):
-            time = sinusoidal_timestep_embedding(timesteps, self.timestep_embedding_dim)
-            layout = torch.log1p(
-                torch.cat((layout_counts.float(), total_lengths.float().unsqueeze(1)), dim=1)
-            )
-            context = (self.time_projection(time) + self.layout_projection(layout)).unsqueeze(1)
-            hidden = self.latent_projection(noisy_latent.float())
-            if self.slot_embeddings is not None:
-                hidden = hidden + self.slot_embeddings.unsqueeze(0)
-            for index, block in enumerate(self.blocks):
-                hidden = block(hidden, context)
-                if self.slot_embeddings is not None:
-                    normalized = self.slot_norms[index](hidden)
-                    mixed, _ = self.slot_mixers[index](
-                        normalized, normalized, normalized, need_weights=False
-                    )
-                    hidden = hidden + mixed
-            return self.output_projection(self.output_norm(hidden))
-
-    @torch.no_grad()
-    def sample(
-        self,
-        layout_counts: Tensor,
-        total_lengths: Tensor,
-        *,
-        steps: int | None = None,
-        generator: torch.Generator | None = None,
-        initial_noise: Tensor | None = None,
-    ) -> Tensor:
-        """Deterministic (eta = 0) DDIM sampling of ``[batch, slots, latent_dim]`` latents."""
-        device = self.alpha_bars.device
-        batch_size = layout_counts.shape[0]
-        if layout_counts.ndim != 2 or layout_counts.shape[1] != self.layout_fields:
-            raise ValueError(f"layout_counts must be shaped [batch, {self.layout_fields}]")
-        if total_lengths.shape != (batch_size,):
-            raise ValueError("total_lengths must contain one value per row")
-        if (layout_counts < 0).any() or (total_lengths <= 0).any():
-            raise ValueError("layout counts must be non-negative and total lengths positive")
-        steps = int(steps or self.sampling_steps)
-        if steps <= 0 or steps > self.diffusion_steps:
-            raise ValueError("steps must lie in [1, diffusion_steps]")
-        shape = (batch_size, self.latent_slots, self.latent_dim)
-        if initial_noise is None:
-            latent = _randn(shape, generator, device)
-        else:
-            if tuple(initial_noise.shape) != shape:
-                raise ValueError(f"initial_noise must be shaped {shape}")
-            latent = initial_noise.to(device=device, dtype=torch.float32).clone()
-        layout_counts = layout_counts.to(device)
-        total_lengths = total_lengths.to(device)
-        schedule = torch.linspace(
-            self.diffusion_steps - 1, 0, steps, device=device, dtype=torch.float64
-        ).round().long()
-        for index, timestep in enumerate(schedule):
-            alpha = self.alpha_bars[timestep].float()
-            velocity = self.velocity(latent, timestep.expand(batch_size), layout_counts, total_lengths)
-            predicted_x0 = alpha.sqrt() * latent - (1.0 - alpha).sqrt() * velocity
-            predicted_noise = (1.0 - alpha).sqrt() * latent + alpha.sqrt() * velocity
-            previous_alpha = (
-                torch.ones((), device=device, dtype=torch.float32)
-                if index + 1 == len(schedule)
-                else self.alpha_bars[schedule[index + 1]].float()
-            )
-            latent = previous_alpha.sqrt() * predicted_x0 + (1.0 - previous_alpha).sqrt() * predicted_noise
-        return latent.float()
-
-
-# --------------------------------------------------------------------------
-# Profile pool (ReGen-Text sampling)
+# Profile pool
 # --------------------------------------------------------------------------
 
 
@@ -703,12 +324,6 @@ def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
             result.append(value)
         previous = value
     return result
-
-
-def _randn(shape: tuple[int, ...], generator: torch.Generator | None, device: torch.device) -> Tensor:
-    """Standard normal noise, drawn on the generator's device and moved to ``device``."""
-    draw_device = generator.device if generator is not None else device
-    return torch.randn(shape, generator=generator, device=draw_device, dtype=torch.float32).to(device)
 
 
 def _pad_rows(
@@ -820,8 +435,8 @@ def _merge_chunks(chunks: Sequence[ReGenOutput], pad_id: int, tokenizer) -> ReGe
 
 
 class ReGenPreTrainedModel(PreTrainedModel):
-    """The decoder both releases share: bidirectional Qwen3 (dense or with LoRA),
-    the copy gate, ``frame_expand`` and the single-pass CTC span decode.
+    """The decoder: bidirectional Qwen3 (dense or with LoRA), the copy gate,
+    ``frame_expand`` and the single-pass CTC span decode.
     """
 
     base_model_prefix = "regen"
@@ -1049,206 +664,6 @@ class ReGenPreTrainedModel(PreTrainedModel):
         return attention_mask.to(device=input_ids.device, dtype=torch.long), copy_thr
 
 
-class ReGenModel(ReGenPreTrainedModel):
-    """Latent-conditioned document regeneration (inference only)."""
-
-    config_class = ReGenConfig
-    _no_split_modules = ["Qwen3DecoderLayer", "ModernBertEncoderLayer", "FiLMResidualBlock"]
-    # The profile stack and the DDIM run in FP32 even when the decoder is bf16.
-    _keep_in_fp32_modules_strict = ["encoder", "posterior", "projector", "ddim"]
-
-    def __init__(self, config: ReGenConfig) -> None:
-        super().__init__(config)
-        self.encoder = ProfileEncoder(config.encoder_config, config.encoder_pooling)
-        self.posterior = GaussianPosterior(
-            config.latent_dim,
-            config.posterior_intermediate_dim,
-            config.posterior_min_log_variance,
-            config.posterior_max_log_variance,
-        )
-        self.projector = ProfileProjector(
-            config.latent_dim,
-            config.projector_intermediate_dim,
-            config.llm_config.hidden_size,
-            config.projector_rms_norm_eps,
-        )
-        self.ddim = ProfileDDIM(config)
-        self.profile_tokenizer = None
-        self.post_init()
-
-    # -- weights -----------------------------------------------------------
-
-    def _init_weights(self, module: nn.Module) -> None:
-        super()._init_weights(module)
-        if isinstance(module, ProfileProjector):
-            nn.init.ones_(module.alpha)
-        elif isinstance(module, ProfileDDIM) and module.slot_embeddings is not None:
-            nn.init.normal_(module.slot_embeddings, mean=0.0, std=0.02)
-
-    @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
-        model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
-        model.profile_tokenizer = _load_tokenizer(
-            pretrained_model_name_or_path,
-            model.config,
-            kwargs,
-            padding_side="right",
-            subfolder="profile_tokenizer",
-        )
-        return model
-
-    # -- profiles ----------------------------------------------------------
-
-    @torch.no_grad()
-    def encode_profiles(
-        self,
-        profile_input_ids: Tensor,
-        profile_attention_mask: Tensor | None = None,
-        *,
-        sample: bool = False,
-        generator: torch.Generator | None = None,
-    ) -> Tensor:
-        """Profile tokens -> ``[batch, latent_slots, latent_dim]`` posterior latents (mean by default)."""
-        encoded = self.encoder(profile_input_ids, profile_attention_mask)
-        return self.posterior(encoded, sample=sample, generator=generator)
-
-    @torch.no_grad()
-    def sample_profiles(
-        self,
-        n: int,
-        *,
-        layout_counts: Tensor | None = None,
-        total_lengths: Tensor | None = None,
-        steps: int | None = None,
-        generator: torch.Generator | None = None,
-        initial_noise: Tensor | None = None,
-    ) -> Tensor:
-        """Draw ``n`` profile latents from the DDIM prior.
-
-        Layouts default to draws from the fitted layout prior; pass
-        ``layout_counts`` (``[n, fields]``) and ``total_lengths`` (``[n]``) to
-        condition on explicit layouts instead.
-        """
-        if (layout_counts is None) != (total_lengths is None):
-            raise ValueError("pass both layout_counts and total_lengths, or neither")
-        if layout_counts is None:
-            layout_counts, total_lengths = self.ddim.layout_prior.sample(n, generator)
-        elif layout_counts.shape[0] != n:
-            raise ValueError("layout_counts must have one row per requested profile")
-        return self.ddim.sample(
-            layout_counts.long(), total_lengths.long(), steps=steps, generator=generator, initial_noise=initial_noise
-        )
-
-    # -- regeneration ------------------------------------------------------
-
-    @torch.no_grad()
-    def forward(
-        self,
-        input_ids: Tensor,
-        attention_mask: Tensor | None = None,
-        profile_latents: Tensor | None = None,
-        copy_thr: float | None = None,
-    ) -> ReGenOutput:
-        """Regenerate tokenized documents under the given profile latents.
-
-        ``input_ids`` may be padded on either side (``attention_mask`` marks
-        real tokens); outputs are right-padded.
-        """
-        if profile_latents is None:
-            raise ValueError("profile_latents is required: use encode_profiles or sample_profiles")
-        attention_mask, copy_thr = self._check_forward_inputs(input_ids, attention_mask, copy_thr)
-        expected = (input_ids.shape[0], self.config.latent_slots, self.config.latent_dim)
-        if tuple(profile_latents.shape) != expected:
-            raise ValueError(f"profile_latents must be shaped {expected}")
-        valid = attention_mask.bool()
-        prefix = self.projector(profile_latents.to(input_ids.device))
-        hidden = self._backbone(input_ids, attention_mask, prefix)
-        copy_probabilities = self.copy_gate(hidden).squeeze(-1).sigmoid()
-        return ReGenOutput(
-            **self._decode(input_ids, hidden, copy_probabilities, valid, copy_thr),
-            profile_latents=profile_latents,
-        )
-
-    @torch.no_grad()
-    def regenerate(
-        self,
-        documents: str | Sequence[str],
-        profiles: str | Sequence[str] | None = None,
-        *,
-        sample_profiles: bool = False,
-        copy_thr: float | None = None,
-        batch_size: int | None = None,
-        sample_posterior: bool = False,
-        steps: int | None = None,
-        generator: torch.Generator | None = None,
-        layout_counts: Tensor | None = None,
-        total_lengths: Tensor | None = None,
-    ) -> ReGenOutput:
-        """Regenerate raw documents.
-
-        Either pass ``profiles`` (one serialized profile per document) or set
-        ``sample_profiles=True`` to draw profiles from the DDIM prior.  Both at
-        once, or neither, is an error.
-        """
-        if self.tokenizer is None or self.profile_tokenizer is None:
-            raise RuntimeError("regenerate needs the tokenizers; load the model with from_pretrained")
-        if isinstance(documents, str):
-            documents = [documents]
-        documents = list(documents)
-        if not documents:
-            raise ValueError("documents must not be empty")
-        if sample_profiles:
-            if profiles is not None:
-                raise ValueError("sample_profiles=True draws profiles from the DDIM prior; do not pass profiles")
-        else:
-            if profiles is None:
-                raise ValueError("pass one profile per document, or set sample_profiles=True")
-            if isinstance(profiles, str):
-                profiles = [profiles]
-            profiles = list(profiles)
-            if len(profiles) != len(documents):
-                raise ValueError(
-                    f"expected one profile per document, got {len(profiles)} profiles for {len(documents)} documents"
-                )
-            if layout_counts is not None or total_lengths is not None:
-                raise ValueError("layout_counts/total_lengths only apply to sample_profiles=True")
-        if layout_counts is not None and layout_counts.shape[0] != len(documents):
-            raise ValueError("layout_counts must have one row per document")
-
-        device = self.device
-        pad_id = int(self.config.pad_token_id)
-        token_rows = self._tokenize_documents(documents)
-        batch_size = len(documents) if batch_size is None else max(1, int(batch_size))
-        chunks: list[ReGenOutput] = []
-        for start in range(0, len(documents), batch_size):
-            # Left-pad the documents, as in training.
-            input_ids, attention_mask = _pad_rows(token_rows[start : start + batch_size], pad_id, device, left=True)
-            if sample_profiles:
-                sliced = (
-                    (layout_counts[start : start + batch_size], total_lengths[start : start + batch_size])
-                    if layout_counts is not None
-                    else (None, None)
-                )
-                latents = self.sample_profiles(
-                    input_ids.shape[0], layout_counts=sliced[0], total_lengths=sliced[1], steps=steps, generator=generator
-                )
-            else:
-                encoded = self.profile_tokenizer(
-                    profiles[start : start + batch_size],
-                    add_special_tokens=True,
-                    padding=True,
-                    return_tensors="pt",
-                )
-                latents = self.encode_profiles(
-                    encoded["input_ids"].to(device),
-                    encoded["attention_mask"].to(device),
-                    sample=sample_posterior,
-                    generator=generator,
-                )
-            chunks.append(self.forward(input_ids, attention_mask, latents, copy_thr=copy_thr))
-        return _merge_chunks(chunks, pad_id, self.tokenizer)
-
-
 class ReGenTextModel(ReGenPreTrainedModel):
     """Text-conditioned document regeneration (inference only).
 
@@ -1419,8 +834,6 @@ __all__ = [
     "PROFILE_FIELDS",
     "REPLACEMENT_OBJECTIVE",
     "ProfilePool",
-    "ReGenConfig",
-    "ReGenModel",
     "ReGenOutput",
     "ReGenTextConfig",
     "ReGenTextModel",

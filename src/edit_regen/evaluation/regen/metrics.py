@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,6 @@ from .artifacts import (
     INSTRUCTIONS_FILENAME,
     METRICS_DIRNAME,
     ROUTE_MATCHED,
-    ROUTE_SHUFFLED,
     read_manifest,
     read_records,
     write_csv,
@@ -98,18 +97,6 @@ PER_RECORD_COLUMNS = (
 )
 
 CHECK_COLUMNS = ("route", "check", "value", "expected", "passed")
-
-ROUTE_DELTA_COLUMNS = ("metric", "matched", "shuffled", "delta")
-
-_DELTA_METRICS = (
-    "tpr",
-    "tnr",
-    "precision",
-    "replacement_accuracy",
-    "attempted_replacement_accuracy",
-    "story_token_accuracy",
-    "story_exact_match_rate",
-)
 
 
 def _rate(numerator: int | None, denominator: int | None) -> float | None:
@@ -375,36 +362,6 @@ def _checks(
     return rows
 
 
-def _route_delta_rows(
-    gate_rows: Sequence[Mapping[str, Any]],
-    replacement_rows: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    combined: dict[str, dict[str, Any]] = {}
-    for row in list(gate_rows) + list(replacement_rows):
-        combined.setdefault(str(row["route"]), {}).update(row)
-    matched = combined.get(ROUTE_MATCHED)
-    shuffled = combined.get(ROUTE_SHUFFLED)
-    if matched is None or shuffled is None:
-        return []
-    rows = []
-    for metric in _DELTA_METRICS:
-        left = matched.get(metric)
-        right = shuffled.get(metric)
-        if left is None and right is None:
-            continue
-        rows.append(
-            {
-                "metric": metric,
-                "matched": left,
-                "shuffled": right,
-                "delta": (
-                    left - right if left is not None and right is not None else None
-                ),
-            }
-        )
-    return rows
-
-
 def compute_metrics(
     run_dir: str | Path,
     *,
@@ -457,9 +414,6 @@ def compute_metrics(
     }
     if replacement_rows:
         tables["replacement"] = (REPLACEMENT_COLUMNS, replacement_rows)
-    delta_rows = _route_delta_rows(gate_rows, replacement_rows)
-    if delta_rows:
-        tables["route_delta"] = (ROUTE_DELTA_COLUMNS, delta_rows)
     for name, (columns, rows) in tables.items():
         write_csv(metrics_dir / f"{name}.csv", columns, rows)
 
@@ -495,6 +449,5 @@ __all__ = [
     "PER_RECORD_COLUMNS",
     "PII_TYPE_COLUMNS",
     "REPLACEMENT_COLUMNS",
-    "ROUTE_DELTA_COLUMNS",
     "compute_metrics",
 ]

@@ -2,8 +2,8 @@
 
 # The autoregressive profile baseline: SmolLM-135M fine-tuned from its
 # published weights on the 10.67M-profile pool, one profile per row, teacher
-# forcing with causal attention. No encoder, projector, posterior, LoRA or
-# trainable-component selection -- every parameter trains, because the model is
+# forcing with causal attention. No LoRA or trainable-component selection --
+# every parameter trains, because the model is
 # a stock causal LM and the corpus is sized for exactly one compute-optimal
 # pass over it.
 #

@@ -1,9 +1,0 @@
-# @package model.trainable
-
-# Replacement only: the decoder LoRAs and the CTC frame expansion. The copy
-# gate stays frozen at its initialization -- a run with lambda_copy and
-# lambda_edit at zero sends it no supervision, so a trainable gate would only
-# be recorded as trained -- and the checkpoint restores into loras_heads for
-# the full objective, restored from the warmup's final checkpoint.
-name: loras_frame_expand
-components: [loras, frame_expand]

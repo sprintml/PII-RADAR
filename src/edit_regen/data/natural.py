@@ -162,7 +162,7 @@ def natural_arrow_schema() -> pa.Schema:
         pa.field("source_index", pa.uint32()), pa.field("document_id", pa.string()),
         pa.field("input_profile_id", pa.string()), pa.field("label_profile_id", pa.string()),
         pa.field("length", pa.uint32()), pa.field("input_ids", uints), pa.field("labels", uints),
-        pa.field("target_input_ids", uints), pa.field("encoder_input_ids", uints),
+        pa.field("target_input_ids", uints),
         pa.field("pii_positions", pa.map_(pa.string(), uints)),
         pa.field("edit_spans", pa.list_(pa.struct([
             pa.field("source_start", pa.uint32()), pa.field("source_end", pa.uint32()),
@@ -191,8 +191,7 @@ class CachedNaturalProfileDataset(Dataset):
     arrow_schema = staticmethod(natural_arrow_schema)
 
     def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
-                 encoder_tokenizer=None, split="train", num_samples=None,
-                 even_stride=False, **kwargs):
+                 split="train", num_samples=None, even_stride=False, **kwargs):
         del args
         self.cache_path = Path(cache_path)
         self.manifest = read_cache_manifest(self.cache_path, fail=self._fail)
@@ -200,8 +199,6 @@ class CachedNaturalProfileDataset(Dataset):
         tokenizer = qwen_tokenizer if qwen_tokenizer is not None else tokenizer
         if tokenizer is not None:
             expected["qwen_tokenizer_fingerprint"] = tokenizer_fingerprint(tokenizer)
-        if encoder_tokenizer is not None:
-            expected["encoder_tokenizer_fingerprint"] = tokenizer_fingerprint(encoder_tokenizer)
         require_manifest_values(self.manifest, expected, fail=self._fail)
         if self.manifest.get("algorithm") not in self.readable_algorithms:
             self._fail(f"manifest algorithm={self.manifest.get('algorithm')!r}, expected one of "
@@ -249,5 +246,4 @@ class CachedNaturalProfileDataset(Dataset):
     def __getitem__(self, index):
         row = self._rows[self._index.resolve(index)]
         return {**row, "user_id": row["input_profile_id"], "label_user_id": row["label_profile_id"],
-                "pii_positions": normalize_pii_positions(row["pii_positions"]),
-                "encoder_attention_mask": [1] * len(row["encoder_input_ids"])}
+                "pii_positions": normalize_pii_positions(row["pii_positions"])}

@@ -3,12 +3,11 @@
     python scripts/regen_demo.py
     python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
     python scripts/regen_demo.py --sample-profile --seed 7
-    python scripts/regen_demo.py --model hub/ReGen-Text --sample-profile --required-field email
+    python scripts/regen_demo.py --sample-profile --required-field email
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
-directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``; pass
-``hub/ReGen-Text`` for the text-conditioned release, any other export directory,
-or a Hub id once one carries weights.  The model brings its own modeling code
+directory ``hub/ReGen-Text`` written by ``python -m src.edit_regen.hub.export``;
+pass any other export directory, or a Hub id once one carries weights.  The model brings its own modeling code
 (``trust_remote_code=True``), so this script imports nothing from this
 repository and needs only ``torch`` and ``transformers``.
 """
@@ -20,8 +19,8 @@ import argparse
 import torch
 from transformers import AutoModel
 
-# The Hub repos (SprintML/ReGen, SprintML/ReGen-Text) carry the code and tokenizers only.
-MODEL = "hub/ReGen"
+# The Hub repo (SprintML/ReGen-Text) carries the code and tokenizers only.
+MODEL = "hub/ReGen-Text"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
 )
@@ -43,15 +42,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sample-profile",
         action="store_true",
-        help="draw the profile from the model's prior (the DDIM for ReGen, the 10M pool for "
-        "ReGen-Text) instead of using --profile",
+        help="draw the profile from the 10M pool instead of using --profile",
     )
     parser.add_argument(
         "--required-field",
         action="append",
         default=None,
         metavar="FIELD",
-        help="ReGen-Text with --sample-profile: a field the sampled profile must state (repeatable)",
+        help="with --sample-profile: a field the sampled profile must state (repeatable)",
     )
     parser.add_argument(
         "--copy-thr",
@@ -79,12 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         **options,
     )
 
-    if result.profile_texts is not None:
-        profile = result.profile_texts[0]
-    elif args.sample_profile:
-        profile = "<sampled from the DDIM prior>"
-    else:
-        profile = args.profile
+    profile = args.profile if result.profile_texts is None else result.profile_texts[0]
     print(f"source:  {args.document}")
     print(f"profile: {profile}")
     print(f"output:  {result.texts[0]}")

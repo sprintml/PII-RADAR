@@ -1,9 +1,0 @@
-# @package _global_
-
-defaults:
-  - /preset/profile_reconstruction/base
-  - /model/vae: base
-  - override /trainer/profile: vae
-  - _self_
-
-experiment_name: profile_reconstruction_vae_modernbert_pretrained_bidirectional

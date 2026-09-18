@@ -14,7 +14,8 @@ from transformers import Qwen3Config
 
 from src.edit_regen.models.losses import span_ctc_loss
 from src.edit_regen.models.regen import (
-    ProfileConditionedQwen3RegenLM,
+    NonConditionedQwen3RegenLM,
+    Qwen3RegenLM,
     RegenLMGenerationOutput,
     RegenLMOutput,
     collapse_ctc,
@@ -22,18 +23,7 @@ from src.edit_regen.models.regen import (
 )
 
 
-class TinyEncoder(torch.nn.Module):
-    def __init__(self, vocabulary=11, width=6):
-        super().__init__()
-        self.embedding = torch.nn.Embedding(vocabulary, width)
-
-    def forward(self, input_ids, attention_mask):
-        weights = attention_mask.unsqueeze(-1)
-        pooled = (self.embedding(input_ids) * weights).sum(1) / weights.sum(1)
-        return pooled.unsqueeze(1)
-
-
-class TinyConditionedModel(torch.nn.Module):
+class TinyRegenModel(torch.nn.Module):
     """Small differentiable backbone with the same frozen/trainable boundary.
 
     It borrows the production objective methods verbatim, so these tests
@@ -43,18 +33,16 @@ class TinyConditionedModel(torch.nn.Module):
 
     copy_token_id = 10
 
-    forward = ProfileConditionedQwen3RegenLM.forward
-    forward_backbone = ProfileConditionedQwen3RegenLM.forward_backbone
-    replacement_loss = ProfileConditionedQwen3RegenLM.replacement_loss
-    generate = ProfileConditionedQwen3RegenLM.generate
-    expand_frames = ProfileConditionedQwen3RegenLM.expand_frames
-    span_bounds = ProfileConditionedQwen3RegenLM.span_bounds
-    _attach_frame_expansion = ProfileConditionedQwen3RegenLM._attach_frame_expansion
+    forward = Qwen3RegenLM.forward
+    scored_mask = Qwen3RegenLM.scored_mask
+    replacement_loss = Qwen3RegenLM.replacement_loss
+    generate = Qwen3RegenLM.generate
+    expand_frames = Qwen3RegenLM.expand_frames
+    span_bounds = Qwen3RegenLM.span_bounds
+    _attach_frame_expansion = Qwen3RegenLM._attach_frame_expansion
 
     def __init__(self, upsample_factor=2, slot_token_id=0):
         super().__init__()
-        self.encoder = TinyEncoder()
-        self.projector = torch.nn.Linear(6, 6, bias=False)
         self.embedding = torch.nn.Embedding(11, 6)
         self.backbone = torch.nn.Linear(6, 6, bias=False)
         self.lora_A = torch.nn.Parameter(torch.randn(2, 6) * 0.1)
@@ -73,17 +61,12 @@ class TinyConditionedModel(torch.nn.Module):
     def get_output_embeddings(self):
         return self.unembedding
 
-    def encode_profile(
-        self, encoder_input_ids=None, encoder_attention_mask=None, profile_code=None
-    ):
-        if profile_code is None:
-            profile_code = self.encoder(encoder_input_ids, encoder_attention_mask)
-        return profile_code, None
-
-    def backbone_states(self, input_ids, attention_mask, latent):
-        ids, mask = input_ids, attention_mask
+    def forward_backbone(self, input_ids=None, attention_mask=None, **kwargs):
+        del kwargs
+        ids = input_ids
+        mask = torch.ones_like(ids) if attention_mask is None else attention_mask
         self.seen_backbone_inputs.append((ids.detach().clone(), mask.detach().clone()))
-        hidden = self.embedding(ids) + self.projector(latent)
+        hidden = self.embedding(ids)
         context = (hidden * mask.unsqueeze(-1)).sum(1, keepdim=True)
         context = context / mask.sum(1, keepdim=True).unsqueeze(-1)
         hidden = hidden + context
@@ -105,8 +88,6 @@ def _tiny_batch():
                 [-100, -100, 7, 8, 10],
             ]
         ),
-        "encoder_input_ids": torch.tensor([[1, 2], [3, 4], [5, 6]]),
-        "encoder_attention_mask": torch.ones((3, 2), dtype=torch.long),
         # A one-token span holding a two-token target, and a two-token span
         # holding a repeated-token target that needs all four positions.
         "edit_spans": [
@@ -134,7 +115,7 @@ def _qwen_config():
 
 def test_forward_is_one_unexpanded_pass_with_joint_losses():
     torch.manual_seed(7)
-    model = TinyConditionedModel()
+    model = TinyRegenModel()
     inventory = {
         name: (id(parameter), tuple(parameter.shape), parameter.requires_grad)
         for name, parameter in model.named_parameters()
@@ -205,7 +186,7 @@ def test_forward_is_one_unexpanded_pass_with_joint_losses():
 
 def test_span_bounds_follow_the_padding_offset_only():
     """Bounds are sequence positions now; the factor lives in the expansion."""
-    model = TinyConditionedModel(upsample_factor=3)
+    model = TinyRegenModel(upsample_factor=3)
     mask = torch.tensor([0, 0, 1, 1, 1])
     assert model.span_bounds(mask, 1, 2) == (3, 4)
     assert model.span_bounds(mask, 0, 3) == (2, 5)
@@ -217,7 +198,7 @@ def test_span_bounds_follow_the_padding_offset_only():
 
 def test_forward_handles_entirely_negative_batch_with_a_graph_connected_zero():
     torch.manual_seed(8)
-    model = TinyConditionedModel()
+    model = TinyRegenModel()
     batch = _tiny_batch()
     batch["labels"] = torch.where(batch["attention_mask"].bool(), 10, -100)
     batch["edit_spans"] = [[], [], []]
@@ -239,7 +220,7 @@ def test_forward_handles_entirely_negative_batch_with_a_graph_connected_zero():
 def test_detection_only_forward_skips_the_frames_entirely():
     """The detection stage: the gate is trained and no span is ever expanded."""
     torch.manual_seed(11)
-    model = TinyConditionedModel()
+    model = TinyRegenModel()
     # The detection trainable group: frame_expand stays at its identities.
     model.frame_expand.requires_grad_(False)
     batch = _tiny_batch()
@@ -255,7 +236,7 @@ def test_detection_only_forward_skips_the_frames_entirely():
 
 
 def test_forward_without_labels_returns_only_gate_logits():
-    model = TinyConditionedModel()
+    model = TinyRegenModel()
     batch = _tiny_batch()
     del batch["labels"]
     del batch["edit_spans"]
@@ -265,7 +246,7 @@ def test_forward_without_labels_returns_only_gate_logits():
 
 
 def test_labels_without_spans_are_rejected():
-    model = TinyConditionedModel()
+    model = TinyRegenModel()
     batch = _tiny_batch()
     del batch["edit_spans"]
     with pytest.raises(ValueError, match="edit_spans"):
@@ -273,7 +254,7 @@ def test_labels_without_spans_are_rejected():
 
 
 def test_target_beyond_the_factor_raises_instead_of_silently_zeroing():
-    model = TinyConditionedModel(upsample_factor=1)
+    model = TinyRegenModel(upsample_factor=1)
     batch = _tiny_batch()
     with pytest.raises(ValueError, match="CTC target needs"):
         model(**batch)
@@ -281,7 +262,7 @@ def test_target_beyond_the_factor_raises_instead_of_silently_zeroing():
 
 def test_generate_splices_ctc_decoded_spans_into_copied_source():
     torch.manual_seed(9)
-    model = TinyConditionedModel().eval()
+    model = TinyRegenModel().eval()
     batch = _tiny_batch()
     inputs = {k: v for k, v in batch.items() if k not in {"labels", "edit_spans"}}
 
@@ -319,7 +300,7 @@ def test_generate_splices_ctc_decoded_spans_into_copied_source():
 )
 def test_expansion_settings_reject_impossible_contracts(factor, slot_token_id, message):
     with pytest.raises(ValueError, match=message):
-        TinyConditionedModel(upsample_factor=factor, slot_token_id=slot_token_id)
+        TinyRegenModel(upsample_factor=factor, slot_token_id=slot_token_id)
 
 
 def test_ctc_repeat_blank_and_variable_length_gradients():
@@ -383,27 +364,14 @@ def test_batched_ctc_matches_per_span_full_vocabulary_ctc(frames_per_token):
 
 def test_real_backbone_reads_one_position_per_token():
     torch.manual_seed(5)
-    model = ProfileConditionedQwen3RegenLM(_qwen_config()).eval()
-
-    class Encoder(torch.nn.Module):
-        output_dim = 4
-        output_slots = 1
-
-        def forward(self, input_ids, attention_mask=None):
-            del attention_mask
-            return input_ids.float().mean(dim=1, keepdim=True).repeat(1, 4).unsqueeze(1)
-
-    model.encoder = Encoder()
-    model.projector = torch.nn.Linear(4, 8, bias=False)
+    model = NonConditionedQwen3RegenLM(_qwen_config()).eval()
     model.trainable_components = ("copy_gate",)
     model.copy_token_id = 31
     model._attach_frame_expansion(2, 0)
 
     story = torch.tensor([[0, 2, 3, 4]])
     mask = torch.tensor([[0, 1, 1, 1]])
-    hidden = model.forward_backbone(
-        input_ids=story, attention_mask=mask, encoder_input_ids=torch.tensor([[1, 2, 3, 4]])
-    )
+    hidden = model.forward_backbone(input_ids=story, attention_mask=mask)
     # One state per source token, and each expands into upsample_factor frames.
     assert hidden.shape == (1, 4, 8)
     assert model.expand_frames(hidden[0, 1:3]).shape == (4, 8)
@@ -411,7 +379,6 @@ def test_real_backbone_reads_one_position_per_token():
     outputs = model(
         input_ids=story,
         attention_mask=mask,
-        encoder_input_ids=torch.tensor([[1, 2, 3, 4]]),
         labels=torch.tensor([[-100, 31, 3, 31]]),
         edit_spans=[[{"source_start": 1, "source_end": 2, "target_ids": [5, 6]}]],
     )

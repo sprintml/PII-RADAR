@@ -9,7 +9,7 @@ from typing import Any
 
 import pyarrow.parquet as pq
 from huggingface_hub import hf_hub_download
-from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
+from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 
@@ -205,7 +205,6 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         tokenizer: PreTrainedTokenizer,
         subset: str,
         split: str,
-        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
         dataset_name: str = _DEFAULT_DATASET_NAME,
         revision: str = _PINNED_REVISION,
         cache_dir: str | None = None,
@@ -232,7 +231,6 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
         super().__init__(
             args=args,
             tokenizer=tokenizer,
-            encoder_tokenizer=encoder_tokenizer,
             dataset_name=dataset_name,
             revision=revision,
             canonical_dataset_name=_DEFAULT_DATASET_NAME,

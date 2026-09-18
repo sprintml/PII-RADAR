@@ -1,60 +1,18 @@
 """Trainer construction helpers for Edit ReGen."""
 
-import hashlib
 from dataclasses import replace
 from typing import TypeVar
 
 from transformers import Trainer
-from torch.utils.data import ConcatDataset, Subset
 
 from src.edit_regen.data import DataMode, build_data_bundle
 
 from .callbacks import DatasetEpochCallback, use_compact_console_logging
-from .profile_encoding import ProfileEncodingTrainer
-from .vae_profile_encoding import VAEProfileEncodingTrainer
-from .vae_profile_ddim import VAEProfileDDIMTrainer
-from .deterministic_profile_ddim import DeterministicProfileDDIMTrainer
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .profile_lm import ProfileLMTrainer
 from .regen import ReGenTrainer
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
-
-
-def _stable_hash_subset(dataset, count: int, seed: int):
-    """Select a deterministic cohort using cached source indices."""
-    count = int(count)
-    candidates: list[tuple[str, int]] = []
-    if isinstance(dataset, ConcatDataset):
-        offset = 0
-        for child in dataset.datasets:
-            source_indices = getattr(child, "stable_source_indices", None)
-            if callable(source_indices):
-                values = source_indices()
-            else:
-                values = tuple(
-                    int(child[index]["source_index"])
-                    for index in range(len(child))
-                )
-            for local_index, source_index in enumerate(values):
-                digest = hashlib.sha256(
-                    f"{int(seed)}:{source_index}".encode("ascii")
-                ).hexdigest()
-                candidates.append((digest, offset + local_index))
-            offset += len(child)
-    else:
-        for index in range(len(dataset)):
-            source_index = int(dataset[index]["source_index"])
-            digest = hashlib.sha256(
-                f"{int(seed)}:{source_index}".encode("ascii")
-            ).hexdigest()
-            candidates.append((digest, index))
-    if count <= 0 or count > len(candidates):
-        raise ValueError(
-            f"Requested {count} validation rows from {len(candidates)} candidates"
-        )
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    return Subset(dataset, [index for _, index in candidates[:count]])
 
 
 def _get_trainer(
@@ -67,16 +25,6 @@ def _get_trainer(
     trainer_kwargs=None,
     eval_dataset=None,
 ) -> _TrainerT:
-    encoder_tokenizer = (
-        getattr(model, "encoder_tokenizer", None)
-        if data_mode
-        in {
-            DataMode.PROFILE_RECONSTRUCTION,
-            DataMode.PROFILE_CONDITIONED_REGEN,
-            DataMode.VAE_PROFILE_DDIM,
-        }
-        else None
-    )
     # The text-conditioned ReGen reads the profile as tokens of the row; its
     # caches are built that way and no other model may read them.
     profile_prefix = bool(getattr(model, "profile_prefix", False))
@@ -84,27 +32,11 @@ def _get_trainer(
         data_args=data_args,
         tokenizer=tokenizer,
         mode=data_mode,
-        encoder_tokenizer=encoder_tokenizer,
         # The model already validated and resolved this from config; reading it
         # back keeps one source of truth for the cache capacity check.
         upsample_factor=getattr(model, "upsample_factor", None),
         profile_prefix=profile_prefix,
     )
-    if data_mode is DataMode.VAE_PROFILE_DDIM:
-        if data_args.eval_tasks is None:
-            raise ValueError("VAEProfileDDIMTrainer requires data_args.eval_tasks")
-        eval_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
-        full_eval_dataset = build_data_bundle(
-            data_args=eval_args,
-            tokenizer=tokenizer,
-            mode=data_mode,
-            encoder_tokenizer=encoder_tokenizer,
-        ).dataset
-        eval_dataset = _stable_hash_subset(
-            full_eval_dataset,
-            int(data_args.eval_num_samples or training_args.ddim_validation_samples),
-            int(training_args.ddim_validation_seed),
-        )
     trainer = trainer_class(
         model=model,
         processing_class=tokenizer,
@@ -122,7 +54,6 @@ def _get_trainer(
             trainer,
             data_args=data_args,
             training_args=training_args,
-            encoder_tokenizer=encoder_tokenizer,
             model=model,
             tokenizer=tokenizer,
         )
@@ -130,58 +61,34 @@ def _get_trainer(
     return trainer
 
 
-def _attach_replacement_validation(
-    trainer, *, data_args, training_args, encoder_tokenizer, model, tokenizer
-):
-    """Attach the recipe's in-loop validation over the paired split.
+def _attach_replacement_validation(trainer, *, data_args, training_args, model, tokenizer):
+    """Attach the recipe's in-loop detection validation over the paired split.
 
-    ``detection`` scores the gate on the benchmark and selects the checkpoint;
-    ``warmup`` scores gold-span replacement per field, which is all a run with
-    a frozen gate can be judged on.
+    It scores the gate on the benchmark and selects the checkpoint; the paired
+    split feeds the CTC diagnostic reported beside it.
     """
-    from src.edit_regen.trainer.replacement_callbacks import (
-        ReplacementValidationCallback,
-        ReplacementWarmupValidationCallback,
-    )
+    from src.edit_regen.trainer.replacement_callbacks import ReplacementValidationCallback
 
     if data_args.eval_tasks is None:
         raise ValueError(
             "The replacement recipe validates on its paired split; set "
-            "data.eval_tasks (data/conditioned=natural_500k does)"
+            "data.eval_tasks (data/conditioned=templates_en does)"
         )
     paired_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
     paired = build_data_bundle(
         data_args=paired_args,
         tokenizer=tokenizer,
         mode=DataMode.PROFILE_CONDITIONED_REGEN,
-        encoder_tokenizer=encoder_tokenizer,
         upsample_factor=model.upsample_factor,
         profile_prefix=bool(getattr(model, "profile_prefix", False)),
     ).dataset
-    every = int(training_args.replacement_eval_steps)
-    samples = int(training_args.replacement_eval_samples)
-    if training_args.replacement_validation == "warmup":
-        inventories = training_args.replacement_format_inventories
-        if not inventories:
-            raise ValueError(
-                "replacement_validation=warmup scores format validity against mined "
-                "template inventories; set trainer.replacement_format_inventories "
-                "(trainer/regen=replacement_warmup does)"
-            )
-        callback = ReplacementWarmupValidationCallback(
-            paired_dataset=paired,
-            every=every,
-            samples=samples,
-            format_inventories=inventories,
-        )
-    else:
-        callback = ReplacementValidationCallback(
-            data_args,
-            paired_dataset=paired,
-            every=every,
-            samples=samples,
-            replacement=bool(training_args.lambda_token),
-        )
+    callback = ReplacementValidationCallback(
+        data_args,
+        paired_dataset=paired,
+        every=int(training_args.replacement_eval_steps),
+        samples=int(training_args.replacement_eval_samples),
+        replacement=bool(training_args.lambda_token),
+    )
     callback.trainer = trainer
     trainer.add_callback(callback)
 
@@ -189,34 +96,6 @@ def _attach_replacement_validation(
 def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
     if training_args.trainer_class == "ReGenTrainer":
         return get_regen_trainer(model, tokenizer, data_args, training_args)
-    if training_args.trainer_class == "ProfileEncodingTrainer":
-        return get_profile_encoding_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
-    if training_args.trainer_class == "VAEProfileEncodingTrainer":
-        return get_vae_profile_encoding_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
-    if training_args.trainer_class == "VAEProfileDDIMTrainer":
-        return get_vae_profile_ddim_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
-    if training_args.trainer_class == "DeterministicProfileDDIMTrainer":
-        return get_deterministic_profile_ddim_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
     if training_args.trainer_class == "ProfileConditionedReGenTrainer":
         return get_profile_conditioned_regen_trainer(
             model,
@@ -236,11 +115,7 @@ def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
         )
     raise ValueError(
         f"Unknown text trainer_class={training_args.trainer_class!r}; "
-        "expected 'Trainer', 'ReGenTrainer', 'ProfileEncodingTrainer', "
-        "'VAEProfileEncodingTrainer', "
-        "'VAEProfileDDIMTrainer', "
-        "'DeterministicProfileDDIMTrainer', "
-        "'ProfileLMTrainer', or "
+        "expected 'Trainer', 'ReGenTrainer', 'ProfileLMTrainer', or "
         "'ProfileConditionedReGenTrainer'."
     )
 
@@ -321,70 +196,6 @@ def get_regen_trainer(model, tokenizer, data_args, training_args) -> ReGenTraine
     )
 
 
-def get_profile_encoding_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> ProfileEncodingTrainer:
-    return _get_trainer(
-        ProfileEncodingTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.PROFILE_RECONSTRUCTION,
-    )
-
-
-def get_vae_profile_encoding_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> VAEProfileEncodingTrainer:
-    return _get_trainer(
-        VAEProfileEncodingTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.PROFILE_RECONSTRUCTION,
-    )
-
-
-def get_vae_profile_ddim_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> VAEProfileDDIMTrainer:
-    return _get_trainer(
-        VAEProfileDDIMTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.VAE_PROFILE_DDIM,
-    )
-
-
-def get_deterministic_profile_ddim_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> DeterministicProfileDDIMTrainer:
-    return _get_trainer(
-        DeterministicProfileDDIMTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.VAE_PROFILE_DDIM,
-    )
-
-
 def get_profile_conditioned_regen_trainer(
     model,
     tokenizer,
@@ -408,14 +219,7 @@ def get_profile_conditioned_regen_trainer(
         raise ValueError(
             "lambda_copy=0 and lambda_edit=0 send the copy gate no supervision, so "
             "a trainable copy_gate would only be recorded as trained. Select a "
-            "replacement-only trainable group (model/trainable=loras_frame_expand), "
-            "as preset=regen/replacement_warmup does."
-        )
-    validation = getattr(training_args, "replacement_validation", "detection")
-    if validation == "warmup" and not training_args.lambda_token:
-        raise ValueError(
-            "replacement_validation=warmup scores the replacements, which "
-            "lambda_token=0 never trains"
+            "trainable group without it."
         )
     return _get_trainer(
         ProfileConditionedReGenTrainer,
@@ -428,8 +232,5 @@ def get_profile_conditioned_regen_trainer(
             "lambda_copy": training_args.lambda_copy,
             "lambda_edit": training_args.lambda_edit,
             "lambda_token": training_args.lambda_token,
-            "replacement_loss_reduction": getattr(
-                training_args, "replacement_loss_reduction", "target_tokens"
-            ),
         },
     )

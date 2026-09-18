@@ -1,10 +1,11 @@
-"""Paired ModernBERT-input/Qwen-target cache over the 10.67M-profile pool.
+"""Qwen-tokenized cache over the 10.67M-profile pool, and random access to its rows.
 
-The source text is read directly from parquet, so both tokenizers run on the
-same rendered string in one pass: no intermediate cache and no decode round trip
-over ten million rows.  ``source_id`` carries the pool's ``profile_id``;
-``source`` is not serialized and not stored, because it is constant within a
-subset and is implied by the subset directory.
+The source text is read directly from parquet and tokenized in one pass: no
+intermediate cache and no decode round trip over ten million rows. A cache
+row's ``input_ids`` is exactly the profile prefix the text-conditioned ReGen
+was trained on, which is what the Hub model samples from. ``source_id``
+carries the pool's ``profile_id``; ``source`` is not serialized and not stored,
+because it is constant within a subset and is implied by the subset directory.
 """
 
 from __future__ import annotations
@@ -25,26 +26,16 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from torch.utils.data import Dataset as TorchDataset
 from tqdm.auto import tqdm
 from transformers import AutoTokenizer, PreTrainedTokenizerBase
 
-from src.edit_regen.config.arguments import (
-    MODERNBERT_REPOSITORY,
-    MODERNBERT_REVISION,
-    QWEN_REPOSITORY,
-    QWEN_REVISION,
-)
+from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 
 from ..cache_utils import (
     ArrowRows as _ArrowRows,
     CACHE_MANIFEST_FILENAME,
-    DatasetIndex,
     atomic_cache_directory,
-    open_arrow_cache,
-    read_cache_manifest,
     read_json,
-    require_manifest_values,
     source_identity,
     tokenizer_fingerprint,
     validate_source_identity,
@@ -59,7 +50,7 @@ from .serialization import annotate_offsets, render_profile
 
 
 POOL_CACHE_SCHEMA_VERSION = 1
-POOL_CACHE_ALGORITHM = "10m-profiles-modernbert-qwen-pairs-v1"
+POOL_CACHE_ALGORITHM = "10m-profiles-qwen-v1"
 POOL_CACHE_DATA_FILENAMES = {"train": "train.arrow", "validation": "validation.arrow"}
 SPLITS = ("train", "validation")
 
@@ -67,14 +58,6 @@ DEFAULT_SOURCE_ROOT = "/storage4/scronion/dataset_training"
 DEFAULT_SUBSETS = ("profiles", "mockaroo_profiles")
 DEFAULT_VALIDATION_SIZE = 50_000
 DEFAULT_SPLIT_SEED = 123
-# The paired cache a build checks its profile draws against: two builds that
-# split the pool differently would not share a validation split, and a
-# document rendered from a profile the other split also renders from is a
-# leak nothing downstream could detect.
-DEFAULT_PROFILE_CACHE = (
-    "data/10M_profiles/cache/"
-    "10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
-)
 DEFAULT_CHUNK_SIZE = 4096
 UINT32_MAX = 2**32 - 1
 
@@ -83,8 +66,12 @@ UINT32_MAX = 2**32 - 1
 IDENTITY_COLUMN = "profile_id"
 
 
-def paired_arrow_schema() -> pa.Schema:
-    """The on-disk row layout every paired-profile reader and writer shares."""
+def pool_arrow_schema() -> pa.Schema:
+    """The on-disk row layout the pool cache is written in.
+
+    Readers select columns by name, so a cache built before the encoder
+    columns were dropped still reads: nothing surviving compares schemas.
+    """
     return pa.schema(
         [
             pa.field("source_index", pa.uint32(), nullable=False),
@@ -93,8 +80,6 @@ def paired_arrow_schema() -> pa.Schema:
             pa.field("input_ids", pa.list_(pa.uint32()), nullable=False),
             pa.field("profile_token_roles", pa.list_(pa.uint8()), nullable=False),
             pa.field("profile_field_ids", pa.list_(pa.int8()), nullable=False),
-            pa.field("encoder_length", pa.uint32(), nullable=False),
-            pa.field("encoder_input_ids", pa.list_(pa.uint32()), nullable=False),
         ]
     )
 
@@ -288,7 +273,7 @@ _WORKER: dict[str, Any] = {}
 
 
 def _init_worker(keys: tuple[str, ...], subset: str | None = None) -> None:
-    """Load one tokenizer pair per worker process."""
+    """Load one tokenizer per worker process."""
     entry = ROW_NORMALIZERS.get(subset) if subset is not None else None
     _WORKER["normalize"] = None if entry is None else entry[1]
     # Each worker tokenizes single-threaded; the parallelism is the pool.
@@ -298,13 +283,7 @@ def _init_worker(keys: tuple[str, ...], subset: str | None = None) -> None:
     )
     if qwen.pad_token_id is None:
         qwen.pad_token_id = qwen.eos_token_id
-    encoder = AutoTokenizer.from_pretrained(
-        MODERNBERT_REPOSITORY,
-        revision=MODERNBERT_REVISION,
-        use_fast=True,
-        padding_side="right",
-    )
-    _WORKER.update(qwen=qwen, encoder=encoder, keys=keys)
+    _WORKER.update(qwen=qwen, keys=keys)
 
 
 def _tokenize_rows(
@@ -320,7 +299,6 @@ def _tokenize_rows(
     """
     chunk_index, rows = payload
     qwen: PreTrainedTokenizerBase = _WORKER["qwen"]
-    encoder: PreTrainedTokenizerBase = _WORKER["encoder"]
     keys: tuple[str, ...] = _WORKER["keys"]
     normalize = _WORKER.get("normalize")
 
@@ -348,22 +326,16 @@ def _tokenize_rows(
                 field_fill[field_id] += 1
 
     tokenized = qwen(texts, add_special_tokens=False, return_offsets_mapping=True)
-    encoded = encoder(
-        texts, add_special_tokens=True, padding=False, truncation=False
-    )["input_ids"]
     eos_token_id = qwen.eos_token_id
     if eos_token_id is None:
         raise RuntimeError("The Qwen tokenizer must define an EOS token")
-    cls_token_id = encoder.cls_token_id
-    sep_token_id = encoder.sep_token_id
 
     records: list[dict[str, Any]] = []
-    for row, spans, values, offsets, encoder_ids in zip(
+    for row, spans, values, offsets in zip(
         rows,
         spans_per_row,
         tokenized["input_ids"],
         tokenized["offset_mapping"],
-        encoded,
         strict=True,
     ):
         identity = str(row[IDENTITY_COLUMN])
@@ -376,9 +348,6 @@ def _tokenize_rows(
         field_ids.append(PROFILE_NO_FIELD_ID)
         if any(value < 0 or value > UINT32_MAX for value in values):
             raise ValueError(f"Profile {identity} has a token outside uint32")
-        encoder_ids = [int(value) for value in encoder_ids]
-        if encoder_ids[0] != cls_token_id or encoder_ids[-1] != sep_token_id:
-            raise RuntimeError("ModernBERT native special-token framing changed")
         records.append(
             {
                 "source_index": int(row["_source_index"]),
@@ -387,8 +356,6 @@ def _tokenize_rows(
                 "input_ids": values,
                 "profile_token_roles": roles,
                 "profile_field_ids": field_ids,
-                "encoder_length": len(encoder_ids),
-                "encoder_input_ids": encoder_ids,
             }
         )
     return chunk_index, records, field_fill
@@ -455,8 +422,8 @@ def require_source_columns(shards: Sequence[Path], columns: Sequence[str]) -> No
         f"Source parquet is missing serialized profile fields: {detail}. "
         "Check the source manifest's `dropped_columns` -- the pool view may "
         "have stopped exporting these fields. Restore them upstream, or drop "
-        "them from the profile schema and lower model.ddim.layout_fields to "
-        "match; building anyway would cache them as permanently empty."
+        "them from the profile schema; building anyway would cache them as "
+        "permanently empty."
     )
 
 
@@ -749,7 +716,7 @@ def build_pooled_profile_cache(
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_10m_profiles.bash",
 ) -> dict[str, Any]:
-    """Build one paired cache directory per subset and publish them atomically."""
+    """Build one cache directory per subset and publish them atomically."""
     schema = TEN_M_PROFILE_SCHEMA
     source_root = Path(source_root).resolve()
     workers = max(1, int(workers))
@@ -763,19 +730,13 @@ def build_pooled_profile_cache(
     if not subsets:
         raise ValueError("at least one subset must be selected")
 
-    # Fingerprint the tokenizers in the parent so the manifest records exactly
+    # Fingerprint the tokenizer in the parent so the manifest records exactly
     # what the workers will load.
     qwen = AutoTokenizer.from_pretrained(
         QWEN_REPOSITORY, revision=QWEN_REVISION, use_fast=True, padding_side="left"
     )
     if qwen.pad_token_id is None:
         qwen.pad_token_id = qwen.eos_token_id
-    encoder = AutoTokenizer.from_pretrained(
-        MODERNBERT_REPOSITORY,
-        revision=MODERNBERT_REVISION,
-        use_fast=True,
-        padding_side="right",
-    )
     common_manifest = {
         "complete": True,
         "schema_version": POOL_CACHE_SCHEMA_VERSION,
@@ -790,14 +751,6 @@ def build_pooled_profile_cache(
         "qwen_repository": QWEN_REPOSITORY,
         "qwen_revision": QWEN_REVISION,
         "qwen_tokenizer_fingerprint": tokenizer_fingerprint(qwen),
-        "encoder_repository": MODERNBERT_REPOSITORY,
-        "encoder_revision": MODERNBERT_REVISION,
-        "encoder_tokenizer_fingerprint": tokenizer_fingerprint(encoder),
-        "encoder_special_tokens": {
-            "cls_token_id": encoder.cls_token_id,
-            "sep_token_id": encoder.sep_token_id,
-            "pad_token_id": encoder.pad_token_id,
-        },
         "split_seed": int(split_seed),
         "validation_size": int(validation_size),
     }
@@ -880,7 +833,7 @@ def _build_one_subset(
         total = min(total, limit)
     held_out = validation_flags(total, validation_size, split_seed)
 
-    arrow_schema = paired_arrow_schema()
+    arrow_schema = pool_arrow_schema()
     started = time.monotonic()
     token_total = 0
     field_fill = [0] * len(keys)
@@ -1025,8 +978,8 @@ def _build_one_subset(
         # value in any row, so its layout-vector slot is dead weight.
         print(
             f"[{subset}] WARNING: no row carried a value for "
-            f"{', '.join(empty)}; {len(empty)} of {len(keys)} layout counts "
-            "are zero for every profile in this subset",
+            f"{', '.join(empty)}; {len(empty)} of {len(keys)} fields are "
+            "absent from every profile in this subset",
             flush=True,
         )
     print(
@@ -1120,157 +1073,10 @@ def verify_pool_sources(cache_path: str | Path) -> list[str]:
     return problems
 
 
-class CachedPooledProfileDataset(TorchDataset):
-    """Read and validate one split of a 10M-pool paired cache."""
-
-    def __init__(
-        self,
-        args,
-        cache_path: str,
-        split: str,
-        tokenizer: PreTrainedTokenizerBase | None = None,
-        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
-        num_samples: int | None = None,
-        precompute_command: str = (
-            "bash bash_scripts/regen/precompute_10m_profiles.bash"
-        ),
-        **kwargs,
-    ) -> None:
-        del args
-        if split not in SPLITS:
-            raise ValueError(f"split must be one of {SPLITS}; got {split!r}")
-        self.cache_path = Path(cache_path)
-        self.split = split
-        self.precompute_command = precompute_command
-        self.manifest = read_cache_manifest(self.cache_path, fail=self._cache_error)
-        require_manifest_values(
-            self.manifest,
-            {
-                "complete": True,
-                "schema_version": POOL_CACHE_SCHEMA_VERSION,
-                "algorithm": POOL_CACHE_ALGORITHM,
-                "profile_schema": TEN_M_PROFILE_SCHEMA.name,
-                "profile_keys": list(TEN_M_PROFILE_SCHEMA.keys),
-                "profile_serialization": TEN_M_PROFILE_SCHEMA.serialization,
-                "qwen_repository": QWEN_REPOSITORY,
-                "qwen_revision": QWEN_REVISION,
-                "encoder_repository": MODERNBERT_REPOSITORY,
-                "encoder_revision": MODERNBERT_REVISION,
-            },
-            fail=self._cache_error,
-        )
-        # The normalizer is per subset, so it cannot live in the algorithm
-        # string without invalidating the untouched subset's cache too.
-        require_manifest_values(
-            self.manifest,
-            {"row_normalizer": row_normalizer_name(str(self.manifest.get("subset")))},
-            fail=self._cache_error,
-        )
-        if tokenizer is not None and self.manifest.get(
-            "qwen_tokenizer_fingerprint"
-        ) != tokenizer_fingerprint(tokenizer):
-            self._cache_error("Qwen tokenizer fingerprint does not match")
-        if encoder_tokenizer is not None and self.manifest.get(
-            "encoder_tokenizer_fingerprint"
-        ) != tokenizer_fingerprint(encoder_tokenizer):
-            self._cache_error("ModernBERT tokenizer fingerprint does not match")
-
-        split_manifest = self.manifest.get("splits", {}).get(split)
-        if not isinstance(split_manifest, Mapping):
-            self._cache_error(f"manifest has no {split!r} split")
-        self._dataset = open_arrow_cache(
-            self.cache_path / str(split_manifest.get("filename")),
-            schema=paired_arrow_schema(),
-            expected_rows=split_manifest.get("record_count"),
-            fail=self._cache_error,
-            rows_class=_ArrowRows,
-        )
-
-        self._index = DatasetIndex.create(
-            len(self._dataset),
-            num_samples=num_samples,
-            n_duplicates=kwargs.get("n_duplicates"),
-        )
-        # Materialize lengths once for group_by_length sampling. Deep content
-        # verification belongs to the build, not to every rank's startup.
-        lengths = self._dataset.column_values(
-            "qwen_length", stop=self._index.span
-        )
-        self._sequence_lengths = self._index.repeat(
-            [int(value) for value in lengths]
-        )
-
-    def _cache_error(self, reason: str) -> None:
-        raise RuntimeError(
-            f"Pooled profile cache at {self.cache_path} is unavailable or stale: "
-            f"{reason}. Build it with:\n  {self.precompute_command}"
-        )
-
-    @property
-    def sequence_lengths(self) -> tuple[int, ...]:
-        return self._sequence_lengths
-
-    @property
-    def profile_keys(self) -> tuple[str, ...]:
-        """Field vocabulary this split's field ids index into."""
-        return tuple(self.manifest["profile_keys"])
-
-    @property
-    def field_fill(self) -> dict[str, int]:
-        """Rows of this subset that carried each field, as recorded at build.
-
-        Empty for caches built before the build started recording it. A zero
-        here means the field's layout-vector slot is constant across the whole
-        subset, which is what a source that stopped exporting the column looks
-        like from the reader's side.
-        """
-        recorded = self.manifest.get("field_fill")
-        if not isinstance(recorded, Mapping):
-            return {}
-        return {str(key): int(value) for key, value in recorded.items()}
-
-    def stable_source_indices(self) -> tuple[int, ...]:
-        values = self._dataset.column_values(
-            "source_index", stop=self._index.span
-        )
-        return tuple(
-            int(values[self._index.resolve(index)]) for index in range(len(self._index))
-        )
-
-    def set_epoch(self, epoch: int) -> None:
-        if int(epoch) < 0:
-            raise ValueError("epoch must be non-negative")
-
-    def __len__(self) -> int:
-        return len(self._index)
-
-    def __getitem__(self, index: int) -> dict[str, Any]:
-        row = self._dataset[self._index.resolve(index)]
-        qwen_ids = list(row["input_ids"])
-        roles = list(row["profile_token_roles"])
-        fields = list(row["profile_field_ids"])
-        encoder_ids = list(row["encoder_input_ids"])
-        if not (len(qwen_ids) == len(roles) == len(fields) == row["qwen_length"]):
-            self._cache_error(f"row {index} has misaligned Qwen annotations")
-        if len(encoder_ids) != row["encoder_length"]:
-            self._cache_error(f"row {index} has a stale encoder length")
-        return {
-            "source_index": int(row["source_index"]),
-            "source_id": str(row["source_id"]),
-            "input_ids": qwen_ids,
-            "profile_token_roles": roles,
-            "profile_field_ids": fields,
-            "encoder_input_ids": encoder_ids,
-            "encoder_attention_mask": [1] * len(encoder_ids),
-        }
-
-
 __all__ = [
     "ADDRESS_UNIT_PREFIX",
     "AddressParts",
     "CITY_RESAMPLE_NORMALIZER",
-    "CachedPooledProfileDataset",
-    "DEFAULT_PROFILE_CACHE",
     "DEFAULT_SOURCE_ROOT",
     "DEFAULT_SPLIT_SEED",
     "DEFAULT_SUBSETS",
@@ -1286,7 +1092,7 @@ __all__ = [
     "build_pooled_profile_cache",
     "iter_source_chunks",
     "materialize_pool",
-    "paired_arrow_schema",
+    "pool_arrow_schema",
     "parse_address",
     "profile_cache_manifests",
     "require_profile_cache",

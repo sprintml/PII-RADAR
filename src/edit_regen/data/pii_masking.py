@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from huggingface_hub import hf_hub_download
-from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
+from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 from src.edit_regen.config.arguments import PROJECT_ROOT
@@ -149,7 +149,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         args: DataArguments,
         tokenizer: PreTrainedTokenizer,
         split: str = "validation",
-        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
         dataset_name: str = DATASET_NAME,
         revision: str = PINNED_REVISION,
         data_file: str | None = None,
@@ -226,7 +225,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         super().__init__(
             args=args,
             tokenizer=tokenizer,
-            encoder_tokenizer=encoder_tokenizer,
             dataset_name=dataset_name,
             revision=revision,
             canonical_dataset_name=DATASET_NAME,

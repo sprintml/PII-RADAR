@@ -24,9 +24,9 @@ from src.edit_regen.data.contracts import (
     resolve_profile_keys,
 )
 from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+from src.edit_regen.data.cache_utils import ArrowRows
 from src.edit_regen.data.profiles.pool import (
     CITY_RESAMPLE_NORMALIZER,
-    CachedPooledProfileDataset,
     UnparseableAddress,
     address_body,
     build_pooled_profile_cache,
@@ -49,7 +49,6 @@ from src.edit_regen.data.profiles.serialization import (
     annotate_offsets,
     render_profile,
 )
-from src.edit_regen.trainer.reporting import ProfileReportBatch, ProfileReportingStrategy
 
 
 def _row(index: int, **overrides):
@@ -260,10 +259,24 @@ def pool_cache(tmp_path_factory):
     return SimpleNamespace(root=destination, manifest=manifest, source=source)
 
 
+class _PoolSplit:
+    """One split of a built subset cache, read back the way ``ProfilePool`` does."""
+
+    def __init__(self, cache, subset, split):
+        self.manifest = json.loads((cache.root / subset / "manifest.json").read_text())
+        self._rows = ArrowRows(cache.root / subset / self.manifest["splits"][split]["filename"])
+        self.profile_keys = tuple(self.manifest["profile_keys"])
+        self.field_fill = dict(self.manifest["field_fill"])
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __getitem__(self, index):
+        return self._rows[index]
+
+
 def _open(cache, subset, split):
-    return CachedPooledProfileDataset(
-        args=None, cache_path=cache.root / subset, split=split
-    )
+    return _PoolSplit(cache, subset, split)
 
 
 def test_cache_manifest_records_the_pool_schema(pool_cache):
@@ -298,7 +311,7 @@ def test_rows_are_internally_aligned_and_annotated(pool_cache):
         row = dataset[index]
         length = len(row["input_ids"])
         assert length == len(row["profile_token_roles"]) == len(row["profile_field_ids"])
-        assert length == dataset.sequence_lengths[index]
+        assert length == row["qwen_length"]
         # The profile closes with EOS, which belongs to no field.
         assert row["profile_token_roles"][-1] == PROFILE_TOKEN_ROLE_OTHER
         assert row["profile_field_ids"][-1] == PROFILE_NO_FIELD_ID
@@ -312,7 +325,6 @@ def test_rows_are_internally_aligned_and_annotated(pool_cache):
                 assert field_id == PROFILE_NO_FIELD_ID
             else:
                 assert field_id >= 0
-        assert len(row["encoder_input_ids"]) == len(row["encoder_attention_mask"])
 
 
 def test_sparse_mockaroo_rows_omit_their_null_fields(pool_cache):
@@ -343,9 +355,7 @@ def test_the_split_is_reproducible_from_the_seed(pool_cache, tmp_path):
         force=True,
     )
     original = _open(pool_cache, "profiles", "validation")
-    repeat = CachedPooledProfileDataset(
-        args=None, cache_path=rebuilt / "profiles", split="validation"
-    )
+    repeat = _open(SimpleNamespace(root=rebuilt), "profiles", "validation")
     assert [original[i]["source_id"] for i in range(len(original))] == [
         repeat[i]["source_id"] for i in range(len(repeat))
     ]
@@ -393,87 +403,6 @@ def test_resolve_profile_keys_rejects_disagreeing_datasets(pool_cache):
         resolve_profile_keys(mixed)
     with pytest.raises(ValueError, match="disagree"):
         resolve_profile_keys(torch.utils.data.Subset(mixed, [0]))
-
-
-# --------------------------------------------------------------------------
-# Reporting
-# --------------------------------------------------------------------------
-
-
-def _trainer():
-    accelerator = SimpleNamespace(reduce=lambda counts, reduction="sum": counts)
-    return SimpleNamespace(
-        args=SimpleNamespace(
-            report_to=("wandb",),
-            logging_first_step=False,
-            prediction_logging_steps=None,
-        ),
-        state=SimpleNamespace(global_step=1, logging_steps=2),
-        accelerator=accelerator,
-    )
-
-
-def test_per_field_metrics_are_named_by_the_configured_schema():
-    strategy = ProfileReportingStrategy(field_names=TEN_M_PROFILE_KEYS)
-    trainer = _trainer()
-    model = SimpleNamespace(training=True)
-
-    # "region: BR" then "sex: male" as four supervised tokens; field 20
-    # (ip_address) exercises an id the Privasis vocabulary cannot represent.
-    labels = torch.tensor([[10, 11, 12, 13]])
-    roles = torch.tensor(
-        [[PROFILE_TOKEN_ROLE_KEY, PROFILE_TOKEN_ROLE_VALUE] * 2]
-    )
-    field_ids = torch.tensor([[0, 0, 20, 20]])
-    logits = torch.full((1, 5, 32), -10.0)
-    # Predict the first value token correctly and the second one wrongly.
-    for position, token in enumerate([10, 11, 12, 31]):
-        logits[0, position, token] = 10.0
-
-    strategy.capture(
-        trainer=trainer,
-        model=model,
-        batch=ProfileReportBatch(
-            outputs={"loss": torch.tensor(0.0), "logits": logits},
-            labels=labels,
-            profile_token_roles=roles,
-            profile_field_ids=field_ids,
-            attention_mask=torch.ones_like(labels),
-        ),
-    )
-    logs = {"loss": 1.0}
-    strategy.flush(trainer=trainer, logs=logs)
-
-    assert logs["profile_value_token_accuracy/region"] == pytest.approx(1.0)
-    assert logs["profile_value_token_accuracy/ip_address"] == pytest.approx(0.0)
-    # Privasis field names must not leak into a pool run's metrics.
-    assert not any(key.endswith("/blood_type") for key in logs)
-
-
-def test_reporting_rejects_a_field_id_outside_the_configured_schema():
-    strategy = ProfileReportingStrategy(field_names=PROFILE_KEYS)
-    labels = torch.tensor([[10, 11]])
-    logits = torch.full((1, 3, 32), -10.0)
-    with pytest.raises(ValueError, match="unknown field ID"):
-        strategy.capture(
-            trainer=_trainer(),
-            model=SimpleNamespace(training=True),
-            batch=ProfileReportBatch(
-                outputs={"loss": torch.tensor(0.0), "logits": logits},
-                labels=labels,
-                profile_token_roles=torch.tensor(
-                    [[PROFILE_TOKEN_ROLE_KEY, PROFILE_TOKEN_ROLE_VALUE]]
-                ),
-                # 20 is valid for the pool schema but not for Privasis' twenty.
-                profile_field_ids=torch.tensor([[20, 20]]),
-                attention_mask=torch.ones_like(labels),
-            ),
-        )
-
-
-# --------------------------------------------------------------------------
-# Source provenance
-# --------------------------------------------------------------------------
 
 
 def test_manifest_records_a_content_hash_for_every_source_shard(pool_cache):
@@ -689,24 +618,6 @@ def test_manifest_records_the_row_normalizer_per_subset(pool_cache):
     assert subsets["mockaroo_profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
     ours = json.loads((pool_cache.root / "profiles" / "manifest.json").read_text())
     assert ours["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
-
-
-def test_reader_refuses_a_cache_built_without_the_subsets_normalizer(
-    pool_cache, tmp_path
-):
-    import shutil
-
-    copy = tmp_path / "cache"
-    shutil.copytree(pool_cache.root, copy)
-    # Every subset now carries one, so a cache predating the city resample is
-    # refused for each of them rather than only for `profiles`.
-    for subset in ("profiles", "mockaroo_profiles"):
-        manifest_path = copy / subset / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        del manifest["row_normalizer"]
-        manifest_path.write_text(json.dumps(manifest))
-        with pytest.raises(RuntimeError, match="row_normalizer=None"):
-            CachedPooledProfileDataset(args=None, cache_path=copy / subset, split="train")
 
 
 # --------------------------------------------------------------------------

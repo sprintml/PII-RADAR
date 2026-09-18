@@ -18,11 +18,6 @@ _CONSOLE_LOG_KEYS = frozenset(
         "eval_runtime",
         "eval_samples_per_second",
         "eval_steps_per_second",
-        "eval_ddim_loss",
-        "eval_normalized_mean_drift",
-        "eval_diagonal_std_error",
-        "eval_sliced_wasserstein",
-        "eval_finite_sample_rate",
     }
 )
 
@@ -34,10 +29,6 @@ def _console_logs(logs: dict | None) -> dict:
     selected = {
         key: value for key, value in logs.items() if key in _CONSOLE_LOG_KEYS
     }
-    if any(key.startswith("ddim/") for key in logs):
-        for key in ("learning_rate", "grad_norm"):
-            if key in logs:
-                selected[key] = logs[key]
     return selected
 
 

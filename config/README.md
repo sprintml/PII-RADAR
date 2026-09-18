@@ -4,35 +4,31 @@ Every setting lives under one of three names:
 
 | | holds | override path |
 | --- | --- | --- |
-| `model` | what is built — architecture, backbone, and each adapter | `model.encoder.hidden_dim=768` |
+| `model` | what is built — architecture, backbone, and each adapter | `model.architecture.upsample_factor=10` |
 | `trainer` | how it is optimized — the recipe | `trainer.learning_rate=3e-5` |
 | `data` | what it is trained on | `data/conditioned=templates_multilingual_300k` |
 
 A **preset** bundles one complete choice of all three, plus the adapters that
-choice needs. `train.yaml` defaults to `preset: profile_reconstruction/vae`;
-picking a different
-preset is normally the whole command:
+choice needs. `train.yaml` has no default preset; picking one is normally the
+whole command:
 
 ```bash
-bash bash_scripts/train.bash preset=profile_reconstruction/autoencoder
+bash bash_scripts/train.bash preset=regen/text_profile_ctc
 ```
 
-Every `profile_reconstruction` and `ddim` preset trains on the 10.67M-profile
-pool (`data/profile_pairs=ten_m`, 21 fields, both subsets concatenated, 50k held
-out from each), saving once per epoch. Build that cache first with
+Every preset draws its profiles from the 10.67M-profile pool (21 fields, both
+subsets, 50k held out from each). Build that cache first with
 `bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`; the
-`ten_m_smoke` variant bounds it for wiring checks, `ten_m_sampled_canvas`
-collates onto one 448-token canvas, and `ten_m_ddim` caps the held-out split the
-way the DDIM trainer validates.
+template and profile-LM caches are built from the same source parquet and check
+their split against it.
 
 Individual groups stay overridable on top of a preset, so a one-off variant
 never needs a new file:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=profile_reconstruction/vae \
-  data/profile_pairs=ten_m_sampled_canvas \
-  model/encoder=modernbert_pretrained \
+  preset=regen/text_profile_ctc \
+  data/conditioned=templates_multilingual_300k \
   trainer.learning_rate=3e-5 \
   experiment_name=lr_probe
 ```
@@ -46,7 +42,7 @@ another run's output directory.
 type, its resolved value, and whether it needs the `+` prefix (see below):
 
 ```bash
-python -m src.edit_regen.config.list_params preset=profile_reconstruction/vae
+python -m src.edit_regen.config.list_params preset=regen/text_profile_ctc
 python -m src.edit_regen.config.list_params preset=regen/text_profile_ctc --filter steps
 python -m src.edit_regen.config.list_params --all          # + inherited HF fields
 python -m src.edit_regen.config.list_params --groups       # every group and its options
@@ -67,7 +63,7 @@ prefix it with `+`:
 ```bash
 +trainer.max_steps=500          # not written by any recipe
 +trainer.resume_from_checkpoint=true
-+data.canvas_max_length=512     # unless the sampled-canvas variant is selected
++model/lora=rank64              # a group no preset selects
 trainer.learning_rate=3e-5      # written by every recipe, so no +
 ```
 
@@ -97,31 +93,20 @@ Did you mean 'trainer.num_train_epochs'?
 | effective batch across ranks | `trainer.global_train_batch_size` |
 | per-device microbatch | `trainer.per_device_train_batch_size` |
 | schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
-| adapter learning rates | `trainer.encoder_learning_rate`, `trainer.projector_learning_rate`, `trainer.decoder_lora_learning_rate`, `trainer.posterior_learning_rate` |
-| KL warmup fraction and max beta | `trainer.vae_kl_warmup_ratio`, `trainer.vae_kl_beta_max` |
+| head learning rates | `trainer.decoder_lora_learning_rate`, `trainer.full_decoder_learning_rate`, `trainer.copy_gate_learning_rate`, `trainer.frame_expand_learning_rate` |
 | logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |
 | training rows | the task entry's `num_samples` in `config/tasks/` |
 | held-out rows scored | `data.eval_num_samples` |
 | dataset tasks | `data.tasks`, `data.eval_tasks` |
-| sampled canvas width | `data.canvas_max_length`, `data.full_canvas_probability` |
-| encoder size | `model.encoder.hidden_dim`, `model.encoder.depth` |
-| encoder attention direction | `model.encoder.decoder_is_causal` |
-| ModernBERT mean pooling | `model.encoder.pooling` (`mean` or `windowed_mean`) |
 | decoder LoRA rank | `model.lora.rank` |
-| posterior width | `model.vae.intermediate_dim` |
 | trainable parts | `model.trainable.components` |
 | CTC frames per source token (replacement capacity) | `model.architecture.upsample_factor` |
-| replacement validation kind and cadence | `trainer.replacement_validation` (`detection` / `warmup`), `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
-| format inventories the warmup validation scores against | `trainer.replacement_format_inventories` |
-| what the CTC term is averaged over | `trainer.replacement_loss_reduction` (`target_tokens` / `profiles`) |
+| detection validation cadence | `trainer.replacement_eval_steps`, `trainer.replacement_eval_samples` |
 | profile-LM sampling validation | `trainer.generation_eval_steps`, `trainer.generation_eval_samples`, `trainer.generation_reference_samples` |
 | profile-LM sampling knobs | `trainer.generation_temperature`, `trainer.generation_top_p`, `trainer.generation_top_k`, `trainer.generation_max_new_tokens` |
 | resume a checkpoint | `model.architecture.pretrained_ckpt_path` |
-| import an adapter to start from | `model.architecture.initialization_ckpt_path` |
-| frozen VAE for the DDIM | `model.architecture.vae_checkpoint_path` |
-| frozen deterministic encoder for the DDIM | `model.architecture.deterministic_checkpoint_path` |
 
 `trainer.global_train_batch_size` is the effective batch across ranks and
 accumulation; Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and
@@ -129,37 +114,9 @@ rejects non-divisible combinations, so changing cluster size cannot silently
 change the intended batch.
 
 `trainer.trainer_class` defaults to `auto`, which picks the trainer from
-`model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for
-`profile_conditioned_regen_*`, `VAEProfileDDIMTrainer` for `vae_profile_ddim`,
-`DeterministicProfileDDIMTrainer` for `deterministic_profile_ddim`,
-`ProfileEncodingTrainer` for `profile_encoding_*`, `ProfileLMTrainer` for
-`profile_lm_*`, and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass
-that inference.
-
-The default maximum VAE KL beta is `0.001`, including the ordinary VAE preset;
-explicit beta overrides still take precedence and `negative_elbo` remains an
-unweighted diagnostic.
-
-`preset=ddim/vae` trains on the same 10.67M-profile pool as the
-`profile_reconstruction` presets (`data/profile_pairs=ten_m_ddim`, which is
-`ten_m` with the held-out split capped at 512 profiles for the trainer's
-representation-space validation and rank-zero decode cohort). Its frozen source
-VAE is `10M_vae_smaller_beta_16ep_verified/model.pth`, and `model/ddim=ten_m`
-widens the layout-conditioning vector to that corpus's 21 fields. Those three
-choices name one schema and only move together; a mismatch is rejected at
-startup rather than silently truncating the layout.
-
-`preset=ddim/deterministic` trains the same posterior-space denoiser
-architecture as `preset=ddim/vae` over the same pool, but against a frozen
-**deterministic** `profile_reconstruction/autoencoder` checkpoint (no
-VAE/posterior stage required). It ships with
-`model.architecture.deterministic_checkpoint_path: null`, so every run names
-its source checkpoint explicitly. The
-wandb text-decode monitor and CLI evaluation (`src.edit_regen.evaluate`) are
-not implemented for this variant yet — a rank-zero monitor step raises
-`NotImplementedError` if `trainer.report_to` includes `wandb`; run with a
-`report_to` that omits it. Representation-space validation metrics (loss,
-mean/std drift, sliced Wasserstein distance) still run normally.
+`model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for the ReGen
+architectures, `ProfileLMTrainer` for `profile_lm_*`, and the standard Hugging
+Face `Trainer` otherwise. Set it explicitly to bypass that inference.
 
 ## The replacement recipe
 
@@ -182,10 +139,8 @@ by EOS: `[profile tokens, EOS, document tokens, EOS]`. The bidirectional decoder
 reads the whole row; the copy gate, its losses, the counts and `generate` read
 only the positions after the row's first EOS, so the profile is context and
 never a target, `generate` returns the document alone, and
-`edit_spans`/`pii_positions` keep their document coordinates. There is no
-`model/encoder`, `model/projector` or `initialization_ckpt_path`, and the
-matched/shuffled conditioning control does not apply (there are no encoder
-tensors to swap). At evaluation the detection benchmarks prepend the drawn 10M
+`edit_spans`/`pii_positions` keep their document coordinates. At evaluation the
+detection benchmarks prepend the drawn 10M
 pool profile's stored Qwen ids the same way, which is why a pool cache and a
 template cache have to agree on what a rendered profile says.
 
@@ -233,105 +188,6 @@ what a homogeneous cache wants.
 ```bash
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_300k
 ```
-
-### Replacement warmup: a random profile as the document
-
-`preset=regen/replacement_warmup` trains the replacement half before any
-document is involved. Each row pairs two 10M profiles: the *source* profile,
-rendered as `key: value; key: value` text, is the document; the *target*
-profile is the conditioning; every source value is an edit span whose CTC
-target is the target profile's value for that field, and the key tokens are
-copy supervision. Every target is a distinct profile (pair `i` conditions on
-the `i`-th entry of a seeded permutation of the pool split), while sources are
-drawn with replacement and may recur: what the head has to write is seen once,
-what it reads may repeat. The fields both profiles state are shuffled once
-per pair in the document, so a value's field has to be read off its key rather
-than its position; the encoder is not shuffled and reads the whole target
-profile in schema order, as the reconstruction stage trained it. A source
-that agrees with the target on any
-shared field is redrawn (`sex` alone agrees on half of random pairs), so no
-span asks the head to write back its source. Only the decoder LoRAs and
-`frame_expand` train (`model/trainable=loras_frame_expand`); the gate terms are
-off (`trainer.lambda_copy=0`, `trainer.lambda_edit=0`), and a trainable
-`copy_gate` under those weights is refused, since nothing would supervise it.
-
-The document uses the spaced grammar on purpose: Qwen3's BPE merges the
-compact grammar's colon into an alphabetic value (`given_name:Maria` is
-`':M' 'aria'`), which would pull the colon into every such edit span, while
-`": "` starts the value on a token of its own. A field whose target value
-needs more than `model.architecture.upsample_factor` CTC frames per source
-token is dropped from both renderings and the pair kept (rejecting the pair
-instead would discard a third of them at factor 2); the manifest counts those
-under `skipped.field_<key>`. The encoder side keeps the pool's compact grammar.
-
-```bash
-bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64
-bash bash_scripts/train.bash preset=regen/replacement_warmup
-```
-
-The cache is 10,000,000 train and 10,000 validation pairs by default
-(`--train-pairs`, `--validation-pairs`), about 6.7 kB per pair; a split cannot
-ask for more pairs than the pool split has profiles (~14M train with the
-anglophone rows). Validation pairs use only the pool's held-out split, like the
-template cache's validation documents.
-
-The warmup's in-loop validation is `trainer.replacement_validation=warmup`:
-every `replacement_eval_steps` steps, rank zero decodes the gold spans of the
-first `replacement_eval_samples` validation pairs and reports, under `eval/`,
-`field_acc` (exact decoded text), `field_acc_changed` (the same over spans
-whose target differs from the source, since two random profiles often agree on
-`sex` or `region`), `length` (decoded token count equal to the target's),
-`length_ratio`, `formatting` (mined-template validity of the predicted
-identifier values against `trainer.replacement_format_inventories`) next to
-`formatting_reference`, the same check on the gold values -- the inventory's
-coverage ceiling, not a constant one -- and `ctc_loss` over the cohort. The
-per-field breakdowns sit in W&B sections of their own, `eval_field_acc/<field>`,
-`eval_field_acc_changed/<field>`, `eval_length/<field>`,
-`eval_formatting/<field>` and `eval_formatting_reference/<field>`, since W&B
-groups panels by the text before the first slash. Nothing is selected: the stage
-ends with its final `model.pth`, which a later profile-conditioned run names
-in `model.architecture.pretrained_ckpt_path`. The warmup checkpoint carries
-every non-base component, the copy gate included at the initialization it never
-trained, so it restores into `loras_heads` without a key or metadata mismatch.
-Adding `model/trainable=full_decoder_heads` extends it to full fine-tuning
-instead: the warmup's adapters are restored first and then folded into the dense
-projections, the way a reconstruction import is folded.
-
-### CTC reconstruction: the (V)AE trained on the pairs
-
-`preset=profile_reconstruction/ctc_ae` and `ctc_vae` train the reconstruction
-stack from scratch on the objective it will serve, instead of on the CE canvas
-decoder: the same `ProfileConditionedQwen3RegenLM`, with the pretrained
-ModernBERT encoder, a fresh projector, fresh rank-64 LoRAs and `frame_expand`
-all trainable (`model/trainable=ctc_ae`), reads `[projected latent | source
-profile]` over the replacement warmup's profile pairs and is scored with
-PAD-blank CTC on the value spans alone -- the targets are the conditioning
-profile's values, keys are never supervised, and there is no canvas
-embedding. `ctc_vae` adds `model/vae=base` and trains the posterior too
-(`model/trainable=ctc_vae`) on sampled latents, with the CE VAE's KL term and
-beta schedule. The recipes (`trainer/profile/ctc_ae`, `ctc_vae`) inherit the
-autoencoder's learning rates and output directory and set the VAE campaign's
-schedule (ten epochs, global batch 256, a checkpoint per epoch) plus
-`trainer.replacement_loss_reduction=profiles`: the CTC term is each profile's
-summed span NLL averaged over profiles, as the CE VAE's reconstruction term is,
-so `vae_kl_beta_max` means the same thing here. No `initialization_ckpt_path`
-is needed or read; the in-loop validation is the warmup's, under the `eval*`
-groups.
-
-```bash
-bash bash_scripts/train.bash preset=profile_reconstruction/ctc_vae
-bash bash_scripts/train.bash preset=regen/replacement_warmup \
-  model.architecture.pretrained_ckpt_path=outputs/profile_reconstruction/10M_ctc_vae/model.pth \
-  experiment_name=regen_init_ctc_vae
-```
-
-The second command is the handoff. The checkpoint is a
-`profile_conditioned_regen` checkpoint like the warmup's, so a regen run
-restores it through `pretrained_ckpt_path` (a `ctc_vae` checkpoint attaches its
-posterior frozen at load time and conditions on the mean; a `ctc_ae` one has
-none), and the `initialization_ckpt_path` the base preset names is ignored as
-it is when a warmup checkpoint is restored. The two-phase evaluator does
-not apply to these runs: there is no canvas to decode.
 
 ### Template documents
 
@@ -523,13 +379,13 @@ composition is reported as `dataset.record_kind_counts`.
 else here: `HuggingFaceTB/SmolLM-135M`, fine-tuned from its published weights on
 the 10.67M-profile pool with ordinary teacher forcing and causal attention. One
 profile is one row, framed `[BOS] key:value; key:value ... [EOS]` in the pool's
-own compact grammar, and every token is supervised. There is no encoder,
-projector, posterior, LoRA or `model/trainable` group: every parameter trains,
+own compact grammar, and every token is supervised. There is no LoRA or
+`model/trainable` group: every parameter trains,
 and `model.pth` save/resume works through the plain tensor-dump path.
 
 **Each profile's key order is its own draw.** The permutation is taken at cache
-build time from a stream keyed by `(key_order_seed, subset, source_index)` --
-the same rule `replacement_warmup` uses -- so the corpus holds ten million
+build time from a stream keyed by `(key_order_seed, subset, source_index)`, so
+the corpus holds ten million
 distinct orderings instead of one and a value's field has to be read off its
 key rather than off its position. `--key-order schema` builds the ablation, the
 same corpus in schema order, into its own directory.
@@ -609,54 +465,39 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/{text_profile_ctc{,_multilingual},replacement_warmup}.yaml
-│   │   ├── ddim/{vae,deterministic}.yaml
-│   │   ├── profile_lm/smollm_135m.yaml
-│   │   └── profile_reconstruction/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
+│   │   ├── regen/text_profile_ctc{,_multilingual,_multilingual_300k}.yaml
+│   │   └── profile_lm/smollm_135m.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
 │   │   ├── backbone/           # pinned pretrained checkpoint
-│   │   ├── encoder/            # profile encoder
-│   │   ├── projector/          # LLM-space projector
-│   │   ├── vae/                # Gaussian posterior
-│   │   ├── ddim/               # posterior-space diffusion
 │   │   ├── lora/               # frozen-decoder LoRA rank
 │   │   └── trainable/          # which parts get gradients
 │   ├── trainer/
 │   │   ├── _common.yaml        # settings every recipe family shares
-│   │   ├── regen/{base,replacement_warmup}.yaml
-│   │   ├── profile/{base,autoencoder,vae,ctc_ae,ctc_vae}.yaml
-│   │   ├── profile_lm/base.yaml
-│   │   └── ddim/{base,deterministic}.yaml
+│   │   ├── regen/base.yaml
+│   │   └── profile_lm/base.yaml
 │   └── data/
-│       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
-│       │                       # the bounded ones name bounded tasks, not a cap
 │       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
-│       └── conditioned/{natural_500k,templates_en,templates_multilingual,
-│                        templates_multilingual_300k,
-│                        replacement_warmup,replacement_one_m}.yaml
+│       │                       # the bounded one names bounded tasks, not a cap
+│       └── conditioned/{templates_en,templates_multilingual,
+│                        templates_multilingual_300k,templates_multilingual_v6}.yaml
 └── tasks/                      # low-level dataset task catalog
-    ├── ten_m_profiles.yaml     # the 10.67M-profile pool, both subsets
-    ├── profile_lm.yaml         # the same pool as plain autoregressive SmolLM rows
-    ├── natural_profiles.yaml   # 10M profiles rendered into DCLM documents
+    ├── profile_lm.yaml         # the 10.67M-profile pool as plain autoregressive SmolLM rows
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
-    ├── replacement_warmup.yaml # 10M profile pairs, the source profile as the document
     ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
     └── privasis.yaml           # membership-inference text corpora
 ```
 
 The distinction between neighbours: a `model/backbone` config identifies a
 pretrained checkpoint, `model/architecture` selects the Python implementation in
-`src/edit_regen/models/` (`profile_conditioned_regen_qwen3` and its two
-stack-free subclasses `non_conditioned_regen_qwen3` and
-`text_profile_conditioned_regen_qwen3` are three architectures on one
-backbone), a `data/` config selects training data and sampling
-policy, and `tasks/` holds the paths and constructor settings for individually
-loadable tasks. The pool cache is built by
+`src/edit_regen/models/` (`text_profile_conditioned_regen_qwen3` and its
+unconditioned ablation `non_conditioned_regen_qwen3` are two architectures on
+one backbone), a `data/` config selects training data and sampling policy, and
+`tasks/` holds the paths and constructor settings for individually loadable
+tasks. The pool cache is built by
 `bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by
 `bash_scripts/regen/precompute_template_profiles.bash`, the profile-LM cache by
-`bash_scripts/regen/precompute_profile_lm.bash`; the natural-document cache is
-built outside this repository and read as-is. Evaluation is a root command
+`bash_scripts/regen/precompute_profile_lm.bash`. Evaluation is a root command
 because it can select across data groups.
 
 ## Adding a variant
@@ -669,7 +510,7 @@ defaults:
   - full
   - _self_
 
-name: privasis_profile_pairs_tiny
+name: template_profile_en_tiny
 eval_num_samples: 512
 ```
 
@@ -697,8 +538,8 @@ before any `override` entries:
 ```yaml
 # @package _global_
 defaults:
-  - /preset/profile_reconstruction/vae   # absolute, for a nested sibling
-  - override /data/profile_pairs: ten_m_sampled_canvas
+  - /preset/regen/text_profile_ctc       # absolute, for a nested sibling
+  - override /data/conditioned: templates_multilingual_300k
   - _self_
 
 experiment_name: my_variant
@@ -709,7 +550,7 @@ experiment_name: my_variant
 The default name is derived from the four selected components:
 
 ```text
-profile_encoding__qwen3_0_6b__ten_m_profiles__autoencoder
+text_profile_conditioned_regen__qwen3_0_6b__template_profile_en__base
 ```
 
 It controls both the Hugging Face run name and the output directory; a preset
@@ -720,10 +561,9 @@ writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
 `evaluate.yaml` is the one root config every evaluator composes. It has no
 default preset and derives `evaluation.target_ckpt_path` from
 `${trainer.output_dir}`, so evaluating a run means composing it with the same
-`preset=` (and the same `experiment_name=` if a script injected one). ReGen and
-DDIM options live directly under `evaluation`; the profile-reconstruction
-evaluator reads `evaluation.reconstruction`, whose `output_dir` is derived the
-same way.
+`preset=` (and the same `experiment_name=` if a script injected one). ReGen
+options live directly under `evaluation`; the profile LM's sampling options
+under `evaluation.profile_lm`.
 
 The preset's *model* sections are not what gets built. Before any evaluator
 constructs a model, every `model.*` section is replaced by the one in the
@@ -739,92 +579,26 @@ to reconstruct a topology. A checkpoint with no `resolved_config.yaml` beside
 it (an export, a hand-copied file) warns and falls back to the composed
 preset, which must then match how it was trained.
 
-## Evaluating a profile-reconstruction run
-
-`python -m src.edit_regen.evaluate` covers ReGen, profile-conditioned ReGen, and
-the profile DDIM. The `profile_reconstruction/*` presets use a separate,
-two-phase command, because the GPU decode and the CPU analysis are worth running
-independently:
-
-```bash
-# 1. GPU decode, one single-GPU Slurm job per shard. Hydra overrides pass
-#    straight through.
-python -m src.edit_regen.evaluation.profile_reconstruction decode \
-  --shard-rank 0 --shard-count 4 \
-  preset=profile_reconstruction/vae \
-  experiment_name=<the trained run's experiment_name>
-
-# 2. CPU metrics. Reads the decode manifest, so it needs no preset.
-python -m src.edit_regen.evaluation.profile_reconstruction metrics \
-  --run-dir outputs/profile_reconstruction/<experiment_name>/reconstruction_eval
-```
-
-Phase one writes Arrow shards of decoded token ids, per-profile cross-entropy,
-and raw posterior parameters; phase two turns those into the CSV tables under
-`reconstruction_eval/metrics/` and installs a `REPORT_INSTRUCTIONS.md` next to
-them describing how to write the report. `evaluation.reconstruction.num_profiles`
-defaults to 10,000 of the 129,362-row validation split; set it to `null` for the
-complete split.
-
-The decode phase deliberately fails closed outside a one-GPU Slurm allocation,
-and it ignores the preset's `initialization_ckpt_path`/`pretrained_ckpt_path`
-because it restores `evaluation.target_ckpt_path` explicitly.
-
-## Four-window ModernBERT pooling
-
-Select `model.encoder.pooling=windowed_mean` with a ModernBERT mean-pooling
-preset to produce four embeddings per profile:
-
-```bash
-sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash \
-  preset=profile_reconstruction/autoencoder \
-  model.encoder.pooling=windowed_mean \
-  experiment_name=modernbert_windowed_mean
-```
-
-The same override works with `preset=profile_reconstruction/vae`. The default
-`mean` mode still produces one embedding.
-
-For `L` valid tokens, let `W = ceil(L/2)`. The four slots contain the means of
-the whole sequence, the first `W` tokens, the last `W` tokens, and `W` tokens
-starting at zero-based index `floor((L-W)/2)`, in that order. For `ABCDEFGH`,
-these are all tokens, `ABCD`, `EFGH`, and `CDEF`; for `ABCDE`, they are all
-tokens, `ABC`, `CDE`, and `BCD`. If exact centering is impossible, the middle
-window starts at the earlier position.
-
-Window positions count only tokens with a valid attention mask, including
-special tokens. Padding and masked gaps do not count. Short profiles still
-produce four slots, with duplicate windows when needed; profiles with no valid
-tokens are rejected. Pooling adds no learned parameters and preserves encoder
-gradients. Reconstruction and conditioning use the existing multi-slot paths.
-
-Reconstruction checkpoints record the pooling mode and slot count. DDIM source
-loading restores the checkpoint's pooling mode; use `model.ddim.latent_slots=4`
-for a `windowed_mean` source checkpoint. Older ModernBERT checkpoints without
-pooling metadata use `mean`.
-
 ## Couplings the config cannot enforce
 
 These are checked in Python, after the model starts loading, and are the ones
 worth knowing before launching a long job:
 
-- `VAEProfileEncodingTrainer` requires `model/vae` to be selected, and
-  `model/vae` requires that trainer.
-- `model.ddim.latent_slots` must equal the source checkpoint's encoder slot
-  count: one for `mean`, four for `windowed_mean`. This applies to both VAE and
-  deterministic DDIM sources.
-- `model.ddim.layout_fields` must equal the field count of the corpus selected
-  by `data/profile_pairs` (21 for the 10M pool); the DDIM trainer rejects
-  a mismatch at construction (`src/edit_regen/trainer/vae_profile_ddim.py`).
-- `model.encoder.freeze_embedding=false` is rejected outright, so no Qwen
-  parameter can enter the optimizer.
+- A template cache is built to one `upsample_factor`; a model with fewer CTC
+  frames per source token than the cache's widest edit needs is refused at
+  startup (`CachedNaturalProfileDataset.validate_upsample_factor`).
+- A ReGen that trains `full_decoder` injects no LoRA and needs no `model/lora`
+  group; every other trainability selection injects adapters and needs one.
+- `full_decoder` never folds a trained checkpoint's explicit adapters into the
+  base: a `pretrained_ckpt_path` with `decoder_state: explicit_lora` is refused
+  under `model/trainable=full_decoder_heads`.
 
 ## Other commands
 
 Precomputation and evaluation take the same selections:
 
 ```bash
-# The 10.67M profile pool that profile_reconstruction and ddim train on.
+# The 10.67M profile pool every recipe draws its profiles from.
 bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 python -m src.edit_regen.evaluate \

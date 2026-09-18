@@ -529,8 +529,7 @@ def build_template_profile_cache(
     # template cache reads one: `regen/text_profile_ctc` is stock Qwen3 plus this
     # data, and evaluates on this cache's own validation split. Naming a cache
     # asks for the two to be checked to hold out the same profiles, which is
-    # what a build whose model also sees that cache wants (the reconstruction ->
-    # `regen/replacement_warmup` chain, which keeps the check by default).
+    # what a build whose model also draws profiles from that cache wants.
     profile_cache: str | Path | None = None,
     validation_size: int = DEFAULT_VALIDATION_SIZE,
     split_seed: int = DEFAULT_SPLIT_SEED,

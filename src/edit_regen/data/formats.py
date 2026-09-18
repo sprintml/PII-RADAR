@@ -5,7 +5,7 @@ Two jobs live here, and they share one primitive.
 :func:`value_template` reduces a value to a run-length character-class
 skeleton (``4895-3700-3279-2142`` -> ``D4-D4-D4-D4``). It was written for the
 mined format inventories the profile-reconstruction evaluation scores against,
-and :mod:`src.edit_regen.evaluation.profile_reconstruction.formats` still
+and :mod:`src.edit_regen.evaluation.formats` still
 re-exports it, but it is a property of a value rather than of an evaluation,
 and the cache builder needs it too.
 

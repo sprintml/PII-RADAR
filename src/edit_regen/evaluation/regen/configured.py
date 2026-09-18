@@ -17,7 +17,6 @@ from src.edit_regen.data.collator import (
 from .artifacts import (
     ARTIFACT_SCHEMA_VERSION,
     ROUTE_MATCHED,
-    ROUTE_SHUFFLED,
     artifact_run_directory,
     git_commit,
     read_manifest,
@@ -46,8 +45,6 @@ def load_evaluation_model(
     """
     from src.edit_regen.config import (
         decoder_lora_config_from_config,
-        profile_encoder_config_from_config,
-        profile_projector_config_from_config,
         trainable_components_config_from_config,
     )
     from src.edit_regen import models
@@ -63,7 +60,6 @@ def load_evaluation_model(
         )
 
     regen_heads = str(model_args.llm_name).startswith((
-        "profile_conditioned_regen_",
         "non_conditioned_regen_",
         "text_profile_conditioned_regen_",
     ))
@@ -71,8 +67,6 @@ def load_evaluation_model(
     model_kwargs = {}
     if regen_heads:
         model_kwargs = {
-            "profile_encoder_config": profile_encoder_config_from_config(config),
-            "profile_projector_config": profile_projector_config_from_config(config),
             "decoder_lora_config": decoder_lora_config_from_config(config),
             "trainable_components_config": trainable_components_config_from_config(
                 config
@@ -103,8 +97,6 @@ def evaluate_configured_regen(
     copy_threshold: float = 0.5,
     num_samples: int | None = None,
     show_progress: bool = True,
-    matched_shuffled_conditioning: bool = False,
-    matched_shuffled_seed: int = 21_337,
     artifact_dir: str | Path | None = None,
     artifact_checkpoint_sha256: bool = True,
     allow_untrained_initialization: bool = False,
@@ -117,30 +109,13 @@ def evaluate_configured_regen(
     unchanged either way: it is dumped verbatim to the frozen metrics JSON, so
     nothing may be added to it.
     """
-    from src.edit_regen import models
     from src.edit_regen.data.registry import TASKS, instantiate_task
-    from src.edit_regen.config import (
-        args_from_config,
-        decoder_lora_config_from_config,
-        experiment_name,
-        profile_encoder_config_from_config,
-        profile_projector_config_from_config,
-        trainable_components_config_from_config,
-    )
-    from src.edit_regen.runtime import model_device, set_seed
+    from src.edit_regen.config import args_from_config, experiment_name
 
     model_args, data_args, training_args = args_from_config(config)
-    # Two conditioned layouts: the ModernBERT stack reads the profile from
-    # encoder_input_ids, the text-conditioned ReGen from a prefix of input_ids.
-    text_prefix = str(model_args.llm_name).startswith("text_profile_conditioned_regen_")
-    conditioned = text_prefix or str(model_args.llm_name).startswith(
-        "profile_conditioned_regen_"
-    )
-    if matched_shuffled_conditioning and (not conditioned or text_prefix):
-        raise ValueError(
-            "Matched/shuffled conditioning swaps encoder_input_ids between records, "
-            "which only the ModernBERT-conditioned ReGen carries"
-        )
+    # The text-conditioned ReGen reads the profile from a prefix of input_ids;
+    # the non-conditioned ablation reads no profile at all.
+    conditioned = str(model_args.llm_name).startswith("text_profile_conditioned_regen_")
     configured_experiment = experiment_name(config)
     seed = int(seed)
     if not dataset_task:
@@ -163,9 +138,8 @@ def evaluate_configured_regen(
         dataset_task,
         args=data_args,
         tokenizer=tokenizer,
-        encoder_tokenizer=(model.encoder_tokenizer if conditioned else None),
         num_samples=num_samples,
-        profile_prefix=text_prefix,
+        profile_prefix=conditioned,
     )
     dataset_metadata = {
         "task": dataset_task,
@@ -216,16 +190,11 @@ def evaluate_configured_regen(
             }
         )
     if conditioned:
-        collator = ProfileConditionedRegenDataCollator(
-            tokenizer=tokenizer,
-            encoder_tokenizer=model.encoder_tokenizer,
-            mlm=False,
-        )
+        collator = ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False)
         evaluation_function = evaluate_profile_conditioned_regen
     else:
         collator = RegenTextDocumentDataCollator(tokenizer=tokenizer, mlm=False)
         evaluation_function = evaluate_regen_copy_gate
-    conditioning_control = None
     run_dir = None
     writer = None
     if artifact_dir is not None:
@@ -238,51 +207,21 @@ def evaluate_configured_regen(
         writer = RecordWriter(run_dir)
     started = time.perf_counter()
     try:
-        if matched_shuffled_conditioning:
-            # Imported inside the function: `conditioning` imports from this
-            # package at module scope, so a top-level import would be circular.
-            from src.edit_regen.evaluation.conditioning import (
-                evaluate_matched_shuffled_conditioning,
-            )
-
-            conditioning_control = evaluate_matched_shuffled_conditioning(
-                model=model,
-                dataset=dataset,
-                collator=collator,
-                device=device,
-                batch_size=batch_size,
-                dataloader_num_workers=dataloader_num_workers,
-                copy_threshold=copy_threshold,
-                show_progress=show_progress,
-                seed=matched_shuffled_seed,
-                record_sinks=(
-                    None
-                    if writer is None
-                    else {
-                        ROUTE_MATCHED: writer.sink(ROUTE_MATCHED),
-                        ROUTE_SHUFFLED: writer.sink(ROUTE_SHUFFLED),
-                    }
-                ),
-            )
-            metrics = conditioning_control.matched
-        else:
-            metrics = evaluation_function(
-                model=model,
-                dataset=dataset,
-                collator=collator,
-                device=device,
-                batch_size=batch_size,
-                dataloader_num_workers=dataloader_num_workers,
-                copy_threshold=copy_threshold,
-                show_progress=show_progress,
-                record_sink=None if writer is None else writer.sink(ROUTE_MATCHED),
-            )
+        metrics = evaluation_function(
+            model=model,
+            dataset=dataset,
+            collator=collator,
+            device=device,
+            batch_size=batch_size,
+            dataloader_num_workers=dataloader_num_workers,
+            copy_threshold=copy_threshold,
+            show_progress=show_progress,
+            record_sink=None if writer is None else writer.sink(ROUTE_MATCHED),
+        )
         if writer is not None:
             # Gate the artifact on agreeing with the metrics it must reproduce.
             # On a mismatch nothing is promoted, while the JSON is still written.
             writer.reconcile(ROUTE_MATCHED, metrics)
-            if conditioning_control is not None:
-                writer.reconcile(ROUTE_SHUFFLED, conditioning_control.shuffled)
             writer.close()
             writer = None
     finally:
@@ -290,7 +229,7 @@ def evaluate_configured_regen(
             writer.discard()
     evaluation_seconds = time.perf_counter() - started
     result = {
-        "schema_version": 4 if conditioned else 3,
+        "schema_version": 5 if conditioned else 3,
         "evaluator": (
             "profile_conditioned_regen" if conditioned else "regen_copy_edit"
         ),
@@ -307,13 +246,9 @@ def evaluate_configured_regen(
             "copy_threshold": copy_threshold,
             "batch_size": batch_size,
             "num_samples": num_samples,
-            "matched_shuffled_conditioning": bool(matched_shuffled_conditioning),
-            "matched_shuffled_seed": int(matched_shuffled_seed),
         },
         "metrics": metrics.to_dict(),
     }
-    if conditioning_control is not None:
-        result["conditioning_control"] = conditioning_control.to_dict()
     if run_dir is not None:
         write_manifest(
             run_dir,
@@ -324,11 +259,7 @@ def evaluate_configured_regen(
                 padding_side=collator.tokenizer.padding_side,
                 dataloader_num_workers=dataloader_num_workers,
                 records=int(metrics_sample_count(metrics)),
-                routes=(
-                    [ROUTE_MATCHED, ROUTE_SHUFFLED]
-                    if conditioning_control is not None
-                    else [ROUTE_MATCHED]
-                ),
+                routes=[ROUTE_MATCHED],
                 evaluation_seconds=evaluation_seconds,
                 checkpoint_sha256=artifact_checkpoint_sha256,
             ),
@@ -378,7 +309,6 @@ def _manifest(
     metrics JSON, so the two cannot drift.
     """
     checkpoint_path = result.get("checkpoint_path")
-    encoder = getattr(dataset, "encoder_tokenizer", None)
     return {
         "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
         "evaluator": result["evaluator"],
@@ -394,9 +324,6 @@ def _manifest(
         ),
         "decoder_tokenizer": _tokenizer_provenance(
             model_args.model_name_or_path, getattr(model_args, "revision", None)
-        ),
-        "encoder_tokenizer": _tokenizer_provenance(
-            getattr(encoder, "name_or_path", None), None
         ),
         "dataset": dict(result["dataset"]),
         # Same-value targets make `replacement_accuracy` reward copying; the

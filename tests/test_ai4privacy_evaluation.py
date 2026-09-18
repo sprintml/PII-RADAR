@@ -117,11 +117,9 @@ def test_ai4privacy_dataset_preserves_types_and_draws_a_pool_profile(
         "hf_hub_download",
         lambda **kwargs: str(fixture_path),
     )
-    encoder = _EncoderTokenizer()
     dataset = pii_masking.AI4PrivacyEvalDataset(
         args=SimpleNamespace(),
         tokenizer=_regen_tokenizer(),
-        encoder_tokenizer=encoder,
         dataset_name="fixture/ai4privacy",
         revision="fixture-revision",
         split="validation",
@@ -165,12 +163,8 @@ def test_ai4privacy_dataset_preserves_types_and_draws_a_pool_profile(
         for position in sample["pii_positions"]["TIME"]
     )
     assert sample["labels"][-1] == dataset.copy_token_id
-    # The conditioning profile is a 10M pool row, exactly as training draws
-    # one: the record's own values never reach the encoder.
-    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
-    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
-    assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == []
+    # Unconditioned: no profile is drawn and the row is the document alone.
+    assert "profile_id" not in sample
 
 
 def test_ai4privacy_num_samples_stops_after_requested_valid_rows(
@@ -420,11 +414,6 @@ def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
     assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
     assert not any(key.startswith("encoder_") for key in sample)
     assert "profile_id" not in reference
-
-    with pytest.raises(ValueError, match="not both"):
-        pii_masking.AI4PrivacyEvalDataset(
-            profile_prefix=True, encoder_tokenizer=_EncoderTokenizer(), **shared
-        )
 
 
 def test_the_pinned_conditioning_cohort_states_every_field_and_renders():

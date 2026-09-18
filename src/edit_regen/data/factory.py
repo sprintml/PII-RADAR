@@ -9,14 +9,10 @@ from typing import Any
 from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizerBase
 
-from .contracts import resolve_profile_keys
 from .collator import (
     ProfileConditionedRegenDataCollator,
-    ProfileTextDocumentDataCollator,
     RegenTextDocumentDataCollator,
-    SampledCanvasProfileTextDocumentDataCollator,
     TextDocumentDataCollator,
-    VAEProfileDDIMDataCollator,
 )
 from .registry import TASKS, instantiate_task
 
@@ -26,9 +22,7 @@ class DataMode(str, Enum):
 
     TEXT = "text"
     REGEN = "regen"
-    PROFILE_RECONSTRUCTION = "profile_reconstruction"
     PROFILE_CONDITIONED_REGEN = "profile_conditioned_regen"
-    VAE_PROFILE_DDIM = "vae_profile_ddim"
 
 
 @dataclass(frozen=True)
@@ -68,7 +62,6 @@ def task_names(args, *, catalog=None) -> list[str]:
 def build_dataset(
     args,
     tokenizer: PreTrainedTokenizerBase | None = None,
-    encoder_tokenizer: PreTrainedTokenizerBase | None = None,
     *,
     catalog=None,
     num_samples: int | None = None,
@@ -87,7 +80,6 @@ def build_dataset(
             name,
             args=args,
             tokenizer=tokenizer,
-            encoder_tokenizer=encoder_tokenizer,
             registry=catalog,
             num_samples=num_samples,
         )
@@ -119,9 +111,7 @@ def resolve_single_task(
 _COLLATORS = {
     DataMode.TEXT: TextDocumentDataCollator,
     DataMode.REGEN: RegenTextDocumentDataCollator,
-    DataMode.PROFILE_RECONSTRUCTION: ProfileTextDocumentDataCollator,
     DataMode.PROFILE_CONDITIONED_REGEN: ProfileConditionedRegenDataCollator,
-    DataMode.VAE_PROFILE_DDIM: VAEProfileDDIMDataCollator,
 }
 
 
@@ -130,7 +120,6 @@ def build_data_bundle(
     tokenizer,
     *,
     mode: DataMode | str = DataMode.TEXT,
-    encoder_tokenizer=None,
     catalog=None,
     upsample_factor: int | None = None,
     profile_prefix: bool = False,
@@ -152,18 +141,9 @@ def build_data_bundle(
         mode = DataMode(mode)
     except ValueError as error:
         raise ValueError(f"Unknown data mode {mode!r}") from error
-    # Scratch profile reconstruction deliberately uses Qwen inputs for both
-    # sides, and a non-conditioned ReGen reads the caches' encoder column not at
-    # all, so neither mode needs an encoder tokenizer; the collators drop or
-    # mirror the encoder fields accordingly.
-    if mode is DataMode.VAE_PROFILE_DDIM and encoder_tokenizer is None:
-        raise ValueError("Profile DDIM requires encoder_tokenizer")
     dataset = build_dataset(
         data_args,
-        # DDIM consumes cached Qwen annotations but must not load or validate a
-        # Qwen tokenizer in its ordinary training path.
-        tokenizer=None if mode is DataMode.VAE_PROFILE_DDIM else tokenizer,
-        encoder_tokenizer=encoder_tokenizer,
+        tokenizer=tokenizer,
         catalog=catalog,
         num_samples=num_samples,
     )
@@ -188,65 +168,5 @@ def build_data_bundle(
                 f"{'does not read' if not profile_prefix else 'reads'} it there; "
                 "select the cache built for this architecture"
             )
-    if mode is DataMode.VAE_PROFILE_DDIM:
-        return DataBundle(
-            dataset=dataset,
-            collator=VAEProfileDDIMDataCollator(
-                encoder_tokenizer=encoder_tokenizer,
-                profile_keys=resolve_profile_keys(dataset),
-            ),
-        )
-    kwargs = {"tokenizer": tokenizer, "mlm": False}
-    if mode in {
-        DataMode.PROFILE_RECONSTRUCTION,
-        DataMode.PROFILE_CONDITIONED_REGEN,
-    }:
-        kwargs["encoder_tokenizer"] = encoder_tokenizer
     collator_class = _COLLATORS[mode]
-    canvas_max_length = getattr(data_args, "canvas_max_length", None)
-    if canvas_max_length is not None:
-        # A configured canvas width selects the sampled shared canvas, which is
-        # a profile-reconstruction collation contract only.
-        if mode is not DataMode.PROFILE_RECONSTRUCTION:
-            raise ValueError(
-                "canvas_max_length only applies to profile reconstruction; "
-                f"got mode {mode.value!r}"
-            )
-        collator_class = SampledCanvasProfileTextDocumentDataCollator
-        kwargs["canvas_max_length"] = int(canvas_max_length)
-        kwargs["canvas_padding_multiple"] = int(
-            getattr(data_args, "canvas_padding_multiple", 8)
-        )
-        kwargs["full_canvas_probability"] = float(
-            getattr(data_args, "full_canvas_probability", 0.15)
-        )
-    return DataBundle(dataset=dataset, collator=collator_class(**kwargs))
-
-
-def get_dataset_and_collator(
-    data_args,
-    tokenizer,
-    *,
-    regen: bool = False,
-    profile_encoding: bool = False,
-    profile_conditioned_regen: bool = False,
-    encoder_tokenizer=None,
-):
-    """Compatibility wrapper for the former boolean-mode construction API."""
-    if sum((regen, profile_encoding, profile_conditioned_regen)) > 1:
-        raise ValueError("Text collator modes are mutually exclusive")
-    if profile_conditioned_regen:
-        mode = DataMode.PROFILE_CONDITIONED_REGEN
-    elif regen:
-        mode = DataMode.REGEN
-    elif profile_encoding:
-        mode = DataMode.PROFILE_RECONSTRUCTION
-    else:
-        mode = DataMode.TEXT
-    bundle = build_data_bundle(
-        data_args,
-        tokenizer,
-        mode=mode,
-        encoder_tokenizer=encoder_tokenizer,
-    )
-    return bundle.dataset, bundle.collator
+    return DataBundle(dataset=dataset, collator=collator_class(tokenizer=tokenizer, mlm=False))

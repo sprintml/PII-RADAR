@@ -14,7 +14,7 @@ import yaml
 pd = pytest.importorskip("pandas")
 pytest.importorskip("matplotlib")
 
-from src.edit_regen.visualization.data import DataError, load_config as load_vae_config
+from src.edit_regen.visualization.data import REPO, DataError
 from src.edit_regen.visualization.mia import (
     PLOTS,
     table_mia_detection_relation,
@@ -143,7 +143,7 @@ def mia_inputs(tmp_path):
 
 def test_default_mia_catalog_uses_shared_plot_data_root(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    assert load_mia_config()["data_root"] == load_vae_config()["data_root"] / "mia"
+    assert load_mia_config()["data_root"] == REPO / "plot_data" / "mia"
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -401,7 +401,7 @@ def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
 
 
 @pytest.mark.parametrize("name", list(PLOTS))
-def test_mia_figures_and_tables_export_without_vae_snapshot(mia_inputs, name):
+def test_mia_figures_and_tables_export_from_live_inputs(mia_inputs, name):
     data = MIAData(mia_inputs["config"])
     result = render_one(name, data, mia_inputs["recipe"], output=mia_inputs["output"],
                         kind="both", formats=["png", "pdf", "svg"])

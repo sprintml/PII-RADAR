@@ -1,4 +1,4 @@
-"""Build the paired ModernBERT/Qwen cache over the 10.67M profile pool."""
+"""Build the Qwen-tokenized cache over the 10.67M profile pool."""
 
 from __future__ import annotations
 
@@ -21,10 +21,7 @@ from ..profiles.pool import (
 # `street, number, postcode, city, country` its source gave it, and a consumer
 # that wants a part cuts it out itself. That changed
 # `ROW_NORMALIZERS["profiles"]`, so every cache built before it is refused.
-DEFAULT_OUTPUT = (
-    "data/10M_profiles/cache/"
-    "10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
-)
+DEFAULT_OUTPUT = "data/10M_profiles/cache/10M_profiles_full_address_v1_qwen3_0.6B"
 
 
 def _verify(cache_path: str, subsets: tuple[str, ...]) -> int:
@@ -51,8 +48,8 @@ def _verify(cache_path: str, subsets: tuple[str, ...]) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Render, tokenize, and cache the scronion profile pool for "
-            "profile-reconstruction training."
+            "Render, tokenize, and cache the scronion profile pool: the rows the "
+            "text-conditioned ReGen samples its profile prefix from."
         )
     )
     parser.add_argument("--source-root", default=DEFAULT_SOURCE_ROOT)

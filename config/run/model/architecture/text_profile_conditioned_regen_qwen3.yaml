@@ -1,7 +1,6 @@
 # Bidirectional ReGen conditioned on the target profile as text: every row is
 # [profile tokens, EOS, document tokens, EOS], rendered as the 10M pool renders
-# a profile and tokenized by the decoder's own tokenizer. No encoder, projector
-# or posterior, so no initialization_ckpt_path either; the row's first EOS
+# a profile and tokenized by the decoder's own tokenizer. The row's first EOS
 # closes the profile, and the gate, its losses and generate read only the
 # document after it.
 name: text_profile_conditioned_regen
@@ -10,7 +9,6 @@ attn_implementation: sdpa
 pretrained_ckpt_path: null
 trust_remote_code: false
 
-# CTC frames per source token, as for the conditioned architecture: the
-# caches are built to this bound and a cache needing a larger factor is
-# refused at startup. PAD is the CTC blank.
+# CTC frames per source token: the caches are built to this bound and a cache
+# needing a larger factor is refused at startup. PAD is the CTC blank.
 upsample_factor: 2

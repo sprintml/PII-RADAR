@@ -101,62 +101,6 @@ def test_data_mode_builds_an_explicit_bundle(monkeypatch):
     assert type(bundle.collator).__name__ == "RegenTextDocumentDataCollator"
 
 
-def test_configured_canvas_selects_the_sampled_canvas_profile_collator(monkeypatch):
-    monkeypatch.setattr(
-        "src.edit_regen.data.factory.build_dataset",
-        lambda *args, **kwargs: object(),
-    )
-    data_args = SimpleNamespace(
-        tasks=["unused"],
-        canvas_max_length=256,
-        canvas_padding_multiple=16,
-        full_canvas_probability=0.2,
-    )
-    bundle = build_data_bundle(
-        data_args,
-        _tokenizer(),
-        mode=DataMode.PROFILE_RECONSTRUCTION,
-        encoder_tokenizer=_tokenizer(),
-        catalog={},
-    )
-
-    collator = bundle.collator
-    assert type(collator).__name__ == "SampledCanvasProfileTextDocumentDataCollator"
-    assert collator.canvas_max_length == 256
-    assert collator.canvas_padding_multiple == 16
-    assert collator.full_canvas_probability == pytest.approx(0.2)
-
-
-def test_canvas_collation_is_rejected_outside_profile_reconstruction(monkeypatch):
-    monkeypatch.setattr(
-        "src.edit_regen.data.factory.build_dataset",
-        lambda *args, **kwargs: object(),
-    )
-    with pytest.raises(ValueError, match="canvas_max_length only applies"):
-        build_data_bundle(
-            SimpleNamespace(tasks=["unused"], canvas_max_length=256),
-            _tokenizer(),
-            mode=DataMode.REGEN,
-            catalog={},
-        )
-
-
-def test_profile_reconstruction_keeps_padded_collation_without_a_canvas(monkeypatch):
-    monkeypatch.setattr(
-        "src.edit_regen.data.factory.build_dataset",
-        lambda *args, **kwargs: object(),
-    )
-    bundle = build_data_bundle(
-        SimpleNamespace(tasks=["unused"], canvas_max_length=None),
-        _tokenizer(),
-        mode=DataMode.PROFILE_RECONSTRUCTION,
-        encoder_tokenizer=_tokenizer(),
-        catalog={},
-    )
-
-    assert type(bundle.collator).__name__ == "ProfileTextDocumentDataCollator"
-
-
 def test_data_core_modules_do_not_import_models():
     core_modules = (
         "base",

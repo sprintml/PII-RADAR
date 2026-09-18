@@ -1,4 +1,4 @@
-"""Trainer for the profile-conditioned ReGen extension."""
+"""Trainer for the ReGen recipes: per-component optimizer groups and the adapter checkpoint."""
 
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ from .replacement_callbacks import replacement_metadata
 
 
 class ProfileConditionedReGenTrainer(ReGenTrainer):
-    """ReGen loss/reporting with explicit profile-component optimizer groups."""
+    """ReGen loss/reporting with explicit per-component optimizer groups."""
 
     def compute_loss(
         self,
@@ -44,9 +44,6 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
         if self.optimizer is not None:
             return self.optimizer
         grouped: dict[str, list[torch.nn.Parameter]] = {
-            "encoder": [],
-            "posterior": [],
-            "projector": [],
             "decoder_lora": [],
             "full_decoder": [],
             "copy_gate": [],
@@ -56,13 +53,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
         for name, parameter in self.model.named_parameters():
             if not parameter.requires_grad:
                 continue
-            if name.startswith("encoder."):
-                grouped["encoder"].append(parameter)
-            elif name.startswith("posterior."):
-                grouped["posterior"].append(parameter)
-            elif name.startswith("projector."):
-                grouped["projector"].append(parameter)
-            elif name.startswith("copy_gate."):
+            if name.startswith("copy_gate."):
                 grouped["copy_gate"].append(parameter)
             elif name.startswith("frame_expand."):
                 grouped["frame_expand"].append(parameter)
@@ -73,21 +64,9 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             else:
                 unclassified.append(name)
         if unclassified:
-            raise ValueError(f"Unclassified conditioned parameters: {unclassified}")
+            raise ValueError(f"Unclassified ReGen parameters: {unclassified}")
 
         specs = {
-            "encoder": (
-                self.args.encoder_learning_rate or self.args.learning_rate,
-                self.args.encoder_weight_decay,
-            ),
-            "posterior": (
-                self.args.posterior_learning_rate,
-                self.args.posterior_weight_decay,
-            ),
-            "projector": (
-                self.args.projector_learning_rate or self.args.learning_rate,
-                0.0,
-            ),
             "decoder_lora": (
                 self.args.decoder_lora_learning_rate,
                 self.args.decoder_lora_weight_decay,
@@ -120,7 +99,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
             if parameters
         ]
         if not parameter_groups:
-            raise ValueError("Conditioned ReGen has no trainable parameters")
+            raise ValueError("ReGen has no trainable parameters")
         self.optimizer = torch.optim.AdamW(
             parameter_groups,
             betas=(float(self.args.adam_beta1), float(self.args.adam_beta2)),
@@ -132,7 +111,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
         wrapped = self.model if model is None else model
         unwrapped = self.accelerator.unwrap_model(wrapped, keep_torch_compile=False)
         if not callable(getattr(unwrapped, "checkpoint_state_dict", None)):
-            raise TypeError("Conditioned model has no checkpoint_state_dict()")
+            raise TypeError("ReGen model has no checkpoint_state_dict()")
         return unwrapped
 
     def _save(self, output_dir=None, state_dict=None):

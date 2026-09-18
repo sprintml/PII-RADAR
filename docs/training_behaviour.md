@@ -33,8 +33,8 @@ skip only masks they cannot read. A record whose mask is empty, or annotates
 only types the profile schema has no field for, is a document the editor must
 copy unchanged and is evaluated as one -- roughly 21% of the English files --
 because the false-positive and off-target rates are undefined without it. For a
-profile-conditioned model, the mask
-label/value pairs are serialized as encoder input. Because the dataset does not
+profile-conditioned model, the drawn 10M profile is prepended to the document as
+the text prefix. Because the dataset does not
 provide token-aligned alternative profiles, replacement accuracy on these tasks
 is same-value reconstruction; TPR/TNR are the intended metrics.
 
@@ -113,119 +113,14 @@ fused CUDA implementation where the device, dtype, shape, and attention mask
 permit it. The implementation falls back safely when a fused kernel cannot
 represent a particular mask.
 
-## Profile encoding configuration
-
-The ModernBERT profile encoder and LLM-space projector are selected together by
-the `profile_reconstruction` presets, along with the 10.67M-profile pool and the
-autoencoder recipe:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_reconstruction/autoencoder
-
-# A bounded slice of the pool for wiring checks.
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_reconstruction/autoencoder data/profile_pairs=ten_m_smoke
-```
-
-`ProfileEncoder` returns one encoder-hidden-width vector. `ProfileProjector`
-maps it through a two-layer SiLU MLP and RMSNorm into the LLM token-embedding
-space. The combined model places that vector before one shared trainable canvas
-vector per target token and reconstructs the profile with one frozen,
-Qwen pass. Profiles use ordinary text such as
-`given_name:Ada; email:ada@example.com; age:42` (the compact
-`plain-key-value-v2` grammar of `TEN_M_PROFILE_SCHEMA`); field names are not
-special tokens and every output logit uses the frozen pretrained unembedding.
-Profile checkpoints contain only the trainable adapter state plus backbone,
-tokenizer, and serialization identity; the frozen backbone is reloaded from
-`backbone.model_name_or_path`. Rebuild the cache atomically with:
-
-```bash
-bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64 --force
-```
-
-Set `model.encoder.decoder_is_causal=false` to use bidirectional attention in
-the frozen Qwen profile decoder. The ModernBERT reconstruction presets select
-this explicitly.
-
-The variational reconstruction preset adds two 768→1024→768 posterior MLPs and
-trains with a token-summed negative ELBO. Training samples
-`z = mean + std * epsilon`; validation decodes `z = mean`. Its KL coefficient
-ramps from zero to one over the first 10% of optimizer updates:
-
-```bash
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=profile_reconstruction/vae
-```
-
-`preset=profile_reconstruction/vae_warm_start` instead imports the
-topology-matching bidirectional rank-8 reconstruction adapter configured by
-`model.architecture.initialization_ckpt_path`. A VAE checkpoint is restored with
-`model.architecture.pretrained_ckpt_path`; the two settings have distinct contracts.
-
-`preset=ddim/vae` trains a conditional DDIM denoiser over the frozen
-posterior *mean* of a trained VAE checkpoint, set via
-`model.architecture.vae_checkpoint_path`. `preset=ddim/deterministic`
-trains the same denoiser architecture directly over a frozen **deterministic**
-reconstruction checkpoint's raw encoder output instead (set via
-`model.architecture.deterministic_checkpoint_path`), skipping the VAE stage
-entirely — the eval-mode deterministic encoder output plays exactly the role
-the VAE posterior mean plays for `preset=ddim/vae`, since neither the
-diffusion training nor the eta-zero sampling ever depend on posterior
-std/log-variance. Both presets share the same `model.ddim` topology, dataset,
-and `pretrained_ckpt_path`-based resume contract for the trained denoiser
-checkpoint. The wandb text-decode monitor and `src.edit_regen.evaluate` CLI
-path are only implemented for `preset=ddim/vae` so far.
-
-Every `ddim_decode_logging_steps` optimizer steps that monitor samples
-`ddim_format_samples` latents (100) from fixed noise on rank zero, decodes them
-in chunks of `ddim_decode_samples` (10), and reports the whole-profile validity
-rates (`ddim_monitor/*_rate`) over the full cohort; only the first
-`ddim_decode_samples` decoded profiles are appended to the
-`ddim_monitor/samples` W&B table. Identifier values in the parsed profiles are
-scored the way the reconstruction eval scores them: `ddim_monitor/format/
-{field}/template_rate`, `relaxed_template_rate` and `region_template_rate` are
-mined-template validity against the union of `ddim_format_inventories` (the
-cohort mixes both held-out subsets, so both subsets' inventories are listed),
-with `region` taken from the profile's own `region` entry; `semantic_rate` is
-`evaluation.semantics.semantic_valid` over the values it can check
-(`semantic_checked`), which exists only for `credit_card_number`,
-`date_of_birth`, `card_expiry`, `cvv`, `ip_address` and `email`. The
-denominator is the number of values the parsed samples actually state
-(`.../values`), so a field the decoder drops or misspells the key of is absent
-from that step rather than counted as invalid; `field_presence_match_rate`
-covers that failure. Unprefixed `ddim_monitor/format/*` pools all identifier
-fields, and `profile_template_valid_rate` is the share of profiles whose every
-stated identifier passes the global template check. The table's `field_format`
-column holds the same per-value verdicts for the shown rows.
-
-Each training log window reports `vae_objective`, reconstruction NLL per
-profile and supervised token, raw and beta-weighted KL, negative ELBO, beta,
-posterior standard-deviation range, posterior-mean norm, and KL range. The
-reconstruction NLL is also split by target token into
-`vae_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`,
-with `vae_target_token_fraction/*` giving each bucket's share of the supervised
-targets. Qwen closes a profile with `<|im_end|>` and pads with `<|endoftext|>`,
-so the two suffixes are reported separately; a tokenizer that maps PAD onto EOS
-collapses them into one `eos_pad_tokens` bucket. It also
-reports active-dimension counts and fractions using both
-`Var_x(mean_j) > 0.01` and mean coordinate KL above `0.01` nat. These numeric
-diagnostics are reduced across ranks and are training-only; validation keeps
-the deterministic `z = mean` route and standard `eval_*` reporting.
-
-The profile recipe loads frozen Qwen in BF16 while keeping the encoder,
-projector, shared canvas, their gradients, and optimizer state in FP32. Adapter
-operations explicitly leave autocast, then the projected proto-token and canvas
-are cast to Qwen's dtype at the frozen decoder boundary. Setting
-`model.encoder.freeze_embedding=false` is rejected so no Qwen parameter can
-enter the optimizer.
+## Batch size
 
 `global_train_batch_size` is the effective batch across ranks and accumulation.
 Python derives `gradient_accumulation_steps` from `WORLD_SIZE` and rejects
 non-divisible combinations, so changing cluster size cannot silently change the
 intended batch.
 
-## Profile-conditioned ReGen
+## Text-conditioned ReGen
 
 `regen/text_profile_ctc` is the ReGen recipe:
 
@@ -234,10 +129,9 @@ bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 ```
 
-It conditions without an encoder.
 `model/architecture=text_profile_conditioned_regen_qwen3_upsample10` builds
-`TextProfileConditionedQwen3RegenLM`: the stack-free heads with the target
-profile rendered as the 10M pool renders it, tokenized by the decoder's own
+`TextProfileConditionedQwen3RegenLM`: the ReGen heads with the target profile
+rendered as the 10M pool renders it, tokenized by the decoder's own
 tokenizer and placed before the document in the same row, closed by EOS. The
 decoder reads the whole row; the gate, its losses, the counts and `generate`
 read only the positions after the row's first EOS (`document_mask`), so the
@@ -282,46 +176,22 @@ out of six numeric ones and the ten its language writes. The profile is never
 reshaped for any of them -- it states the whole address and the pool's own date
 -- so the supervision is "write this value the way this document writes values".
 
-`regen/replacement_warmup` is the one remaining encoder-conditioned recipe, and
-it reads profile pairs rather than documents (see below). The presets that
-trained on the template corpus through a ModernBERT encoding, or with no
-conditioning at all, retired with the caches they needed: the corpus is
-text-prefix only.
+`non_conditioned_regen_qwen3` is the ablation with no profile at all: the same
+heads and objective over the document alone, so a run measures what detection
+and replacement owe to the conditioning.
 
-`model.trainable.components` selects any of `encoder`, `posterior` (only with
-`model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
+`model.trainable.components` selects any of `loras`, `full_decoder`,
 `copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,
-frame_expand]` (`model/trainable=loras_heads`). The three
-decoder treatments are mutually exclusive, since each claims the same weights:
+frame_expand]` (`model/trainable=loras_heads`). The two decoder treatments are
+mutually exclusive, since each claims the same weights:
 
-- `loras` keeps training the adapters imported from the reconstruction stage.
-- `fresh_loras` (`model/trainable=fresh_loras_heads`) materializes those
-  adapters into Qwen's dense projections and injects new ones, initialized from
-  scratch. The prior stage's update becomes part of the frozen base, so this
-  stage starts from an exact zero update instead of inheriting a
-  reconstruction-shaped direction it would have to unlearn first.
-- `full_decoder` (`model/trainable=full_decoder_heads`) merges the imported
-  adapters the same way and then optimizes the whole LM. When
-  `pretrained_ckpt_path` names a finished LoRA stage (`decoder_state:
-  explicit_lora`, the replacement warmup for one), that checkpoint restores
-  first and its adapters are what gets folded, so a LoRA stage extends to full
-  fine-tuning by the same merge; the dense run's own checkpoint
-  (`decoder_state: merged_full`) restores after the fold.
-
-```bash
-bash bash_scripts/train.bash \
-  preset=regen/text_profile_ctc \
-  model/trainable=fresh_loras_heads
-```
-
-A `fresh_loras` checkpoint stores only the new adapters and the heads, as an
-ordinary LoRA run does; the merged base is reproduced at load time by replaying
-the merge from `model.architecture.initialization_ckpt_path`. That import
-therefore runs on every `fresh_loras` build -- training, resumption, and
-evaluation alike, even when `pretrained_ckpt_path` is set -- and the checkpoint
-records both `decoder_state: merged_prior_explicit_lora` and the source's
-SHA-256, so loading one against a different prior stage is refused rather than
-silently evaluating adapters on the wrong weights.
+- `loras` (`model/lora=rank64` and friends) injects and trains rank-limited
+  adapters on the attention projections of the frozen decoder.
+- `full_decoder` (`model/trainable=full_decoder_heads`) trains the dense LM
+  itself; no adapters are injected and the run names no LoRA group. Its
+  checkpoint (`decoder_state: merged_full`) carries the whole decoder. A
+  `pretrained_ckpt_path` that still holds explicit adapters is refused under
+  this treatment rather than silently restored.
 
 The conditioned evaluator runs on the benchmark tasks in
 `config/tasks/regen_eval.yaml` and reports the normal copy/edit rates together
@@ -335,8 +205,8 @@ in one pass. The cached row carries detection labels in source coordinates and
 the true replacement separately, in `edit_spans`; the collator passes that
 ragged list through as a model input rather than folding it into the labels.
 
-`ProfileConditionedQwen3RegenLM.forward_backbone` reads
-`[profile prefix | document]` once, at one position per source token. The copy
+`Qwen3RegenLM.forward_backbone` reads the row once, at one position per
+source token. The copy
 gate scores each token's state directly, so `copy_logits` stay in source
 coordinates. A replacement may be longer than the span it replaces, so CTC
 needs more frames than the span has tokens -- but a frame need not be a
@@ -475,125 +345,6 @@ in one chunked pass over every detected span's slots, for the same reason the
 loss is batched. Gate labels stay in source coordinates and never
 enter the model.
 
-### Replacement warmup on profile pairs
-
-`preset=regen/replacement_warmup` (`data/conditioned=replacement_warmup`,
-`src/edit_regen/data/replacement_warmup.py`) trains the same stack on rows
-that pair two 10M profiles instead of a document. The source profile is
-rendered as `key: value; key: value` text and is the document; the target
-profile is the conditioning, rendered for ModernBERT in the pool's compact
-grammar; every source value is an edit span whose `target_ids` are the target
-profile's value, so CTC is computed over value tokens only and key tokens are
-copy labels. Every target is a distinct profile: pair `i` of a split
-conditions on the `i`-th entry of a seeded permutation of that pool split
-(`profile_split_sizes` in the manifest bounds the pair counts, and the build
-refuses a cache whose distinct `label_profile_id` count differs from its row
-count). Sources are uniform draws with replacement, so a source may recur
-(`statistics.<split>.distinct_sources`). The fields both profiles state are
-shuffled once per pair (its own seeded stream, separate from the source draw)
-in the document only; the encoder reads the whole target profile in schema
-order, the presentation it was pretrained on and the one a regen run uses. A
-source that agrees with the target on any shared field is redrawn (`sex`
-agrees on half of random pairs, `region` and `country` on many more), so no
-edit span has its source as its target; a target with no admissible source in
-64 draws is dropped (`skipped.no_distinct_source`). The rows share the natural
-cache's Arrow layout, so the collator, the forward pass, `span_ctc_loss` and
-the sampler are the ones the template documents use; only the manifest
-algorithm (`replacement-warmup-profile-pairs-v3`; v2, whose targets could
-recur, stays loadable) differs, and the reader refuses any other.
-
-The document grammar is the spaced `plain-key-value-v1`, not the pool's
-compact one, because of how Qwen3's BPE segments the two: `given_name: Maria`
-is `given _name : ĠMaria` and `age: 69` is `: Ġ 6 9`, so the value is the
-whole edit span and the colon and the space before a digit run stay copy
-anchors, whereas `given_name:Maria` is `:M aria` and the colon would join the
-span. Values are also space-prefixed tokens this way, which is how the same
-values tokenize inside the template documents. A field whose target value
-needs more than `upsample_factor` frames per source token is dropped from both
-renderings and the pair is re-rendered (`skipped.field_<key>` in the
-manifest); at factor 2 a third of the pairs have at least one such field
-(`postcode` 16%, `state` 12%, `last_name` 9%, `city` 8%, `given_name` 6%), so
-rejecting pairs would bias the corpus toward short values. A pair with no
-field left is dropped (`skipped.no_fields`). Rows run to ~250 tokens.
-
-Only the decoder LoRAs and `frame_expand` train
-(`model/trainable=loras_frame_expand`), on the CTC term alone
-(`lambda_copy = lambda_edit = 0`); the gate's terms keep it graph-connected,
-so a trainable `copy_gate` would receive exact-zero gradients and be recorded
-as trained, which the trainer factory refuses. `trainer.replacement_validation=warmup`
-replaces the detection validation with the gold-span diagnostic
-(`evaluate_gold_span_replacement`, now tallied per `pii_type`, i.e. per
-profile field) over the first `replacement_eval_samples` validation pairs
-every `replacement_eval_steps` steps, on rank zero, appended in full to
-`validation.jsonl` and sent to W&B with the aggregates in the `eval/` group
-and each per-field family in a section of its own -- `eval_field_acc/<field>`,
-`eval_field_acc_changed/<field>`, `eval_length/<field>`,
-`eval_formatting/<field>`, `eval_formatting_reference/<field>` -- because W&B
-sections are the text before a metric's first slash, and one `eval` section
-holding a hundred per-field panels is what those prefixes replace (the
-detection validation's `valid_detect_sweep/`, `valid_detect_pii_recall/` and
-`valid_detect_off_target/` are split off `valid_detect/` the same way).
-`field_acc` compares the decoded *text* with the target's, so a
-non-canonical BPE segmentation of the right string is not an error;
-`field_acc_changed` leaves out spans whose target equals the source (a
-copy-through target, common for `sex`, `region`, `country`); `length` is the
-share of spans decoded to the target's token count, `length_ratio` the
-decoded-over-target token total; `formatting` is mined-template validity of
-the predicted identifier values (`InventoryScorer.template_seen` over
-`trainer.replacement_format_inventories`, the union of both subsets'
-inventories, an empty prediction counting as invalid), always read next to
-`formatting_reference`, the same check on the gold values of the same spans,
-which is the inventory's coverage ceiling on that cohort; `ctc_loss` is the
-cohort's mean-per-target-token replacement loss. Nothing is selected. The run
-ends with its final `model.pth`, which
-A regen run restores the warmup checkpoint through
-`model.architecture.pretrained_ckpt_path` into the full recipe: the checkpoint
-carries every non-base component including the untrained copy gate, the
-identity check ignores `trainable_components`, and `decoder_state` is
-`explicit_lora` on both sides. With `model/trainable=full_decoder_heads` the
-same handoff extends the warmup to full fine-tuning: the checkpoint restores
-before `full_decoder` folds the adapters into the dense projections, so the
-fold takes the warmup's LoRA rather than fresh zeros.
-
-### CTC reconstruction: the (V)AE trained on the pairs
-
-`preset=profile_reconstruction/ctc_ae` and `ctc_vae` train the reconstruction
-stack -- pretrained ModernBERT encoder, fresh projector and rank-64 LoRAs, and
-for the VAE the diagonal-Gaussian posterior -- from scratch on the same
-profile pairs, with the replacement objective in place of the CE canvas
-decoder. The model is `ProfileConditionedQwen3RegenLM` built without an
-`initialization_ckpt_path` (`initialization_required` in `models/factory.py`
-allows that for a run that trains both encoder and projector): it reads
-`[projected latent | source profile]` and is scored with PAD-blank CTC on the
-value spans alone, whose targets are the conditioning profile's values, so no
-key token is supervised (the gate terms are off) and there is no canvas
-embedding. Only the reduction differs from the warmup:
-`trainer.replacement_loss_reduction=profiles` turns the per-target-token CTC
-back into each profile's summed span NLL averaged over the batch's profiles,
-the CE VAE's convention, and `ctc_vae` adds `beta * KL(q(z|profile) || N(0, I))`
-per profile with the CE VAE's schedule (`vae_kl_warmup_ratio=0.2`,
-`vae_kl_beta_max=0.001`). The posterior samples while training and is read at
-its mean in evaluation and downstream. Training logs `ctc_loss` per target
-token whatever the trained reduction, so it stays comparable with the warmup
-and with `eval/ctc_loss`, plus `kl_loss`, `kl_beta` and `posterior_std` for the
-VAE. The in-loop validation and its `eval*` groups are the warmup's; the
-two-phase reconstruction evaluator does not apply, there being no canvas to
-decode. The recipes (`trainer/profile/ctc_ae`, `ctc_vae`) inherit the
-autoencoder's learning rates and output directory and the VAE campaign's
-schedule: ten epochs over the 10M pairs at a global batch of 256, saved every
-epoch.
-
-The checkpoint is a `profile_conditioned_regen` checkpoint, format 3 with the
-posterior (`conditioning: posterior_mean`) or 2 without, and
-A regen run with `model.architecture.pretrained_ckpt_path=<run>/model.pth`
-restores it the way it restores a warmup checkpoint: a v3
-checkpoint attaches the posterior frozen at load time, `trainable_components`
-is not an identity key, and the LoRAs, `frame_expand` and the untrained copy
-gate resume where the CTC stage left them. The Hub exporter still assumes a
-ReGen warm-started from a CE VAE (its `initialization_ancestry` and the
-DDIM's source VAE), so exporting a ReGen initialized this way is not wired up.
-
-
 ## The autoregressive profile LM
 
 `preset=profile_lm/smollm_135m` trains `HuggingFaceTB/SmolLM-135M` from its
@@ -721,26 +472,20 @@ pyarrow reads the shard files as one dataset.
 
 ## Standalone Hub model
 
-`src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package, for
-both releases. **ReGen** (`ReGenModel`): encoder → posterior mean → projector → one bidirectional
-Qwen3 + LoRA pass over the document → copy gate at the token positions → CTC decode of each detected
-span's expanded frames, with `copy_thr` (default 0.5, edit iff P(copy) < threshold) and two
-conditioning modes — one profile string per document, or latents sampled from the DDIM prior.
-Because the DDIM is layout conditioned, the exporter (`src.edit_regen.hub.export`) fits a factorized
-categorical over the layout vector on the 10M pool and ships it as buffers; DDIM samples bypass the
-posterior (they already are posterior means). **ReGen-Text** (`ReGenTextModel`): the profile is
-tokenized by the decoder's tokenizer, closed by EOS and placed before the document in one row; the
-dense decoder reads the row, `document_mask` cuts at the row's first EOS exactly as
-`TextProfileConditionedQwen3RegenLM` does, and the gate and decode see only the document. Instead of
-a profile string it can sample a row of the 10M pool cache (`config.profile_pool_path`, an absolute
-path on the exporting host, `profile_pool_subsets` × `profile_pool_splits`, memory-mapped through
-`pyarrow` on first use, optionally rejection-sampled for `required_fields`): the cached `input_ids`
-are the trained prefix verbatim. Outputs of both are right-padded `input_ids`/`output_ids` in
-document coordinates, a copy mask (True = copied), and per-document `(original_span, replacement)`
-edits; ReGen-Text adds `profile_ids`/`profile_texts`. The exporter picks the variant from the
-checkpoint's `checkpoint_type`, writes the matching card from `src/edit_regen/hub/cards/`, and
-verifies token-exact parity with `ProfileConditionedQwen3RegenLM.generate` and the DDIM sampler, or
-with `TextProfileConditionedQwen3RegenLM.generate` plus a pool-draw check, before publishing.
+`src/edit_regen/hub/modeling_regen.py` re-implements inference without importing this package.
+**ReGen-Text** (`ReGenTextModel`): the profile is tokenized by the decoder's tokenizer, closed by
+EOS and placed before the document in one row; the dense decoder reads the row, `document_mask` cuts
+at the row's first EOS exactly as `TextProfileConditionedQwen3RegenLM` does, and the gate and the
+CTC decode of each detected span's expanded frames see only the document, with `copy_thr` (default
+0.5, edit iff P(copy) < threshold). Instead of a profile string it can sample a row of the 10M pool
+cache (`config.profile_pool_path`, an absolute path on the exporting host, `profile_pool_subsets` ×
+`profile_pool_splits`, memory-mapped through `pyarrow` on first use, optionally rejection-sampled
+for `required_fields`): the cached `input_ids` are the trained prefix verbatim. Outputs are
+right-padded `input_ids`/`output_ids` in document coordinates, a copy mask (True = copied),
+per-document `(original_span, replacement)` edits, and `profile_ids`/`profile_texts`. The exporter
+(`src.edit_regen.hub.export`) writes the card from `src/edit_regen/hub/cards/` and verifies
+token-exact parity with `TextProfileConditionedQwen3RegenLM.generate` plus a pool-draw check before
+publishing.
 
 ## Training reporting and memory
 
@@ -757,21 +502,3 @@ for larger models through a recipe or a one-off override:
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   trainer.gradient_checkpointing=true
 ```
-
-`ProfileEncodingTrainer` reports overall, key-token, value-token, and exact-match
-scalars at the normal `logging_steps` cadence, plus the reconstruction NLL split
-by target token into
-`profile_reconstruction_nll{,_per_token}/{profile_tokens,eos_tokens,pad_tokens}`
-with `profile_target_token_fraction/*` shares. Unlike the VAE scalars, these are
-sampled on the logging step rather than accumulated over the whole window. With
-W&B enabled, it also reports per-field value-token accuracy, such as
-`train/profile_value_token_accuracy/age`. It never decodes profiles or sends raw
-profile values to reporting integrations. Key, value, and field membership comes
-from structural annotations stored alongside the cached token IDs.
-
-The per-field names come from the *dataset*, not from a fixed list: the trainer
-resolves the configured cache's field vocabulary at construction
-(`resolve_profile_keys` in `src/edit_regen/data/contracts.py`, which walks the
-`ConcatDataset` and requires every child to agree). A run on the 10.67M pool
-(`data/profile_pairs=ten_m`) reports its twenty-one fields, so the key names
-the field the cache was actually built with.

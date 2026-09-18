@@ -45,12 +45,7 @@ DETECTION_TASKS = (
 # transfer, so naming it is deliberate and it stays out of the default sweep.
 AI4PRIVACY_TASKS = (VALIDATION_TASK, HOLDOUT_TASK, MULTILINGUAL_TASK)
 DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
-MODEL_INPUT_KEYS = {
-    "input_ids",
-    "attention_mask",
-    "encoder_input_ids",
-    "encoder_attention_mask",
-}
+MODEL_INPUT_KEYS = {"input_ids", "attention_mask"}
 
 
 def gate_rates(counts: Sequence[int]) -> dict[str, int | float]:
@@ -238,7 +233,7 @@ def evaluate_gate_model(
     }
 
 
-def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
+def load_gate_dataset(data_args, tokenizer,
                       task: str = VALIDATION_TASK,
                       num_samples: int | None = None,
                       profile_prefix: bool = False):
@@ -248,21 +243,16 @@ def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
     ``TrainingArguments`` here would reset Accelerate's shared state and break
     an active trainer after its first validation callback. ``profile_prefix``
     is the text-conditioned ReGen's layout: the drawn profile goes before the
-    document in decoder tokens instead of into ``encoder_input_ids``.
+    document in decoder tokens.
     """
-    from dataclasses import replace
-
     from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
     from src.edit_regen.data.registry import instantiate_task
 
     dataset = instantiate_task(
-        task, args=data_args, tokenizer=tokenizer,
-        encoder_tokenizer=encoder_tokenizer, num_samples=num_samples,
+        task, args=data_args, tokenizer=tokenizer, num_samples=num_samples,
         profile_prefix=profile_prefix,
     )
-    collator = ProfileConditionedRegenDataCollator(
-        tokenizer=tokenizer, encoder_tokenizer=encoder_tokenizer, mlm=False
-    )
+    collator = ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False)
     return dataset, collator
 
 

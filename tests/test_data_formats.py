@@ -28,7 +28,7 @@ AMERICAN = ValueOrigin("anglophone_profiles", "US")
 
 def test_the_evaluation_inventory_templates_values_with_this_implementation():
     """One templating rule, or a mined inventory would not describe a built cache."""
-    from src.edit_regen.evaluation.profile_reconstruction import formats as evaluation
+    from src.edit_regen.evaluation import formats as evaluation
 
     assert evaluation.value_template is value_template
     assert evaluation.value_template("4895-3700-3279-2142") == "D4-D4-D4-D4"

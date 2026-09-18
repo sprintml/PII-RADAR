@@ -163,25 +163,9 @@ def qwen_profile_ids(profile: Mapping[str, Any], qwen, keys: Sequence[str], *,
     return [*ids, int(qwen.eos_token_id)]
 
 
-def encoder_profile_ids(profile: Mapping[str, Any], encoder, keys: Sequence[str], *,
-                        grammar: ProfileGrammar | None = None) -> list[int]:
-    """ModernBERT ids of ``profile`` rendered over ``keys`` in that order.
-
-    ``grammar`` defaults to the grammar of the schema owning ``keys``; a caller
-    rendering a subset or permutation of a schema's keys must name it, since
-    the lookup is by exact key tuple.
-    """
-    text, _ = render_profile(profile, keys, grammar=grammar)
-    ids = [int(value) for value in encoder(text, add_special_tokens=True)["input_ids"]]
-    if ids[0] != encoder.cls_token_id or ids[-1] != encoder.sep_token_id:
-        raise RuntimeError("ModernBERT native special-token framing changed")
-    return ids
-
-
 __all__ = [
     "CharacterSpan",
     "annotate_offsets",
-    "encoder_profile_ids",
     "profile_mapping",
     "qwen_profile_ids",
     "render_profile",

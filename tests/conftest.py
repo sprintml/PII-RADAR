@@ -12,8 +12,6 @@ FIXTURE_PROFILE = {
     "source_id": "profiles:fixture-1",
     # Closed by EOS (id 2 in the test tokenizers), as a rendered profile is.
     "input_ids": [7, 8, 2],
-    "encoder_input_ids": [101, 17, 102],
-    "encoder_attention_mask": [1, 1, 1],
     "stated": frozenset(range(len(TEN_M_PROFILE_SCHEMA.keys))),
 }
 

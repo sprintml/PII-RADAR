@@ -4,7 +4,7 @@
 # /storage1/antoni/multimodal_memorization/bash_scripts/judec_run.bash
 #
 # Usage:
-#   sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=ddim/vae [args...]
+#   sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=regen/text_profile_ctc [args...]
 
 #SBATCH --account=hai_1368
 #SBATCH --partition=dc-hwai

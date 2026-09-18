@@ -1,6 +1,0 @@
-# @package model.trainable
-
-# The CTC variational autoencoder: ctc_ae plus the diagonal-Gaussian posterior
-# between encoder and projector (model/vae=base), trained on sampled latents.
-name: ctc_vae
-components: [encoder, posterior, projector, loras, frame_expand]

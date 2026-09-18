@@ -66,8 +66,8 @@ _PROJECT_TRAINING_FIELDS = (
 _PRESENT_ONLY_SECTIONS = frozenset({"model.backbone"})
 
 # The pretrained identity is the backbone group's job. An architecture may pin
-# it too (vae_profile_ddim does), so show it under model.architecture only when
-# that architecture actually sets it.
+# it too, so show it under model.architecture only when that architecture
+# actually sets it.
 _PRESENT_ONLY_FIELDS = frozenset(
     {("model.architecture", "model_name_or_path"), ("model.architecture", "revision")}
 )
@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
             "trainer.* (--all to show)"
         )
     if unselected:
-        print("\nNot selected by this run (add with a group selection, e.g. +model/vae=base):")
+        print("\nNot selected by this run (add with a group selection, e.g. +model/lora=rank64):")
         for section in unselected:
             print(f"  {section}")
     return 0

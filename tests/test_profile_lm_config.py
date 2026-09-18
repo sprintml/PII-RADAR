@@ -36,7 +36,6 @@ def test_the_preset_is_a_stock_causal_lm_with_no_adapter_of_any_kind():
 
     model_args, _, _ = args_from_config(config)
     assert model_args.pretrained_ckpt_path is None
-    assert model_args.initialization_ckpt_path is None
     assert model_args.attn_implementation == "sdpa"
 
 

@@ -99,12 +99,9 @@ def test_conditioned_privasis_scores_only_the_labelled_attributes(
         "hf_hub_download",
         lambda **kwargs: str(parquet_path),
     )
-    encoder = _EncoderTokenizer()
-
     dataset = privasis_evaluation.PrivasisEvalDataset(
         args=SimpleNamespace(),
         tokenizer=_regen_tokenizer(),
-        encoder_tokenizer=encoder,
         dataset_name="fixture/privasis",
         subset="vanilla",
         split="validation",
@@ -130,12 +127,8 @@ def test_conditioned_privasis_scores_only_the_labelled_attributes(
     # field of the same name, in the grammar training renders.
     assert set(sample["pii_positions"]) == {"EMAIL"}
     assert sample["pii_positions"]["EMAIL"]
-    # The record's annotation defines the spans; the profile it is rewritten
-    # towards is drawn from the 10M pool, as in training.
-    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
-    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
-    assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == []
+    # The record's annotation defines the spans; unconditioned, no profile is drawn.
+    assert "profile_id" not in sample
 
 
 def test_conditioned_privasis_scores_the_subject_address_as_an_edit(
@@ -176,7 +169,6 @@ def test_conditioned_privasis_scores_the_subject_address_as_an_edit(
         tokenizer=_regen_tokenizer(
             "Lives", "at", "5", "Rue", "Blanche", "and", "works", "Acme", "Tower"
         ),
-        encoder_tokenizer=_EncoderTokenizer(),
         dataset_name="fixture/privasis",
         subset="vanilla",
         split="validation",
@@ -236,7 +228,6 @@ def test_conditioned_privasis_normalizes_attribute_spellings(
         tokenizer=_regen_tokenizer(
             "Yom", "Kim", "was", "born", "1975", "and", "married", "Andrei"
         ),
-        encoder_tokenizer=_EncoderTokenizer(),
         dataset_name="fixture/privasis",
         subset="vanilla",
         split="validation",

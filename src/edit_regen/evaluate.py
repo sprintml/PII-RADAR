@@ -9,10 +9,7 @@ import hydra
 from omegaconf import DictConfig
 
 from src.edit_regen.config import experiment_name, with_run_model_config
-from src.edit_regen.evaluation.ddim import (
-    evaluate_configured_profile_ddim,
-    shard_path,
-)
+from src.edit_regen.evaluation.artifact_io import shard_path
 from src.edit_regen.evaluation.regen import (
     _output_path,
     _print_results,
@@ -178,99 +175,42 @@ def evaluate(config: DictConfig) -> Path:
                 "evaluation.dataset_task does not apply"
             )
         return _evaluate_profile_lm(config, options, checkpoint=checkpoint)
-    if str(config.model.architecture.llm_name) == "vae_profile_ddim":
-        if dataset_task is not None:
-            raise ValueError(
-                "Profile-DDIM evaluation uses its configured held-out pair task; "
-                "evaluation.dataset_task does not apply"
-            )
-        result = evaluate_configured_profile_ddim(
-            config=config,
-            target_ckpt_path=checkpoint,
-            seed=int(options.seed),
-            batch_size=int(options.batch_size),
-            dataloader_num_workers=int(options.dataloader_num_workers),
-            num_samples=num_samples,
-            sampling_steps=(
-                int(options.ddim_sampling_steps)
-                if options.get("ddim_sampling_steps") is not None
-                else None
-            ),
-            example_count=int(options.get("example_count", 6)),
-            samples_path=(
-                str(options.ddim_samples_path)
-                if options.get("ddim_samples_path") is not None
-                else None
-            ),
-            shard_index=int(options.get("ddim_shard_index", 0)),
-            shard_count=int(options.get("ddim_shard_count", 1)),
+    if dataset_task is None:
+        raise ValueError(
+            "ReGen evaluation needs evaluation.dataset_task naming a task "
+            "from config/tasks/regen_eval.yaml"
         )
-    else:
-        if dataset_task is None:
-            raise ValueError(
-                "ReGen evaluation needs evaluation.dataset_task naming a task "
-                "from config/tasks/regen_eval.yaml"
-            )
-        result = evaluate_configured_regen(
-            config=config,
-            dataset_task=dataset_task,
-            target_ckpt_path=checkpoint,
-            seed=int(options.seed),
-            batch_size=int(options.batch_size),
-            dataloader_num_workers=int(options.dataloader_num_workers),
-            copy_threshold=float(options.copy_threshold),
-            num_samples=num_samples,
-            matched_shuffled_conditioning=bool(
-                options.get("matched_shuffled_conditioning", False)
-            ),
-            matched_shuffled_seed=int(options.get("matched_shuffled_seed", 21337)),
-            artifact_dir=str(artifact_dir) if artifact_dir is not None else None,
-            artifact_checkpoint_sha256=bool(
-                options.get("artifact_checkpoint_sha256", True)
-            ),
-            allow_untrained_initialization=bool(
-                options.get("allow_untrained_initialization", False)
-            ),
-        )
-    if result["evaluator"] == "vae_profile_ddim":
-        generated = result["generation"]
-        print(
-            " ".join(
-                (
-                    f"samples={generated['profiles']}",
-                    "parse_valid="
-                    f"{generated['validity']['parse_valid']['rate']:.6f}",
-                    "strict_valid="
-                    f"{generated['validity']['strict_generation_valid']['rate']:.6f}",
-                    "layout_match="
-                    f"{result['conditioning_adherence']['exact_ordered_layout_match_rate']:.6f}",
-                    "swd="
-                    f"{result['representations']['sliced_wasserstein_128']:.6f}",
-                )
-            )
-        )
-        output_path = shard_path(
-            Path(str(options.output_dir))
-            / Path(result["checkpoint_path"]).parent.name
-            / "heldout_profile_ddim_metrics.json",
-            int(result["protocol"]["shard_index"]),
-            int(result["protocol"]["shard_count"]),
-        )
-    else:
-        _print_results(result)
-        output_path = _output_path(
-            str(options.output_dir),
-            experiment_name(config),
-            result["checkpoint_path"],
-            dataset_task,
-            profile_conditioned=result["evaluator"] == "profile_conditioned_regen",
-        )
+    result = evaluate_configured_regen(
+        config=config,
+        dataset_task=dataset_task,
+        target_ckpt_path=checkpoint,
+        seed=int(options.seed),
+        batch_size=int(options.batch_size),
+        dataloader_num_workers=int(options.dataloader_num_workers),
+        copy_threshold=float(options.copy_threshold),
+        num_samples=num_samples,
+        artifact_dir=str(artifact_dir) if artifact_dir is not None else None,
+        artifact_checkpoint_sha256=bool(
+            options.get("artifact_checkpoint_sha256", True)
+        ),
+        allow_untrained_initialization=bool(
+            options.get("allow_untrained_initialization", False)
+        ),
+    )
+    _print_results(result)
+    output_path = _output_path(
+        str(options.output_dir),
+        experiment_name(config),
+        result["checkpoint_path"],
+        dataset_task,
+        profile_conditioned=result["evaluator"] == "profile_conditioned_regen",
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as handle:
         json.dump(result, handle, indent=2, sort_keys=True, allow_nan=False)
         handle.write("\n")
     print(f"Saved evaluation results to {output_path}")
-    if artifact_dir is not None and result["evaluator"] != "vae_profile_ddim":
+    if artifact_dir is not None:
         # After the JSON write, so a CSV bug cannot lose the GPU work. Allowed to
         # raise: the Arrow shard is already durable, and
         # `python -m src.edit_regen.evaluation.regen metrics` re-derives the rest.

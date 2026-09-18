@@ -88,8 +88,7 @@ def _dataset(monkeypatch, tmp_path, rows, **kwargs):
 def test_spy_substitutes_placeholders_and_aligns_exact_spans(
     monkeypatch, tmp_path, fixture_conditioning_profile
 ):
-    encoder = _EncoderTokenizer()
-    dataset = _dataset(monkeypatch, tmp_path, [_VALID], encoder_tokenizer=encoder)
+    dataset = _dataset(monkeypatch, tmp_path, [_VALID])
 
     assert len(dataset) == 1
     assert dataset.source_record_count == 1
@@ -140,11 +139,8 @@ def test_spy_substitutes_placeholders_and_aligns_exact_spans(
         for position in pii_positions
     )
     assert sample["labels"][-1] == dataset.copy_token_id
-    # Conditioned on a drawn 10M profile, never on the record's own values.
-    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
-    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
-    assert sample["encoder_attention_mask"] == [1, 1, 1]
-    assert encoder.texts == []
+    # Unconditioned: no profile is drawn and the row is the document alone.
+    assert "profile_id" not in sample
 
 
 def test_spy_repeats_one_value_per_type_within_a_record(monkeypatch, tmp_path):

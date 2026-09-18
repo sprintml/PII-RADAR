@@ -23,12 +23,7 @@ from typing import Any
 
 from huggingface_hub import hf_hub_download, snapshot_download
 
-from src.edit_regen.config.arguments import (
-    MODERNBERT_REPOSITORY,
-    MODERNBERT_REVISION,
-    QWEN_REPOSITORY,
-    QWEN_REVISION,
-)
+from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 from src.edit_regen.data.registry import load_task_catalog
 from src.edit_regen.evaluation.regen.gate import DETECTION_ELIGIBLE_TASKS
 
@@ -88,10 +83,7 @@ def main() -> None:
                     repo_type="dataset",
                     revision=revision,
                 )
-    for repository, revision in (
-        (QWEN_REPOSITORY, QWEN_REVISION),
-        (MODERNBERT_REPOSITORY, MODERNBERT_REVISION),
-    ):
+    for repository, revision in ((QWEN_REPOSITORY, QWEN_REVISION),):
         print(f"model {repository}@{revision[:8]}")
         if not args.dry_run:
             snapshot_download(repo_id=repository, revision=revision)

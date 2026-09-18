@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the paired 10M profile cache on CISPA. Absolute entrypoint:
+# Build the 10M profile cache on CISPA. Absolute entrypoint:
 # cispa_run.bash execs `srun --container-image=... bash "$@"` with no
 # --container-workdir, so this cds to the repository and calls the image's venv.
 #

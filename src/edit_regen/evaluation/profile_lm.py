@@ -7,8 +7,8 @@ no padding at all, and a sample ends at the first EOS.
 
 Scoring reuses :mod:`src.edit_regen.evaluation.generation` unchanged -- the
 same validity flags, per-field diversity, distribution distances against a
-reference cohort and keyed-hash collision index the DDIM evaluation uses.  Two
-things are specific to this model:
+reference cohort and keyed-hash collision index.  Two things are specific to
+this model:
 
 * the corpus is rendered with a per-profile key permutation, so the headline
   validity flag is ``unordered_strict_generation_valid`` rather than
@@ -588,7 +588,7 @@ def load_format_scorer(paths: Sequence[str] | None):
     """The mined-template scorer, or ``None`` when no inventory is configured."""
     if not paths:
         return None
-    from .profile_reconstruction.formats import InventoryScorer
+    from .formats import InventoryScorer
 
     return InventoryScorer.load(*paths, required_fields=TEN_M_IDENTIFIER_FIELDS)
 

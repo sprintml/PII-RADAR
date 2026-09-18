@@ -70,7 +70,6 @@ def test_conditioned_mode_checks_the_cache_against_the_model_factor(monkeypatch)
         SimpleNamespace(),
         tokenizer=tokenizer,
         mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
-        encoder_tokenizer=tokenizer,
         upsample_factor=2,
     )
     assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
@@ -84,7 +83,6 @@ def test_insufficient_upsample_factor_raises_rather_than_dropping_rows(monkeypat
             SimpleNamespace(),
             tokenizer=object(),
             mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
-            encoder_tokenizer=object(),
             upsample_factor=2,
         )
 
@@ -96,15 +94,14 @@ def test_detection_benchmarks_need_no_capacity_check(monkeypatch):
         SimpleNamespace(),
         tokenizer=tokenizer,
         mode=factory.DataMode.PROFILE_CONDITIONED_REGEN,
-        encoder_tokenizer=tokenizer,
         upsample_factor=2,
     )
     assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
 
 
-def test_conditioned_mode_without_an_encoder_tokenizer_is_the_non_conditioned_regen(monkeypatch):
-    """The naive ReGen trains on the same paired caches; the bundle still checks
-    the capacity bound and its collator emits no encoder keys."""
+def test_conditioned_mode_collates_the_row_its_labels_and_the_spans(monkeypatch):
+    """The bundle checks the capacity bound and its collator emits exactly the
+    model inputs plus the ragged spans."""
     rows = _PairedRows()
     _install(monkeypatch, rows)
     bundle = factory.build_data_bundle(
@@ -114,9 +111,6 @@ def test_conditioned_mode_without_an_encoder_tokenizer_is_the_non_conditioned_re
         upsample_factor=2,
     )
     assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
-    assert bundle.collator.encoder_tokenizer is None
     assert rows.validated == [2]
-    batch = bundle.collator(
-        [{"input_ids": [2], "labels": [2], "encoder_input_ids": [2], "edit_spans": []}]
-    )
+    batch = bundle.collator([{"input_ids": [2], "labels": [2], "edit_spans": []}])
     assert set(batch) == {"input_ids", "attention_mask", "labels", "edit_spans"}

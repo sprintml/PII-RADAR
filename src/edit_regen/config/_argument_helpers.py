@@ -12,10 +12,6 @@ from omegaconf import DictConfig
 from ._argument_parsing import config_to_dict
 from ._argument_types import (
     DecoderLoRAConfig,
-    ProfileDDIMConfig,
-    ProfileEncoderConfig,
-    ProfileProjectorConfig,
-    ProfileVAEConfig,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -30,10 +26,6 @@ SECTION_SCHEMAS: dict[str, type] = {
     "model.backbone": TextModelArguments,
     "data": TextDataArguments,
     "trainer": TextTrainingArguments,
-    "model.encoder": ProfileEncoderConfig,
-    "model.projector": ProfileProjectorConfig,
-    "model.vae": ProfileVAEConfig,
-    "model.ddim": ProfileDDIMConfig,
     "model.lora": DecoderLoRAConfig,
     "model.trainable": TrainableComponentsConfig,
 }
@@ -42,10 +34,6 @@ SECTION_SCHEMAS: dict[str, type] = {
 # model factory expects. A section that is absent from the composed config means
 # "this component is not part of the selected model".
 OPTIONAL_COMPONENT_SECTIONS: dict[str, str] = {
-    "model.encoder": "profile_encoder_config",
-    "model.projector": "profile_projector_config",
-    "model.vae": "profile_vae_config",
-    "model.ddim": "profile_ddim_config",
     "model.lora": "decoder_lora_config",
     "model.trainable": "trainable_components_config",
 }
@@ -158,34 +146,6 @@ def component_configs_from_config(
     }
 
 
-def profile_encoder_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> ProfileEncoderConfig | None:
-    """Return the optional, strictly validated profile-encoder config."""
-    return _component_from_payload(config_to_dict(config), "model.encoder")
-
-
-def profile_projector_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> ProfileProjectorConfig | None:
-    """Return the optional, strictly validated profile-projector config."""
-    return _component_from_payload(config_to_dict(config), "model.projector")
-
-
-def profile_vae_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> ProfileVAEConfig | None:
-    """Return the optional, strictly validated profile-VAE config."""
-    return _component_from_payload(config_to_dict(config), "model.vae")
-
-
-def profile_ddim_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> ProfileDDIMConfig | None:
-    """Return the optional, strictly validated posterior-DDIM config."""
-    return _component_from_payload(config_to_dict(config), "model.ddim")
-
-
 def decoder_lora_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> DecoderLoRAConfig | None:
@@ -196,7 +156,7 @@ def decoder_lora_config_from_config(
 def trainable_components_config_from_config(
     config: Mapping[str, Any] | DictConfig,
 ) -> TrainableComponentsConfig | None:
-    """Return the optional profile-conditioned trainability selection."""
+    """Return the optional ReGen trainability selection."""
     return _component_from_payload(config_to_dict(config), "model.trainable")
 
 
@@ -209,17 +169,10 @@ def _validate_and_constrain(
     if training_args.trainer_class == "auto":
         llm_name = str(model_args.llm_name or "")
         if llm_name.startswith((
-            "profile_conditioned_regen_",
             "non_conditioned_regen_",
             "text_profile_conditioned_regen_",
         )):
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
-        elif llm_name == "vae_profile_ddim":
-            training_args.trainer_class = "VAEProfileDDIMTrainer"
-        elif llm_name == "deterministic_profile_ddim":
-            training_args.trainer_class = "DeterministicProfileDDIMTrainer"
-        elif llm_name.startswith("profile_encoding_"):
-            training_args.trainer_class = "ProfileEncodingTrainer"
         elif llm_name.startswith("profile_lm_"):
             training_args.trainer_class = "ProfileLMTrainer"
         else:

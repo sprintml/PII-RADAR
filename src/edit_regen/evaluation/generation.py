@@ -28,7 +28,7 @@ from src.edit_regen.data.contracts import (
     grammar_for_keys,
     validate_profile_keys,
 )
-from src.edit_regen.evaluation.profile_reconstruction.formats import (
+from src.edit_regen.evaluation.formats import (
     REGION_FIELD,
     InventoryScorer,
 )

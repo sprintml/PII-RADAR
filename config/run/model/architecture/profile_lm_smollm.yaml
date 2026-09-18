@@ -1,5 +1,4 @@
-# A stock causal LM over serialized profiles: no encoder, projector, posterior
-# or adapter of any kind, and therefore no initialization_ckpt_path. The class
+# A stock causal LM over serialized profiles: no adapter of any kind. The class
 # is Hugging Face's own `LlamaForCausalLM`, which does the causal shift and the
 # token-mean cross entropy itself; `llm_name` exists to name the family, so
 # `trainer_class: auto` can pick ProfileLMTrainer and the tokenizer can be

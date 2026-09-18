@@ -45,13 +45,12 @@ RECORDS_DIRNAME = "records"
 METRICS_DIRNAME = "metrics"
 REPORT_DIRNAME = "report"
 INSTRUCTIONS_FILENAME = "REPORT_INSTRUCTIONS.md"
-ARTIFACT_SCHEMA_VERSION = 1
+ARTIFACT_SCHEMA_VERSION = 2
 
-# Route names are part of the artifact contract: the CPU phase groups by them
-# and the report instructions refer to them by name. ``shuffled`` exists only
-# for a matched/shuffled conditioning run, and is a control, not a result.
+# The route name is part of the artifact contract: the CPU phase groups by it
+# and the report instructions refer to it by name. Every record is conditioned
+# on its own profile.
 ROUTE_MATCHED = "matched"
-ROUTE_SHUFFLED = "shuffled"
 
 
 def pii_type_struct() -> pa.DataType:
@@ -220,7 +219,6 @@ __all__ = [
     "RECORDS_DIRNAME",
     "REPORT_DIRNAME",
     "ROUTE_MATCHED",
-    "ROUTE_SHUFFLED",
     "ShardWriter",
     "artifact_run_directory",
     "evaluation_name",

@@ -9,11 +9,6 @@ collapse warning reaches the console. Detection is scored over the PII the
 editor targets -- the benchmark's other annotated types are PII it is trained
 to copy, reported as off-target edits instead of missed ones.
 
-:class:`ReplacementWarmupValidationCallback` is the replacement warmup's:
-its gate is frozen, so it scores the gold-span diagnostic alone, per profile
-field, on the paired validation split, under the ``eval`` group, and selects
-nothing.
-
 Rank zero does the work inside :func:`main_process_call`, so peers wait there
 rather than entering the next backward pass, and a reporting failure reaches
 every rank instead of stranding them at a later collective.
@@ -22,14 +17,11 @@ every rank instead of stranding them at a later collective.
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from typing import Any
 
 from transformers import TrainerCallback
 
-from src.edit_regen.data.contracts import TEN_M_IDENTIFIER_FIELDS
-from src.edit_regen.evaluation.profile_reconstruction.formats import InventoryScorer
 from src.edit_regen.evaluation.regen.gate import (
     VALIDATION_TASK,
     evaluate_gate_model,
@@ -43,7 +35,6 @@ from src.edit_regen.runtime.distributed import main_process_call
 from src.edit_regen.trainer.reporting import (
     log_validation_metrics,
     replacement_validation_logs,
-    warmup_validation_logs,
 )
 
 # An all-edit classifier can score well on a PII-dense benchmark. It is still a
@@ -160,7 +151,6 @@ class ReplacementValidationCallback(_PeriodicValidationCallback):
             self.dataset, self.collator = load_gate_dataset(
                 self.data_args,
                 trainer.processing_class,
-                model.encoder_tokenizer,
                 task=VALIDATION_TASK,
                 num_samples=self.samples,
                 profile_prefix=bool(getattr(model, "profile_prefix", False)),
@@ -258,52 +248,6 @@ class ReplacementValidationCallback(_PeriodicValidationCallback):
         return {key: getattr(self, key) for key in _BROADCAST_STATE}
 
 
-class ReplacementWarmupValidationCallback(_PeriodicValidationCallback):
-    """Score gold-span replacement per field on the paired split; select nothing.
-
-    The warmup trains no gate, so detection would score a frozen head and its
-    collapse rules would fire on every validation. What the stage is judged on
-    is whether a span is rewritten into the conditioned value: exact text per
-    field, token-length match, and mined-template validity of identifier
-    values next to the gold values' own rate.
-    """
-
-    def __init__(self, *, paired_dataset, every: int, samples: int, format_inventories) -> None:
-        super().__init__(paired_dataset=paired_dataset, every=every, samples=samples)
-        # Loaded here so a missing inventory fails before the first step.
-        self.scorer = InventoryScorer.load(
-            *format_inventories, required_fields=TEN_M_IDENTIFIER_FIELDS
-        )
-
-    def _validate(self, args, state) -> dict[str, Any]:
-        trainer = self.trainer
-        model = self._model()
-        started = time.monotonic()
-        diagnostic = evaluate_gold_span_replacement(
-            model=model, dataset=self.paired_dataset,
-            collator=trainer.data_collator, device=args.device,
-            num_samples=self.samples, batch_size=args.per_device_train_batch_size,
-            scorer=self.scorer,
-        )
-        result = {
-            "scope": "replacement-warmup-validation",
-            "sample_count": min(self.samples, len(self.paired_dataset)),
-            "elapsed_seconds": time.monotonic() - started,
-            "step": state.global_step,
-            "epoch": state.epoch,
-            "split": "validation",
-            "ctc_diagnostic": diagnostic,
-        }
-        with (Path(args.output_dir) / "validation.jsonl").open("a") as handle:
-            handle.write(json.dumps(result) + "\n")
-        log_validation_metrics(
-            trainer=trainer,
-            values=warmup_validation_logs(result),
-            step=state.global_step,
-        )
-        return {}
-
-
 __all__ = [
     "CONSECUTIVE_BAD_VALIDATIONS",
     "DEGENERATE_FPR",
@@ -311,6 +255,5 @@ __all__ = [
     "EMPTY_REPLACEMENT_FRACTION",
     "MONITOR_THRESHOLDS",
     "ReplacementValidationCallback",
-    "ReplacementWarmupValidationCallback",
     "replacement_metadata",
 ]

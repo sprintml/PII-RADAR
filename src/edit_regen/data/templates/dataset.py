@@ -3,7 +3,7 @@
 Rows share the natural cache's Arrow layout and reader
 (:mod:`src.edit_regen.data.natural`) with the profile moved inside the
 sequence: ``[target profile in Qwen tokens, EOS, document, EOS]``, labels
-``-100`` over the profile, no encoder column. Only the text-conditioned ReGen
+``-100`` over the profile. Only the text-conditioned ReGen
 reads these rows correctly and it reads no other cache -- the model and this
 reader both declare ``profile_prefix`` and the data bundle refuses a mismatch.
 """
@@ -29,7 +29,7 @@ from ..natural import (
 # defaults to it. `config/tasks/template_profiles.yaml` names it under its own
 # `_v6` tasks, and a run has to ask for them.
 #
-# Everything earlier stays refused rather than listed -- the ModernBERT-column,
+# Everything earlier stays refused rather than listed -- the encoder-column,
 # single-persona, per-persona and subject-only caches, and the text-prefix
 # caches built before the drawn date formats and the unpruned profile address.
 # Those changed the row contract or the profile itself, so a run that silently
@@ -42,22 +42,27 @@ PRECOMPUTE_COMMAND = "bash bash_scripts/regen/precompute_template_profiles.bash"
 def text_profile_arrow_schema() -> pa.Schema:
     """The natural row layout with the profile inside the sequence.
 
-    ``labels`` is signed so ``-100`` can mark the profile, ``encoder_input_ids``
-    is gone (the profile is in ``input_ids``) and ``profile_length`` records
-    where the document starts. ``edit_spans`` and ``pii_positions`` stay in
-    document coordinates: the model resolves them against the columns after the
-    profile's EOS, and the gate evaluators measure their padding offset from
+    ``labels`` is signed so ``-100`` can mark the profile, and ``profile_length``
+    records where the document starts. ``edit_spans`` and ``pii_positions`` stay
+    in document coordinates: the model resolves them against the columns after
+    the profile's EOS, and the gate evaluators measure their padding offset from
     the label masks, which exclude the profile.
+
+    The field order is the one every cache on disk was written in, so it is
+    spelled out rather than derived: ``profile_length`` sits where the natural
+    layout once carried its encoder column, after ``target_input_ids``.
     """
-    fields = []
-    for field in natural_arrow_schema():
-        if field.name == "labels":
-            fields.append(pa.field("labels", pa.list_(pa.int32())))
-        elif field.name == "encoder_input_ids":
-            fields.append(pa.field("profile_length", pa.uint32()))
-        else:
-            fields.append(field)
-    return pa.schema(fields)
+    natural = {field.name: field for field in natural_arrow_schema()}
+    return pa.schema([
+        natural["source_index"], natural["document_id"],
+        natural["input_profile_id"], natural["label_profile_id"],
+        natural["length"], natural["input_ids"],
+        pa.field("labels", pa.list_(pa.int32())),
+        natural["target_input_ids"],
+        pa.field("profile_length", pa.uint32()),
+        natural["pii_positions"], natural["edit_spans"], natural["char_spans"],
+        natural["source_text"], natural["target_text"],
+    ])
 
 
 class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):

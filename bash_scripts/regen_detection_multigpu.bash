@@ -17,18 +17,16 @@
 # upsample factor, LoRA shape and trainable set are the ones that were
 # trained, whatever the preset defaults to. What the preset still decides is
 # the data section the benchmarks are tokenized under, and that follows
-# model.architecture.llm_name, and each surviving preset has its own:
-# regen/text_profile_ctc reads the document after a text profile,
-# regen/replacement_warmup conditions through the ModernBERT encoder.
+# model.architecture.llm_name: regen/text_profile_ctc reads the document
+# after a text profile.
 # evaluation.target_ckpt_path is the run's final checkpoint,
 # outputs/regen/<run>/model.pth, not the best_validation snapshot: the
 # snapshot is a mid-training pick on the validation objective, and what gets
 # benchmarked is the model the run ended at. Pass preset= and/or
 # evaluation.target_ckpt_path= directly to use exactly what you name.
 #
-# This is the detection counterpart of ddim_generate_multigpu.bash and takes
-# the same place in a launcher invocation: no torchrun, no collectives, one
-# independent process per GPU. It shards over *tasks* rather than over one
+# Like profile_lm_generate_multigpu.bash, it takes the launcher's place: no
+# torchrun, no collectives, one independent process per GPU. It shards over *tasks* rather than over one
 # task's rows, because each benchmark is a separate frozen document.
 #
 # Slots are numbered across the whole allocation and take tasks round-robin, so
@@ -62,7 +60,6 @@ fi
 # resolved_config.yaml, so nothing about LoRA shape, trainability or the
 # upsample factor has to be replayed on the command line.
 declare -A LLM_NAME_TO_PRESET=(
-    [profile_conditioned_regen_qwen3]=regen/replacement_warmup
     [text_profile_conditioned_regen_qwen3]=regen/text_profile_ctc
 )
 HAS_PRESET=0

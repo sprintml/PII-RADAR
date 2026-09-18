@@ -1,8 +1,7 @@
 """Single-visual paper workflow: editable figures, matching tables, recipes, watch loop.
 
-A visual is a ``plot_NAME``/``table_NAME`` pair in a family module: ``paper_vae``
-reads the verified VAE snapshot, ``mia`` reads live MIA outputs and ``paper_ddim``
-reads live DDIM runs. Builders return objects without writing anything;
+A visual is a ``plot_NAME``/``table_NAME`` pair in a family module; ``mia``
+reads live MIA outputs. Builders return objects without writing anything;
 ``.save(...)`` writes only what was requested.
 """
 
@@ -24,7 +23,6 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import LogLocator, NullFormatter
 
 from .data import REPO, DataError, sha256, write_json
-from .export import tex_escape
 from .style import (
     BLUE,
     FONT_SIZE_MAIN_PT,
@@ -39,6 +37,27 @@ from .style import (
 )
 
 CONFIG_DIR = REPO / "config/visualization"
+
+TEX_REPLACEMENTS = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+    "−": "-",
+    "→": r"$\rightarrow$",
+    "×": r"$\times$",
+    "‖": r"$\Vert$",
+}
+
+
+def tex_escape(value) -> str:
+    return "".join(TEX_REPLACEMENTS.get(char, char) for char in str(value))
 
 
 @dataclass(frozen=True)
@@ -70,17 +89,6 @@ class Family:
 
 
 FAMILIES = {
-    "vae": Family(
-        "vae",
-        "",
-        "paper_vae",
-        "PaperData",
-        CONFIG_DIR / "paper.yaml",
-        CONFIG_DIR / "vae_paper.yaml",
-        "Selected input hashes, checkpoint binding and selected-row identities; not the full report audit.",
-        ("paper.py", "paper_vae.py", "style.py"),
-        frozenset({"show_target", "mode_xlim", "distinct_xlim"}),
-    ),
     "mia": Family(
         "mia",
         "mia_",
@@ -91,23 +99,15 @@ FAMILIES = {
         "Processed input schemas, reference/resample identities and selected live-file hashes; no inference or checkpoint audit.",
         ("paper.py", "mia.py", "mia_data.py", "style.py"),
     ),
-    "ddim": Family(
-        "ddim",
-        "ddim_",
-        "paper_ddim",
-        "DDIMData",
-        CONFIG_DIR / "ddim.yaml",
-        CONFIG_DIR / "ddim_paper.yaml",
-        "Live-file hashes and the evaluation-to-summary checkpoint binding of the selected runs; no inference or bundle audit.",
-        ("paper.py", "paper_ddim.py", "style.py"),
-        frozenset({"columns", "logy", "percent"}),
-    ),
 }
 
 
 def family_of(name: str) -> Family:
-    """The family whose visual-name prefix matches; unprefixed names are VAE visuals."""
-    return next((f for f in FAMILIES.values() if f.prefix and name.startswith(f.prefix)), FAMILIES["vae"])
+    """The family whose visual-name prefix matches."""
+    for family in FAMILIES.values():
+        if name.startswith(family.prefix):
+            return family
+    raise ValueError(f"Unknown visual {name!r}; choose from {list_visuals()}")
 
 
 def list_visuals() -> list[str]:

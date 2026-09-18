@@ -173,13 +173,6 @@ class _EvaluationCollator:
                 ]
             },
         }
-        if self.conditioned:
-            batch.update(
-                {
-                    "encoder_input_ids": torch.tensor([[1, 2], [1, 0]]),
-                    "encoder_attention_mask": torch.tensor([[1, 1], [1, 0]]),
-                }
-            )
         return batch
 
 

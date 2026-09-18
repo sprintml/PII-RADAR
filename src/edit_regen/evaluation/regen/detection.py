@@ -45,7 +45,7 @@ from .replacement import (
 # pins the edit-free documents in the same prefix, so the task is larger than
 # this and is checked against the manifest rather than against a total.
 HOLDOUT_RECORD_COUNT = 10_000
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _hydra_overrides() -> list[str] | None:
@@ -178,9 +178,10 @@ def evaluate_detection_phase(
         target_ckpt_path=checkpoint_path, seed=seed,
         allow_untrained_initialization=allow_untrained_initialization,
     )
-    identity_path = checkpoint_path or str(model_args.initialization_ckpt_path)
     checkpoint_sha256 = (
-        _file_sha256(identity_path) if artifact_checkpoint_sha256 else None
+        _file_sha256(checkpoint_path)
+        if artifact_checkpoint_sha256 and checkpoint_path is not None
+        else None
     )
     if selection is not None:
         _verify_selection(
@@ -199,7 +200,7 @@ def evaluate_detection_phase(
             task=task, thresholds=thresholds, selection=selection
         )
         dataset, collator = load_gate_dataset(
-            data_args, tokenizer, model.encoder_tokenizer, task=task,
+            data_args, tokenizer, task=task,
             num_samples=num_samples,
             profile_prefix=bool(getattr(model, "profile_prefix", False)),
         )
@@ -222,14 +223,9 @@ def evaluate_detection_phase(
             "phase": phase,
             "metric_scope": "original-source-token-detection",
             "checkpoint_path": checkpoint_path,
-            "initialization_checkpoint": str(model_args.initialization_ckpt_path),
             "checkpoint_sha256": checkpoint_sha256,
             "model_metadata": model.checkpoint_metadata(),
             "dataset": _dataset_metadata(dataset, task),
-            "conditioning_metadata_note": (
-                "dataset.conditioning_profile_* describes actual encoder input; "
-                "model_metadata.target_profile_* is the unchanged checkpoint contract"
-            ),
             "replacement_decoding": {**decoder, "applied": False},
             "seed": seed,
             "selection_json": selection_json,
@@ -255,37 +251,29 @@ def evaluate_detection_phase(
         if phase == "paired":
             from src.edit_regen.data.cache_utils import read_cache_manifest
             from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
-            from src.edit_regen.data.natural import CachedNaturalProfileDataset
             from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
 
             def _paired_failure(message: str) -> None:
                 raise RuntimeError(f"Paired cache at {paired_cache}: {message}")
 
-            # The text-conditioned ReGen pairs with the template cache, which
-            # carries the profile inside its rows; every other model pairs with
-            # a natural cache. Each reader refuses the other's, and the cache's
-            # own algorithm is read here only so a mismatch says which
-            # generation it actually holds rather than failing on the schema.
-            reader = (CachedTextProfileTemplateDataset
-                      if getattr(model, "profile_prefix", False)
-                      else CachedNaturalProfileDataset)
+            # The paired cache is a template cache, which carries the profile
+            # inside its rows the way the model reads it. The cache's own
+            # algorithm is read here only so a mismatch says which generation
+            # it actually holds rather than failing on the schema.
+            if not getattr(model, "profile_prefix", False):
+                _paired_failure("only the text-conditioned ReGen reads a template cache")
+            reader = CachedTextProfileTemplateDataset
             algorithm = read_cache_manifest(paired_cache, fail=_paired_failure).get("algorithm")
             if algorithm not in reader.readable_algorithms:
                 _paired_failure(
                     f"algorithm={algorithm!r}, but this model reads "
                     f"{list(reader.readable_algorithms)}"
                 )
-            paired = reader(
-                cache_path=paired_cache, split="validation", tokenizer=tokenizer,
-                encoder_tokenizer=model.encoder_tokenizer,
-            )
+            paired = reader(cache_path=paired_cache, split="validation", tokenizer=tokenizer)
             paired.validate_upsample_factor(model.upsample_factor)
             result["regeneration"] = evaluate_regeneration_model(
                 model=model, dataset=paired,
-                collator=ProfileConditionedRegenDataCollator(
-                    tokenizer=tokenizer,
-                    encoder_tokenizer=model.encoder_tokenizer, mlm=False,
-                ),
+                collator=ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False),
                 device=device, batch_size=batch_size, num_samples=paired_num_samples,
             )
             result["replacement_decoding"] = {**decoder, "applied": True}

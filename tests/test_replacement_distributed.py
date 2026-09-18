@@ -50,12 +50,12 @@ def _failure_worker(rank, port, queue):
 
 def _empty_span_worker(rank, port, queue):
     """Rank 1 has no editable span; both ranks must still reduce a gradient."""
-    from tests.test_regen_objective import TinyConditionedModel, _tiny_batch
+    from tests.test_regen_objective import TinyRegenModel, _tiny_batch
 
     try:
         _init(rank, 2, port)
         torch.manual_seed(3)
-        model = TinyConditionedModel()
+        model = TinyRegenModel()
         batch = _tiny_batch()
         if rank == 1:
             batch["labels"] = torch.where(batch["attention_mask"].bool(), 10, -100)

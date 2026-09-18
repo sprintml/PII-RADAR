@@ -3,7 +3,7 @@
 The gold-span diagnostic isolates *replacement* learning by decoding the true
 edit spans from one pass, so a weak gate cannot mask a working decoder or vice
 versa. End-to-end scoring lives in the paired evaluation, which drives
-``ProfileConditionedQwen3RegenLM.generate`` instead.
+``Qwen3RegenLM.generate`` instead.
 """
 
 from __future__ import annotations

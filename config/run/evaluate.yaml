@@ -4,9 +4,7 @@
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
 #   python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate ...
-#   python -m src.edit_regen.evaluate preset=ddim/vae evaluation.dataset_task=...
-#   python -m src.edit_regen.evaluation.profile_reconstruction decode \
-#       preset=profile_reconstruction/vae
+#   python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m ...
 
 defaults:
   - _self_
@@ -22,8 +20,8 @@ evaluation:
   # accident.
   allow_untrained_initialization: false
 
-  # ReGen and the profile DDIM (python -m src.edit_regen.evaluate).
-  # regen      copy/edit gate metrics on a catalog task (or the DDIM evaluation)
+  # ReGen (python -m src.edit_regen.evaluate).
+  # regen      copy/edit gate metrics on a catalog task
   # gate       source-coordinate detection metrics over a threshold grid
   # paired     gate metrics plus variable-length regeneration on a paired cache
   # detection  fixed-threshold detection across the transfer benchmarks,
@@ -37,27 +35,6 @@ evaluation:
   dataloader_num_workers: 1
   copy_threshold: 0.5
   num_samples: null
-  ddim_sampling_steps: null
-  example_count: 6
-  # Profile DDIM only: write every decoded generation to this Arrow IPC shard
-  # instead of keeping only example_count of them in the metrics document.
-  # Null disables it. With evaluation.num_samples left null the cohort is one
-  # generation per held-out layout, so the ten_m eval tasks yield 100k
-  # profiles (50k held out from each subset):
-  #
-  #   python -m src.edit_regen.evaluate preset=ddim/vae \
-  #       evaluation.ddim_samples_path=evaluation_outputs/<run>/generated_profiles.arrow
-  ddim_samples_path: null
-  # Generate one contiguous slice of the cohort, for N independent single-GPU
-  # jobs over one node. Every artifact this shard writes gains a
-  # `.shard-IIofNN` name; the metrics stay per shard, since only the corpus is
-  # split. Sampling noise is keyed by the row, so the union of the shards is
-  # the profile-for-profile equal of the unsharded run.
-  ddim_shard_index: 0
-  ddim_shard_count: 1
-  matched_shuffled_conditioning: false
-  matched_shuffled_seed: 21337
-
   # Detection phases. A threshold grid is only meaningful on the validation
   # task; the frozen holdout runs at 0.5, or at a threshold selected on
   # validation and frozen into selection_json.
@@ -76,10 +53,6 @@ evaluation:
   # Hashing a multi-GB checkpoint costs ~10-30s per task; false for smoke runs.
   artifact_checkpoint_sha256: true
 
-  # Profile reconstruction, for the profile_reconstruction/* presets
-  # (python -m src.edit_regen.evaluation.profile_reconstruction). Two phases:
-  # the Slurm GPU decode writes Arrow shards under output_dir, inside the run
-  # directory, and the CPU metrics phase reduces them there.
   # Profile LM: sampling from the model's own prior, so there is no dataset
   # task -- the held-out split is only the reference cohort every rate is
   # calibrated against. Temperature 1.0 on purpose: diversity and marginal
@@ -110,21 +83,3 @@ evaluation:
     format_inventories:
       - data/format_inventory/ten_m_ours_1m.json
       - data/format_inventory/ten_m_mockaroo_1m.json
-
-  reconstruction:
-    output_dir: ${trainer.output_dir}/reconstruction_eval
-    # Held-out cohort size. The validation split was shuffled when the paired
-    # cache was built, so a deterministic prefix is an unbiased subsample.
-    # Set to null to evaluate the complete validation split.
-    num_profiles: 10000
-    batch_size: 32
-    dataloader_num_workers: 4
-    # Base seed for row-keyed posterior draws. Draws are invariant to shard
-    # layout and batch size, so re-sharding reproduces identical latents.
-    seed: 91731
-    posterior_draws: 4
-    # Decode each profile from another profile's latent, to show the decoder
-    # is actually conditioned on its input.
-    shuffled_control: true
-    # Cross-loss retrieval probe over an equal-length cohort; null disables it.
-    conditioning_cohort_size: 32

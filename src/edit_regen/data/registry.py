@@ -122,7 +122,6 @@ def instantiate_task(
     *,
     args,
     tokenizer=None,
-    encoder_tokenizer=None,
     num_samples: int | None = None,
     registry: Mapping[str, Mapping[str, Any]] | None = None,
     profile_prefix: bool = False,
@@ -152,8 +151,6 @@ def instantiate_task(
         config["num_samples"] = int(num_samples)
     if tokenizer is not None:
         config["tokenizer"] = tokenizer
-    if encoder_tokenizer is not None:
-        config["encoder_tokenizer"] = encoder_tokenizer
     if profile_prefix:
         config["profile_prefix"] = True
     return resolve_target(target)(args=args, **config)

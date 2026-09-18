@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
+from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 from src.edit_regen.config.arguments import PROJECT_ROOT
@@ -162,7 +162,6 @@ class ExternalPIIEvalDataset(TaskDataset):
         args: DataArguments,
         tokenizer: PreTrainedTokenizer,
         *,
-        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
         profile_prefix: bool = False,
         dataset_name: str,
         revision: str | None,
@@ -195,13 +194,7 @@ class ExternalPIIEvalDataset(TaskDataset):
                 f"{canonical_dataset_name} must use revision {pinned_revision}"
             )
 
-        if profile_prefix and encoder_tokenizer is not None:
-            raise ValueError(
-                f"{name} conditions either through an encoder tokenizer or by "
-                "prefixing the profile in decoder tokens, not both"
-            )
         self.tokenizer = tokenizer
-        self.encoder_tokenizer = encoder_tokenizer
         # The text-conditioned ReGen reads ``[profile, EOS, document, EOS]``:
         # the drawn pool row's Qwen ids go before the document, labels ignore
         # them, and pii_positions stay in document coordinates.
@@ -274,14 +267,14 @@ class ExternalPIIEvalDataset(TaskDataset):
         )
 
     def _conditioning_profiles(self) -> list[dict[str, Any]]:
-        """The pinned cohort, rendered with this dataset's own tokenizers.
+        """The pinned cohort, rendered with this dataset's own tokenizer.
 
         Rendered once per dataset and exactly as the 10M cache renders a row
         (:func:`~.profiles.serialization.qwen_profile_ids`), so a prefix built
         here is the prefix the model was trained to read.
         """
         if self._conditioning is None:
-            from .profiles.serialization import encoder_profile_ids, qwen_profile_ids
+            from .profiles.serialization import qwen_profile_ids
 
             pinned = read_json(Path(self.conditioning_profiles_path),
                                description=self.conditioning_profiles_path)
@@ -305,10 +298,6 @@ class ExternalPIIEvalDataset(TaskDataset):
                 }
                 if self.profile_prefix:
                     entry["input_ids"] = qwen_profile_ids(profile, self.tokenizer, keys)
-                if self.encoder_tokenizer is not None:
-                    ids = encoder_profile_ids(profile, self.encoder_tokenizer, keys)
-                    entry["encoder_input_ids"] = ids
-                    entry["encoder_attention_mask"] = [1] * len(ids)
                 rendered.append(entry)
             if not rendered:
                 raise ValueError(f"{self.conditioning_profiles_path} holds no profiles")
@@ -433,27 +422,19 @@ class ExternalPIIEvalDataset(TaskDataset):
             "pii_positions": pii_positions,
         }
         sample.update(record.extra)
-        if self.encoder_tokenizer is not None or self.profile_prefix:
+        if self.profile_prefix:
             profile = self._draw_profile(
                 record.record_id, self._required_fields(record.spans_by_type)
             )
             sample["profile_id"] = profile["source_id"]
-            if self.profile_prefix:
-                prefix = [int(value) for value in profile["input_ids"]]
-                if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
-                    raise ValueError(
-                        f"Profile {profile['source_id']!r} does not end in EOS, "
-                        "which closes the profile before the document"
-                    )
-                sample["input_ids"] = [*prefix, *input_ids]
-                sample["labels"] = [-100] * len(prefix) + labels
-            else:
-                sample.update(
-                    {
-                        "encoder_input_ids": profile["encoder_input_ids"],
-                        "encoder_attention_mask": profile["encoder_attention_mask"],
-                    }
+            prefix = [int(value) for value in profile["input_ids"]]
+            if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
+                raise ValueError(
+                    f"Profile {profile['source_id']!r} does not end in EOS, "
+                    "which closes the profile before the document"
                 )
+            sample["input_ids"] = [*prefix, *input_ids]
+            sample["labels"] = [-100] * len(prefix) + labels
         return sample
 
 

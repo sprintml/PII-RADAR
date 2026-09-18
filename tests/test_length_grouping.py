@@ -12,7 +12,6 @@ from torch.utils.data import (
     SequentialSampler,
 )
 
-from src.edit_regen.trainer.profile_encoding import ProfileEncodingTrainer
 from src.edit_regen.trainer.regen import ReGenTrainer
 from src.edit_regen.trainer.sampling import (
     PrecomputedLengthGroupedSampler,
@@ -64,7 +63,7 @@ def test_sampler_falls_back_to_transformers_length_inference():
     assert sampler.lengths == [3, 1]
 
 
-@pytest.mark.parametrize("trainer_class", [ReGenTrainer, ProfileEncodingTrainer])
+@pytest.mark.parametrize("trainer_class", [ReGenTrainer])
 def test_trainers_only_replace_grouped_sampler(trainer_class):
     dataset = _MetadataDataset([4, 1])
     trainer = object.__new__(trainer_class)
@@ -92,7 +91,7 @@ def test_trainers_only_replace_grouped_sampler(trainer_class):
     assert isinstance(trainer._get_train_sampler(dataset), RandomSampler)
 
 
-@pytest.mark.parametrize("trainer_class", [ReGenTrainer, ProfileEncodingTrainer])
+@pytest.mark.parametrize("trainer_class", [ReGenTrainer])
 def test_trainers_resolve_omitted_dataset_for_grouped_sampler(trainer_class):
     dataset = _MetadataDataset([4, 1])
     trainer = object.__new__(trainer_class)
@@ -111,7 +110,7 @@ def test_trainers_resolve_omitted_dataset_for_grouped_sampler(trainer_class):
     assert sampler.lengths == [4, 1]
 
 
-@pytest.mark.parametrize("trainer_class", [ReGenTrainer, ProfileEncodingTrainer])
+@pytest.mark.parametrize("trainer_class", [ReGenTrainer])
 def test_trainers_delegate_unsized_grouping_to_transformers(trainer_class):
     class UnsizedDataset(IterableDataset):
         def __iter__(self):

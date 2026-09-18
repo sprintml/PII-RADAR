@@ -14,10 +14,18 @@ the corpus takes, and membership tests against them).
 
 Nothing here imports ``evaluation.generation``: its per-field rules are loose
 sanity checks, whereas these templates are read off the corpus itself.
+
+Mining is a CPU job, once per corpus:
+
+    python -m src.edit_regen.evaluation.formats \
+        --rows 1000000 --out data/format_inventory/ten_m_ours_1m.json
+    python -m src.edit_regen.evaluation.formats --subset mockaroo_profiles \
+        --rows 1000000 --out data/format_inventory/ten_m_mockaroo_1m.json
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 from collections.abc import Iterator, Mapping, Sequence
@@ -256,8 +264,8 @@ class InventoryScorer:
         """Load one inventory, or the union of several.
 
         The 10M pool's two subsets are inventoried separately, so a consumer
-        whose samples mix them (the DDIM monitor draws its cohort from both
-        held-out splits) passes both paths and a value counts as valid when
+        whose samples mix them (the profile LM's validation cohort draws from
+        both held-out splits) passes both paths and a value counts as valid when
         either subset states the template.  ``required_fields`` names the
         fields the caller will score; an inventory without templates for one
         of them would silently report that field as always invalid.
@@ -313,3 +321,52 @@ __all__ = [
     "value_template",
     "write_inventory",
 ]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m src.edit_regen.evaluation.formats",
+        description="Mine the identifier-format inventory from the pool's training rows.",
+    )
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--subset", default="profiles")
+    parser.add_argument(
+        "--source-root",
+        default=None,
+        help="parquet root holding every scored field (default: dataset_full)",
+    )
+    parser.add_argument(
+        "--rows",
+        type=int,
+        default=1_000_000,
+        help="row budget, spread evenly across shards; 0 scans the whole subset",
+    )
+    parser.add_argument(
+        "--fields",
+        nargs="*",
+        default=None,
+        help="fields to inventory (default: the 10M identifier subset)",
+    )
+    parser.add_argument("--validation-size", type=int, default=None)
+    parser.add_argument("--split-seed", type=int, default=None)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    options: dict[str, Any] = {"subset": args.subset, "rows": args.rows or None}
+    if args.source_root is not None:
+        options["source_root"] = args.source_root
+    if args.fields:
+        options["fields"] = args.fields
+    if args.validation_size is not None:
+        options["validation_size"] = args.validation_size
+    if args.split_seed is not None:
+        options["split_seed"] = args.split_seed
+    inventory = mine_inventory(**options)
+    path = write_inventory(args.out, inventory)
+    print(f"Inventoried {inventory['rows_scanned']} rows into {path}")
+
+
+if __name__ == "__main__":
+    main()

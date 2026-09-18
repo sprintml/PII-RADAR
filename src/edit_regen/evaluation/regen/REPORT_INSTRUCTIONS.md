@@ -25,7 +25,6 @@ every task evaluated from the same checkpoint.
 | `replacement.csv` | route | the replacement decomposition (conditioned runs only) |
 | `per_record.csv` | record × route | distributions, tails, and any per-record claim |
 | `checks.csv` | route × check | internal consistency; report a failure rather than working around it |
-| `route_delta.csv` | metric | the matched-versus-shuffled control gap (only when both routes exist) |
 
 ### Roll-up tables (`report/`)
 
@@ -40,13 +39,6 @@ every task evaluated from the same checkpoint.
 | Route | Meaning |
 |---|---|
 | `matched` | each record conditioned on its own profile — the result |
-| `shuffled` | each record conditioned on another record's profile — a control |
-
-The shuffled route is a **control, not a result**. Its purpose is to show the
-model is genuinely using its conditioning: a small gap between it and `matched`
-means the conditioning is largely being ignored. Report the gap from
-`route_delta.csv`, and never present the control's accuracy as a model
-capability.
 
 ## The replacement-accuracy trap — read this before quoting any replacement number
 

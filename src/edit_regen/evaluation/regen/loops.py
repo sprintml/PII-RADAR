@@ -33,7 +33,7 @@ def evaluate_regen_copy_gate(
     record_sink: RecordSink | None = None,
     route: str = ROUTE_MATCHED,
 ) -> CopyEditMetrics:
-    """Evaluate copy/edit decisions produced by ``ProfileConditionedQwen3RegenLM.generate``.
+    """Evaluate copy/edit decisions produced by ``Qwen3RegenLM.generate``.
 
     When ``record_sink`` is supplied it receives one per-record counter row per
     evaluated record, for the artifact directory; the returned metrics are
@@ -174,13 +174,7 @@ def evaluate_profile_conditioned_regen(
         model_inputs = {
             key: value.to(device)
             for key, value in batch.items()
-            if key
-            in {
-                "input_ids",
-                "attention_mask",
-                "encoder_input_ids",
-                "encoder_attention_mask",
-            }
+            if key in {"input_ids", "attention_mask"}
         }
         labels = batch["labels"].to(device)
         generation = model.generate(**model_inputs, copy_threshold=copy_threshold)

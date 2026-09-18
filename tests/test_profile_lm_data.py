@@ -7,6 +7,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from src.edit_regen.data.profiles.pool import POOL_CACHE_ALGORITHM
+
 from src.edit_regen.config.arguments import SMOLLM_REPOSITORY, SMOLLM_REVISION
 from src.edit_regen.data.contracts import (
     PROFILE_NO_FIELD_ID,
@@ -379,7 +381,7 @@ def test_a_pool_cache_is_not_a_profile_lm_cache(lm_cache, tmp_path):
     stale = tmp_path / "stale"
     (stale).mkdir()
     (stale / "manifest.json").write_text(
-        json.dumps({**lm_cache.manifest, "algorithm": "10m-profiles-modernbert-qwen-pairs-v1"}),
+        json.dumps({**lm_cache.manifest, "algorithm": POOL_CACHE_ALGORITHM}),
         encoding="utf-8",
     )
     with pytest.raises(RuntimeError, match="algorithm"):

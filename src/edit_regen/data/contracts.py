@@ -239,7 +239,7 @@ COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
 }
 # Values parsed out of one profile field rather than stated by the schema. The
 # 21-key vocabulary is unchanged -- the pool, its caches, the hub export and
-# the profile LM/VAE artefacts never see these names -- so a slot of a derived
+# the profile LM never see these names -- so a slot of a derived
 # type asks the row for nothing but the field it is cut from.
 #
 # `street_line` is not a taxonomy type: it is how `templates.ADDRESS_SHAPES`
@@ -356,18 +356,6 @@ class ReGenSample(TextSample):
     label_user_id: NotRequired[str]
 
 
-class ProfileSample(TextSample):
-    profile_token_roles: list[int]
-    profile_field_ids: list[int]
-    encoder_input_ids: NotRequired[list[int]]
-    encoder_attention_mask: NotRequired[list[int]]
-
-
-class ProfileConditionedReGenSample(ReGenSample):
-    encoder_input_ids: list[int]
-    encoder_attention_mask: list[int]
-
-
 __all__ = [
     "COMPOSED_FIELDS",
     "DERIVED_FIELDS",
@@ -388,9 +376,7 @@ __all__ = [
     "TEN_M_IDENTIFIER_FIELDS",
     "TEN_M_PROFILE_KEYS",
     "TEN_M_PROFILE_SCHEMA",
-    "ProfileConditionedReGenSample",
     "ProfileGrammar",
-    "ProfileSample",
     "ProfileSchema",
     "ReGenSample",
     "TextSample",

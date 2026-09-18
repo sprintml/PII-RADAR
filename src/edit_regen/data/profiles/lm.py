@@ -2,7 +2,7 @@
 
 One row is one profile, rendered in the pool's own compact grammar and framed
 ``[BOS] key:value; key:value ... [EOS]`` -- an ordinary causal-LM example with
-no conditioning, no canvas and no alignment contract.  The only thing that is
+no conditioning and no alignment contract.  The only thing that is
 not the pool cache's rendering is the **key order**: each profile draws its own
 permutation of the schema's fields from its own seeded stream, so a value's
 field has to be read off its key rather than its position, and the corpus holds

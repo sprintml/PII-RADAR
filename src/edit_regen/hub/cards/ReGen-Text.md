@@ -20,10 +20,7 @@ a *different* person, and copies every other token verbatim. The target identity
 as plain text in front of the document: either one you supply, or one sampled from the 10.67M-profile
 pool the model was trained on. The model is released for inference only.
 
-It is the text-conditioned sibling of [ReGen](https://huggingface.co/SprintML/ReGen), which encodes
-the profile with ModernBERT and can sample identities from a learned DDIM prior. Both share this
-repository's `modeling_regen.py`; this one has no encoder, projector or prior -- the profile is
-ordinary context for the decoder.
+The profile is ordinary context for the decoder: there is no separate encoder, latent or prior.
 
 ## Weights
 

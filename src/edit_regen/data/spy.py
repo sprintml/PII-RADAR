@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from huggingface_hub import hf_hub_download
-from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
+from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 
@@ -158,7 +158,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
         tokenizer: PreTrainedTokenizer,
         subset: str = "legal_questions",
         split: str = "train",
-        encoder_tokenizer: PreTrainedTokenizerBase | None = None,
         dataset_name: str = DATASET_NAME,
         revision: str = PINNED_REVISION,
         data_file: str | None = None,
@@ -191,7 +190,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
         super().__init__(
             args=args,
             tokenizer=tokenizer,
-            encoder_tokenizer=encoder_tokenizer,
             dataset_name=dataset_name,
             revision=revision,
             canonical_dataset_name=DATASET_NAME,

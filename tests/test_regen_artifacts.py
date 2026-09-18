@@ -264,19 +264,6 @@ def test_compute_metrics_derives_the_report_tables(tmp_path):
     assert manifest["metrics"]["checks_passed"] is True
 
 
-def test_compute_metrics_writes_the_route_delta_for_a_control_run(tmp_path):
-    run_dir = tmp_path / "controlled"
-    _write_artifacts(run_dir, routes=("matched", "shuffled"))
-    metrics_dir = compute_metrics(run_dir)
-    gate = _read_csv(metrics_dir / "gate_summary.csv")
-    assert [entry["route"] for entry in gate] == ["matched", "shuffled"]
-    deltas = {entry["metric"]: entry for entry in _read_csv(metrics_dir / "route_delta.csv")}
-    assert "tpr" in deltas
-    assert float(deltas["tpr"]["delta"]) == pytest.approx(
-        float(deltas["tpr"]["matched"]) - float(deltas["tpr"]["shuffled"])
-    )
-
-
 def test_gate_only_run_omits_the_replacement_table(tmp_path):
     run_dir = tmp_path / "gate_only"
     _write_artifacts(run_dir, conditioned=False)
