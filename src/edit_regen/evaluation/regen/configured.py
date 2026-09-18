@@ -189,9 +189,9 @@ def evaluate_configured_regen(
         # library version are part of the dataset's identity.
         "faker_seed",
         "faker_version",
-        # Which 10M profiles the records are conditioned on, and the key the
-        # per-record draw is seeded from.
-        "profile_tasks",
+        # Which pinned profiles the records are conditioned on, and the key
+        # the per-record draw is seeded from.
+        "conditioning_profiles_path",
         "profile_seed",
     ):
         metadata_value = getattr(dataset, metadata_key, None)

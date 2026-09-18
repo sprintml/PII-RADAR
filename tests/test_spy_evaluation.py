@@ -86,7 +86,7 @@ def _dataset(monkeypatch, tmp_path, rows, **kwargs):
 
 
 def test_spy_substitutes_placeholders_and_aligns_exact_spans(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     encoder = _EncoderTokenizer()
     dataset = _dataset(monkeypatch, tmp_path, [_VALID], encoder_tokenizer=encoder)
@@ -141,8 +141,8 @@ def test_spy_substitutes_placeholders_and_aligns_exact_spans(
     )
     assert sample["labels"][-1] == dataset.copy_token_id
     # Conditioned on a drawn 10M profile, never on the record's own values.
-    assert sample["profile_id"] == fixture_profile_pool["source_id"]
-    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
+    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
+    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
     assert encoder.texts == []
 

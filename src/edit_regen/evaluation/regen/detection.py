@@ -68,7 +68,7 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
         "skipped_reasons", "record_kind_counts",
         "record_manifest", "record_manifest_header",
         "conditioning_profile_serialization", "conditioning_profile_fields",
-        "profile_tasks", "profile_seed",
+        "conditioning_profiles_path", "profile_seed",
         "same_value_targets", "targeted_pii_types",
     )
     metadata = {"task": task, "sample_count": len(dataset)}

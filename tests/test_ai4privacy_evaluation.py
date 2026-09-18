@@ -8,7 +8,8 @@ from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
-from src.edit_regen.data import pii_masking
+from src.edit_regen.data import external_pii, pii_masking
+from src.edit_regen.data.profiles.serialization import qwen_profile_ids
 from src.edit_regen.data.contracts import (
     PII_TAXONOMY_FIELDS,
     TEN_M_PROFILE_SCHEMA,
@@ -107,7 +108,7 @@ def _write_fixture(path):
 
 
 def test_ai4privacy_dataset_preserves_types_and_draws_a_pool_profile(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     fixture_path = tmp_path / "validation.jsonl"
     _write_fixture(fixture_path)
@@ -166,8 +167,8 @@ def test_ai4privacy_dataset_preserves_types_and_draws_a_pool_profile(
     assert sample["labels"][-1] == dataset.copy_token_id
     # The conditioning profile is a 10M pool row, exactly as training draws
     # one: the record's own values never reach the encoder.
-    assert sample["profile_id"] == fixture_profile_pool["source_id"]
-    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
+    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
+    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
     assert encoder.texts == []
 
@@ -391,7 +392,7 @@ def test_ai4privacy_evaluation_tasks_are_pinned():
 
 
 def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     """profile_prefix: the drawn pool row's Qwen ids (closed by EOS) go before the
     document, labels ignore them, positions stay in document coordinates, and
@@ -411,12 +412,12 @@ def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
     assert dataset.profile_prefix and not plain.profile_prefix
 
     reference, sample = plain[0], dataset[0]
-    prefix = fixture_profile_pool["input_ids"]
+    prefix = fixture_conditioning_profile["input_ids"]
     assert prefix[-1] == dataset.tokenizer.eos_token_id
     assert sample["input_ids"] == [*prefix, *reference["input_ids"]]
     assert sample["labels"] == [-100] * len(prefix) + reference["labels"]
     assert sample["pii_positions"] == reference["pii_positions"]
-    assert sample["profile_id"] == fixture_profile_pool["source_id"]
+    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
     assert not any(key.startswith("encoder_") for key in sample)
     assert "profile_id" not in reference
 
@@ -424,3 +425,32 @@ def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
         pii_masking.AI4PrivacyEvalDataset(
             profile_prefix=True, encoder_tokenizer=_EncoderTokenizer(), **shared
         )
+
+
+def test_the_pinned_conditioning_cohort_states_every_field_and_renders():
+    """The cohort replaces a 21 GB pool cache, so its shape is the contract."""
+    pinned = json.loads(
+        external_pii.CONDITIONING_PROFILES_PATH.read_text(encoding="utf-8")
+    )
+    assert tuple(pinned["keys"]) == TEN_M_PROFILE_SCHEMA.keys
+    assert pinned["schema"] == TEN_M_PROFILE_SCHEMA.name
+    profiles = pinned["profiles"]
+    assert len(profiles) >= 128
+    # Every one states every field, so a record can never fail to find a target
+    # whatever its annotation asks the editor to write.
+    for profile in profiles:
+        missing = [key for key in pinned["keys"] if not str(profile.get(key) or "")]
+        assert not missing, f"{profile['source_id']} states no {missing}"
+    assert len({profile["source_id"] for profile in profiles}) == len(profiles)
+    # Both halves of the pool are represented, and so are both address forms:
+    # `street, number, postcode, city, country` and a bare `number street`.
+    assert {profile["subset"] for profile in profiles} == {
+        "profiles", "mockaroo_profiles"
+    }
+    assert len({profile["region"] for profile in profiles}) >= 10
+
+    # Rendered exactly as a document's profile prefix is: one trailing EOS.
+    tokenizer = _regen_tokenizer()
+    ids = qwen_profile_ids(profiles[0], tokenizer, TEN_M_PROFILE_SCHEMA.keys)
+    assert ids[-1] == tokenizer.eos_token_id
+    assert tokenizer.eos_token_id not in ids[:-1]

@@ -41,25 +41,36 @@ from __future__ import annotations
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from types import SimpleNamespace
+from pathlib import Path
 from typing import Any
 
 from transformers import PreTrainedTokenizer, PreTrainedTokenizerBase
 
 from src.edit_regen.config import DataArguments
+from src.edit_regen.config.arguments import PROJECT_ROOT
 
 from .base import TaskDataset
+from .cache_utils import read_json
 from .contracts import PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA, source_fields
 from .pii_positions import CharacterSpan, token_positions_for_spans
 
-# The 10M profile splits an evaluation record is conditioned on, and how many
-# draws it may take to find one stating every field the record's annotation
-# needs -- the same contract as the template build's ``ProfilePool.sample``.
-DEFAULT_PROFILE_TASKS = (
-    "ten_m_profiles_ours_validation",
-    "ten_m_profiles_mockaroo_validation",
-)
-PROFILE_DRAW_ATTEMPTS = 1000
+# The profiles an evaluation record is conditioned on.
+#
+# These benchmarks annotate documents, not identities: AI4Privacy and SPY say
+# where the PII is, never who the person should become. A profile-conditioned
+# model still needs one, so the record is paired with a drawn profile, and that
+# profile only has to be a plausible identity stating the fields the record's
+# annotation asks the editor to write.
+#
+# The cohort is a few hundred of them, pinned as text and rendered in flight.
+# It used to be two splits of the 10M pool cache, which made every external
+# benchmark -- and so the in-loop detection validation that selects a
+# checkpoint -- refuse to start until a 21 GB cache had been built, to read a
+# few hundred rows out of 10.6M. Pinning them also makes the conditioning
+# reproducible: it is the same cohort whatever cache happens to be on the host,
+# and it is drawn from the pool's *validation* split, so no identity here was
+# ever a training target.
+CONDITIONING_PROFILES_PATH = PROJECT_ROOT / "config" / "benchmarks" / "conditioning_profiles.json"
 # A field's index in the schema is its id in a cached profile's field vector,
 # which is how a drawn profile is checked for the fields it must state.
 TEN_M_FIELD_IDS = {key: index for index, key in enumerate(TEN_M_PROFILE_SCHEMA.keys)}
@@ -160,7 +171,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         cache_dir: str | None = None,
         metadata_paths: list[str] | None = None,
         num_samples: int | None = None,
-        profile_tasks: Sequence[str] | None = None,
+        conditioning_profiles: str | Path | None = None,
         profile_seed: int = 0,
         **kwargs,
     ) -> None:
@@ -202,11 +213,13 @@ class ExternalPIIEvalDataset(TaskDataset):
         self.skipped_record_count = 0
         self.skipped_reasons: dict[str, int] = dict.fromkeys(type(self).SKIP_REASONS, 0)
         self.record_kind_counts: dict[str, int] = dict.fromkeys(RECORD_KINDS, 0)
-        self.profile_tasks = tuple(
-            DEFAULT_PROFILE_TASKS if profile_tasks is None else profile_tasks
+        # A string, because it is reported as artifact provenance.
+        self.conditioning_profiles_path = str(
+            CONDITIONING_PROFILES_PATH if conditioning_profiles is None
+            else conditioning_profiles
         )
         self.profile_seed = int(profile_seed)
-        self._profile_splits: list[Any] | None = None
+        self._conditioning: list[dict[str, Any]] | None = None
         super().__init__(
             args=args,
             metadata_paths=metadata_paths,
@@ -260,28 +273,47 @@ class ExternalPIIEvalDataset(TaskDataset):
             }
         )
 
-    def _profile_splits_(self) -> list[Any]:
-        """The 10M pool splits to draw from, opened once per dataset."""
-        if self._profile_splits is None:
-            from .registry import instantiate_task
+    def _conditioning_profiles(self) -> list[dict[str, Any]]:
+        """The pinned cohort, rendered with this dataset's own tokenizers.
 
-            # The pool is the conditioning source, never the sample budget, so
-            # the task's own `num_samples` must not reach it.
-            # A prefix reads the pool's Qwen column, so no ModernBERT
-            # fingerprint is checked; the pool manifest pins the Qwen tokenizer.
-            self._profile_splits = [
-                instantiate_task(
-                    task,
-                    args=SimpleNamespace(num_samples=None),
-                    encoder_tokenizer=self.encoder_tokenizer,
-                )
-                for task in self.profile_tasks
-            ]
-            if not any(len(split) for split in self._profile_splits):
+        Rendered once per dataset and exactly as the 10M cache renders a row
+        (:func:`~.profiles.serialization.qwen_profile_ids`), so a prefix built
+        here is the prefix the model was trained to read.
+        """
+        if self._conditioning is None:
+            from .profiles.serialization import encoder_profile_ids, qwen_profile_ids
+
+            pinned = read_json(Path(self.conditioning_profiles_path),
+                               description=self.conditioning_profiles_path)
+            keys = tuple(pinned["keys"])
+            if keys != TEN_M_PROFILE_SCHEMA.keys:
                 raise ValueError(
-                    f"Profile tasks {list(self.profile_tasks)} hold no profiles"
+                    f"{self.conditioning_profiles_path} states {list(keys)}, which is "
+                    f"not the {TEN_M_PROFILE_SCHEMA.name} field order the models read"
                 )
-        return self._profile_splits
+            rendered = []
+            for profile in pinned["profiles"]:
+                entry: dict[str, Any] = {
+                    "source_id": str(profile["source_id"]),
+                    # A field is "stated" when it carries a value, which is what
+                    # decides whether this profile can be the target of a record
+                    # whose annotation asks for it.
+                    "stated": frozenset(
+                        TEN_M_FIELD_IDS[key] for key in keys
+                        if str(profile.get(key) or "")
+                    ),
+                }
+                if self.profile_prefix:
+                    entry["input_ids"] = qwen_profile_ids(profile, self.tokenizer, keys)
+                if self.encoder_tokenizer is not None:
+                    ids = encoder_profile_ids(profile, self.encoder_tokenizer, keys)
+                    entry["encoder_input_ids"] = ids
+                    entry["encoder_attention_mask"] = [1] * len(ids)
+                rendered.append(entry)
+            if not rendered:
+                raise ValueError(f"{self.conditioning_profiles_path} holds no profiles")
+            self._conditioning = rendered
+        return self._conditioning
 
     def _required_fields(
         self, spans_by_type: Mapping[str, Sequence[CharacterSpan]]
@@ -297,30 +329,23 @@ class ExternalPIIEvalDataset(TaskDataset):
     def _draw_profile(
         self, record_id: str, required: Sequence[str]
     ) -> dict[str, Any]:
-        """Draw the 10M profile this record is rewritten towards.
+        """Draw the profile this record is rewritten towards.
 
-        Uniform over the splits, and restricted to profiles that state every
-        field the record needs -- a mockaroo row that has no postcode cannot be
-        the target of a document whose postcode the editor must replace.
+        Uniform over the profiles that state every field the record needs -- a
+        row with no postcode cannot be the target of a document whose postcode
+        the editor must replace. The draw is seeded from the record id, so a
+        record is conditioned on the same identity in every run.
         """
-        splits = self._profile_splits_()
-        sizes = [len(split) for split in splits]
-        total = sum(sizes)
-        wanted = {TEN_M_FIELD_IDS[field_name] for field_name in required}
+        wanted = frozenset(TEN_M_FIELD_IDS[field_name] for field_name in required)
+        eligible = [profile for profile in self._conditioning_profiles()
+                    if wanted <= profile["stated"]]
+        if not eligible:
+            raise RuntimeError(
+                f"No profile in {self.conditioning_profiles_path} states "
+                f"{sorted(required)}, which record {record_id!r} asks the editor to write"
+            )
         rng = random.Random(f"{self.profile_seed}:{record_id}")
-        for _ in range(PROFILE_DRAW_ATTEMPTS):
-            draw = rng.randrange(total)
-            for split, size in zip(splits, sizes, strict=True):
-                if draw < size:
-                    break
-                draw -= size
-            profile = split[draw]
-            if wanted <= set(profile["profile_field_ids"]):
-                return profile
-        raise RuntimeError(
-            f"No 10M profile states {sorted(required)} in "
-            f"{PROFILE_DRAW_ATTEMPTS} draws for record {record_id!r}"
-        )
+        return eligible[rng.randrange(len(eligible))]
 
     def _tokenize(
         self,
@@ -417,7 +442,7 @@ class ExternalPIIEvalDataset(TaskDataset):
                 prefix = [int(value) for value in profile["input_ids"]]
                 if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
                     raise ValueError(
-                        f"Pool profile {profile['source_id']!r} does not end in EOS, "
+                        f"Profile {profile['source_id']!r} does not end in EOS, "
                         "which closes the profile before the document"
                     )
                 sample["input_ids"] = [*prefix, *input_ids]
@@ -433,7 +458,7 @@ class ExternalPIIEvalDataset(TaskDataset):
 
 
 __all__ = [
-    "DEFAULT_PROFILE_TASKS",
+    "CONDITIONING_PROFILES_PATH",
     "RECORD_KINDS",
     "ExternalPIIEvalDataset",
     "ResolvedRecord",

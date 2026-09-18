@@ -69,7 +69,7 @@ def test_privasis_scores_the_taxonomy_the_templates_rewrite():
 
 
 def test_conditioned_privasis_scores_only_the_labelled_attributes(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     parquet_path = tmp_path / "fixture.parquet"
     rows = [
@@ -132,14 +132,14 @@ def test_conditioned_privasis_scores_only_the_labelled_attributes(
     assert sample["pii_positions"]["EMAIL"]
     # The record's annotation defines the spans; the profile it is rewritten
     # towards is drawn from the 10M pool, as in training.
-    assert sample["profile_id"] == fixture_profile_pool["source_id"]
-    assert sample["encoder_input_ids"] == fixture_profile_pool["encoder_input_ids"]
+    assert sample["profile_id"] == fixture_conditioning_profile["source_id"]
+    assert sample["encoder_input_ids"] == fixture_conditioning_profile["encoder_input_ids"]
     assert sample["encoder_attention_mask"] == [1, 1, 1]
     assert encoder.texts == []
 
 
 def test_conditioned_privasis_scores_the_subject_address_as_an_edit(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     """Privasis annotates the subject's address under free-form keys.
 
@@ -197,7 +197,7 @@ def test_conditioned_privasis_scores_the_subject_address_as_an_edit(
 
 
 def test_conditioned_privasis_normalizes_attribute_spellings(
-    monkeypatch, tmp_path, fixture_profile_pool
+    monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     """One record writes `Date of Birth`, the next `DOB`, for the same type."""
     parquet_path = tmp_path / "fixture.parquet"
