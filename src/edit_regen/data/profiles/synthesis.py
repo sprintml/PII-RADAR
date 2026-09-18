@@ -8,12 +8,12 @@ them; ``resample_profile_city`` is the exception and is registered in
 reader refuses a cache built before it.
 
 ``resample_profile_street`` replaces the street of an ``ours`` address. Every
-row of that subset writes its address as ``<street-type word> <city>,
-<number>`` -- street-contains-city is 1.000 in all nine regions -- so after
-:func:`~.pool.prune_profile_address` the street part still carries the city and
-a model trained on it learns that a street is a type word followed by the city.
-The street is redrawn from Faker's per-locale street lexicon for the row's
-region; the building number, and every other field, is left alone.
+row of that subset writes its address as ``<street-type word> <city>, <number>,
+<postcode>, <city>, <country>`` -- street-contains-city is 1.000 in all nine
+regions -- so a model trained on it learns that a street is a type word
+followed by the city. The street is redrawn from Faker's per-locale street
+lexicon for the row's region; the building number, the restated ``postcode,
+city, country`` tail, and every other field, are left alone.
 
 ``AnglophoneProfiles`` is a virtual pool subset. The 10.67M pool is 1.35%
 anglophone (``profiles`` is BR/DE/FR/IT/ES/PL/SE/DK/NL only; ``mockaroo``
@@ -67,11 +67,10 @@ from faker import Faker
 from src.edit_regen.config.arguments import PROJECT_ROOT
 
 from .pool import (
-    ADDRESS_STREET_NUMBER_NORMALIZER,
     CITY_RESAMPLE_NORMALIZER,
     IDENTITY_COLUMN,
     ROW_NORMALIZERS,
-    prune_profile_address,
+    address_body,
 )
 
 
@@ -123,27 +122,32 @@ def profile_seed(row: Mapping[str, Any], salt: str) -> int:
 
 
 def resample_profile_street(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Redraw the street of a pruned ``street, number`` address from its locale.
+    """Redraw the street of a ``street, number`` address from its own locale.
 
-    Applied after :func:`~.pool.prune_profile_address`, which is what refuses a
-    row whose address does not carry the subset's ``postcode, city, country``
-    suffix; this only sees the ``street, number`` that survives it. An address
-    off that template, or a region with no street lexicon, is passed through.
+    The row states the whole address, so the ``postcode, city, country`` it
+    restates from its own columns is cut off (:func:`~.pool.address_body`),
+    the street is redrawn inside the ``street, number`` that remains, and the
+    tail is put back verbatim -- reading `rpartition` against the full string
+    instead would find the country where the building number should be and
+    pass every row through unchanged. An address off that template, or a region
+    with no street lexicon, is passed through.
     """
     address = row.get("address")
     locale = STREET_LOCALES.get(str(row.get("region") or "").upper())
     if address in (None, "") or locale is None:
         return dict(row)
-    street, separator, number = str(address).rpartition(", ")
+    body = address_body(row)
+    tail = str(address)[len(body):]
+    street, separator, number = body.rpartition(", ")
     if not separator or not street or not number[:1].isdigit():
         return dict(row)
     generator = _faker(locale)
     generator.seed_instance(profile_seed(row, STREET_RESAMPLE_NORMALIZER))
-    return {**row, "address": f"{generator.street_name()}, {number}"}
+    return {**row, "address": f"{generator.street_name()}, {number}{tail}"}
 
 
-def _prune_resample_street_and_city(row: Mapping[str, Any]) -> dict[str, Any]:
-    return resample_profile_city(resample_profile_street(prune_profile_address(row)))
+def _resample_street_and_city(row: Mapping[str, Any]) -> dict[str, Any]:
+    return resample_profile_city(resample_profile_street(row))
 
 
 # --------------------------------------------------------------------------
@@ -236,14 +240,20 @@ def resample_profile_city(row: Mapping[str, Any]) -> dict[str, Any]:
     3166-1 alpha-2 code (0 of 400,000 rows leave it empty). A region the
     gazetteer does not cover keeps its city.
 
-    `postcode` and `state` are left alone, which is the consistency the pool has
-    today: its postcodes are format-only Faker values and never agreed with the
-    city. What is repaired is the `profiles` subset's address, whose street is
-    the old city with a street-type word in front (`Alameda Lagoa Real`): where
-    the old city appears inside the address, the new one replaces it, so a pool
-    cache built without `resample_profile_street` does not end up stating two
-    different cities in one row. The render-time chain resamples the street
-    first, so by then there is nothing to replace.
+    `postcode` and `state` are left alone, and that is a known cost rather than
+    a free choice. The claim this rewrite was written under -- that the pool's
+    postcodes are format-only and never agreed with the city -- does not hold:
+    measured over 100k rows, 52.6% of the postcodes seen at least twice are
+    bound to exactly one city, and the frequent cities' two-character prefixes
+    are the geographically correct ones (Stockholm 11x, Goteborg 41x, Malmo
+    20x, Poznan 61x, Lodz 90x). So redrawing the city here *breaks* a real
+    correspondence; repairing it would mean drawing the city and the postcode
+    jointly, which is a larger change than this rewrite and has not been made.
+    What is repaired is the `profiles` subset's address, which names the
+    city twice over -- once as the street's own stem (`Alameda Lagoa Real`) and
+    once in the `postcode, city, country` tail it restates. Every occurrence is
+    replaced, so a row never ends up stating two different cities, whether or
+    not `resample_profile_street` has already redrawn the stem away.
     """
     region = str(row.get("region") or "").upper()
     city = str(row.get("city") or "")
@@ -349,9 +359,8 @@ def mix_profile_ip_version(row: Mapping[str, Any]) -> dict[str, Any]:
 # named separately and the template cache's algorithm string is what goes stale.
 RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
     "profiles": (
-        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
-        f"+{CITY_RESAMPLE_NORMALIZER}",
-        _prune_resample_street_and_city,
+        f"{STREET_RESAMPLE_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}",
+        _resample_street_and_city,
     ),
 }
 
@@ -377,6 +386,11 @@ def render_row_normalizer(subset: str) -> tuple[str | None, Callable[[Mapping[st
 
 ANGLOPHONE_SUBSET = "anglophone_profiles"
 ANGLOPHONE_GENERATOR = "faker-anglophone-profiles-v1"
+# Generated rows a caller draws alongside the pool's 10.67M by default. The
+# template build draws none -- it teaches the short forms the English
+# benchmarks write by shortening the pool's own states instead -- so this is
+# the replacement-warmup cache's default and nobody else's.
+DEFAULT_ANGLOPHONE_PROFILES = 3_500_000
 ANGLOPHONE_ID_PREFIX = "ang_"
 # Fixed, so the subset is the same pool of people whatever a build's document
 # seed is; the document seed still decides which of them a document draws.
@@ -625,6 +639,7 @@ __all__ = [
     "GAZETTEER_SOURCE",
     "ANGLOPHONE_LOCALES",
     "ANGLOPHONE_SUBSET",
+    "DEFAULT_ANGLOPHONE_PROFILES",
     "DEFAULT_ANGLOPHONE_SEED",
     "IPV6_RESERVED_PREFIXES",
     "IPV6_SHARE",

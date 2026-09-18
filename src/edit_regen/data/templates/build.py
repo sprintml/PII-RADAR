@@ -1,0 +1,660 @@
+"""Building the cache: read templates, draw profiles, render, tokenize, publish.
+
+The parent walks the corpora and hands chunks to workers; a worker plans each
+template once, renders it as many times as asked -- each render drawing its own
+profiles and its own style -- tokenizes both documents, and returns rows with
+the counts the manifest reports. The manifest is the whole contract: what was
+read, what was drawn, what was written and what was dropped, so a cache can be
+accepted or refused without rebuilding it.
+
+Two documents are rejected rather than kept: one whose replacement, in any
+field, needs more than ``upsample_factor`` CTC frames per source token (the
+model decodes a replacement from the frames its own span expands into), and one
+that would not fit Qwen3's 40,960 positions.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import sys
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from multiprocessing import get_context
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+from tqdm.auto import tqdm
+
+from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+
+from ..cache_utils import (
+    CACHE_MANIFEST_FILENAME,
+    ArrowRows,
+    atomic_cache_directory,
+    source_identity,
+    tokenizer_fingerprint,
+    write_json,
+)
+from ..contracts import COMPOSED_FIELDS, DERIVED_FIELDS, TEN_M_PROFILE_SCHEMA
+from ..natural import (
+    NATURAL_SCHEMA_VERSION,
+    render_replacements,
+    required_upsample_factor,
+    tokenize_pair,
+)
+from ..profiles.pool import (
+    DEFAULT_PROFILE_CACHE,
+    DEFAULT_SOURCE_ROOT,
+    DEFAULT_SPLIT_SEED,
+    DEFAULT_SUBSETS,
+    DEFAULT_VALIDATION_SIZE,
+    MAX_UNPARSEABLE_ADDRESS_SHARE,
+    SPLITS,
+    STREET_LINE_ORDERS,
+    ProfilePool,
+    bounded_imap,
+    materialize_pool,
+    profile_cache_manifests,
+)
+from ..profiles.serialization import qwen_profile_ids
+from ..profiles.synthesis import render_row_normalizer
+from .addresses import ADDRESS_SHAPES, STATE_SHORTEN_SHARE
+from .corpus import (
+    ALL_LANGUAGES,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_LANGUAGE,
+    DEFAULT_RENDERS_PER_DOCUMENT,
+    DEFAULT_SEED,
+    DEFAULT_TEMPLATE_SOURCES,
+    DEFAULT_TEMPLATES_ROOT,
+    DEFAULT_VALIDATION_PERCENT,
+    document_split,
+    iter_template_chunks,
+    render_ids,
+    template_id,
+    template_shards,
+)
+from .dataset import TEMPLATE_ALGORITHM, text_profile_arrow_schema
+from .dates import NUMERIC_FORMATS, language_formats
+from .planning import (
+    ADDRESS_SUBPART_WORDS,
+    BIRTH_CUE_STEMS,
+    BIRTH_CUE_SUBSTRING_LANGUAGES,
+    BIRTH_CUE_TRAILING_WINDOW,
+    BIRTH_CUE_UNIVERSAL_STEMS,
+    BIRTH_CUE_WINDOW,
+    KEPT_FIELDS,
+    SPAN_FIELDS,
+    plan_template,
+)
+from .subdivisions import SUBDIVISION_CODES, SUBDIVISION_TYPE_PREFIXES
+from .values import prepare_document
+
+# The model reads each document once, one position per source token, and
+# decodes a replacement from the upsample_factor CTC frames each of its span's
+# tokens expands into. A document whose replacement in any field needs a larger
+# factor than this is rejected (skipped.replacement_too_long), so the cache
+# loads at model.architecture.upsample_factor equal to it. At 10 a replacement
+# may run ten times its span's source length, which is what keeps the long
+# composed addresses and spelled-out dates this mixture writes.
+DEFAULT_UPSAMPLE_FACTOR = 10
+# Qwen3 has 40,960 positions; the profile prefix takes a few of them. A document
+# longer than this is dropped (skipped.document_too_long) rather than aborting a
+# run hours in. No real template comes close. 0 disables.
+DEFAULT_MAX_DOCUMENT_TOKENS = 40_000
+DEFAULT_CACHE_ROOT = "data/profile_conditioned_templates"
+# The data mixture this package renders, as the directory name records it. It
+# is not the algorithm version: the algorithm is what the reader refuses on
+# (`dataset.TEMPLATE_ALGORITHM`), and a directory's suffix has never tracked it.
+MIXTURE_GENERATION = "v6"
+
+
+def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
+                         sources: Sequence[str] = DEFAULT_TEMPLATE_SOURCES,
+                         seed: int = DEFAULT_SEED,
+                         renders_per_document: int = DEFAULT_RENDERS_PER_DOCUMENT,
+                         upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
+                         validation_percent: int = DEFAULT_VALIDATION_PERCENT,
+                         limit_per_source: int | None = None,
+                         root: str | Path = DEFAULT_CACHE_ROOT) -> str:
+    """Where a build writes, named for how it differs from the defaults.
+
+    The defaults are the mixture, so a cache built from them carries no option
+    in its name at all; every deviation appends one token, in a fixed order, so
+    two caches that differ cannot collide and a name says what it was built
+    with. ``--output`` still overrides the whole thing.
+    """
+    stem = "_".join(sorted(sources)) if set(sources) != set(DEFAULT_TEMPLATE_SOURCES) \
+        else "openpii_privasis"
+    tag = "multilingual" if language == ALL_LANGUAGES else str(language)
+    parts = [f"{stem}_{tag}_{MIXTURE_GENERATION}"]
+    if int(renders_per_document) != DEFAULT_RENDERS_PER_DOCUMENT:
+        parts.append(f"x{int(renders_per_document)}")
+    if int(upsample_factor) != DEFAULT_UPSAMPLE_FACTOR:
+        parts.append(f"upsample{int(upsample_factor)}")
+    if int(seed) != DEFAULT_SEED:
+        parts.append(f"seed{int(seed)}")
+    if int(validation_percent) != DEFAULT_VALIDATION_PERCENT:
+        parts.append(f"val{int(validation_percent)}")
+    if limit_per_source is not None:
+        parts.append(f"limit{int(limit_per_source)}")
+    return str(Path(root) / "_".join(parts))
+
+
+# --------------------------------------------------------------------------
+# Worker side
+# --------------------------------------------------------------------------
+
+_WORKER: dict[str, Any] = {}
+
+
+def _init_worker(config: Mapping[str, Any]) -> None:
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    _WORKER.update(
+        qwen=RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
+                                            use_fast=True),
+        pool=ProfilePool(
+            {subset: Path(path) for subset, path in config["pool_paths"].items()},
+            validation_size=int(config["validation_size"]),
+            split_seed=int(config["split_seed"]),
+        ),
+        keys=tuple(config["keys"]),
+        seed=int(config["seed"]),
+        validation_percent=int(config["validation_percent"]),
+        upsample_factor=int(config["upsample_factor"]),
+        renders_per_document=int(config["renders_per_document"]),
+        max_document_tokens=int(config["max_document_tokens"]),
+    )
+
+
+def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
+    """Pair, render, tokenize one chunk; return records per split and counts."""
+    chunk_index, rows = payload
+    qwen, pool, keys = (_WORKER[key] for key in ("qwen", "pool", "keys"))
+    records: dict[str, list[dict]] = {split: [] for split in SPLITS}
+    counts: Counter = Counter()
+    maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
+
+    def bump(split: str, key: str, value: int) -> None:
+        if value > maxima[split].get(key, 0):
+            maxima[split][key] = value
+
+    for row in rows:
+        identifier = template_id(row)
+        split = document_split(identifier, _WORKER["validation_percent"])
+        try:
+            text, slots, plan_counts = plan_template(
+                row["template"], row["spans"], row["kept_pii"],
+                language=row["language"], corpus=row["source"],
+            )
+        except ValueError:
+            counts["skipped_overlapping_annotations"] += 1
+            continue
+        counts.update(plan_counts)
+        if not slots:
+            counts["skipped_no_mapped_pii"] += 1
+            continue
+        # The plan is the template's, so it is read once however many renders
+        # draw profiles against it.
+        for document_id in render_ids(identifier, _WORKER["renders_per_document"]):
+            prepared, prepare_counts = prepare_document(
+                text, slots, pool=pool,
+                rng=random.Random(f"{_WORKER['seed']}:{document_id}"),
+                style_rng=random.Random(f"{_WORKER['seed']}:{document_id}:style"),
+                split=split, language=row["language"],
+            )
+            counts.update(prepare_counts)
+            if prepared is None:
+                continue
+            source_text, target_text, char_spans = render_replacements(
+                prepared.text, prepared.replacements
+            )
+            try:
+                pair = tokenize_pair(source_text, target_text, char_spans, qwen)
+            except (ValueError, AssertionError):
+                counts["skipped_token_alignment"] += 1
+                continue
+            edits = pair["edit_spans"]
+            profile_ids = qwen_profile_ids(prepared.target_profile, qwen, keys)
+            document_tokens = len(profile_ids) + len(pair["input_ids"])
+            if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
+                counts["skipped_document_too_long"] += 1
+                continue
+            required_factor = max((required_upsample_factor(edit) for edit in edits),
+                                  default=0)
+            if required_factor > _WORKER["upsample_factor"]:
+                counts["skipped_replacement_too_long"] += 1
+                continue
+            records[split].append({
+                "source_index": int(row["_source_index"]), "document_id": document_id,
+                "input_profile_id": prepared.source_identity,
+                "label_profile_id": prepared.target_identity,
+                # -100 is the ignore index: the profile is context, never a gate
+                # target. Spans and positions keep their document coordinates.
+                "input_ids": [*profile_ids, *pair["input_ids"]],
+                "labels": [-100] * len(profile_ids) + pair["labels"],
+                "length": len(profile_ids) + pair["length"],
+                "profile_length": len(profile_ids),
+                "target_input_ids": pair["target_input_ids"],
+                "pii_positions": list(pair["pii_positions"].items()),
+                "edit_spans": edits, "char_spans": pair["char_spans"],
+                "source_text": source_text, "target_text": target_text,
+            })
+            prefix = f"{split}/"
+            for key, value in prepared.counts.items():
+                counts[prefix + key] += value
+            counts[prefix + "documents"] += 1
+            counts[prefix + "profile_tokens"] += len(profile_ids)
+            counts[prefix + f"documents_{row['source']}"] += 1
+            counts[prefix + f"documents_language_{row['language']}"] += 1
+            counts[prefix + "source_tokens"] += len(pair["input_ids"])
+            counts[prefix + "target_tokens"] += len(pair["target_input_ids"])
+            counts[prefix + "edit_spans"] += len(edits)
+            if len(pair["input_ids"]) != len(pair["target_input_ids"]):
+                counts[prefix + "unequal_document_token_lengths"] += 1
+            if not edits:
+                counts[prefix + "copy_only_documents"] += 1
+            for edit in edits:
+                counts[prefix + f"field_{edit['pii_type']}"] += 1
+                if len(edit["target_ids"]) != edit["source_end"] - edit["source_start"]:
+                    counts[prefix + "unequal_edit_token_lengths"] += 1
+            bump(split, "max_profile_tokens", len(profile_ids))
+            bump(split, "max_required_upsample_factor", required_factor)
+            bump(split, "max_edit_spans", len(edits))
+            bump(split, "max_source_tokens", len(pair["input_ids"]))
+            bump(split, "max_target_tokens", len(pair["target_input_ids"]))
+            bump(split, "max_document_tokens", document_tokens)
+    # Per-subset address draws and parse failures, accumulated over every draw
+    # this chunk made (`ProfilePool.sample`).
+    counts.update(pool.counts)
+    pool.counts.clear()
+    return chunk_index, records, counts, maxima
+
+
+# --------------------------------------------------------------------------
+# Parent side
+# --------------------------------------------------------------------------
+
+
+def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
+              written: Mapping[str, int], languages: Sequence[str], qwen,
+              schema, templates_root: Path, profile_root: Path, language: str,
+              shards_by_source: Mapping[str, Sequence[Path]], pool: Mapping[str, Any],
+              cache_manifests: Mapping[str, Any], seed: int, validation_size: int,
+              split_seed: int, validation_percent: int, renders_per_document: int,
+              upsample_factor: int, max_document_tokens: int,
+              limit_per_source: int | None, build_command: str) -> dict[str, Any]:
+    statistics = {
+        split: {
+            **{key[len(split) + 1:]: int(value) for key, value in sorted(counts.items())
+               if key.startswith(f"{split}/")},
+            **maxima[split],
+        }
+        for split in SPLITS
+    }
+    # The draws are made per document, not per split, so they are reported once
+    # for the build rather than under either split.
+    address_parse = {
+        subset: {
+            "draws": int(counts[f"address_draws_{subset}"]),
+            "unparseable": int(counts[f"unparseable_address_{subset}"]),
+        }
+        for subset in sorted(key[len("address_draws_"):] for key in counts
+                             if key.startswith("address_draws_"))
+    }
+    return {
+        "complete": True,
+        "schema_version": NATURAL_SCHEMA_VERSION,
+        "algorithm": TEMPLATE_ALGORITHM,
+        "build_command": build_command,
+        "split_counts": dict(written),
+        "seed": int(seed),
+        "qwen_repository": QWEN_REPOSITORY,
+        "qwen_revision": QWEN_REVISION,
+        "qwen_tokenizer_fingerprint": tokenizer_fingerprint(qwen),
+        "profile_tokenizer": "qwen",
+        "profile_separator_id": int(qwen.eos_token_id),
+        "input_layout": (
+            "the target profile in Qwen tokens, one EOS, then the document and "
+            "its EOS; labels -100 over the profile and its EOS; edit_spans and "
+            "pii_positions in document coordinates"
+        ),
+        "profile_schema": schema.name,
+        "profile_keys": list(schema.keys),
+        "profile_serialization": schema.serialization,
+        "templates": {
+            "root": str(templates_root),
+            "language": language,
+            "possible_leak": False,
+            "personas": (
+                "every document is read as one person's: a mapped placeholder is "
+                "an edit whichever persona the corpus attributed it to, so the "
+                "people a template tells apart share the source profile in the "
+                "input and the target profile in the target"
+            ),
+            "span_fields": SPAN_FIELDS,
+            "kept_fields": KEPT_FIELDS,
+            "renders_per_document": int(renders_per_document),
+            "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
+            "address_shapes": [{"shape": shape, "weight": weight}
+                               for shape, weight in ADDRESS_SHAPES],
+            "address_shape_policy": (
+                "one shape per annotated address per document (annotations whose "
+                "values normalize equal, or contain one another, share it), drawn "
+                "from the shapes both profiles state every field of"
+            ),
+            "address_parts": {
+                "derived_fields": {field: list(sources)
+                                   for field, sources in DERIVED_FIELDS.items()},
+                "street_line_orders": dict(sorted(STREET_LINE_ORDERS.items())),
+                "policy": (
+                    "the profile states its whole address and keeps it; a street, "
+                    "a building number and every composed layout are cut out of it "
+                    "at render time, after the `postcode, city, country` the row "
+                    "restates from its own columns is removed "
+                    "(profiles.pool.address_body); a street whose upstream original "
+                    "already carried a digit renders the region-joined street line "
+                    "instead, so the document keeps the shape its author gave it; a "
+                    "secondary unit is dropped from both parts and shown only "
+                    "through a composed address; a row whose address will not cut "
+                    "is redrawn (statistics.unparseable_address_<subset> against "
+                    "address_draws_<subset>)"
+                ),
+                "address_subpart_as_city": (
+                    f"an ADDRESS annotation of at most {ADDRESS_SUBPART_WORDS} words "
+                    "with no digit is a bare place name and is planned as a city "
+                    "slot (statistics.address_subpart_as_city)"
+                ),
+            },
+            "state_codes": {
+                "share": STATE_SHORTEN_SHARE,
+                "regions": {region: len(entries)
+                            for region, entries in sorted(SUBDIVISION_CODES.items())},
+                "type_prefixes": list(SUBDIVISION_TYPE_PREFIXES),
+                "policy": (
+                    f"{STATE_SHORTEN_SHARE:.0%} of documents write the state short "
+                    "wherever a short form exists -- its official code, else its "
+                    "name without a leading type word -- and the rest write it in "
+                    "full; the draw is per document, so a source and its target are "
+                    "always written the same way, and the profile always states the "
+                    "long name; the draw is resolved against the pair, so a "
+                    "document only shortens where both profiles have a short form "
+                    "(statistics.state_shortened against state_slots)"
+                ),
+            },
+            "date_formats": {
+                "numeric": list(NUMERIC_FORMATS),
+                "by_language": language_formats(sorted(languages)),
+                "policy": (
+                    "a birth date is written in one layout drawn per document out "
+                    "of six numeric ones and the ten its language's family writes, "
+                    "and the source and the target are written in the same one; the "
+                    "profile keeps the pool's own rendering, so the edit is "
+                    "'re-render this date the way this document writes dates'; a "
+                    "date neither profile's rendering parses leaves both sides "
+                    "verbatim (statistics.date_format_fallback against date_slots, "
+                    "and statistics.date_format_<index> for the mix)"
+                ),
+            },
+            "birth_cue": {
+                "stems": {language: list(stems)
+                          for language, stems in sorted(BIRTH_CUE_STEMS.items())},
+                "universal_stems": list(BIRTH_CUE_UNIVERSAL_STEMS),
+                "substring_languages": sorted(BIRTH_CUE_SUBSTRING_LANGUAGES),
+                "window": BIRTH_CUE_WINDOW,
+                "trailing_window": BIRTH_CUE_TRAILING_WINDOW,
+                "policy": (
+                    "a DATE placeholder becomes date_of_birth when a stem of the "
+                    f"row's own language (plus DOB/D.O.B everywhere) occurs in the "
+                    f"{BIRTH_CUE_WINDOW} code points before it on its line, the "
+                    f"{BIRTH_CUE_TRAILING_WINDOW} after it on its line, or -- only "
+                    "where nothing but whitespace or markup precedes it on its line "
+                    "-- on the line above; a row whose language is not in the table "
+                    "is read with every language's stems at once "
+                    "(statistics.field_date_of_birth_<corpus>_<lang>, "
+                    "unmapped_DATE_<corpus>_<lang>)"
+                ),
+            },
+            "limit_per_source": limit_per_source,
+            "shards": {source: [source_identity(path, include_hash=True) for path in shards]
+                       for source, shards in shards_by_source.items()},
+        },
+        "profiles": {
+            "root": str(profile_root),
+            "validation_size": int(validation_size),
+            "split_seed": int(split_seed),
+            "subsets": {subset: {"record_count": entry["record_count"],
+                                 "shards": entry["shards"],
+                                 "row_normalizer": render_row_normalizer(subset)[0]}
+                        for subset, entry in pool.items()},
+            "cache_manifests": dict(cache_manifests),
+        },
+        "profile_sampling": (
+            "independent uniform draws over every subset of the pool split matching "
+            "the document's split, conditioned only on the required fields being "
+            "stated; distinct identities; no length filtering"
+        ) + ("" if int(renders_per_document) == 1 else
+             f"; drawn afresh for each of the {int(renders_per_document)} renders of "
+             "a template, which share nothing but the document"),
+        "upsampling": {
+            "factor": int(upsample_factor),
+            "max_document_tokens": int(max_document_tokens) or None,
+            "policy": (
+                "documents whose replacement in any field needs more than factor "
+                "CTC frames per source token are dropped "
+                "(skipped.replacement_too_long); documents longer than "
+                "max_document_tokens are dropped (skipped.document_too_long)"
+            ),
+        },
+        "document_split": (
+            f"sha256(document_id) modulo 100 < {int(validation_percent)} validation"
+        ),
+        "document_id": (
+            "<source>:<row_idx>:<source_id>, and <document_id>#<k> for the second "
+            "and later renders of a template; the split is read from the bare id"
+        ),
+        "source_index": "row ordinal over the concatenated source shards before filtering",
+        "skipped": {key[len("skipped_"):]: int(value) for key, value in sorted(counts.items())
+                    if key.startswith("skipped_")},
+        "filled": {key: int(value) for key, value in sorted(counts.items())
+                   if key.startswith("unmapped_")},
+        # Decided once per template, before any profile is drawn, so these are
+        # counts of upstream annotations rather than of rendered rows and do not
+        # multiply with `renders_per_document`.
+        "planning": {key: int(value) for key, value in sorted(counts.items())
+                     if key.startswith(("address_subpart_as_city",
+                                        "field_date_of_birth_"))},
+        "statistics": statistics,
+        "address_parse": address_parse,
+        "upsample_factor": int(upsample_factor),
+        "max_required_upsample_factor": max(
+            (maxima[split].get("max_required_upsample_factor", 0) for split in SPLITS),
+            default=0,
+        ),
+    }
+
+
+def build_template_profile_cache(
+    *,
+    cache_path: str | Path,
+    templates_root: str | Path = DEFAULT_TEMPLATES_ROOT,
+    sources: Sequence[str] = DEFAULT_TEMPLATE_SOURCES,
+    language: str = DEFAULT_LANGUAGE,
+    profile_root: str | Path = DEFAULT_SOURCE_ROOT,
+    subsets: Sequence[str] = DEFAULT_SUBSETS,
+    profile_cache: str | Path | None = DEFAULT_PROFILE_CACHE,
+    validation_size: int = DEFAULT_VALIDATION_SIZE,
+    split_seed: int = DEFAULT_SPLIT_SEED,
+    validation_percent: int = DEFAULT_VALIDATION_PERCENT,
+    seed: int = DEFAULT_SEED,
+    workers: int = 16,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    renders_per_document: int = DEFAULT_RENDERS_PER_DOCUMENT,
+    upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
+    max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
+    limit_per_source: int | None = None,
+    force: bool = False,
+    build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
+) -> dict[str, Any]:
+    """Build the template-profile cache and publish it atomically."""
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    if not sources or not subsets:
+        raise ValueError("at least one template source and one profile subset are required")
+    if not 0 <= int(validation_percent) < 100:
+        raise ValueError("validation_percent must be in [0, 100)")
+    if int(chunk_size) <= 0:
+        raise ValueError("chunk_size must be positive")
+    if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
+        raise ValueError("upsample_factor must be a positive integer")
+    if isinstance(renders_per_document, bool) or int(renders_per_document) < 1:
+        raise ValueError("renders_per_document must be a positive integer")
+    if int(max_document_tokens) < 0:
+        raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
+    templates_root = Path(templates_root).resolve()
+    profile_root = Path(profile_root).resolve()
+    destination = Path(cache_path).resolve()
+    schema = TEN_M_PROFILE_SCHEMA
+    workers = max(1, int(workers))
+
+    qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
+                                          use_fast=True)
+    shards_by_source = {source: template_shards(templates_root, source) for source in sources}
+    arrow_schema = text_profile_arrow_schema()
+    started = time.monotonic()
+
+    with atomic_cache_directory(destination, force=force) as staging, \
+            tempfile.TemporaryDirectory(prefix=".pool-", dir=destination.parent) as pool_dir:
+        print("Materializing the profile pool for random access ...", flush=True)
+        pool = materialize_pool(profile_root, subsets, Path(pool_dir), schema.keys)
+        cache_manifests = profile_cache_manifests(
+            None if profile_cache is None else Path(profile_cache), subsets,
+            validation_size=int(validation_size), split_seed=int(split_seed),
+            record_counts={subset: entry["record_count"] for subset, entry in pool.items()},
+        )
+        worker_config = {
+            "pool_paths": {subset: str(entry["path"]) for subset, entry in pool.items()},
+            "keys": list(schema.keys), "validation_size": int(validation_size),
+            "split_seed": int(split_seed), "seed": int(seed),
+            "validation_percent": int(validation_percent),
+            "renders_per_document": int(renders_per_document),
+            "upsample_factor": int(upsample_factor),
+            "max_document_tokens": int(max_document_tokens),
+        }
+        counts: Counter = Counter()
+        maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
+        written = {split: 0 for split in SPLITS}
+        sinks = {split: pa.OSFile(str(staging / f"{split}.arrow"), "wb") for split in SPLITS}
+        writers = {split: pa.ipc.new_stream(sinks[split], arrow_schema) for split in SPLITS}
+        bar = tqdm(desc="rendering templates", unit="doc", unit_scale=True, smoothing=0.05,
+                   mininterval=2.0, dynamic_ncols=True, file=sys.stderr)
+
+        def consume(results) -> None:
+            expected_chunk = 0
+            for chunk_index, records, chunk_counts, chunk_maxima in results:
+                if chunk_index != expected_chunk:
+                    raise RuntimeError(
+                        f"Results out of order: expected chunk {expected_chunk}, "
+                        f"got {chunk_index}"
+                    )
+                expected_chunk += 1
+                counts.update(chunk_counts)
+                for split in SPLITS:
+                    for key, value in chunk_maxima[split].items():
+                        maxima[split][key] = max(maxima[split].get(key, 0), value)
+                    if records[split]:
+                        writers[split].write_batch(
+                            pa.RecordBatch.from_pylist(records[split], schema=arrow_schema)
+                        )
+                        written[split] += len(records[split])
+                bar.update(sum(len(records[split]) for split in SPLITS)
+                           + sum(value for key, value in chunk_counts.items()
+                                 if key.startswith("skipped_")))
+
+        chunks = iter_template_chunks(shards_by_source, language=language,
+                                      chunk_size=int(chunk_size), limit=limit_per_source)
+        try:
+            with bar:
+                if workers == 1:
+                    _init_worker(worker_config)
+                    consume(map(render_chunk, chunks))
+                else:
+                    process_pool = get_context("spawn").Pool(
+                        processes=workers, initializer=_init_worker, initargs=(worker_config,)
+                    )
+                    try:
+                        consume(bounded_imap(process_pool, render_chunk, chunks,
+                                             window=workers * 2))
+                    except BaseException:
+                        process_pool.terminate()
+                        raise
+                    else:
+                        process_pool.close()
+                    finally:
+                        process_pool.join()
+        finally:
+            for split in SPLITS:
+                writers[split].close()
+                sinks[split].close()
+
+        for split in SPLITS:
+            if len(ArrowRows(staging / f"{split}.arrow")) != written[split]:
+                raise RuntimeError(f"{split}: Arrow row count changed after reopening")
+
+        languages = sorted({
+            key.split("documents_language_", 1)[1] for key in counts
+            if "documents_language_" in key
+        })
+        manifest = _manifest(
+            counts=counts, maxima=maxima, written=written, languages=languages, qwen=qwen,
+            schema=schema, templates_root=templates_root, profile_root=profile_root,
+            language=language, shards_by_source=shards_by_source, pool=pool,
+            cache_manifests=cache_manifests, seed=seed, validation_size=validation_size,
+            split_seed=split_seed, validation_percent=validation_percent,
+            renders_per_document=renders_per_document, upsample_factor=upsample_factor,
+            max_document_tokens=max_document_tokens, limit_per_source=limit_per_source,
+            build_command=build_command,
+        )
+        refused = {
+            subset: entry["unparseable"] / entry["draws"]
+            for subset, entry in manifest["address_parse"].items()
+            if entry["draws"]
+            and entry["unparseable"] / entry["draws"] > MAX_UNPARSEABLE_ADDRESS_SHARE
+        }
+        if refused:
+            raise RuntimeError(
+                "The pool's addresses no longer have the shape `split_address` reads: "
+                + "; ".join(f"{subset} {share:.3%} unparseable"
+                            for subset, share in sorted(refused.items()))
+                + f" (at most {MAX_UNPARSEABLE_ADDRESS_SHARE:.1%} allowed). Every street, "
+                "building number and address shape is rendered from those parts, so this "
+                "would silently drop the rows it cannot cut."
+            )
+        write_json(staging / CACHE_MANIFEST_FILENAME, manifest)
+
+    total = sum(written.values())
+    elapsed = time.monotonic() - started
+    print(
+        f"{total:,} rows ({written['train']:,} train / {written['validation']:,} validation), "
+        f"{sum(manifest['skipped'].values()):,} templates skipped, in {elapsed / 60:.1f} min "
+        f"-> {destination}",
+        flush=True,
+    )
+    return manifest
+
+
+__all__ = [
+    "DEFAULT_CACHE_ROOT",
+    "DEFAULT_MAX_DOCUMENT_TOKENS",
+    "DEFAULT_UPSAMPLE_FACTOR",
+    "MIXTURE_GENERATION",
+    "build_template_profile_cache",
+    "cache_directory_name",
+    "render_chunk",
+]

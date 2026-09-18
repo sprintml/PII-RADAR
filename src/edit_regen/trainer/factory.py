@@ -407,8 +407,7 @@ def get_profile_conditioned_regen_trainer(
             "lambda_token=0 never reads the frames, so frame_expand would be a "
             "trainable parameter that receives no gradient, which "
             "ddp_find_unused_parameters=false refuses. Select a detection "
-            "trainable group (model/trainable=loras_copy_gate), as "
-            "preset=regen/detection does."
+            "trainable group (model/trainable=loras_copy_gate)."
         )
     gate_supervised = bool(training_args.lambda_copy) or bool(training_args.lambda_edit)
     if not gate_supervised and "copy_gate" in tuple(model.trainable_components):

@@ -27,7 +27,7 @@ Three rendering rules are load-bearing:
   so a model cannot read a value's field off its position and has to read it
   off the key. The encoder is not shuffled: it reads the whole target profile
   in schema order and in the pool's compact grammar, exactly as the
-  reconstruction stage trained it and as ``regen/base`` conditions on it.
+  reconstruction stage trained it.
 * A source that agrees with the target on any shared field is redrawn. ``sex``
   agrees on half of all random pairs, ``region`` and ``country`` on many more,
   and a span whose target equals its source rewards copying, the one thing
@@ -92,27 +92,28 @@ from .natural import (
 from .profiles.pool import (
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
+    DEFAULT_PROFILE_CACHE,
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
+    SPLITS,
+    ProfilePool,
     bounded_imap,
+    materialize_pool,
+    profile_cache_manifests,
 )
+from .profiles.serialization import encoder_profile_ids
 from .profiles.synthesis import (
     ANGLOPHONE_SUBSET,
+    DEFAULT_ANGLOPHONE_PROFILES,
     DEFAULT_ANGLOPHONE_SEED,
     AnglophoneProfiles,
     anglophone_manifest,
     render_row_normalizer,
 )
-from .templates import (
-    DEFAULT_ANGLOPHONE_PROFILES,
-    DEFAULT_PROFILE_CACHE,
-    DEFAULT_UPSAMPLE_FACTOR,
-    SPLITS,
-    ProfilePool,
-    encoder_profile_ids,
-    materialize_pool,
-    profile_cache_manifests,
-)
+
+# The warmup's own CTC bound, which is the factor its profile-conditioned
+# architecture carries; the template build's is ten and independent of it.
+DEFAULT_UPSAMPLE_FACTOR = 2
 
 WARMUP_ALGORITHM = "replacement-warmup-profile-pairs-v3"
 # v2 paired a fresh source draw with a redrawn target, so a target could recur;

@@ -329,21 +329,21 @@ def test_component_configs_are_none_when_the_preset_omits_them():
     assert vae["decoder_lora_config"].rank == 64
     assert vae["profile_ddim_config"] is None
 
-    # The two stack-free ReGens keep only the decoder groups: the LoRA ablation
-    # names a rank, the text-conditioned run trains the dense decoder and so
-    # carries no LoRA group at all.
-    for preset, rank in (("regen/naive_ctc", 64), ("regen/text_profile_ctc", None)):
-        naive = component_configs_from_config(compose_config(overrides=[f"preset={preset}"]))
-        if rank is None:
-            assert naive["decoder_lora_config"] is None
-        else:
-            assert naive["decoder_lora_config"].rank == rank
-        assert naive["trainable_components_config"] is not None
-        assert all(
-            value is None
-            for key, value in naive.items()
-            if key not in {"decoder_lora_config", "trainable_components_config"}
-        )
+    # The text-conditioned ReGen keeps only the decoder groups, and trains the
+    # dense decoder, so it carries no LoRA group at all; the warmup keeps one.
+    text = component_configs_from_config(
+        compose_config(overrides=["preset=regen/text_profile_ctc"]))
+    assert text["decoder_lora_config"] is None
+    assert text["profile_encoder_config"] is None and text["profile_projector_config"] is None
+    warmup = component_configs_from_config(
+        compose_config(overrides=["preset=regen/replacement_warmup"]))
+    assert warmup["decoder_lora_config"].rank == 64
+    assert text["trainable_components_config"] is not None
+    assert all(
+        value is None
+        for key, value in text.items()
+        if key not in {"decoder_lora_config", "trainable_components_config"}
+    )
 
 
 def test_list_params_marks_exactly_the_keys_needing_a_plus():
@@ -352,7 +352,7 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
     from src.edit_regen.config import config_to_dict
     from src.edit_regen.config.list_params import rows
 
-    overrides = ["preset=regen/base"]
+    overrides = ["preset=regen/replacement_warmup"]
     payload = config_to_dict(compose_config(overrides=overrides))
     listed, unselected = rows(payload)
     assert "model.ddim" in unselected
@@ -369,7 +369,9 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
         ("model.architecture.upsample_factor", "set"),
         ("trainer.replacement_eval_steps", "set"),
         ("trainer.replacement_validation", "set"),
-        ("trainer.replacement_format_inventories", "needs +"),
+        # The warmup recipe names the inventories, so they are set under this
+        # preset; max_steps and the canvas cap are the ones no preset selects.
+        ("trainer.replacement_format_inventories", "set"),
         ("trainer.max_steps", "needs +"),
         ("data.canvas_max_length", "needs +"),
     ]:
@@ -386,7 +388,7 @@ def test_list_params_groups_match_the_config_tree():
     from src.edit_regen.config.list_params import group_options
 
     groups = group_options()
-    assert {"regen/base", "ddim/vae"} <= set(groups["preset"])
+    assert {"regen/text_profile_ctc", "ddim/vae"} <= set(groups["preset"])
     assert groups["trainer/regen"] == ["base", "replacement_warmup"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups
@@ -416,24 +418,24 @@ def test_evaluation_rebuilds_the_model_from_the_run_it_scores(tmp_path):
         tmp_path,
         overrides=[
             "preset=regen/text_profile_ctc",
-            "model.architecture.upsample_factor=10",
+            "model.architecture.upsample_factor=3",
             # The preset trains the dense decoder and names no LoRA group, so
             # this run adds one the composed preset cannot know about.
             "+model/lora=rank64",
             "model/trainable=loras_heads",
         ],
     )
-    # The eval side composes the preset's defaults: factor 2, no LoRA group and
-    # the preset's trainables rather than the ones that were trained.
+    # The eval side composes the preset's defaults: the cache's factor of ten,
+    # no LoRA group and the preset's trainables rather than the trained ones.
     composed = compose_config(
         config_name="evaluate",
         overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
     )
-    assert composed.model.architecture.upsample_factor == 2
+    assert composed.model.architecture.upsample_factor == 10
 
     restored = with_run_model_config(composed, overrides=[])
     model_args, _, _ = args_from_config(restored)
-    assert model_args.upsample_factor == 10
+    assert model_args.upsample_factor == 3
     assert "lora" not in composed.model
     assert restored.model.lora.rank == 64
     assert restored.model.lora.alpha == pytest.approx(64.0)
@@ -452,7 +454,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
 
     _saved_run(
         tmp_path,
-        overrides=["preset=regen/base", "model.architecture.upsample_factor=10"],
+        overrides=["preset=regen/text_profile_ctc", "model.architecture.upsample_factor=10"],
     )
     # A snapshot lives one directory below the run's resolved config.
     snapshot = tmp_path / "best_validation"
@@ -464,7 +466,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
     composed = compose_config(
         config_name="evaluate",
         overrides=[
-            "preset=regen/base",
+            "preset=regen/text_profile_ctc",
             f"evaluation.target_ckpt_path={snapshot / 'model.pth'}",
             "model.architecture.upsample_factor=3",
         ],
@@ -474,7 +476,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
     )
     # Named on the command line, so it survives; everything else is the run's.
     assert restored.model.architecture.upsample_factor == 3
-    assert restored.model.architecture.llm_name == "profile_conditioned_regen_qwen3"
+    assert restored.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"
 
 
 def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):
@@ -482,7 +484,7 @@ def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):
 
     composed = compose_config(
         config_name="evaluate",
-        overrides=["preset=regen/base", f"trainer.output_dir={tmp_path}"],
+        overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
     )
     restored = with_run_model_config(composed, overrides=[])
     assert restored.model == composed.model

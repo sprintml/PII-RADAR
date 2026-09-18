@@ -51,6 +51,13 @@ DEFAULT_OUTPUT = "hub/ReGen"
 DEFAULT_TEXT_REGEN = "outputs/regen/regen_text_mult_ip_10/model.pth"
 DEFAULT_TEXT_OUTPUT = "hub/ReGen-Text"
 # The 10M pool cache: layout prior for ReGen, profile pool for ReGen-Text.
+#
+# Deliberately still the pre-city, pre-full-address cache: it is the pool the
+# released checkpoints were trained against, and the layout prior is fitted
+# from whatever this names. A model trained on a rebuilt pool has to be
+# exported with `--pool` naming that one, or its prior would describe profiles
+# it never saw. `inspect_pool` checks the schema and the tokenizer, not the
+# row normalizer, so nothing else would catch the mismatch.
 DEFAULT_POOL = (
     "data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
 )
@@ -802,8 +809,12 @@ def verify_regen(
 ) -> dict[str, Any]:
     """Compare latents, gate probabilities and regenerated tokens with the training-time ReGen."""
     regen_metadata = load_metadata(regen_path)
+    # Any preset composing `profile_conditioned_regen_qwen3` will do: the
+    # evaluator rebuilds every model.* section from the run's own
+    # resolved_config.yaml, so the preset decides nothing but which stack is
+    # instantiated. The warmup is the one that still names that stack.
     overrides = [
-        "preset=regen/base",
+        "preset=regen/replacement_warmup",
         f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
         f"evaluation.target_ckpt_path={regen_path}",
     ]

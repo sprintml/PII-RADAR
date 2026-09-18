@@ -10,12 +10,13 @@ ReGen trains on `data/conditioned=natural_500k`: independently sampled 10M
 profiles rendered into filtered DCLM documents, with detection labels in source
 coordinates and variable-length replacement targets stored separately (see
 [Variable-length replacement](#variable-length-replacement)).
-`data/conditioned=templates` adds the OpenPII and Privasis-Zero placeholder
-templates filled the same way (`src/edit_regen/data/templates.py`): the subject
-persona's placeholders are profile edits, every other placeholder keeps its
-template value and is copied, and documents are rendered whole, so a row can
-run to thousands of tokens. `natural_templates` trains on both. Evaluation runs
-on the catalog tasks in `config/tasks/regen_eval.yaml`.
+`data/conditioned=templates_en` adds the OpenPII and Privasis-Zero placeholder
+templates filled the same way (`src/edit_regen/data/templates/`): a placeholder
+of a mapped type is a profile edit whichever persona the corpus attributed it
+to, every other placeholder keeps its template value and is copied, and
+documents are rendered whole, so a row can run to thousands of tokens.
+`templates_multilingual` is the same corpus over all 30 OpenPII languages.
+Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation keeps the aggregate copy/edit confusion matrix and also writes
 `metrics.pii_type_metrics`, keyed by the dataset's original PII annotation
@@ -226,83 +227,66 @@ intended batch.
 
 ## Profile-conditioned ReGen
 
-The `regen/*` presets condition ReGen on an encoded target profile:
+`regen/text_profile_ctc` is the ReGen recipe:
 
 ```bash
-bash bash_scripts/train.bash preset=regen/base
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+bash bash_scripts/train.bash preset=regen/text_profile_ctc
 ```
 
-It imports the trained ModernBERT encoder, projector, and bidirectional rank-8
-Qwen LoRAs from `model.architecture.initialization_ckpt_path`. Each training row keeps
-the original story and copy/edit labels while adding ModernBERT tokens for the
-alternative target profile. The projected profile is prepended as one Qwen
-embedding and is removed from the output sequence before the ordinary ReGen
-heads and losses run.
-
-`preset=regen/naive_ctc` is the same recipe with no conditioning at all:
-`model/architecture=non_conditioned_regen_qwen3` builds
-`NonConditionedQwen3RegenLM`, a subclass that attaches only the LoRAs and the
-two heads (`attach_regen_heads`), runs the decoder on the document alone with
-the same position convention, refuses any `encoder_input_ids`, and writes a
-`non_conditioned_regen` checkpoint that restores only into itself. The preset
-carries no `model/encoder` or `model/projector` group and no
-`initialization_ckpt_path`; its collator drops the caches' encoder column, so no
-profile reaches the model in any form. It trains on
-`data/conditioned=templates_ignore_personas_v4` with `loras_heads`.
-
-`preset=regen/text_profile_ctc` conditions without an encoder:
-`model/architecture=text_profile_conditioned_regen_qwen3` builds
-`TextProfileConditionedQwen3RegenLM`, the same stack-free heads with the target
+It conditions without an encoder.
+`model/architecture=text_profile_conditioned_regen_qwen3_upsample10` builds
+`TextProfileConditionedQwen3RegenLM`: the stack-free heads with the target
 profile rendered as the 10M pool renders it, tokenized by the decoder's own
 tokenizer and placed before the document in the same row, closed by EOS. The
 decoder reads the whole row; the gate, its losses, the counts and `generate`
 read only the positions after the row's first EOS (`document_mask`), so the
 profile is context and never a target and `generate` returns the document
-alone. It trains on `data/conditioned=templates_ignore_personas_v4_text_profile`,
-a cache built with `--text-profile` whose rows carry the prefix in `input_ids`
-and `-100` labels over it; `edit_spans` and `pii_positions` stay in document
-coordinates, and the data bundle refuses that cache under any other ReGen. Its
-checkpoint is a `text_profile_conditioned_regen` checkpoint that restores only
-into itself.
+alone. Its checkpoint is a `text_profile_conditioned_regen` checkpoint that
+restores only into itself.
 
-`preset=regen/text_profile_ctc_upsample10` is that recipe at ten CTC frames per
-source token. `upsample_factor` is the whole difference: it sets how many frames
-a span's replacement decodes from, so it bounds how much longer a target value
-may be than the source value it replaces, and the cache builder drops any
-document that exceeds it (`skipped.replacement_too_long`, 193,392 documents at
-factor 2). The factor-10 preset therefore reads its own cache,
-`templates_ignore_personas_v4_text_profile_upsample10`, built with
-`--upsample-factor 10`; the extra documents are the only content difference,
-since rendering is seeded per document. `frame_expand`
-(`hidden x upsample_factor*hidden`) is the one weight whose shape follows the
-factor, so the two presets' checkpoints are not interchangeable.
+It trains on `data/conditioned=templates_en`, whose rows carry the prefix in
+`input_ids` and `-100` labels over it; `edit_spans` and `pii_positions` stay in
+document coordinates, and the data bundle refuses that cache under any other
+ReGen. The cache is built at ten CTC frames per source token. `upsample_factor`
+sets how many frames a span's replacement decodes from, so it bounds how much
+longer a target value may be than the source value it replaces, and the builder
+drops any document that exceeds it (`skipped.replacement_too_long`).
+`frame_expand` (`hidden x upsample_factor*hidden`) is the one weight whose
+shape follows the factor, so checkpoints do not cross factors.
 
-`preset=regen/text_profile_ctc_multilingual` is the factor-10 recipe on every
+`preset=regen/text_profile_ctc_multilingual` is the same recipe on every
 language the template shards carry rather than English alone
-(`templates_multilingual_ignore_personas_v4_text_profile_upsample10`, built with
-`--language all`). Privasis contributes the same English documents; OpenPII
-contributes all 30 of its languages instead of the 163,740 English rows out of
-1.31M, which roughly doubles the corpus to about 2.5M documents and puts
-non-Latin scripts and non-English name, address and date conventions in front of
-the gate. Nothing else about the render changes, and the profiles are still
-drawn uniformly over the pool and its generated anglophone subset, so a German
-or Japanese document is as likely to be rewritten to a US identity as an English
-one is -- which is what the preset trains the gate to accept, not a modelling
-claim about who those documents are about.
+(`data/conditioned=templates_multilingual`, built with `--language all`).
+Privasis contributes the same English documents; OpenPII contributes all 30 of
+its languages instead of the 163,740 English rows out of 1.31M, which roughly
+doubles the corpus to about 2.5M documents and puts non-Latin scripts and
+non-English name, address and date conventions in front of the gate. Nothing
+else about the render changes except what reads the row's language -- the birth
+cue and the date-format inventory -- and the profiles are still drawn uniformly
+over the pool, so a German or Japanese document is as likely to be rewritten to
+a US identity as an English one is. That is what the preset trains the gate to
+accept, not a modelling claim about who those documents are about.
 
-Both presets have a per-persona counterpart of their cache
-(`data/conditioned=templates_per_persona_v5` and
-`templates_per_persona_v5_text_profile`, built with `--per-persona`). It gives
-every person in a document their own source and target profile rather than one
-pair per document, draws each pair matched on sex, fills a sex annotation
-identically on both sides so it stays a copy anchor instead of an edit that
-rewrites a pronoun's antecedent, and writes each target value in the source
-value's format wherever that is exact. It is the cache to train on when what is
-being measured is multi-person consistency or reformatting, because the
-`ignore_personas` caches supervise against both. Under the text-profile variant
-the prefix holds every persona's target profile, the subject first, closed by
-one EOS; that variant is a diagnostic of whether the trunk uses its
-conditioning, not a deployable model, since a profile has to be supplied for it.
+Every document is read as one person's: a mapped placeholder is an edit
+whichever persona the corpus attributed it to, so the people a template tells
+apart share the source profile in the input and the target profile in the
+target. What stays is what the 10M schema has no field for, and that is copy
+supervision.
+
+Three things about a document are drawn rather than copied, all per document
+and all applied to both sides of a pair so a replacement fits the span it is
+decoded from: an address layout per annotated address, whether the state is
+written as its official code (`NSW`, `BY`) or in full, and a birth-date layout
+out of six numeric ones and the ten its language writes. The profile is never
+reshaped for any of them -- it states the whole address and the pool's own date
+-- so the supervision is "write this value the way this document writes values".
+
+`regen/replacement_warmup` is the one remaining encoder-conditioned recipe, and
+it reads profile pairs rather than documents (see below). The presets that
+trained on the template corpus through a ModernBERT encoding, or with no
+conditioning at all, retired with the caches they needed: the corpus is
+text-prefix only.
 
 `model.trainable.components` selects any of `encoder`, `posterior` (only with
 `model/vae` selected), `projector`, `loras`, `fresh_loras`, `full_decoder`,
@@ -326,7 +310,7 @@ decoder treatments are mutually exclusive, since each claims the same weights:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=regen/base \
+  preset=regen/text_profile_ctc \
   model/trainable=fresh_loras_heads
 ```
 
@@ -346,7 +330,7 @@ exact match, and per-PII-type gate and replacement accuracy.
 
 ## Variable-length replacement
 
-`preset=regen/base` supervises replacements that have their own token length
+`preset=regen/text_profile_ctc` supervises replacements that have their own token length
 in one pass. The cached row carries detection labels in source coordinates and
 the true replacement separately, in `edit_spans`; the collator passes that
 ragged list through as a model input rather than folding it into the labels.
@@ -508,7 +492,7 @@ count). Sources are uniform draws with replacement, so a source may recur
 (`statistics.<split>.distinct_sources`). The fields both profiles state are
 shuffled once per pair (its own seeded stream, separate from the source draw)
 in the document only; the encoder reads the whole target profile in schema
-order, the presentation it was pretrained on and the one `regen/base` uses. A
+order, the presentation it was pretrained on and the one a regen run uses. A
 source that agrees with the target on any shared field is redrawn (`sex`
 agrees on half of random pairs, `region` and `country` on many more), so no
 edit span has its source as its target; a target with no admissible source in
@@ -562,7 +546,7 @@ inventories, an empty prediction counting as invalid), always read next to
 which is the inventory's coverage ceiling on that cohort; `ctc_loss` is the
 cohort's mean-per-target-token replacement loss. Nothing is selected. The run
 ends with its final `model.pth`, which
-`preset=regen/init_warmed_up` restores through
+A regen run restores the warmup checkpoint through
 `model.architecture.pretrained_ckpt_path` into the full recipe: the checkpoint
 carries every non-base component including the untrained copy gate, the
 identity check ignores `trainable_components`, and `decoder_state` is
@@ -601,8 +585,8 @@ epoch.
 
 The checkpoint is a `profile_conditioned_regen` checkpoint, format 3 with the
 posterior (`conditioning: posterior_mean`) or 2 without, and
-`preset=regen/base model.architecture.pretrained_ckpt_path=<run>/model.pth`
-restores it the way `regen/init_warmed_up` restores the warmup: a v3
+A regen run with `model.architecture.pretrained_ckpt_path=<run>/model.pth`
+restores it the way it restores a warmup checkpoint: a v3
 checkpoint attaches the posterior frozen at load time, `trainable_components`
 is not an identity key, and the LoRAs, `frame_expand` and the untrained copy
 gate resume where the CTC stage left them. The Hub exporter still assumes a

@@ -1,332 +1,53 @@
 # OpenPII + Privasis-Zero placeholder templates rendered with independently
-# sampled 10M profiles: the subject's placeholders take the source profile in
-# the input and the target profile in the target; third-party and unmapped
-# placeholders keep their template value (copy supervision). Whole documents,
-# no length cap. Same row layout and upsampling contract as natural_profiles.
+# sampled 10M profiles, for the text-conditioned ReGen: every row is
+# `[target profile in Qwen tokens, EOS, document, EOS]` with labels -100 over
+# the profile, and only `CachedTextProfileTemplateDataset` reads it.
 #
-# Two generations are trainable side by side, because v4 changed only what the
-# rendered documents say and not the row contract the reader checks:
+# Every document is read as one person's -- a mapped placeholder is an edit
+# whichever persona the corpus attributed it to -- and three things are drawn
+# per document and shared by both sides of the pair: an address layout per
+# annotated address, whether the state is written as its official code, and a
+# birth-date layout out of six numeric ones and the ten its language writes.
+# The profile itself is never reshaped: it states the whole address the pool
+# gave it and the document cuts the parts it wants out of that.
 #
-# * the unsuffixed tasks read the v3 caches (algorithm
-#   `template-profile-independent-spans-v3`), which draw the pool as it is and
-#   lay out each ADDRESS placeholder from `templates.ADDRESS_SHAPES` per slot;
-# * the `_v4` tasks read the rebuilt caches (algorithm
-#   `template-profile-independent-spans-v4`), which fix the address supervision
-#   three ways, all at render time -- the 10M parquet and the paired pool cache
-#   are untouched: 3.5M generated en_GB/en_US/en_CA/en_AU/en_IE profiles are
-#   drawn alongside the pool's 10.67M rows (a quarter of the draws), which are
-#   1.35% anglophone against English benchmarks that are ~100% UK/US, so UK and
-#   US postcodes, two- and three-letter state codes and GB/US country codes
-#   appear at all; an `ours` street is redrawn from its region's Faker lexicon
-#   instead of repeating the row's own city, which it did in every row of that
-#   subset; and an address shape is drawn once per annotated address per
-#   document instead of once per slot, so a record that annotates one address
-#   four times over no longer renders it in four different layouts in a row.
+# Whole documents, no length cap beyond Qwen3's positions. The cache is built
+# at upsample_factor 10, so it loads only under
+# `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`.
 #
-# Every generation was then rendered once more with mixed IP versions
-# (algorithms `...-v5` / `...-prefix-v2`; the `_v4` in the directory names was
-# left alone, so a path's suffix no longer tracks the algorithm version). Half
-# of every subset's `ip_address` is drawn as a global-unicast IPv6 address
-# instead of the dotted quad the pool and the generated rows both state, so a
-# cache now teaches v6 -> v6 and v4 -> v4 edits rather than v4 only. The draw is
-# seeded from the profile's id, so a person is v4 or v6 in every document they
-# appear in and on both sides of a pair; the address is written RFC 5952 style
-# and half of them compress a zero run to `::`. A cache's own render is in its
-# manifest, under `subsets.<name>.row_normalizer`.
-#
-# Earlier renders of each generation still load, so the caches built before this
-# are trainable side by side with the rebuilt ones. The v1 and v2 caches were
-# rendered by algorithms the reader still refuses.
-#
-# Build the v4 cache with:
-#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
-template_profile_conditioned_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v3
+# The build names its own directory from the options that differ from the
+# defaults, so `--output` appears below only where a cache lives somewhere
+# else. A cache's manifest records the mixture under `templates.address_parts`,
+# `templates.state_codes`, `templates.date_formats` and `templates.birth_cue`,
+# and `bash bash_scripts/regen/check_template_cache.bash <cache>` accepts it.
+
+template_profile_en_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v6
   split: train
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
-template_profile_conditioned_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v3
+template_profile_en_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v6
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 
-template_profile_conditioned_v4_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v4
+# The 30-language twin. Privasis is English throughout, so it is unchanged;
+# OpenPII contributes all 30 of its languages rather than the 163,740 English
+# rows out of 1.31M, which is roughly 2.5M documents in total. Nothing but the
+# language filter differs -- same algorithm, same row layout, same reader -- and
+# the profiles are still drawn uniformly over the pool, so a document's language
+# does not constrain the identity it is rewritten to. The per-language tally the
+# build actually wrote is `statistics.<split>.documents_language_<code>`.
+template_profile_multilingual_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
 
-template_profile_conditioned_v4_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v4
+template_profile_multilingual_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
-
-# The same corpus restricted to templates that annotate nobody but the subject:
-# every placeholder is an edit and there is no third-party PII to copy.
-#
-# Build the v4 cache with:
-#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
-#     --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
-template_profile_single_persona_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
-
-template_profile_single_persona_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v2
-
-template_profile_single_persona_v4_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
-
-template_profile_single_persona_v4_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --single-persona --output data/profile_conditioned_templates/openpii_privasis_en_single_persona_v4
-
-# The same corpus read as if every document were about one person: every mapped
-# placeholder is an edit, so personas the template tells apart share the source
-# profile's values in the input and the target profile's in the target.
-#
-# Build the v4 cache with:
-#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
-#     --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
-template_profile_ignore_personas_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
-
-template_profile_ignore_personas_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v2
-
-template_profile_ignore_personas_v4_train:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
-
-template_profile_ignore_personas_v4_validation:
-  _target_: src.edit_regen.data.templates.CachedTemplateProfileDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4
-
-# The text-conditioned generation of the v4 ignore-personas cache: the target
-# profile in Qwen tokens, closed by EOS, before each document in input_ids;
-# labels -100 over the profile; no ModernBERT column. Only
-# CachedTextProfileTemplateDataset reads it.
-template_profile_ignore_personas_v4_text_profile_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
-
-template_profile_ignore_personas_v4_text_profile_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile
-
-# The same cache rebuilt with mixed IP versions (algorithm
-# `template-profile-text-prefix-v2`): the same documents, profiles, prefix and
-# per-document seeds, with half of every profile's `ip_address` drawn as IPv6.
-# It is the only generation rebuilt so far, so the tasks above still read the
-# IPv4-only render.
-template_profile_ignore_personas_v4_text_profile_ipv6_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
-
-template_profile_ignore_personas_v4_text_profile_ipv6_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_ipv6
-
-# The same text-conditioned generation built to upsample_factor 10 instead of 2:
-# the same documents, profiles and prefix, rendered by the same per-document
-# seeds, plus the ~193k documents the factor-2 build dropped because some
-# replacement needed more than two CTC frames per source token. It loads only
-# under a model whose `model.architecture.upsample_factor` is at least what its
-# widest replacement needs.
-template_profile_ignore_personas_v4_text_profile_upsample10_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
-
-template_profile_ignore_personas_v4_text_profile_upsample10_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v4_text_profile_upsample10
-
-# The per-persona generation (v5, algorithm `template-profile-per-persona-v5`):
-# one source and one target profile per *person* in the document instead of one
-# per document. It is the cache the replacement head is meant to train on,
-# because the other three all teach against multi-person consistency: under
-# `--ignore-personas` every name in a document is one person's, and under the
-# default and `--single-persona` the other people are copies.
-#
-# Three rules only this mode applies, all at render time and all recorded in
-# the manifest under `templates.persona_policy`, `templates.sex_policy` and
-# `templates.format_transfer`:
-#
-# * the people are the ones the document distinguishes -- OpenPII's numbering,
-#   Privasis' subject, and Privasis' catch-all persona 0 split by the attribute
-#   key each value was found under (`therapist_name` and `therapist_email` are
-#   one person, `spouse_name` another, a bare `city` one person per value);
-# * a person's two profiles agree on sex, and where the document states a sex it
-#   is the class both are drawn from, with the sex word itself filled
-#   identically on both sides so it is a copy anchor rather than an edit;
-# * a target value is written in the source value's format wherever that is
-#   exact (card grouping, phone punctuation, date order and month spelling),
-#   and a target that repeats one of its source's values is redrawn.
-#
-# Rows carry one field the other generations do not -- `char_spans.persona` --
-# so only `CachedPerPersonaTemplateDataset` reads them.
-#
-# Build it with:
-#   bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 \
-#     --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
-template_profile_per_persona_v5_train:
-  _target_: src.edit_regen.data.templates.CachedPerPersonaTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
-
-template_profile_per_persona_v5_validation:
-  _target_: src.edit_regen.data.templates.CachedPerPersonaTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5
-
-# The text-conditioned generation of the same documents: every persona's target
-# profile before the document, the subject first, newline-joined and closed by
-# one EOS (the model splits the row on its first EOS), labels -100 over the
-# prefix, no ModernBERT column. Only
-# CachedPerPersonaTextProfileTemplateDataset reads it.
-template_profile_per_persona_v5_text_profile_train:
-  _target_: src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
-
-template_profile_per_persona_v5_text_profile_validation:
-  _target_: src.edit_regen.data.templates.CachedPerPersonaTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --per-persona --text-profile --output data/profile_conditioned_templates/openpii_privasis_en_per_persona_v5_text_profile
-
-# The multilingual generation: the same text-conditioned ignore-personas rows at
-# upsample_factor 10, built with `--language all` instead of the default `en`.
-# Privasis is English throughout, so it is unchanged; OpenPII contributes all 30
-# of its languages rather than the 163,740 English rows out of 1.31M, which is
-# roughly 2.5M documents in total. Nothing but the language filter differs --
-# same algorithm, same row layout, same reader -- and the profiles are still
-# drawn uniformly over the pool and its generated anglophone subset, so a
-# document's language does not constrain the identity it is rewritten to.
-# `statistics.<split>.documents_language_<code>` in the manifest is the
-# per-language tally the build actually wrote.
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
-
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10
-
-# The same multilingual cache rebuilt with mixed IP versions: same documents,
-# profiles, prefix, per-document seeds and upsample_factor 10, with half of
-# every profile's `ip_address` drawn as a global-unicast IPv6 address instead of
-# the dotted quad every subset states. Built on CISPA and kept there -- the
-# cache_path resolves inside the az6 checkout, not on storage1.
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
-
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6
-
-# The mixed-IP multilingual cache with four renders of every template instead of
-# one: the same 2.5M documents, each paired with four independently drawn source
-# and target profiles, so the build draws about 10M target identities against a
-# pool that holds 10.67M (plus the 3.5M generated anglophone rows) rather than
-# spending a quarter of it. The renders of a document share its split, so none
-# straddles train and validation; the first render is the `_ipv6` cache's row,
-# seed for seed, and the rest carry `<document_id>#1..#3`. Built on CISPA and
-# kept there, like its single-render sibling.
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --renders-per-document 4 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
-
-template_profile_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --renders-per-document 4 --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v4_text_profile_upsample10_ipv6_x4
-
-# ---------------------------------------------------------------------------
-# The v5 data mixture (addresses, multilingual birth cue, population-weighted
-# cities). Same row layout and reader as the v4 text-profile caches -- only what
-# the rendered documents say changed -- so the two train side by side and a
-# v4/v5 comparison is a comparison of the corpus. The manifests record which
-# mixture produced them under `templates.address_parts`, `templates.birth_cue`
-# and `profiles.subsets.<name>.row_normalizer` (now ending
-# `+city-population-weighted-v1+ip-address-v6-half-v1`).
-#
-# Both are built against the city-resampled 10M pool cache, and accepted with
-# `bash bash_scripts/regen/check_template_cache.bash <cache> --compare-to <v4 cache>`
-# before anything trains on them.
-template_profile_ignore_personas_v5_text_profile_upsample10_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
-
-template_profile_ignore_personas_v5_text_profile_upsample10_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_en_ignore_personas_v5_text_profile_upsample10
-
-# The 30-language twin. The birth cue is what this one has most to gain from:
-# before it, `Geburtsdatum: X` and `fecha de nacimiento X` promoted 0% of their
-# dates to `date_of_birth` against 14% of the English ones.
-template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
-  split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
-
-template_profile_multilingual_ignore_personas_v5_text_profile_upsample10_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
-  split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --ignore-personas --text-profile --upsample-factor 10 --profile-cache data/10M_profiles/cache/10M_profiles_city_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction --output data/profile_conditioned_templates/openpii_privasis_multilingual_ignore_personas_v5_text_profile_upsample10
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all

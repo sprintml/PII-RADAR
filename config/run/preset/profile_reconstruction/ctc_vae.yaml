@@ -2,7 +2,7 @@
 
 # ctc_ae with a diagonal-Gaussian posterior between encoder and projector,
 # trained on sampled latents with the CE VAE's KL term and beta schedule.
-# Inference, and regen/base after it, condition on the posterior mean.
+# Inference, and a profile-conditioned run after it, condition on the mean.
 
 defaults:
   - /preset/profile_reconstruction/ctc_ae

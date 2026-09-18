@@ -256,35 +256,25 @@ def evaluate_detection_phase(
             from src.edit_regen.data.cache_utils import read_cache_manifest
             from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
             from src.edit_regen.data.natural import CachedNaturalProfileDataset
-            from src.edit_regen.data.templates import (
-                CachedPerPersonaTemplateDataset,
-                CachedPerPersonaTextProfileTemplateDataset,
-                CachedTemplateProfileDataset,
-                CachedTextProfileTemplateDataset,
-            )
+            from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
 
             def _paired_failure(message: str) -> None:
                 raise RuntimeError(f"Paired cache at {paired_cache}: {message}")
 
-            # The text-conditioned ReGen pairs with the cache that carries the
-            # profile inside the rows; each reader refuses the other's cache.
-            # Among the readers of the right layout, the cache's own algorithm
-            # picks one, because the per-persona generation records a field on
-            # every span that the others' rows do not. Falling through to the
-            # last is what raises that reader's own message for a cache none of
-            # them reads.
-            readers = (
-                (CachedPerPersonaTextProfileTemplateDataset, CachedTextProfileTemplateDataset)
-                if getattr(model, "profile_prefix", False)
-                else (CachedPerPersonaTemplateDataset, CachedTemplateProfileDataset,
-                      CachedNaturalProfileDataset)
-            )
+            # The text-conditioned ReGen pairs with the template cache, which
+            # carries the profile inside its rows; every other model pairs with
+            # a natural cache. Each reader refuses the other's, and the cache's
+            # own algorithm is read here only so a mismatch says which
+            # generation it actually holds rather than failing on the schema.
+            reader = (CachedTextProfileTemplateDataset
+                      if getattr(model, "profile_prefix", False)
+                      else CachedNaturalProfileDataset)
             algorithm = read_cache_manifest(paired_cache, fail=_paired_failure).get("algorithm")
-            reader = next(
-                (candidate for candidate in readers
-                 if algorithm in candidate.readable_algorithms),
-                readers[-1],
-            )
+            if algorithm not in reader.readable_algorithms:
+                _paired_failure(
+                    f"algorithm={algorithm!r}, but this model reads "
+                    f"{list(reader.readable_algorithms)}"
+                )
             paired = reader(
                 cache_path=paired_cache, split="validation", tokenizer=tokenizer,
                 encoder_tokenizer=model.encoder_tokenizer,

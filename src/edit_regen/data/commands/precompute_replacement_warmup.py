@@ -8,24 +8,22 @@ import shlex
 import sys
 
 from ..profiles.pool import (
+    DEFAULT_PROFILE_CACHE,
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
 )
+from ..profiles.synthesis import DEFAULT_ANGLOPHONE_PROFILES
 from ..replacement_warmup import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_OUTPUT,
     DEFAULT_PRECOMPUTE_COMMAND,
     DEFAULT_SEED,
     DEFAULT_TRAIN_PAIRS,
+    DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PAIRS,
     build_replacement_warmup_cache,
-)
-from ..templates import (
-    DEFAULT_ANGLOPHONE_PROFILES,
-    DEFAULT_PROFILE_CACHE,
-    DEFAULT_UPSAMPLE_FACTOR,
 )
 
 

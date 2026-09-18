@@ -13,7 +13,6 @@ import pytest
 
 from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
 from src.edit_regen.data.profiles.pool import (
-    ADDRESS_STREET_NUMBER_NORMALIZER,
     CITY_RESAMPLE_NORMALIZER,
     ROW_NORMALIZERS,
     row_normalizer_name,
@@ -41,24 +40,29 @@ needs_gazetteer = pytest.mark.skipif(
 )
 
 
+FULL_ADDRESS = "Alameda Lagoa Real, 217, 46425-000, Lagoa Real, Brazil"
+
+
 def _row(**overrides):
-    row = dict(profile_id="br_0000", region="BR", address="Alameda Lagoa Real, 217",
+    row = dict(profile_id="br_0000", region="BR", address=FULL_ADDRESS,
                postcode="46425-000", city="Lagoa Real", country="Brazil")
     return {**row, **overrides}
 
 
-def test_the_pool_cache_chain_carries_the_city_resample_and_nothing_else_new():
-    """What a subset's pool cache records; renaming it refuses that cache."""
-    assert row_normalizer_name("profiles") == (
-        f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}")
+def test_the_pool_cache_chain_is_the_city_resample_and_nothing_else():
+    """What a subset's pool cache records; renaming it refuses that cache.
+
+    Every subset records the same one rewrite now: the address is no longer
+    reshaped, so a cached profile states whatever the pool stated.
+    """
+    for subset in ("profiles", "mockaroo_profiles", "anglophone_profiles"):
+        assert row_normalizer_name(subset) == CITY_RESAMPLE_NORMALIZER
     # The street resample and the IP mixing stay the template build's alone --
     # naming them here would refuse the 10M paired cache for a change the pool
     # cache never made.
-    for subset in ("mockaroo_profiles", "anglophone_profiles"):
-        assert row_normalizer_name(subset) == CITY_RESAMPLE_NORMALIZER
     name, normalize = render_row_normalizer("profiles")
-    assert name == (f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{STREET_RESAMPLE_NORMALIZER}"
-                    f"+{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}")
+    assert name == (f"{STREET_RESAMPLE_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}"
+                    f"+{IP_VERSION_NORMALIZER}")
     assert normalize is not ROW_NORMALIZERS["profiles"][1]
 
 
@@ -69,20 +73,21 @@ def test_every_subset_mixes_ip_versions_whether_or_not_it_has_another_rewrite():
         name, normalize = render_row_normalizer(subset)
         assert name == f"{CITY_RESAMPLE_NORMALIZER}+{IP_VERSION_NORMALIZER}"
         assert normalize is not None
-    # The `profiles` chain still prunes and resamples before it mixes, so it
-    # takes the unpruned `street, number, postcode, city, country` address.
+    # The `profiles` chain redraws the street and the city before it mixes, and
+    # leaves the address the shape the pool wrote it in.
     _, normalize = render_row_normalizer("profiles")
-    rendered = normalize(_row(ip_address="8.8.4.4",
-                              address="Alameda Lagoa Real, 217, 46425-000, Lagoa Real, Brazil"))
-    assert rendered["address"].endswith(", 217") and "Lagoa Real" not in rendered["address"]
+    rendered = normalize(_row(ip_address="8.8.4.4"))
+    assert rendered["address"].count(",") == 4
+    assert ", 217, 46425-000, " in rendered["address"]
+    assert not rendered["address"].startswith("Alameda Lagoa Real")
     assert ipaddress.ip_address(rendered["ip_address"])
 
 
-def test_the_street_is_redrawn_and_the_building_number_kept():
+def test_the_street_is_redrawn_and_everything_after_it_kept():
     row = _row()
     resampled = resample_profile_street(row)
-    assert resampled["address"].endswith(", 217")
-    assert "Lagoa Real" not in resampled["address"]
+    assert resampled["address"].endswith(", 217, 46425-000, Lagoa Real, Brazil")
+    assert not resampled["address"].startswith("Alameda Lagoa Real")
     # Nothing else moves: the city, postcode and country still say where it is.
     assert {key: value for key, value in resampled.items() if key != "address"} == \
         {key: value for key, value in row.items() if key != "address"}
@@ -101,7 +106,8 @@ def test_every_region_of_the_subset_has_a_street_lexicon():
         region: resample_profile_street(_row(region=region, profile_id=f"{region}_1"))["address"]
         for region in STREET_LOCALES
     }
-    assert all(address.endswith(", 217") for address in drawn.values())
+    assert all(address.endswith(", 217, 46425-000, Lagoa Real, Brazil")
+               for address in drawn.values())
     assert len(set(drawn.values())) == len(STREET_LOCALES)
 
 
@@ -110,10 +116,12 @@ def test_an_address_off_the_template_is_passed_through():
     # with no lexicon keeps whatever it had.
     assert resample_profile_street(_row(address="2977 International Junction"))["address"] == \
         "2977 International Junction"
-    assert resample_profile_street(_row(region="ZZ"))["address"] == "Alameda Lagoa Real, 217"
+    assert resample_profile_street(_row(region="ZZ"))["address"] == FULL_ADDRESS
     assert resample_profile_street(_row(address=None))["address"] is None
     with pytest.raises(ValueError, match="profile_id"):
-        resample_profile_street({"region": "BR", "address": "Alameda Lagoa Real, 217"})
+        resample_profile_street({"region": "BR", "address": FULL_ADDRESS,
+                                 "postcode": "46425-000", "city": "Lagoa Real",
+                                 "country": "Brazil"})
 
 
 @needs_gazetteer
@@ -139,7 +147,9 @@ def test_a_profiles_city_is_stable_and_replaces_the_city_inside_its_address():
     resampled = resample_profile_city(row)
     assert resampled == resample_profile_city(dict(row))
     if resampled["city"] != row["city"]:
-        assert resampled["address"] == f"Alameda {resampled['city']}, 217"
+        # Every mention moves together: the street's stem and the restated tail.
+        assert resampled["address"] == (
+            f"Alameda {resampled['city']}, 217, 46425-000, {resampled['city']}, Brazil")
     # The render-time chain resamples the street first, so there is nothing of
     # the old city left in the address by the time this runs.
     faked = resample_profile_city({**row, "address": "Rua Silva, 217"})

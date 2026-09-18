@@ -41,18 +41,18 @@ sbatch --nodes=1 --time=01:00:00 bash_scripts/jureca_run.bash \
   evaluation.ddim_samples_path=evaluation_outputs/<run>/generated_profiles.arrow
 
 # Evaluate a ReGen checkpoint's copy/edit decisions on a benchmark task.
-python -m src.edit_regen.evaluate preset=regen/base \
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.dataset_task=privasis_zero_vanilla_validation
 
 # Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
-# replacement, so a replacement may be up to 2x its span's token length.
-bash bash_scripts/train.bash preset=regen/base
-
-# The same objective with no profile conditioning (the ablation).
-bash bash_scripts/train.bash preset=regen/naive_ctc
-
-# The profile as text before the document, no encoder (needs the --text-profile cache).
+# replacement, the target profile as text before the document, so a replacement
+# may be up to 10x its span's token length.
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
+
+# The same recipe over all 30 OpenPII languages.
+bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 
 # Train the autoregressive profile baseline: SmolLM-135M fine-tuned from its
 # published weights on the 10.67M-profile pool, one profile per row, each
@@ -75,18 +75,17 @@ python -m src.edit_regen.evaluation.profile_lm merge \
 # the full recipe from that checkpoint.
 bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 32
 bash bash_scripts/train.bash preset=regen/replacement_warmup
-bash bash_scripts/train.bash preset=regen/init_warmed_up
 
 # Or train the reconstruction (V)AE itself on those pairs with the CTC
 # objective -- [latent | source profile] in, the target's values out, no
 # canvas -- and start the full recipe from it.
 bash bash_scripts/train.bash preset=profile_reconstruction/ctc_vae   # or ctc_ae
-bash bash_scripts/train.bash preset=regen/base \
+bash bash_scripts/train.bash preset=regen/replacement_warmup \
   model.architecture.pretrained_ckpt_path=outputs/profile_reconstruction/10M_ctc_vae/model.pth \
-  experiment_name=regen_init_ctc_vae
+  experiment_name=regen_warmup_init_ctc_vae
 
 # Its detection/regeneration evaluation phases.
-python -m src.edit_regen.evaluate preset=regen/base \
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 ```

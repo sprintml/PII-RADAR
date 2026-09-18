@@ -34,7 +34,7 @@ from src.edit_regen.data.replacement_warmup import (
     stated_fields,
     target_order,
 )
-from src.edit_regen.data.templates import ProfilePool, materialize_pool
+from src.edit_regen.data.profiles.pool import ProfilePool, materialize_pool
 from src.edit_regen.evaluation.regen.replacement import evaluate_gold_span_replacement
 from src.edit_regen.trainer import replacement_callbacks
 from src.edit_regen.trainer.replacement_callbacks import ReplacementWarmupValidationCallback

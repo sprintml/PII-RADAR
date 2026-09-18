@@ -4,35 +4,37 @@
 # side by side and selected separately: `profiles` is ours (7.16M rows, nine
 # countries, every field stated), `mockaroo_profiles` is the re-enriched
 # Mockaroo download (3.51M rows, 242 regions, structurally sparse on state,
-# postcode, iban and national_id). The build prunes every `profiles` address
-# from `street, number, postcode, city, country` to `street, number`
-# (`ROW_NORMALIZERS` in src/edit_regen/data/profiles/pool.py); the dropped
-# parts are the row's own postcode/city/country fields, which are serialized
-# anyway. Mockaroo addresses are already `number street`.
+# postcode, iban and national_id). A profile states whatever address its row
+# states -- `street, number, postcode, city, country` for `profiles`, `number
+# street` for mockaroo -- and nothing reshapes it: the only rewrite the cache
+# records is the population-weighted city resample (`ROW_NORMALIZERS` in
+# src/edit_regen/data/profiles/pool.py). A consumer that wants a bare street or
+# a building number cuts it out of the whole address itself
+# (`profiles.pool.address_body`).
 #
 # Build the cache with:
 #   bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 ten_m_profiles_ours_train:
   _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
-  cache_path: data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
   split: train
   precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 ten_m_profiles_ours_validation:
   _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
-  cache_path: data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 ten_m_profiles_mockaroo_train:
   _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
-  cache_path: data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
   split: train
   precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
 
 ten_m_profiles_mockaroo_validation:
   _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
-  cache_path: data/10M_profiles/cache/10M_profiles_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64

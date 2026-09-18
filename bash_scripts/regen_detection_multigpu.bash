@@ -17,10 +17,9 @@
 # upsample factor, LoRA shape and trainable set are the ones that were
 # trained, whatever the preset defaults to. What the preset still decides is
 # the data section the benchmarks are tokenized under, and that follows
-# model.architecture.llm_name: every preset derived from regen/base
-# (detection, ignore, replacement_warmup, init_warmed_up, ...) shares
-# regen/base's llm_name, and each standalone preset (naive_ctc,
-# text_profile_ctc) has its own.
+# model.architecture.llm_name, and each surviving preset has its own:
+# regen/text_profile_ctc reads the document after a text profile,
+# regen/replacement_warmup conditions through the ModernBERT encoder.
 # evaluation.target_ckpt_path is the run's final checkpoint,
 # outputs/regen/<run>/model.pth, not the best_validation snapshot: the
 # snapshot is a mid-training pick on the validation objective, and what gets
@@ -63,8 +62,7 @@ fi
 # resolved_config.yaml, so nothing about LoRA shape, trainability or the
 # upsample factor has to be replayed on the command line.
 declare -A LLM_NAME_TO_PRESET=(
-    [profile_conditioned_regen_qwen3]=regen/base
-    [non_conditioned_regen_qwen3]=regen/naive_ctc
+    [profile_conditioned_regen_qwen3]=regen/replacement_warmup
     [text_profile_conditioned_regen_qwen3]=regen/text_profile_ctc
 )
 HAS_PRESET=0

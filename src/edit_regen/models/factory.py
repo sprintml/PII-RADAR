@@ -149,7 +149,7 @@ def trained_adapters_fold(
     projections and then trains the whole LM. A trained checkpoint that still
     holds explicit adapters -- the replacement warmup, or any finished LoRA
     stage -- is therefore restored first, so extending it to full fine-tuning
-    folds its adapters exactly as ``preset=regen/base`` folds the
+    folds its adapters exactly as a profile-conditioned run folds the
     reconstruction import. A dense (``merged_full``) checkpoint restores after
     the fold, into the dense keys it carries. A ``fresh_loras`` checkpoint's
     adapters sit on a merged prior this treatment does not rebuild, so it is

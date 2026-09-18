@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import sys
 import time
-from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
@@ -42,6 +43,7 @@ from ..cache_utils import (
     atomic_cache_directory,
     open_arrow_cache,
     read_cache_manifest,
+    read_json,
     require_manifest_values,
     source_identity,
     tokenizer_fingerprint,
@@ -65,6 +67,14 @@ DEFAULT_SOURCE_ROOT = "/storage4/scronion/dataset_training"
 DEFAULT_SUBSETS = ("profiles", "mockaroo_profiles")
 DEFAULT_VALIDATION_SIZE = 50_000
 DEFAULT_SPLIT_SEED = 123
+# The paired cache a build checks its profile draws against: two builds that
+# split the pool differently would not share a validation split, and a
+# document rendered from a profile the other split also renders from is a
+# leak nothing downstream could detect.
+DEFAULT_PROFILE_CACHE = (
+    "data/10M_profiles/cache/"
+    "10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction"
+)
 DEFAULT_CHUNK_SIZE = 4096
 UINT32_MAX = 2**32 - 1
 
@@ -93,8 +103,11 @@ def paired_arrow_schema() -> pa.Schema:
 # Per-subset row normalization
 # --------------------------------------------------------------------------
 
+# The trailing parts a `profiles` address restates from the row's own
+# columns. They are left in the profile -- the pool states the whole address
+# and so does every rendering of it -- and cut off only when the street and
+# the building number are read out of it (`address_body`).
 ADDRESS_SUFFIX_FIELDS = ("postcode", "city", "country")
-ADDRESS_STREET_NUMBER_NORMALIZER = "address-street-number-v1"
 CITY_RESAMPLE_NORMALIZER = "city-population-weighted-v1"
 # How many of a subset's drawn rows may state an address the parser cannot cut
 # into a street and a number before the template build refuses its own output.
@@ -131,8 +144,7 @@ STREET_LINE_ORDERS: dict[str, str] = {
 class UnparseableAddress(ValueError):
     """A row states an address that is neither `street, number` nor `number street`.
 
-    Raised rather than passed through, for the same reason
-    :func:`prune_profile_address` raises: a build that silently rendered the
+    Raised rather than passed through: a build that silently rendered the
     whole address where a bare street was asked for would teach the gate that a
     street carries a postcode. The build counts these per subset
     (`statistics.unparseable_address_<subset>`) and refuses above
@@ -156,21 +168,57 @@ class AddressParts:
     order: str
 
 
+def address_body(row: Mapping[str, Any]) -> str:
+    """The row's ``address`` without the parts it restates from its own columns.
+
+    The ``profiles`` subset writes every address as ``street, number, postcode,
+    city, country``, where the last three parts are the row's own ``postcode``,
+    ``city`` and ``country`` verbatim (checked over all 7,161,502 rows: no
+    exception). The profile keeps that whole string -- it is what the pool
+    states, so it is what a rendered profile shows and what a document may be
+    asked to reproduce -- and only the readers that want a street or a building
+    number cut the suffix off, which is what this does.
+
+    The suffix is matched against the row's fields rather than split on commas:
+    one country name ("Netherlands, Kingdom Of The") contains a comma itself.
+    An address that does not carry it is returned unchanged, which is both the
+    ``number street`` the mockaroo and generated rows write and the honest
+    answer for a row whose columns disagree with its address.
+    """
+    address = str(row.get("address") or "")
+    parts = [
+        "" if row.get(field) is None else str(row[field])
+        for field in ADDRESS_SUFFIX_FIELDS
+    ]
+    if not any(parts):
+        return address
+    suffix = ", " + ", ".join(parts)
+    if address.endswith(suffix) and len(address) > len(suffix):
+        return address[: -len(suffix)]
+    return address
+
+
 def parse_address(row: Mapping[str, Any]) -> AddressParts:
     """Cut a row's ``address`` into its unit, building number and street.
 
     The three subsets write two forms between them -- ``street, number`` for
-    ``profiles`` (after :func:`prune_profile_address`) and ``number street``
-    for ``mockaroo_profiles`` and the generated anglophone rows, the latter
-    behind an occasional unit. The comma form is tried first: a street may
-    begin with a digit (`3 Maja` in Polish) but a building number is never a
-    whole comma-separated tail of several words.
+    ``profiles``, behind the ``postcode, city, country`` the row also states in
+    its own columns, and ``number street`` for ``mockaroo_profiles`` and the
+    generated anglophone rows, the latter behind an occasional unit.
+
+    The restated suffix is cut first (:func:`address_body`), before either
+    layout is tried, and that order is what makes the full form safe to read: a
+    street beginning with a digit (`3 Maja` in Polish) would otherwise match the
+    space form against the whole address and yield building number `3` with the
+    postcode, city and country swept into the street. With the suffix gone the
+    comma form matches first, which is why it is tried first at all -- a
+    building number is never a whole comma-separated tail of several words.
     """
     address = str(row.get("address") or "")
     if not address:
         raise UnparseableAddress("row states no address")
     unit = ""
-    body = address
+    body = address_body(row)
     match = ADDRESS_UNIT_PREFIX.match(body)
     if match is not None:
         unit, body = body[: match.end()], body[match.end():]
@@ -202,43 +250,6 @@ def street_line(row: Mapping[str, Any]) -> str:
     return parts.unit + order.format(number=parts.building_number, street=parts.street)
 
 
-def prune_profile_address(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Cut an ``ours`` address down to ``street, number``.
-
-    The ``profiles`` subset renders every address as ``street, number,
-    postcode, city, country``, where the last three parts are the row's own
-    ``postcode``, ``city`` and ``country`` columns verbatim (checked over all
-    7,161,502 rows: no exception). Serializing them again inside the address
-    only repeats three fields the profile already states; what remains is
-    byte-identical to the upstream ``street`` and ``building_number`` columns
-    the training view dropped. Mockaroo addresses are already ``number street``
-    and are left alone.
-
-    The suffix is matched against the row's fields rather than split on
-    commas: one country name ("Netherlands, Kingdom Of The") contains a comma
-    itself. A row whose address does not carry the expected suffix is refused
-    rather than passed through, so a re-exported source cannot silently mix
-    pruned and unpruned addresses in one cache.
-    """
-    address = row.get("address")
-    if address is None or address == "":
-        return dict(row)
-    address = str(address)
-    suffix = ", " + ", ".join(
-        "" if row.get(field) is None else str(row[field])
-        for field in ADDRESS_SUFFIX_FIELDS
-    )
-    if not address.endswith(suffix) or len(address) <= len(suffix):
-        raise ValueError(
-            f"address {address!r} does not end with the row's "
-            f"{', '.join(ADDRESS_SUFFIX_FIELDS)} ({suffix[2:]!r}); "
-            f"expected the `street, number, postcode, city, country` template"
-        )
-    pruned = dict(row)
-    pruned["address"] = address[: -len(suffix)]
-    return pruned
-
-
 # Which subsets are rewritten before rendering, by the name the cache manifest
 # records under ``row_normalizer``. The reader checks that name, so a cache
 # built before a normalizer existed (or with a different one) is refused as
@@ -253,13 +264,8 @@ def _resample_city(row: Mapping[str, Any]) -> dict[str, Any]:
     return resample_profile_city(row)
 
 
-def _prune_and_resample_city(row: Mapping[str, Any]) -> dict[str, Any]:
-    return _resample_city(prune_profile_address(row))
-
-
 ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
-    "profiles": (f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}",
-                 _prune_and_resample_city),
+    "profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
     "mockaroo_profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
     # Generated rather than read off disk, and so never cached by this module,
     # but the render-time chain falls back to this registry (see
@@ -533,6 +539,171 @@ def bounded_imap(pool, function, iterable, *, window: int):
             pending.append(pool.apply_async(function, (item,)))
             break
         yield result
+
+
+# --------------------------------------------------------------------------
+# Random-access views over the pool, for the builds that pair its rows
+# --------------------------------------------------------------------------
+
+
+def materialize_pool(source_root: Path, subsets: Sequence[str], destination: Path,
+                     keys: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Copy each subset's parquet into one memory-mappable Arrow stream.
+
+    Random row access is what a pairing build needs and what parquet cannot
+    give; an IPC file is shared read-only by every worker through the page
+    cache.
+    """
+    columns = [IDENTITY_COLUMN, *keys]
+    materialized = {}
+    for subset in subsets:
+        shards = subset_shards(source_root, subset)
+        require_source_columns(shards, columns)
+        table = pq.read_table([str(path) for path in shards], columns=columns)
+        path = destination / f"{subset}.arrow"
+        with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_stream(sink, table.schema) as writer:
+            writer.write_table(table)
+        materialized[subset] = {
+            "path": path,
+            "record_count": table.num_rows,
+            "shards": [source_identity(shard, include_hash=True) for shard in shards],
+        }
+    return materialized
+
+
+class ProfilePool:
+    """Uniform draws from one split of the materialized pool and its generated rows.
+
+    ``generated`` subsets (:class:`~.synthesis.AnglophoneProfiles`) are read
+    like the materialized ones -- a row count and a row per ordinal -- and are
+    split train/validation the same way, so a document never renders from a
+    profile the other split also renders from. A draw is uniform over every row
+    of every subset, so a generated subset's size is its share of the pool.
+    """
+
+    def __init__(self, paths: Mapping[str, Path], *, validation_size: int, split_seed: int,
+                 generated: Mapping[str, Any] | None = None):
+        # Imported per call rather than at module scope: `synthesis` reads this
+        # module's normalizer names and registry, so importing it from here at
+        # import time would make the two modules import each other.
+        from .synthesis import render_row_normalizer
+
+        self._rows: dict[str, Any] = {subset: _ArrowRows(path)
+                                      for subset, path in sorted(paths.items())}
+        self._rows.update(sorted((generated or {}).items()))
+        self._ordinals: dict[str, dict[str, Any]] = {split: {} for split in SPLITS}
+        for subset, rows in self._rows.items():
+            held_out = validation_flags(len(rows), validation_size, split_seed)
+            self._ordinals["validation"][subset] = held_out.nonzero()[0]
+            self._ordinals["train"][subset] = (~held_out).nonzero()[0]
+        self._normalizers = {subset: render_row_normalizer(subset)[1] for subset in self._rows}
+        # Address draws and the ones the parser could not cut, per subset. A
+        # caller drains this into its own statistics, so a build can refuse a
+        # source whose addresses stopped having the shape `split_address` reads
+        # without walking the pool twice.
+        self.counts: Counter = Counter()
+
+    def row(self, subset: str, ordinal: int) -> tuple[str, dict[str, Any]]:
+        row = self._rows[subset][int(ordinal)]
+        normalize = self._normalizers[subset]
+        if normalize is not None:
+            row = normalize(row)
+        return f"{subset}:{row[IDENTITY_COLUMN]}", row
+
+    def split_size(self, split: str) -> int:
+        """How many profiles the split holds over every subset."""
+        return sum(len(ordinals) for ordinals in self._ordinals[split].values())
+
+    def nth(self, split: str, index: int) -> tuple[str, dict[str, Any]]:
+        """The ``index``-th profile of the split, subsets in name order.
+
+        Enumerating ``range(split_size(split))`` visits every profile of the
+        split exactly once, which is what a caller drawing *without*
+        replacement needs and :meth:`sample` cannot give.
+        """
+        remaining = int(index)
+        if remaining < 0:
+            raise IndexError(index)
+        for subset, ordinals in self._ordinals[split].items():
+            if remaining < len(ordinals):
+                return self.row(subset, ordinals[remaining])
+            remaining -= len(ordinals)
+        raise IndexError(
+            f"index {int(index)} outside the {self.split_size(split)} {split} profiles"
+        )
+
+    def sample(self, rng: random.Random, split: str, required: Sequence[str], *,
+               exclude: str | Collection[str] | None = None,
+               match: Callable[[Mapping[str, Any]], bool] | None = None,
+               attempts: int = 1000) -> tuple[str, dict[str, Any]]:
+        """Draw a profile stating every required field, distinct from ``exclude``.
+
+        ``exclude`` is one identity or a collection of them. ``match`` is an
+        extra condition on the row itself, which a caller needs when the
+        condition is not "states this field".
+        """
+        excluded = frozenset(
+            () if exclude is None else ((exclude,) if isinstance(exclude, str) else exclude)
+        )
+        subsets = list(self._ordinals[split])
+        sizes = [len(self._ordinals[split][subset]) for subset in subsets]
+        total = sum(sizes)
+        for _ in range(attempts):
+            draw = rng.randrange(total)
+            for subset, size in zip(subsets, sizes, strict=True):
+                if draw < size:
+                    break
+                draw -= size
+            identity, row = self.row(subset, self._ordinals[split][subset][draw])
+            if identity in excluded:
+                continue
+            if any(row.get(field) in (None, "") for field in required):
+                continue
+            # Every address part -- a bare street, a building number, and every
+            # composed layout -- is cut out of `address`, so a row whose address
+            # will not cut is not usable wherever one is required, and is
+            # redrawn rather than rendered whole (`UnparseableAddress`).
+            if "address" in required:
+                self.counts[f"address_draws_{subset}"] += 1
+                try:
+                    parse_address(row)
+                except UnparseableAddress:
+                    self.counts[f"unparseable_address_{subset}"] += 1
+                    continue
+            if match is not None and not match(row):
+                continue
+            return identity, row
+        constraint = (f" matching {getattr(match, 'description', 'the caller')}"
+                      if match is not None else "")
+        raise RuntimeError(
+            f"No {split} profile with {sorted(required)}{constraint} in {attempts} draws"
+        )
+
+
+def profile_cache_manifests(profile_cache: Path | None, subsets: Sequence[str], *,
+                            validation_size: int, split_seed: int,
+                            record_counts: Mapping[str, int]) -> dict[str, Any]:
+    """Record, and check against, the paired cache the profiles are split like."""
+    recorded: dict[str, Any] = {}
+    if profile_cache is None:
+        return recorded
+    for subset in subsets:
+        path = profile_cache / subset / CACHE_MANIFEST_FILENAME
+        if not path.is_file():
+            continue
+        manifest = read_json(path, description=str(path))
+        expected = {"validation_size": validation_size, "split_seed": split_seed}
+        actual = {key: manifest.get(key) for key in expected}
+        if (actual != expected
+                or manifest.get("source", {}).get("record_count") != record_counts[subset]):
+            raise ValueError(
+                f"{path} splits the pool with {actual} over "
+                f"{manifest.get('source', {}).get('record_count')} rows; this build uses "
+                f"{expected} over {record_counts[subset]}. The two would not share "
+                "a validation split."
+            )
+        recorded[subset] = source_identity(path, include_hash=True)
+    return recorded
 
 
 def build_pooled_profile_cache(
@@ -1065,32 +1236,35 @@ class CachedPooledProfileDataset(TorchDataset):
 
 
 __all__ = [
+    "ADDRESS_UNIT_PREFIX",
+    "AddressParts",
+    "CITY_RESAMPLE_NORMALIZER",
+    "CachedPooledProfileDataset",
+    "DEFAULT_PROFILE_CACHE",
     "DEFAULT_SOURCE_ROOT",
     "DEFAULT_SPLIT_SEED",
     "DEFAULT_SUBSETS",
     "DEFAULT_VALIDATION_SIZE",
-    "POOL_CACHE_ALGORITHM",
-    "ADDRESS_STREET_NUMBER_NORMALIZER",
-    "ADDRESS_UNIT_PREFIX",
-    "CITY_RESAMPLE_NORMALIZER",
     "MAX_UNPARSEABLE_ADDRESS_SHARE",
+    "POOL_CACHE_ALGORITHM",
+    "ProfilePool",
     "ROW_NORMALIZERS",
     "STREET_LINE_ORDERS",
-    "AddressParts",
     "UnparseableAddress",
-    "CachedPooledProfileDataset",
+    "address_body",
+    "bounded_imap",
     "build_pooled_profile_cache",
+    "iter_source_chunks",
+    "materialize_pool",
     "paired_arrow_schema",
     "parse_address",
-    "prune_profile_address",
+    "profile_cache_manifests",
+    "require_source_columns",
     "row_normalizer_name",
+    "shard_missing_columns",
+    "shard_row_counts",
     "split_address",
     "street_line",
-    "require_source_columns",
-    "shard_missing_columns",
-    "bounded_imap",
-    "iter_source_chunks",
-    "shard_row_counts",
     "subset_shards",
     "validation_flags",
     "verify_pool_sources",

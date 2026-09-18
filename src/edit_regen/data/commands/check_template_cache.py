@@ -1,13 +1,13 @@
 """Accept or refuse a template-profile cache before anything trains on it.
 
-The v5 mixture changed what the rendered documents say -- a street and its
-building number are two spans cut out of the profile's address, a DATE is read
-for a birth cue in the document's own language, and the profiles' cities are
-redrawn from a population-weighted gazetteer -- and every one of those changes
-can fail quietly: a parser that cuts the wrong half still renders a street, a
-cue table that misses a language still renders a date, and a gazetteer that
-never loaded still renders a city. Each check below is a number the plan
-predicted, read off the cache's own validation split and its manifest.
+Everything the build draws can fail quietly. A parser that cuts the wrong half
+of an address still renders a street; a cue table that misses a language still
+renders a date; a gazetteer that never loaded still renders a city; a code
+table that stopped matching still renders a state, in full, for ever; and a
+date inventory that collapsed to one layout still renders a date. None of those
+raises, and none of them is visible in a row count. Each check below is a
+number the mixture predicts, read off the cache's own validation split and its
+manifest.
 
 Reads only; builds nothing; CPU only. A failing check exits non-zero and names
 what it measured against what was expected.
@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -93,6 +92,23 @@ TOP_CITIES = 50
 # so a cache mixing them lands between. The lower bound is what catches a
 # gazetteer that never loaded, which would leave the ~25%-30% baseline.
 CITY_GAZETTEER_BAND = (0.55, 0.85)
+# How much of the date inventory a split has to have spent. The layout is drawn
+# uniformly over sixteen, so over any real number of dated documents nearly all
+# of them show up and none of them dominates; a collapsed inventory -- one
+# language table missing, one family mis-keyed -- shows up here as a spike.
+MIN_DATE_FORMATS_SEEN = 12
+MAX_DATE_FORMAT_SHARE = 0.20
+# Dates the pool's own rendering would not parse, so the document kept both
+# sides verbatim. Every subset writes a readable date, so this is near zero and
+# a jump means `formats.parse_date` stopped reading one of them.
+MAX_DATE_FALLBACK_SHARE = 0.05
+MIN_DATE_SLOTS = 200
+# Rendered states written short. `addresses.STATE_SHORTEN_SHARE` of documents
+# ask for it and the code table covers 89% of the pool's state-stating rows, so
+# the product is what a split should show; the band is wide enough for a
+# corpus whose states are drawn from an unusual mix of regions.
+STATE_SHORTENED_BAND = (0.22, 0.48)
+MIN_STATE_SLOTS = 100
 
 
 @dataclass
@@ -245,6 +261,36 @@ def city_checks(city_values: Counter) -> list[Check]:
     ]
 
 
+def date_format_checks(statistics: Mapping[str, Any]) -> list[Check]:
+    """The birth-date inventory: spent broadly, and readable on both sides."""
+    dated = int(statistics.get("date_slots", 0))
+    if dated < MIN_DATE_SLOTS:
+        return [Check("birth dates rendered", f"{dated:,}",
+                      f"at least {MIN_DATE_SLOTS:,} to judge the inventory", False)]
+    drawn = {key: int(value) for key, value in statistics.items()
+             if key.startswith("date_format_") and key != "date_format_fallback"}
+    widest = max(drawn.values(), default=0)
+    fallback = int(statistics.get("date_format_fallback", 0))
+    return [
+        Check("birth-date layouts seen", f"{len(drawn)} of 16",
+              f"at least {MIN_DATE_FORMATS_SEEN}", len(drawn) >= MIN_DATE_FORMATS_SEEN),
+        between("the commonest birth-date layout", share(widest, dated),
+                0.0, MAX_DATE_FORMAT_SHARE, detail=f" of {dated:,}"),
+        between("birth dates left verbatim (unparseable)", share(fallback, dated),
+                0.0, MAX_DATE_FALLBACK_SHARE, detail=f" of {dated:,}"),
+    ]
+
+
+def state_checks(statistics: Mapping[str, Any]) -> list[Check]:
+    """The state shortening: a real share of documents writes the code."""
+    slots = int(statistics.get("state_slots", 0))
+    if slots < MIN_STATE_SLOTS:
+        return [Check("states rendered", f"{slots:,}",
+                      f"at least {MIN_STATE_SLOTS:,} to judge the shortening", False)]
+    return [between("states written short", share(int(statistics.get("state_shortened", 0)), slots),
+                    *STATE_SHORTENED_BAND, detail=f" of {slots:,}")]
+
+
 def build_checks(manifest: Mapping[str, Any],
                  reference: Mapping[str, Any] | None) -> list[Check]:
     """What the build itself recorded: dropped documents and unparseable rows."""
@@ -307,7 +353,7 @@ def main() -> None:
                         help="Which split to read (default: %(default)s).")
     parser.add_argument("--compare-to", default=None,
                         help="An earlier cache whose skipped counts this one must not "
-                             "exceed; typically the v4 build of the same documents.")
+                             "exceed; typically the previous build of the same documents.")
     args = parser.parse_args()
 
     cache = Path(args.cache)
@@ -317,9 +363,12 @@ def main() -> None:
 
     spans, digitless, cities, institution_runs = collect(cache, args.split)
     subparts = int(manifest.get("planning", {}).get("address_subpart_as_city", 0))
+    statistics = manifest.get("statistics", {}).get(args.split, {})
     checks = [
         *address_checks(spans, digitless, institution_runs, subparts),
         *birth_cue_checks(manifest),
+        *date_format_checks(statistics),
+        *state_checks(statistics),
         *city_checks(cities),
         *build_checks(manifest, reference),
     ]

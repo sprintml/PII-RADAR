@@ -25,13 +25,12 @@ from src.edit_regen.data.contracts import (
 )
 from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 from src.edit_regen.data.profiles.pool import (
-    ADDRESS_STREET_NUMBER_NORMALIZER,
     CITY_RESAMPLE_NORMALIZER,
     CachedPooledProfileDataset,
     UnparseableAddress,
+    address_body,
     build_pooled_profile_cache,
     parse_address,
-    prune_profile_address,
     split_address,
     street_line,
     verify_pool_sources,
@@ -591,11 +590,11 @@ def test_verify_pool_sources_flags_a_manifest_without_hashes(pool_cache, tmp_pat
 
 
 # --------------------------------------------------------------------------
-# Address pruning
+# Reading an address without reshaping it
 # --------------------------------------------------------------------------
 
 
-def test_prune_profile_address_keeps_street_and_number():
+def test_address_body_drops_the_parts_the_row_restates():
     row = _row(
         3,
         address="Largo Martins, 112, 59800-000, Martins, Brazil",
@@ -603,16 +602,12 @@ def test_prune_profile_address_keeps_street_and_number():
         city="Martins",
         country="Brazil",
     )
-    pruned = prune_profile_address(row)
-    assert pruned["address"] == "Largo Martins, 112"
-    # Only the address changes; the fields it repeated are still stated.
-    assert {k: v for k, v in pruned.items() if k != "address"} == {
-        k: v for k, v in row.items() if k != "address"
-    }
-    assert row["address"].startswith("Largo Martins, 112, ")  # input untouched
+    assert address_body(row) == "Largo Martins, 112"
+    # Reading is not rewriting: the row keeps the whole address it states.
+    assert row["address"] == "Largo Martins, 112, 59800-000, Martins, Brazil"
 
 
-def test_prune_profile_address_matches_fields_not_commas():
+def test_address_body_matches_fields_not_commas():
     # The Dutch country name carries a comma, so a positional split would
     # keep the wrong parts.
     row = _row(
@@ -622,19 +617,33 @@ def test_prune_profile_address_matches_fields_not_commas():
         city="Bavel",
         country="Netherlands, Kingdom Of The",
     )
-    assert prune_profile_address(row)["address"] == "Bavel Plein, 167"
+    assert address_body(row) == "Bavel Plein, 167"
 
 
-def test_prune_profile_address_refuses_an_address_off_template():
-    row = _row(5, address="98 Norway Maple Trail")
-    with pytest.raises(ValueError, match="template"):
-        prune_profile_address(row)
-    # Nothing left after the suffix is a template violation too.
+def test_address_body_passes_through_an_address_without_the_suffix():
+    # `number street`, which is what the mockaroo and generated rows write.
+    assert address_body(_row(5, address="98 Norway Maple Trail")) == "98 Norway Maple Trail"
+    # Nothing left after the suffix is not a body, so it is left alone and the
+    # parser is the one that refuses it.
     row = _row(6, address=", postcode6, city6, country6")
-    with pytest.raises(ValueError, match="template"):
-        prune_profile_address(row)
-    # An empty address is legitimately absent, not malformed.
-    assert prune_profile_address(_row(7, address=None))["address"] is None
+    assert address_body(row) == row["address"]
+    with pytest.raises(UnparseableAddress):
+        parse_address(row)
+    assert address_body(_row(7, address=None)) == ""
+
+
+def test_a_digit_initial_street_is_cut_after_the_suffix_not_before():
+    """`3 Maja, 115, ...` parses as street `3 Maja`, not building number `3`."""
+    row = _row(
+        8,
+        address="3 Maja, 115, 00-001, Warszawa, Poland",
+        postcode="00-001",
+        city="Warszawa",
+        country="Poland",
+        region="PL",
+    )
+    assert split_address(row) == ("115", "3 Maja")
+    assert street_line(row) == "3 Maja 115"
 
 
 def _decoded_field_values(cache, subset, split, field):
@@ -656,12 +665,15 @@ def _decoded_field_values(cache, subset, split, field):
     return values
 
 
-def test_build_prunes_ours_addresses_and_leaves_mockaroo_alone(pool_cache):
+def test_a_cached_profile_states_the_whole_address_its_row_carries(pool_cache):
     ours = _decoded_field_values(pool_cache, "profiles", "train", "address")
     assert ours
     for source_id, value in ours.items():
         index = int(source_id.split("_")[1])
-        assert value == f"street{index}, {index}"
+        # The restated `postcode, city, country` stays: the template build cuts
+        # the parts it wants, and a profile is never reshaped for it.
+        assert value.startswith(f"street{index}, {index}, postcode{index}, ")
+        assert value.endswith(f"country{index}")
     mockaroo = _decoded_field_values(pool_cache, "mockaroo_profiles", "train", "address")
     assert mockaroo
     for source_id, value in mockaroo.items():
@@ -670,30 +682,11 @@ def test_build_prunes_ours_addresses_and_leaves_mockaroo_alone(pool_cache):
 
 
 def test_manifest_records_the_row_normalizer_per_subset(pool_cache):
-    chained = f"{ADDRESS_STREET_NUMBER_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}"
     subsets = pool_cache.manifest["subsets"]
-    assert subsets["profiles"]["row_normalizer"] == chained
+    assert subsets["profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
     assert subsets["mockaroo_profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
     ours = json.loads((pool_cache.root / "profiles" / "manifest.json").read_text())
-    assert ours["row_normalizer"] == chained
-
-
-@needs_gazetteer
-def test_build_refuses_an_ours_address_off_template(tmp_path):
-    source = tmp_path / "source"
-    rows = [_row(index) for index in range(8)]
-    rows[5]["address"] = "98 Norway Maple Trail"
-    _write_parquet(source, "profiles", rows)
-    with pytest.raises(ValueError, match="Invalid pool profile 'row_00005'.*template"):
-        build_pooled_profile_cache(
-            cache_path=tmp_path / "cache",
-            source_root=source,
-            subsets=("profiles",),
-            validation_size=2,
-            workers=1,
-            chunk_size=4,
-            force=True,
-        )
+    assert ours["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
 
 
 def test_reader_refuses_a_cache_built_without_the_subsets_normalizer(

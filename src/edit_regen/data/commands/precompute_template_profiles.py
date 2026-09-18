@@ -8,6 +8,7 @@ import shlex
 import sys
 
 from ..profiles.pool import (
+    DEFAULT_PROFILE_CACHE,
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
@@ -15,11 +16,10 @@ from ..profiles.pool import (
 )
 from ..templates import (
     ALL_LANGUAGES,
-    DEFAULT_ANGLOPHONE_PROFILES,
+    DEFAULT_CACHE_ROOT,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_DOCUMENT_TOKENS,
-    DEFAULT_PROFILE_CACHE,
     DEFAULT_RENDERS_PER_DOCUMENT,
     DEFAULT_SEED,
     DEFAULT_TEMPLATE_SOURCES,
@@ -27,14 +27,13 @@ from ..templates import (
     DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PERCENT,
     build_template_profile_cache,
+    cache_directory_name,
 )
 
-
-DEFAULT_OUTPUT = "data/profile_conditioned_templates/openpii_privasis_en_v4"
 # The wrapper forwards `"$@"` unchanged, so the entrypoint plus this process's
-# own arguments is the command that rebuilds the cache. Recording the
-# arguments matters: `--single-persona`, `--ignore-personas`, `--per-persona`
-# and `--output` are what tell otherwise identical manifests apart.
+# own arguments is the command that rebuilds the cache. Recording the arguments
+# still matters even though the directory name now encodes the options: it is
+# what says which pool root and profile cache a build read.
 ENTRYPOINT = "bash bash_scripts/regen/precompute_template_profiles.bash"
 
 
@@ -73,11 +72,10 @@ def main() -> None:
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
-        "--anglophone-profiles", type=int, default=DEFAULT_ANGLOPHONE_PROFILES,
-        help="Generated en_GB/en_US/en_CA/en_AU/en_IE profiles drawn alongside the pool's "
-             "10.67M rows, which are 1.35%% anglophone; 0 draws none (default: %(default)s).",
+        "--output", default=None,
+        help="Cache directory. Defaults to a name built from the options that differ "
+             f"from the defaults, under {DEFAULT_CACHE_ROOT}.",
     )
-    parser.add_argument("--output", default=DEFAULT_OUTPUT)
     parser.add_argument(
         "--workers", type=int, default=None,
         help="Render worker processes (default: min(32, available CPUs)).",
@@ -95,31 +93,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--max-document-tokens", type=int, default=DEFAULT_MAX_DOCUMENT_TOKENS,
-        help="Drop documents whose source tokens times the upsample factor exceed this, so "
-             "they fit Qwen3's positions; 0 keeps every document (default: %(default)s).",
-    )
-    # One document has one persona policy; the three were silently combinable
-    # before, and `--single-persona --ignore-personas` quietly meant the latter.
-    personas = parser.add_mutually_exclusive_group()
-    personas.add_argument(
-        "--single-persona", action="store_true",
-        help="Keep only templates whose every annotation belongs to the subject, so the "
-             "document holds no third-party PII to copy.",
-    )
-    personas.add_argument(
-        "--ignore-personas", action="store_true",
-        help="Read every document as one person's: every mapped placeholder is an edit, so "
-             "the personas a template tells apart share the source and target profile.",
-    )
-    personas.add_argument(
-        "--per-persona", action="store_true",
-        help="Give every person in the document their own source and target profile, with "
-             "matched sexes, transferred value formats and the person recorded on each span.",
-    )
-    parser.add_argument(
-        "--text-profile", action="store_true",
-        help="Write the text-conditioned generation: the target profile in Qwen tokens, closed "
-             "by EOS, before each document in input_ids, and no ModernBERT column.",
+        help="Drop documents longer than this, so they fit Qwen3's positions; 0 keeps "
+             "every document (default: %(default)s).",
     )
     parser.add_argument(
         "--limit-per-source", type=int, default=None,
@@ -134,20 +109,24 @@ def main() -> None:
     workers = int(args.workers) if args.workers is not None else min(32, available)
     sources = tuple(args.sources) if args.sources else DEFAULT_TEMPLATE_SOURCES
     subsets = tuple(args.subsets) if args.subsets else DEFAULT_SUBSETS
+    output = args.output or cache_directory_name(
+        language=args.language, sources=sources, seed=args.seed,
+        renders_per_document=args.renders_per_document,
+        upsample_factor=args.upsample_factor,
+        validation_percent=args.validation_percent,
+        limit_per_source=args.limit_per_source,
+    )
     print(
-        f"Building {args.output}\n  templates={list(sources)} language={args.language} "
+        f"Building {output}\n  templates={list(sources)} language={args.language} "
         f"profiles={list(subsets)} workers={workers} chunk={args.batch_size} "
         f"validation_percent={args.validation_percent} "
         f"renders_per_document={args.renders_per_document} "
-        f"anglophone_profiles={args.anglophone_profiles:,} "
         f"upsample_factor={args.upsample_factor} "
-        f"max_document_tokens={args.max_document_tokens or 'unbounded'} "
-        f"personas={'per persona' if args.per_persona else 'merged' if args.ignore_personas else 'subject only' if args.single_persona else 'any'} "
-        f"profile={'text prefix' if args.text_profile else 'ModernBERT column'}",
+        f"max_document_tokens={args.max_document_tokens or 'unbounded'}",
         flush=True,
     )
     manifest = build_template_profile_cache(
-        cache_path=args.output,
+        cache_path=output,
         templates_root=args.templates_root,
         sources=sources,
         language=args.language,
@@ -158,16 +137,11 @@ def main() -> None:
         split_seed=args.profile_split_seed,
         validation_percent=args.validation_percent,
         seed=args.seed,
-        anglophone_profiles=args.anglophone_profiles,
         workers=workers,
         chunk_size=args.batch_size,
         renders_per_document=args.renders_per_document,
         upsample_factor=args.upsample_factor,
         max_document_tokens=args.max_document_tokens,
-        single_persona=args.single_persona,
-        ignore_personas=args.ignore_personas,
-        per_persona=args.per_persona,
-        text_profile=args.text_profile,
         limit_per_source=args.limit_per_source,
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
@@ -175,9 +149,10 @@ def main() -> None:
     for split, statistics in manifest["statistics"].items():
         print(
             f"  {split}: {statistics.get('documents', 0):,} rows, "
-            f"{statistics.get('personas', 0):,} personas, "
             f"{statistics.get('edit_spans', 0):,} edit spans, "
-            f"max {statistics.get('max_source_tokens', 0):,} source tokens, "
+            f"{statistics.get('date_slots', 0):,} dated, "
+            f"{statistics.get('state_shortened', 0):,}/{statistics.get('state_slots', 0):,} "
+            "states shortened, "
             f"max {statistics.get('max_document_tokens', 0):,} tokens, "
             f"{statistics.get('copy_only_documents', 0):,} copy-only"
         )

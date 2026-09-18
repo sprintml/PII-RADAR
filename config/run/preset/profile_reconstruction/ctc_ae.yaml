@@ -6,9 +6,9 @@
 # loss is PAD-blank CTC on the value spans, whose targets are the conditioning
 # profile's values, so keys are never supervised and there is no canvas. Data
 # is the replacement warmup's 10M profile pairs. The checkpoint is a
-# profile_conditioned_regen checkpoint, so `preset=regen/base
-# model.architecture.pretrained_ckpt_path=<this run>/model.pth` starts the full
-# objective from it, the way regen/init_warmed_up does from the warmup.
+# profile_conditioned_regen checkpoint, so a profile-conditioned run with
+# `model.architecture.pretrained_ckpt_path=<this run>/model.pth` starts the full
+# objective from it, the way one does from the warmup checkpoint.
 
 defaults:
   - /model/architecture: profile_conditioned_regen_qwen3

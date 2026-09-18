@@ -68,19 +68,9 @@ def _qwen_config():
     )
 
 
-def test_regen_preset_is_the_single_pass_ctc_recipe():
-    config = compose_config(overrides=["preset=regen/base"])
-    assert config.model.architecture.name == "profile_conditioned_regen"
-    assert config.model.encoder.pooling == "windowed_mean"
-    assert config.trainer.name == "base"
-    assert config.experiment_name == "regen"
-    assert config.model.architecture.upsample_factor == 2
-    for key in ("replacement_objective", "replacement_canvas_slots"):
-        assert key not in config.model.architecture
-
-
 def test_conditioned_stack_materializes_training_arguments():
-    conditioned = compose_config(config_name="evaluate", overrides=["preset=regen/base"])
+    conditioned = compose_config(config_name="evaluate",
+                                 overrides=["preset=regen/text_profile_ctc"])
     model_args, _, training = args_from_config(conditioned)
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.global_train_batch_size == 128
@@ -88,11 +78,11 @@ def test_conditioned_stack_materializes_training_arguments():
     assert training.gradient_checkpointing is True
     assert training.prediction_logging_steps is None
     assert training.replacement_eval_steps == 100
-    assert model_args.upsample_factor == 2
+    assert model_args.upsample_factor == 10
 
     wider = compose_config(
         config_name="evaluate",
-        overrides=["preset=regen/base", "model.architecture.upsample_factor=3"],
+        overrides=["preset=regen/text_profile_ctc", "model.architecture.upsample_factor=3"],
     )
     model_args, _, _ = args_from_config(wider)
     assert model_args.upsample_factor == 3
@@ -119,33 +109,20 @@ def test_replacement_warmup_preset_trains_the_replacement_head_alone():
     assert training.gradient_checkpointing is False
     assert training.per_device_train_batch_size == 32
 
-    # The base recipe keeps the detection validation and the full head set.
-    base = compose_config(config_name="evaluate", overrides=["preset=regen/base"])
-    _, _, base_training = args_from_config(base)
-    assert base_training.replacement_validation == "detection"
-    assert base_training.replacement_format_inventories is None
-
-
-def test_init_warmed_up_is_the_base_recipe_restored_from_the_warmup():
-    config = compose_config(overrides=["preset=regen/init_warmed_up"])
-    base = compose_config(overrides=["preset=regen/base"])
-    assert config.experiment_name == "regen_init_warmed_up"
-    assert config.model.architecture.pretrained_ckpt_path == (
-        "outputs/regen/regen_replacement_warmup/model.pth"
-    )
-    assert config.model.architecture.initialization_ckpt_path == (
-        base.model.architecture.initialization_ckpt_path
-    )
-    assert list(config.model.trainable.components) == ["loras", "copy_gate", "frame_expand"]
-    assert config.data.tasks == base.data.tasks
-    assert config.trainer.name == "base"
+    # The document recipe keeps the detection validation and the full head set.
+    documents = compose_config(config_name="evaluate",
+                               overrides=["preset=regen/text_profile_ctc"])
+    _, _, document_training = args_from_config(documents)
+    assert document_training.replacement_validation == "detection"
+    assert document_training.replacement_format_inventories is None
 
 
 def test_replacement_validation_kind_is_validated():
     with pytest.raises(ValueError, match="replacement_validation"):
         args_from_config(compose_config(
             config_name="evaluate",
-            overrides=["preset=regen/base", "trainer.replacement_validation=gate"],
+            overrides=["preset=regen/text_profile_ctc",
+                       "trainer.replacement_validation=gate"],
         ))
 
 
@@ -386,7 +363,7 @@ def test_a_fresh_lora_checkpoint_is_refused_on_a_different_prior_stage():
 
 def test_fresh_loras_is_its_own_group_and_excludes_the_other_treatments():
     config = compose_config(
-        overrides=["preset=regen/base", "model/trainable=fresh_loras_heads"]
+        overrides=["preset=regen/replacement_warmup", "model/trainable=fresh_loras_heads"]
     )
     assert tuple(config.model.trainable.components) == (
         "fresh_loras",
@@ -413,14 +390,12 @@ def test_fresh_loras_detection_restarts_the_adapters_and_leaves_the_frames_alone
     torch.manual_seed(5)
     config = compose_config(
         overrides=[
-            "preset=regen/detection",
+            "preset=regen/replacement_warmup",
             "model/trainable=fresh_loras_copy_gate",
         ]
     )
     components = tuple(config.model.trainable.components)
     assert components == ("fresh_loras", "copy_gate")
-    _, _, training = args_from_config(config)
-    assert training.lambda_token == 0.0
 
     model = _lora_regen_model(components)
     inputs = torch.tensor([[2, 3, 4]])
@@ -658,7 +633,7 @@ def test_ctc_optimizer_gives_the_posterior_its_own_group():
 def test_ctc_reconstruction_checkpoint_restores_into_the_regen_base_trainable_set(
     tmp_path, variational
 ):
-    """The handoff: `preset=regen/base model.architecture.pretrained_ckpt_path=<ctc run>`.
+    """The handoff: a regen run with `model.architecture.pretrained_ckpt_path=<ctc run>`.
 
     The regen model is built without model/vae; a v3 checkpoint attaches the
     posterior frozen at load time, a v2 one attaches none, and both condition
@@ -703,13 +678,13 @@ def test_ctc_reconstruction_checkpoint_restores_into_the_regen_base_trainable_se
 def test_full_decoder_folds_a_trained_lora_checkpoint_before_training_the_dense_weights(
     tmp_path,
 ):
-    """The warmup extended to full fine-tuning: `preset=regen/init_warmed_up
-    model/trainable=full_decoder_heads`.
+    """The warmup extended to full fine-tuning: the warmup checkpoint restored
+    under `model/trainable=full_decoder_heads`.
 
     The factory restores an explicit-LoRA checkpoint before the fold, so the
     trained adapters -- not fresh zeros -- become part of the dense weights, the
-    way `preset=regen/base` folds the reconstruction import. The dense run's own
-    checkpoint restores after the fold, as a resume or an evaluation builds it.
+    way a reconstruction import is folded. The dense run's own checkpoint
+    restores after the fold, as a resume or an evaluation builds it.
     """
     from src.edit_regen.models.factory import trained_adapters_fold
 
@@ -755,37 +730,6 @@ def test_full_decoder_folds_a_trained_lora_checkpoint_before_training_the_dense_
 # --------------------------------------------------------------------------
 # The non-conditioned ablation: the same heads and objective, no profile stack.
 # --------------------------------------------------------------------------
-
-
-def test_naive_ctc_preset_is_the_base_recipe_without_a_profile_stack():
-    """Same v4 template data, objective and trainables as regen/base; no encoder,
-    projector, prefix or reconstruction adapter."""
-    config = compose_config(overrides=["preset=regen/naive_ctc"])
-    assert config.experiment_name == "regen_naive_ctc"
-    assert config.model.architecture.name == "non_conditioned_regen"
-    assert config.model.architecture.llm_name == "non_conditioned_regen_qwen3"
-    assert "encoder" not in config.model and "projector" not in config.model
-    assert "initialization_ckpt_path" not in config.model.architecture
-    assert config.data.tasks == ["template_profile_ignore_personas_v4_train"]
-    assert config.data.eval_tasks == ["template_profile_ignore_personas_v4_validation"]
-    assert tuple(config.model.trainable.components) == LORAS_HEADS
-    assert config.model.lora.rank == 64
-    assert config.trainer.name == "base"
-
-    model_args, _, training = args_from_config(config)
-    assert model_args.initialization_ckpt_path is None
-    assert model_args.upsample_factor == 2
-    assert training.trainer_class == "ProfileConditionedReGenTrainer"
-    assert training.output_dir == "outputs/regen/regen_naive_ctc"
-    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 0.1, 1.0)
-    assert training.replacement_validation == "detection"
-
-    components = component_configs_from_config(config)
-    assert components["profile_encoder_config"] is None
-    assert components["profile_projector_config"] is None
-    assert components["profile_vae_config"] is None
-    assert components["decoder_lora_config"].rank == 64
-    assert tuple(components["trainable_components_config"].components) == LORAS_HEADS
 
 
 def _naive_model(components=LORAS_HEADS):
@@ -941,7 +885,7 @@ SEPARATOR = 1
 
 
 def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row():
-    """Same objective and trainables as regen/base; the profile rides in input_ids,
+    """The single-pass CTC recipe with the profile in input_ids,
     so no encoder, projector or reconstruction adapter, and its own cache."""
     from src.edit_regen.data.registry import TASKS
 
@@ -951,10 +895,8 @@ def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row(
     assert config.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"
     assert "encoder" not in config.model and "projector" not in config.model
     assert "initialization_ckpt_path" not in config.model.architecture
-    assert config.data.tasks == ["template_profile_ignore_personas_v4_text_profile_train"]
-    assert config.data.eval_tasks == [
-        "template_profile_ignore_personas_v4_text_profile_validation"
-    ]
+    assert config.data.tasks == ["template_profile_en_train"]
+    assert config.data.eval_tasks == ["template_profile_en_validation"]
     # The text-conditioned run fine-tunes the dense decoder: with no adapters
     # to inject, the preset carries no LoRA group at all.
     assert tuple(config.model.trainable.components) == FULL_DECODER_HEADS
@@ -963,7 +905,7 @@ def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row(
 
     model_args, _, training = args_from_config(config)
     assert model_args.initialization_ckpt_path is None
-    assert model_args.upsample_factor == 2
+    assert model_args.upsample_factor == 10
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
     assert training.output_dir == "outputs/regen/regen_text_profile_ctc"
     assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 0.1, 1.0)
@@ -980,7 +922,9 @@ def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row(
 
     for task in (*config.data.tasks, *config.data.eval_tasks):
         assert TASKS[task]["_target_"].endswith(".CachedTextProfileTemplateDataset")
-        assert "--ignore-personas --text-profile" in TASKS[task]["precompute_command"]
+        # The build names its own directory, so the command carries no --output
+        # and no policy flag: the defaults are the mixture.
+        assert TASKS[task]["precompute_command"].endswith("--workers 64")
 
 
 def _text_model(components=LORAS_HEADS, separator=SEPARATOR):

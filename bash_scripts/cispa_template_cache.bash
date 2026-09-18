@@ -5,11 +5,13 @@
 #
 # CPU only. Submit it with, e.g.:
 #   sbatch --partition=wdr,xe8545 --nodes=1 --ntasks=1 --cpus-per-task=128 \
-#          --gres=none --time=2-00:00:00 --job-name=tmpl_v5 \
+#          --gres=none --time=2-00:00:00 --job-name=tmpl_v6 \
 #          bash_scripts/cispa_run.bash \
 #          /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train/bash_scripts/cispa_template_cache.bash \
-#          --workers 128 --ignore-personas --text-profile --upsample-factor 10 \
-#          --output data/profile_conditioned_templates/<name>
+#          --workers 128 --language all
+#
+# The build names its own directory from the options that differ from the
+# defaults, so `--output` is only needed to put a cache somewhere else.
 
 set -euo pipefail
 
