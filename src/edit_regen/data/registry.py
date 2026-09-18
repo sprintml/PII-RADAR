@@ -127,7 +127,14 @@ def instantiate_task(
     registry: Mapping[str, Mapping[str, Any]] | None = None,
     profile_prefix: bool = False,
 ):
-    """Instantiate one configured task with explicit sample-count precedence.
+    """Instantiate one configured task.
+
+    How many rows a task reads is part of what the task *is* -- a named slice
+    of a cache, like `template_profile_multilingual_300k_train` -- so the count
+    lives on the task entry and there is no run-level knob that rewrites it. A
+    caller that is sizing a cohort rather than naming a corpus passes
+    ``num_samples`` here: that is the held-out split under
+    ``data.eval_num_samples`` and the evaluation entry points, never training.
 
     ``profile_prefix`` asks a conditioned benchmark to prepend the drawn profile
     to the document in decoder tokens (the text-conditioned ReGen's layout).
@@ -141,11 +148,8 @@ def instantiate_task(
     except KeyError as error:
         raise ValueError(f"Dataset task {task_name!r} has no _target_") from error
 
-    global_num_samples = getattr(args, "num_samples", None)
     if num_samples is not None:
         config["num_samples"] = int(num_samples)
-    elif global_num_samples is not None:
-        config["num_samples"] = int(global_num_samples)
     if tokenizer is not None:
         config["tokenizer"] = tokenizer
     if encoder_tokenizer is not None:
@@ -153,6 +157,5 @@ def instantiate_task(
     if profile_prefix:
         config["profile_prefix"] = True
     return resolve_target(target)(args=args, **config)
-
 
 TASKS: Mapping[str, dict[str, Any]] = LazyTaskCatalog()

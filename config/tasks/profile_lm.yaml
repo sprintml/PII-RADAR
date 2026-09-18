@@ -37,3 +37,21 @@ profile_lm_mockaroo_validation:
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/mockaroo_profiles
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+
+# 2,048 rows from each subset for a wiring check (`data/profile_lm=ten_m_smoke`).
+# A sample count is part of what a task is, so it sits here rather than on the
+# group; the subsets are homogeneous streams, so the front of a split is a fair
+# slice.
+profile_lm_ours_train_smoke:
+  _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
+  cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/profiles
+  split: train
+  num_samples: 2048
+  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+
+profile_lm_mockaroo_train_smoke:
+  _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
+  cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/mockaroo_profiles
+  split: train
+  num_samples: 2048
+  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64

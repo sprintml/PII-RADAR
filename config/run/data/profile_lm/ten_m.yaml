@@ -7,7 +7,6 @@ name: profile_lm_ten_m
 tasks:
   - profile_lm_ours_train
   - profile_lm_mockaroo_train
-num_samples: null
 is_test: false
 pack_conversations: false
 eval_tasks:

@@ -313,7 +313,6 @@ class TextDataArguments:
     """Dataset selection shared by training and evaluation."""
 
     tasks: str | list[str] | None = None
-    num_samples: int | None = None
     eval_tasks: str | list[str] | None = None
     eval_num_samples: int | None = None
     is_test: bool = False
@@ -335,10 +334,6 @@ class TextDataArguments:
                 raise ValueError("data_args.tasks must contain non-empty task names")
         else:
             raise ValueError("data_args.tasks must be a task name or list of names")
-        if self.num_samples is not None:
-            if isinstance(self.num_samples, bool) or int(self.num_samples) < 0:
-                raise ValueError("num_samples must be a non-negative integer")
-            self.num_samples = int(self.num_samples)
         if self.eval_tasks is not None:
             if isinstance(self.eval_tasks, str):
                 if not self.eval_tasks.strip():

@@ -233,7 +233,6 @@ def evaluate_configured_profile_ddim(
 
     # Evaluation always consumes the configured held-out profile-pair task.
     data_args.tasks = data_args.eval_tasks
-    data_args.num_samples = int(num_samples) if num_samples is not None else None
     set_seed(int(seed))
     model, encoder_tokenizer = models.load_model_and_tokenizer(
         model_args,
@@ -247,6 +246,7 @@ def evaluate_configured_profile_ddim(
         encoder_tokenizer,
         mode=DataMode.VAE_PROFILE_DDIM,
         encoder_tokenizer=encoder_tokenizer,
+        num_samples=int(num_samples) if num_samples is not None else None,
     )
     records = bundle.dataset
     if not len(records):

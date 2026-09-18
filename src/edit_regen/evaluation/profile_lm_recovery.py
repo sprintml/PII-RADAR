@@ -181,7 +181,6 @@ def analyze_generated_shards(
     cpu_overrides = {"use_cpu": True} if not torch.cuda.is_available() else {}
     _, data_args, _ = args_from_config(config, **cpu_overrides)
     data_args.tasks = data_args.eval_tasks
-    data_args.num_samples = None
     data_args.is_test = True
     # The cache's own tokenizer: the same pinned SmolLM revision the rows
     # were built with, padding with `<|im_end|>` so pad and EOS stay

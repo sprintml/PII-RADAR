@@ -38,3 +38,37 @@ ten_m_profiles_mockaroo_validation:
   cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
+
+# Bounded reads of the same two subsets, for the groups that train on part of
+# the pool. A sample count is part of what a task is, so it sits here rather
+# than on the group: `_500k` is half a million rows from each subset, a million
+# profiles in all (`data/profile_pairs=one_m`), and `_smoke` is 2,048 for a
+# wiring check (`data/profile_pairs=ten_m_smoke`). Each subset is one
+# homogeneous stream, so the front of a split is a fair slice of it.
+ten_m_profiles_ours_train_500k:
+  _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
+  split: train
+  num_samples: 500000
+  precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
+
+ten_m_profiles_mockaroo_train_500k:
+  _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
+  split: train
+  num_samples: 500000
+  precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
+
+ten_m_profiles_ours_train_smoke:
+  _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/profiles
+  split: train
+  num_samples: 2048
+  precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
+
+ten_m_profiles_mockaroo_train_smoke:
+  _target_: src.edit_regen.data.profiles.pool.CachedPooledProfileDataset
+  cache_path: data/10M_profiles/cache/10M_profiles_full_address_v1_modernbert_enc_qwen3_0.6B_dec_profile_reconstruction/mockaroo_profiles
+  split: train
+  num_samples: 2048
+  precompute_command: bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64

@@ -255,10 +255,8 @@ def load_gate_dataset(data_args, tokenizer, encoder_tokenizer,
     from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
     from src.edit_regen.data.registry import instantiate_task
 
-    # Training sample limits must never silently change the benchmark identity.
-    benchmark_args = replace(data_args, num_samples=None)
     dataset = instantiate_task(
-        task, args=benchmark_args, tokenizer=tokenizer,
+        task, args=data_args, tokenizer=tokenizer,
         encoder_tokenizer=encoder_tokenizer, num_samples=num_samples,
         profile_prefix=profile_prefix,
     )

@@ -475,7 +475,6 @@ def build_configured_reference_cohort(
     cpu_overrides = {"use_cpu": True} if not torch.cuda.is_available() else {}
     _, data_args, _ = args_from_config(config, **cpu_overrides)
     data_args.tasks = data_args.eval_tasks
-    data_args.num_samples = None
     data_args.is_test = True
     # No model is loaded: the cohort is real profiles read out of the cache.
     tokenizer = load_profile_lm_tokenizer()
@@ -664,7 +663,6 @@ def evaluate_configured_profile_lm(
     # The reference cohort is the held-out split, read through the same cache
     # the run trained on.
     data_args.tasks = data_args.eval_tasks
-    data_args.num_samples = None
     data_args.is_test = True
     set_seed(int(seed))
     model, tokenizer = models.load_model_and_tokenizer(model_args, training_args)

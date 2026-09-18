@@ -1,13 +1,14 @@
 # @package data
 
-# The 10.67M-profile scronion pool: both subsets concatenated for training,
-# 50k profiles held out from each for evaluation.
+# `ten_m` over half a million rows of each subset -- a million profiles --
+# instead of the whole 10.67M pool. 50k profiles are held out from each subset
+# for evaluation, as there. The counts are on the tasks, because a count is
+# part of what a task is (`config/tasks/ten_m_profiles.yaml`).
 
 name: one_m_profiles
 tasks:
-  - ten_m_profiles_ours_train
-  - ten_m_profiles_mockaroo_train
-num_samples: 500000
+  - ten_m_profiles_ours_train_500k
+  - ten_m_profiles_mockaroo_train_500k
 is_test: false
 pack_conversations: false
 

@@ -71,7 +71,16 @@ def build_dataset(
     encoder_tokenizer: PreTrainedTokenizerBase | None = None,
     *,
     catalog=None,
+    num_samples: int | None = None,
 ) -> ConcatDataset:
+    """Concatenate the configured tasks, each at the size the task names.
+
+    ``num_samples`` is for a caller sizing a *cohort* -- the held-out split
+    under ``data.eval_num_samples``, an evaluation entry point's own cap -- and
+    it applies per task, so a cohort drawn from several tasks keeps the
+    corpus's mixture. Training never passes it: a training task's size is on
+    the task entry, where it is part of the corpus's identity.
+    """
     catalog = TASKS if catalog is None else catalog
     datasets = [
         instantiate_task(
@@ -80,6 +89,7 @@ def build_dataset(
             tokenizer=tokenizer,
             encoder_tokenizer=encoder_tokenizer,
             registry=catalog,
+            num_samples=num_samples,
         )
         for name in task_names(args, catalog=catalog)
     ]
@@ -124,6 +134,7 @@ def build_data_bundle(
     catalog=None,
     upsample_factor: int | None = None,
     profile_prefix: bool = False,
+    num_samples: int | None = None,
 ) -> DataBundle:
     """Build a configured dataset and the collator for its explicit contract.
 
@@ -132,7 +143,9 @@ def build_data_bundle(
     cache records the widest factor any of its edits needs. ``profile_prefix``
     is whether the model reads the target profile as tokens of the row itself;
     a paired cache must have been built the same way, or the profile would be
-    trained as document (or the document read as profile).
+    trained as document (or the document read as profile). ``num_samples`` caps
+    each task, for a caller building a cohort rather than naming a corpus (see
+    :func:`build_dataset`).
     """
     catalog = TASKS if catalog is None else catalog
     try:
@@ -152,6 +165,7 @@ def build_data_bundle(
         tokenizer=None if mode is DataMode.VAE_PROFILE_DDIM else tokenizer,
         encoder_tokenizer=encoder_tokenizer,
         catalog=catalog,
+        num_samples=num_samples,
     )
     children = getattr(dataset, "datasets", (dataset,))
     edit_span_children = [

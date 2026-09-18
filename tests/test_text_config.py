@@ -46,13 +46,13 @@ def test_args_from_config_and_cli_precedence(tmp_path):
             VAE,
             f"trainer.output_dir={tmp_path}",
             "trainer.learning_rate=0.5",
-            "data.num_samples=512",
+            "data.eval_num_samples=512",
             "trainer.report_to=none",
         ]
     )
     _, data, training = parse_args(config, save_config=False)
     assert training.learning_rate == pytest.approx(0.5)
-    assert data.num_samples == 512
+    assert data.eval_num_samples == 512
     assert training.output_dir == str(tmp_path)
 
 
@@ -97,7 +97,11 @@ def test_orthogonal_groups_compose_on_top_of_a_preset():
     assert experiment_name(config) == (
         "profile_reconstruction_vae_modernbert_pretrained_bidirectional"
     )
-    assert data.num_samples == 2048
+    # The smoke group swaps in the 2,048-row tasks; the count is theirs.
+    assert data.tasks == [
+        "ten_m_profiles_ours_train_smoke",
+        "ten_m_profiles_mockaroo_train_smoke",
+    ]
     assert data.eval_num_samples == 256
     assert training.learning_rate == pytest.approx(1e-5)
     assert training.trainer_class == "VAEProfileEncodingTrainer"
@@ -151,7 +155,10 @@ def test_profile_projector_config_and_profile_run_are_explicit():
     assert projector_config == ProfileProjectorConfig(intermediate_dim=64)
     model, data, training = args_from_config(config)
     assert model.llm_name == "profile_encoding_qwen3"
-    assert data.tasks == ["ten_m_profiles_ours_train", "ten_m_profiles_mockaroo_train"]
+    assert data.tasks == [
+        "ten_m_profiles_ours_train_smoke",
+        "ten_m_profiles_mockaroo_train_smoke",
+    ]
     assert training.trainer_class == "ProfileEncodingTrainer"
 
 
@@ -289,7 +296,7 @@ def test_every_preset_composes_and_materializes(preset):
     [
         ("num_train_epochs=5", "trainer.num_train_epochs"),
         ("max_steps=100", "trainer.max_steps"),
-        ("num_samples=10", "data.num_samples"),
+        ("eval_num_samples=10", "data.eval_num_samples"),
         ("lerning_rate=1e-5", "trainer.learning_rate"),
         ("hidden_dim=64", "model.encoder.hidden_dim"),
     ],

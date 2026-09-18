@@ -22,3 +22,14 @@ replacement_warmup_validation:
   cache_path: data/replacement_warmup/ten_m_pairs_v3
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64
+
+# The first million pairs. A sample count is part of what a task is, so it sits
+# here rather than on the group that selects the task
+# (`data/conditioned=replacement_one_m`). The cache is one homogeneous stream,
+# so the front of the split is a fair million.
+replacement_warmup_train_one_m:
+  _target_: src.edit_regen.data.replacement_warmup.CachedReplacementWarmupDataset
+  cache_path: data/replacement_warmup/ten_m_pairs_v3
+  split: train
+  num_samples: 1000000
+  precompute_command: bash bash_scripts/regen/precompute_replacement_warmup.bash --workers 64

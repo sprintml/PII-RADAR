@@ -93,12 +93,7 @@ def _get_trainer(
     if data_mode is DataMode.VAE_PROFILE_DDIM:
         if data_args.eval_tasks is None:
             raise ValueError("VAEProfileDDIMTrainer requires data_args.eval_tasks")
-        eval_args = replace(
-            data_args,
-            tasks=data_args.eval_tasks,
-            num_samples=None,
-            is_test=True,
-        )
+        eval_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
         full_eval_dataset = build_data_bundle(
             data_args=eval_args,
             tokenizer=tokenizer,
@@ -154,9 +149,7 @@ def _attach_replacement_validation(
             "The replacement recipe validates on its paired split; set "
             "data.eval_tasks (data/conditioned=natural_500k does)"
         )
-    paired_args = replace(
-        data_args, tasks=data_args.eval_tasks, num_samples=None, is_test=True
-    )
+    paired_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
     paired = build_data_bundle(
         data_args=paired_args,
         tokenizer=tokenizer,
@@ -260,14 +253,12 @@ def _profile_lm_eval_dataset(data_args, tokenizer):
     """
     if not data_args.eval_tasks:
         raise ValueError("ProfileLMTrainer requires data_args.eval_tasks")
-    eval_args = replace(
-        data_args,
-        tasks=data_args.eval_tasks,
-        num_samples=data_args.eval_num_samples,
-        is_test=True,
-    )
+    eval_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
     return build_data_bundle(
-        data_args=eval_args, tokenizer=tokenizer, mode=DataMode.TEXT
+        data_args=eval_args,
+        tokenizer=tokenizer,
+        mode=DataMode.TEXT,
+        num_samples=data_args.eval_num_samples,
     ).dataset
 
 

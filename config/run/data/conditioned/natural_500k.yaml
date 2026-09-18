@@ -6,7 +6,6 @@
 name: natural_profile_conditioned_500k
 tasks:
   - natural_profile_conditioned_500k_train
-num_samples: null
 is_test: false
 pack_conversations: false
 eval_tasks:

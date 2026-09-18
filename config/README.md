@@ -6,7 +6,7 @@ Every setting lives under one of three names:
 | --- | --- | --- |
 | `model` | what is built — architecture, backbone, and each adapter | `model.encoder.hidden_dim=768` |
 | `trainer` | how it is optimized — the recipe | `trainer.learning_rate=3e-5` |
-| `data` | what it is trained on | `data.num_samples=1000` |
+| `data` | what it is trained on | `data/conditioned=templates_multilingual_300k` |
 
 A **preset** bundles one complete choice of all three, plus the adapters that
 choice needs. `train.yaml` defaults to `preset: profile_reconstruction/vae`;
@@ -102,7 +102,8 @@ Did you mean 'trainer.num_train_epochs'?
 | logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |
-| training rows | `data.num_samples`, `data.eval_num_samples` |
+| training rows | the task entry's `num_samples` in `config/tasks/` |
+| held-out rows scored | `data.eval_num_samples` |
 | dataset tasks | `data.tasks`, `data.eval_tasks` |
 | sampled canvas width | `data.canvas_max_length`, `data.full_canvas_probability` |
 | encoder size | `model.encoder.hidden_dim`, `model.encoder.depth` |
@@ -223,11 +224,11 @@ bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 `preset=regen/text_profile_ctc_multilingual_300k` is that run over 300,000 of
 the cache's 2,477,661 rows -- the same cache, read at a stride, so no second
 build. The stride is the point: the rows are written in source order, all of
-OpenPII and then all of Privasis-Zero, so the plain `data.num_samples` prefix
-would give 300k documents that are 100% OpenPII and 12% English, while the
-stride holds the corpus split (52/48) and every language's share to within a
-twentieth of a point. `even_stride: true` on the task is what asks for it;
-`data.num_samples` stays a prefix everywhere else, so no existing run moves.
+OpenPII and then all of Privasis-Zero, so a plain prefix of 300k would be 100%
+OpenPII and 12% English, while the stride holds the corpus split (52/48) and
+every language's share to within a twentieth of a point. `even_stride: true` on
+the task is what asks for it; a count is a prefix everywhere else, which is
+what a homogeneous cache wants.
 
 ```bash
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_300k
@@ -629,6 +630,7 @@ config/
 │   │   └── ddim/{base,deterministic}.yaml
 │   └── data/
 │       ├── profile_pairs/{ten_m,ten_m_ddim,ten_m_sampled_canvas,ten_m_smoke,one_m}.yaml
+│       │                       # the bounded ones name bounded tasks, not a cap
 │       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
 │       └── conditioned/{natural_500k,templates_en,templates_multilingual,
 │                        templates_multilingual_300k,
@@ -668,13 +670,26 @@ defaults:
   - _self_
 
 name: privasis_profile_pairs_tiny
-num_samples: 512
+eval_num_samples: 512
 ```
 
 Same pattern for trainer recipes: a new schedule for ReGen belongs under
 `run/trainer/regen/`; a recipe for another architecture gets its own family
 directory, inheriting `/trainer/_common`. Add an entry to `tasks/` only when a
-dataset constructor, path, or split is new.
+dataset constructor, path, split, or **size** is new.
+
+Size is the one to watch, because a data group cannot set it: there is no
+`data.num_samples`. How many rows a task reads is part of what that task is --
+`template_profile_multilingual_300k_train` is a corpus, not a cap on one -- so
+the count lives on the task entry in `tasks/`, and a group that wants a smaller
+slice names a smaller task. That is why `ten_m_smoke` lists
+`ten_m_profiles_ours_train_smoke` rather than capping `ten_m_profiles_ours_train`:
+the 2,048 rows belong to the task, and no run can quietly retrain a named
+corpus at another size.
+
+`data.eval_num_samples` is the exception, and a different thing: it caps the
+*held-out cohort* per eval task, which is a choice about how long validation
+takes rather than about what corpus was trained on.
 
 A new preset lists the groups it selects, `@package _global_`, with additions
 before any `override` entries:
