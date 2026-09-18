@@ -111,7 +111,12 @@ RELEASES: dict[str, Release] = {
         Release(
             revision="lora_rank64",
             run="regen_text_profile_ctc_multilingual_300k_lora",
-            description="the same mixture and budget with rank-64 LoRA adapters instead of a dense decoder",
+            description="the same mixture and budget on rank-64 LoRA adapters, copy and edit losses at 0.1",
+        ),
+        Release(
+            revision="lora_eq",
+            run="regen_mult_300k_lora_eq",
+            description="the rank-64 LoRA run with the copy and edit losses weighted 1.0, not 0.1",
         ),
     )
 }
