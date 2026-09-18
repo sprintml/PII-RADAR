@@ -89,3 +89,12 @@ template_profile_multilingual_300k_train:
   num_samples: 300000
   even_stride: true
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+
+
+template_profile_en_300k_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
+  split: train
+  num_samples: 300000
+  even_stride: true
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language en

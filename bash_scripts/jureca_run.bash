@@ -6,7 +6,7 @@
 # Usage:
 #   sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=regen/text_profile_ctc [args...]
 
-#SBATCH --account=hai_1368
+#SBATCH --account=hai_1372
 #SBATCH --partition=dc-hwai
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=1

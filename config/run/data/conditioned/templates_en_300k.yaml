@@ -1,0 +1,15 @@
+# @package data
+
+# `templates_en` at 300,000 training rows from the same English v7 cache.
+# An even stride preserves the source mixture across the cache.
+#
+# The cap and stride live on the task (`config/tasks/template_profiles.yaml`).
+# Validation is the whole held-out English split, as for the full run.
+name: template_profile_en_300k
+tasks:
+  - template_profile_en_300k_train
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_en_validation
+eval_num_samples: null
