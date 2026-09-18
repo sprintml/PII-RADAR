@@ -113,7 +113,8 @@ the evaluator's `experiment_name=`, `preset=` and `evaluation.target_ckpt_path=`
 versions are compared by name rather than by retyped paths. A row ships ReGen's model card unless it
 names its own, since an export is a build under evaluation until it is published.
 `python -m src.edit_regen.hub.export --help` lists the defaults. `scripts/regen_demo.py
---sample-profile` runs one document through the export.
+--sample-profile` runs one document through the export, and `--revision <name>` runs it through any
+registered build, which is the quickest way to see two of them on the same document.
 
 ## Paper figures and tables
 
