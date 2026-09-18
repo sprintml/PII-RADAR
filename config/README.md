@@ -294,25 +294,40 @@ python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 
-# Detection over a threshold grid, on the validation task only.
+# Detection on the validation task, which is also where a threshold is chosen.
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+
+# Narrow the grid when only a few thresholds are wanted; 0.5 is always added.
+python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
-  'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
+  'evaluation.thresholds=[0.25,0.35,0.65,0.75]'
 ```
 
 `bash_scripts/regen_detection_multigpu.bash experiment_name=<run>` runs the
-whole sweep, one task per allocated GPU. A threshold grid is rejected on any
-task but English validation; the frozen 10k holdout runs at 0.5, or at a
-threshold selected on validation and passed as `evaluation.selection_json`,
-over all 10,000 records. `evaluation.tasks` defaults to the five transfer
-benchmarks and also accepts the three AI4Privacy tasks (English validation,
-the frozen English 10k holdout, and the six-language validation set);
-`phase=detection` reports a fixed threshold on all of them and selects on none.
-Every task writes `<task>_<phase>_metrics.json` under `evaluation.output_dir`:
-per-threshold precision, recall, F1 and token FPR, per-type recall over the
-targeted PII, per-type edit rates over the PII the editor copies, and the
-checkpoint's path, SHA-256 and metadata.
+whole sweep, one task per allocated GPU. Every task records the full
+copy-threshold grid (`evaluation.thresholds: null` →
+`gate.DETECTION_THRESHOLDS`, 23 points sampled finer at the saturated ends):
+the threshold is a comparison against gate probabilities the forward pass has
+already produced, so the sweep is one broadcast axis and costs seconds per
+benchmark, and no recall is reported without the curve that says whether it is
+the model or the threshold. What stays restricted is *selection* — a threshold
+is chosen on English validation alone, under `phase=gate`, and reaches the
+frozen 10k holdout only as `evaluation.selection_json`. `evaluation.tasks`
+defaults to the five transfer benchmarks and also accepts the three AI4Privacy
+tasks (English validation, the frozen English 10k holdout, and the six-language
+validation set); `phase=detection` selects on none of them. Every task writes
+`<task>_<phase>_metrics.json` under `evaluation.output_dir`: per-threshold
+precision, recall, F1, token FPR, per-type recall over the targeted PII and
+per-type edit rates over the PII the editor copies, plus the checkpoint's path,
+SHA-256 and metadata.
+
+Read the sweep with `fpr` beside `f1`. The top of the grid is an all-edit
+classifier — it covers every PII, and the containment rule charges it a false
+positive only on documents annotating nothing — so on a PII-dense benchmark it
+is the F1 maximum and a failed detector. `gate.eligible_thresholds` is the
+bound both the in-loop checkpoint selector and the offline one apply.
 
 ### Documents with nothing to rewrite
 

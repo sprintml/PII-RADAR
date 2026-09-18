@@ -32,8 +32,11 @@ from torch.utils.data import DataLoader, Subset
 from transformers import TrainerCallback
 
 from src.edit_regen.evaluation.regen.gate import (
+    DEGENERATE_FPR,
+    DEGENERATE_RECALL,
     MODEL_INPUT_KEYS,
     VALIDATION_TASK,
+    eligible_thresholds,
     evaluate_gate_model,
     load_gate_dataset,
 )
@@ -45,10 +48,9 @@ from src.edit_regen.trainer.reporting import (
     replacement_validation_logs,
 )
 
-# An all-edit classifier can score well on a PII-dense benchmark. It is still a
-# failed detector and must never replace a useful checkpoint.
-DEGENERATE_FPR = 0.98
-DEGENERATE_RECALL = 0.005
+# What counts as a degenerate gate is a property of the metric, so it is
+# defined once beside the scoring (gate.DEGENERATE_FPR/DEGENERATE_RECALL) and
+# the checkpoint selector here reads the same bound the offline selector does.
 EMPTY_REPLACEMENT_FRACTION = 0.98
 # Grace periods: a transient collapse in the first few hundred steps of a
 # one-epoch run is not worth warning about.
@@ -282,10 +284,7 @@ class ReplacementValidationCallback(TrainerCallback):
             "gate_degenerate_at_fixed_threshold": gate_collapsed,
             "replacement_all_empty": empty_replacements,
         }
-        eligible = [
-            row for row in result["thresholds"]
-            if row["fpr"] < DEGENERATE_FPR and row["recall"] > DEGENERATE_RECALL
-        ]
+        eligible = eligible_thresholds(result["thresholds"])
         result["health"] = self.last_health
         result["eligible_for_detection_selection"] = bool(eligible)
         with (root / "validation.jsonl").open("a") as handle:
@@ -343,8 +342,6 @@ class ReplacementValidationCallback(TrainerCallback):
 
 __all__ = [
     "CONSECUTIVE_BAD_VALIDATIONS",
-    "DEGENERATE_FPR",
-    "DEGENERATE_RECALL",
     "EMPTY_REPLACEMENT_FRACTION",
     "MONITOR_THRESHOLDS",
     "ReplacementValidationCallback",

@@ -24,6 +24,11 @@ false negative and one mistake should be charged once.
 
 ``fpr`` and ``off_target_edit_rate`` have no span reading -- there is no such
 thing as a negative span -- and stay rates over copy-target *tokens*.
+
+Every metric is computed at each of a grid of copy thresholds in the same pass.
+The gate emits a probability per token, so a threshold is a comparison against
+scores the forward pass already produced: the whole sweep, per aggregate and
+per PII type, is one broadcast axis and costs a few seconds per benchmark.
 """
 
 from __future__ import annotations
@@ -59,6 +64,26 @@ DETECTION_TASKS = (
 AI4PRIVACY_TASKS = (VALIDATION_TASK, HOLDOUT_TASK, MULTILINGUAL_TASK)
 DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
 MODEL_INPUT_KEYS = {"input_ids", "attention_mask"}
+# The copy-threshold grid every detection run records. One forward pass scores
+# all of it -- the threshold is a broadcast axis over gate probabilities the
+# model has already produced, about ten seconds of accumulation per 10,000
+# documents against a backbone pass that dominates by orders of magnitude -- so
+# there is no reason to report a recall without the curve that says whether it
+# is a property of the model or of where 0.5 happens to fall. The ends are
+# sampled finer than the middle because a trained gate saturates: p(copy) piles
+# up against 0 and 1, so the trade-off that barely moves from 0.4 to 0.6 lives
+# inside 0.95 to 1.
+DETECTION_THRESHOLDS = (
+    0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5,
+    0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.98, 0.99,
+)
+# An all-edit classifier can score well on a PII-dense benchmark, and over a
+# wide grid it is also the F1 maximum: mark every token and every PII is
+# covered, while the containment rule charges a false positive only on the
+# documents annotating nothing at all. `fpr` is what tells a detector from a
+# constant, so anything reading the grid for a best threshold reads it first.
+DEGENERATE_FPR = 0.98
+DEGENERATE_RECALL = 0.005
 
 
 def gate_rates(
@@ -105,14 +130,37 @@ def validate_thresholds(thresholds: Sequence[float]) -> tuple[float, ...]:
     return values
 
 
+def eligible_thresholds(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows of a sweep that describe a detector rather than a constant.
+
+    At the top of the grid the gate edits every token: every PII is covered, so
+    recall is 1, and under the containment rule the only false positives left
+    are documents annotating no PII at all -- which on a PII-dense benchmark
+    makes the degenerate end the F1 maximum. At the bottom it edits nothing and
+    is perfectly specific. Both are excluded here rather than at each call site,
+    so the in-loop monitor and the offline selector agree on what is reportable.
+    """
+    return [
+        row
+        for row in rows
+        if row["fpr"] < DEGENERATE_FPR and row["recall"] > DEGENERATE_RECALL
+    ]
+
+
 def select_validation_threshold(result: dict[str, Any]) -> dict[str, Any]:
     """Choose the reported threshold, on the validation task only."""
     if result.get("dataset", {}).get("task") != VALIDATION_TASK:
         raise ValueError("Threshold selection is restricted to English validation")
+    rows = eligible_thresholds(result["thresholds"])
+    if not rows:
+        raise ValueError(
+            "Every copy threshold in this sweep produced a degenerate gate; "
+            "there is no threshold to select"
+        )
     # F1 balances precision and recall; break exact ties by specificity, then
     # distance from the conventional threshold for deterministic selection.
     return max(
-        result["thresholds"],
+        rows,
         key=lambda r: (r["f1"], -r["fpr"], -abs(r["copy_threshold"] - 0.5)),
     )
 
@@ -409,11 +457,15 @@ def load_gate_dataset(data_args, tokenizer,
 
 __all__ = [
     "AI4PRIVACY_TASKS",
+    "DEGENERATE_FPR",
+    "DEGENERATE_RECALL",
     "DETECTION_ELIGIBLE_TASKS",
     "DETECTION_TASKS",
+    "DETECTION_THRESHOLDS",
     "HOLDOUT_TASK",
     "MULTILINGUAL_TASK",
     "VALIDATION_TASK",
+    "eligible_thresholds",
     "evaluate_gate_model",
     "gate_rates",
     "load_gate_dataset",

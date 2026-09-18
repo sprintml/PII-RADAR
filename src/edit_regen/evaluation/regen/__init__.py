@@ -10,10 +10,13 @@ signal, not a benchmark.
     python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
         evaluation.phase=detection evaluation.target_ckpt_path=...
 
-``phase=detection`` scores the transfer benchmarks, or the tasks named, at a
-fixed threshold; ``phase=gate`` scores one AI4Privacy task over a threshold
-grid and selects a threshold on English validation only. Every task writes its
-own ``<task>_<phase>_metrics.json``.
+``phase=detection`` scores the transfer benchmarks, or the tasks named;
+``phase=gate`` scores one AI4Privacy task and selects a threshold on English
+validation only. Both record the whole copy-threshold grid -- the sweep is a
+broadcast axis over probabilities the same forward pass produced -- so every
+aggregate and every per-type recall is a curve rather than one number, and only
+selection is restricted. Every task writes its own
+``<task>_<phase>_metrics.json``.
 """
 
 from __future__ import annotations
@@ -24,11 +27,15 @@ from typing import Any
 
 _EXPORTS = {
     "AI4PRIVACY_TASKS": ".gate",
+    "DEGENERATE_FPR": ".gate",
+    "DEGENERATE_RECALL": ".gate",
     "DETECTION_ELIGIBLE_TASKS": ".gate",
     "DETECTION_TASKS": ".gate",
+    "DETECTION_THRESHOLDS": ".gate",
     "HOLDOUT_TASK": ".gate",
     "MULTILINGUAL_TASK": ".gate",
     "VALIDATION_TASK": ".gate",
+    "eligible_thresholds": ".gate",
     "evaluate_gate_model": ".gate",
     "gate_rates": ".gate",
     "load_gate_dataset": ".gate",

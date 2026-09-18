@@ -14,6 +14,7 @@ from src.edit_regen.evaluation.regen.detection import (
     DETECTION_PHASES,
     evaluate_detection_phase,
 )
+from src.edit_regen.evaluation.regen.gate import DETECTION_THRESHOLDS
 
 
 def _optional(options, name: str, cast):
@@ -107,7 +108,13 @@ def _evaluate_regen(config: DictConfig, options, *, checkpoint: str | None) -> P
             if options.get("tasks") is not None
             else None
         ),
-        thresholds=[float(value) for value in options.get("thresholds", [0.5])],
+        # Null means the standard grid, so a curve is the default artifact and
+        # naming a threshold is what takes an override, not the other way round.
+        thresholds=(
+            [float(value) for value in options.thresholds]
+            if options.get("thresholds") is not None
+            else DETECTION_THRESHOLDS
+        ),
         selection_json=_optional(options, "selection_json", str),
         num_samples=_optional(options, "num_samples", int),
         batch_size=int(options.batch_size),

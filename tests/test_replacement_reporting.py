@@ -11,11 +11,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.trainer.replacement_callbacks import (
-    DEGENERATE_FPR,
-    DEGENERATE_RECALL,
-    ReplacementValidationCallback,
-)
+from src.edit_regen.evaluation.regen.gate import DEGENERATE_FPR, DEGENERATE_RECALL
+from src.edit_regen.trainer.replacement_callbacks import ReplacementValidationCallback
 from src.edit_regen.trainer.reporting import (
     ReGenReportBatch,
     ReGenReportingStrategy,

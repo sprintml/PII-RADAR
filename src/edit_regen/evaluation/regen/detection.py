@@ -2,18 +2,20 @@
 
 Detection benchmarks annotate spans, not aligned alternative profiles, so the
 gate metrics are the only ones measured; nothing here decodes what the editor
-would write. Three rules are load bearing and are enforced here rather than
-left to the caller:
+would write. Two rules are load bearing and are enforced here rather than left
+to the caller:
 
-* A threshold grid is only computed on the AI4Privacy English validation task.
-* The frozen 10k holdout runs at 0.5, or at a threshold already selected on
-  validation and frozen into a selection artifact, over all 10,000 records.
-* Selection is never computed on a holdout or on the transfer benchmarks.
+* Every task records the whole threshold grid. One forward pass scores all of
+  it, and a recall that comes without its curve cannot be told apart from a
+  threshold that happens to suit one corpus.
+* Selection is never computed on a holdout or on the transfer benchmarks. It
+  runs on the AI4Privacy English validation task under ``phase=gate``, and
+  reaches any other task only as a frozen ``selection_json``.
 
-``phase=detection`` scores the transfer benchmarks by default and the
-AI4Privacy tasks when they are named, so one fixed-threshold sweep can cover
-every corpus. The rules above still hold there: it reports 0.5, or a threshold
-carried in from a selection artifact, and selects nothing itself.
+Recording a sweep is not selecting on it, which is what keeps the second rule
+true while the first one holds: ``select_validation_threshold`` refuses any
+task but English validation, and ``phase=detection`` never calls it, so a curve
+on the holdout cannot quietly become a threshold chosen on the holdout.
 """
 
 from __future__ import annotations
@@ -156,20 +158,19 @@ def _write_result(path: Path, result: dict[str, Any]) -> None:
 
 
 def _resolve_thresholds(
-    *, task: str, thresholds: Sequence[float], selection: dict[str, Any] | None,
+    *, thresholds: Sequence[float], selection: dict[str, Any] | None,
 ) -> tuple[float, ...]:
-    """Apply the selection rules that keep the holdout honest."""
-    values = validate_thresholds(thresholds)
+    """The grid to score, always holding the thresholds a reader will look for.
+
+    0.5 is in every sweep because it is what the fixed-threshold tables and the
+    plots read, and a carried-in selection adds its own so the artifact can be
+    read at the threshold it was run under without interpolating.
+    """
+    values = set(validate_thresholds(thresholds))
+    values.add(0.5)
     if selection is not None:
-        selected = select_validation_threshold(selection)["copy_threshold"]
-        return tuple(sorted({0.5, selected}))
-    if task != VALIDATION_TASK and values != (0.5,):
-        raise ValueError(
-            f"A threshold grid is only defensible on {VALIDATION_TASK}; use "
-            "evaluation.selection_json to carry a validation-selected "
-            "threshold onto another task."
-        )
-    return values
+        values.add(select_validation_threshold(selection)["copy_threshold"])
+    return tuple(sorted(values))
 
 
 def _verify_selection(
@@ -212,11 +213,6 @@ def evaluate_detection_phase(
         unknown = sorted(set(requested) - set(DETECTION_ELIGIBLE_TASKS))
         if unknown:
             raise ValueError(f"Unknown detection tasks: {unknown}")
-        if validate_thresholds(thresholds) != (0.5,):
-            raise ValueError(
-                "The detection benchmarks report a fixed threshold; selection "
-                f"belongs on {VALIDATION_TASK} under phase=gate."
-            )
     else:
         requested = (dataset_task or VALIDATION_TASK,)
         if requested[0] not in {VALIDATION_TASK, HOLDOUT_TASK}:
@@ -259,9 +255,7 @@ def evaluate_detection_phase(
     root = Path(output_dir)
     written: list[Path] = []
     for task in requested:
-        resolved = _resolve_thresholds(
-            task=task, thresholds=thresholds, selection=selection
-        )
+        resolved = _resolve_thresholds(thresholds=thresholds, selection=selection)
         dataset, collator = load_gate_dataset(
             data_args, tokenizer, task=task,
             num_samples=num_samples,
@@ -295,9 +289,17 @@ def evaluate_detection_phase(
             "hydra_overrides": _hydra_overrides(),
         })
         if phase == "gate" and task == VALIDATION_TASK and selection is None:
-            result["selected_threshold"] = select_validation_threshold(result)[
-                "copy_threshold"
-            ]
+            try:
+                result["selected_threshold"] = select_validation_threshold(result)[
+                    "copy_threshold"
+                ]
+            except ValueError:
+                # Every threshold in the sweep produced a constant classifier.
+                # The sweep is the evidence for that, so it is written and the
+                # null says no threshold was selectable -- raising here would
+                # discard a finished GPU run to report what the artifact
+                # already shows.
+                result["selected_threshold"] = None
         if selection is not None:
             result["selected_threshold"] = select_validation_threshold(selection)[
                 "copy_threshold"

@@ -293,3 +293,94 @@ def test_gate_scoring_counts_whole_pii_and_spurious_runs():
     types = row["pii_type_metrics"]["EMAIL"]
     assert (types["true_positives"], types["false_negatives"]) == (1, 1)
     assert types["edit_count"] == 2 and types["sample_count"] == 2
+
+
+def test_the_sweep_scores_every_type_at_every_threshold():
+    """One pass, one row per threshold, per-type recall inside each of them.
+
+    The same two documents as above. Below the gate's own probabilities nothing
+    is marked and both EMAIL are missed; above them everything is marked, so
+    both are found -- and that upper end is exactly the constant classifier the
+    eligibility rule exists to keep out of a selection.
+    """
+    from src.edit_regen.evaluation.regen.gate import (
+        eligible_thresholds,
+        evaluate_gate_model,
+    )
+
+    copy_id = _GateStub.copy_token_id
+    dataset = [
+        {
+            "input_ids": [1, 2, 3],
+            "labels": [copy_id, 2, copy_id],
+            "pii_positions": {"EMAIL": [1]},
+            "pii_spans": {"EMAIL": [[1]]},
+        },
+    ]
+    # p(copy) is sigmoid(3) ~ 0.953 on the copy tokens, sigmoid(-3) ~ 0.047 on
+    # the edit one, so 0.01 marks nothing and 0.99 marks everything.
+    logits = torch.tensor([[[3.0], [-3.0], [3.0]]])
+
+    result = evaluate_gate_model(
+        model=_GateStub(logits), dataset=dataset, collator=_PassthroughCollator(),
+        device="cpu", batch_size=1, show_progress=False,
+        thresholds=(0.01, 0.5, 0.99),
+    )
+    rows = {row["copy_threshold"]: row for row in result["thresholds"]}
+    assert sorted(rows) == [0.01, 0.5, 0.99]
+    assert [rows[t]["recall"] for t in (0.01, 0.5, 0.99)] == [0.0, 1.0, 1.0]
+    # Per-type recall is swept too, not just the aggregate.
+    assert [rows[t]["pii_type_metrics"]["EMAIL"]["recall"] for t in (0.01, 0.5)] == [
+        0.0,
+        1.0,
+    ]
+    # At 0.99 the gate edits both copy tokens as well: recall is 1 because the
+    # classifier is constant, which is what `fpr` is there to say.
+    assert rows[0.99]["fpr"] == 1.0
+    assert rows[0.5]["fpr"] == 0.0
+    assert [row["copy_threshold"] for row in eligible_thresholds(rows.values())] == [
+        0.5
+    ]
+
+
+def test_selection_refuses_a_sweep_with_no_usable_threshold():
+    from src.edit_regen.evaluation.regen.gate import (
+        VALIDATION_TASK,
+        select_validation_threshold,
+    )
+
+    def row(threshold, recall, fpr):
+        return {"copy_threshold": threshold, "recall": recall, "fpr": fpr, "f1": 0.9}
+
+    # The all-edit end wins on f1 over a wide grid, so it has to be excluded
+    # before the maximum is taken rather than after.
+    result = {
+        "dataset": {"task": VALIDATION_TASK},
+        "thresholds": [row(0.5, 0.6, 0.02), row(0.99, 1.0, 0.99)],
+    }
+    assert select_validation_threshold(result)["copy_threshold"] == 0.5
+    result["thresholds"] = [row(0.99, 1.0, 0.99), row(0.01, 0.0, 0.0)]
+    with pytest.raises(ValueError, match="degenerate"):
+        select_validation_threshold(result)
+
+
+def test_every_task_records_the_grid_and_always_holds_the_fixed_threshold():
+    """Recording a curve on a holdout is not selecting a threshold on it."""
+    from src.edit_regen.evaluation.regen.detection import _resolve_thresholds
+
+    assert _resolve_thresholds(thresholds=(0.25, 0.75), selection=None) == (
+        0.25,
+        0.5,
+        0.75,
+    )
+    selection = {
+        "dataset": {"task": "ai4privacy_pii_masking_300k_english_validation"},
+        "thresholds": [
+            {"copy_threshold": 0.35, "recall": 0.6, "fpr": 0.02, "f1": 0.7}
+        ],
+    }
+    assert _resolve_thresholds(thresholds=(0.9,), selection=selection) == (
+        0.35,
+        0.5,
+        0.9,
+    )

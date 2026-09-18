@@ -9,6 +9,8 @@ from typing import Any, Protocol, TypeVar
 import torch
 from torch import Tensor
 
+from src.edit_regen.evaluation.regen.gate import eligible_thresholds
+
 
 @dataclass(frozen=True)
 class ReGenReportBatch:
@@ -218,7 +220,11 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
     rows = result["thresholds"]
     fixed = next(row for row in rows if row["copy_threshold"] == 0.5)
-    best = max(rows, key=lambda row: row["f1"])
+    # `best_*` is the same row the checkpoint selector would take, so it reads
+    # the same eligibility bound: over a wide grid the all-edit end maximizes
+    # F1 and is not a detector. It falls back to the raw rows only so a
+    # collapsed gate still logs a curve to look at.
+    best = max(eligible_thresholds(rows) or rows, key=lambda row: row["f1"])
     health = result["health"]
     # Absent on a detection-only run, which trains no frames to diagnose.
     diagnostic = result.get("ctc_diagnostic")

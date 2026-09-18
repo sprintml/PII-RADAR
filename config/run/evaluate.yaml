@@ -35,10 +35,14 @@ evaluation:
   dataset_task: null
   # phase=detection: the tasks to score; null is the five transfer benchmarks.
   tasks: null
-  # A threshold grid is only meaningful on the validation task; every other
-  # task runs at 0.5, or at the threshold a phase=gate run selected and froze
-  # into selection_json.
-  thresholds: [0.5]
+  # Null is the standard copy-threshold grid (gate.DETECTION_THRESHOLDS), which
+  # every task records: the sweep rides along on the same forward pass, so a
+  # per-type recall always comes with the curve that says whether it is the
+  # model or the threshold. A list here scores exactly those values instead;
+  # 0.5 is added to whatever is asked for, since the tables and plots read it.
+  # Recording a curve is not selecting on one -- a threshold is still chosen on
+  # English validation alone, under phase=gate.
+  thresholds: null
   selection_json: null
   # Cap a task's records; refused on the holdout, whose membership is pinned.
   num_samples: null
