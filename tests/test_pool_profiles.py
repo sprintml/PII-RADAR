@@ -37,7 +37,7 @@ from src.edit_regen.data.profiles.pool import (
     street_line,
     verify_pool_sources,
 )
-from src.edit_regen.data.profiles.synthesis import gazetteer_path
+from src.edit_regen.data.profiles.synthesis import gazetteer_path, render_row_normalizer
 
 # Every subset's rows now go through `resample_profile_city`, which reads the
 # pinned GeoNames snapshot; it lives under the gitignored data/ tree.
@@ -591,19 +591,24 @@ def _decoded_field_values(cache, subset, split, field):
             )
             if role == PROFILE_TOKEN_ROLE_VALUE and fid == field_id
         ]
-        # The value's first token carries the space after ": " in Qwen's vocabulary.
-        values[row["source_id"]] = tokenizer.decode(ids).strip()
+        # The value's first token carries the space after ": " in Qwen's
+        # vocabulary -- and the colon itself when the value opens with a
+        # letter, as an alphanumeric postcode does.
+        values[row["source_id"]] = tokenizer.decode(ids).strip().lstrip(":")
     return values
 
 
 def test_a_cached_profile_states_the_whole_address_its_row_carries(pool_cache):
     ours = _decoded_field_values(pool_cache, "profiles", "train", "address")
+    postcodes = _decoded_field_values(pool_cache, "profiles", "train", "postcode")
     assert ours
     for source_id, value in ours.items():
         index = int(source_id.split("_")[1])
         # The restated `postcode, city, country` stays: the template build cuts
-        # the parts it wants, and a profile is never reshaped for it.
-        assert value.startswith(f"street{index}, {index}, postcode{index}, ")
+        # the parts it wants, and a profile is never reshaped for it. What it
+        # restates is the rendered postcode, which the render chain rewrites
+        # with letters in for a quarter of the rows -- both move together.
+        assert value.startswith(f"street{index}, {index}, {postcodes[source_id]}, ")
         assert value.endswith(f"country{index}")
     mockaroo = _decoded_field_values(pool_cache, "mockaroo_profiles", "train", "address")
     assert mockaroo
@@ -614,10 +619,34 @@ def test_a_cached_profile_states_the_whole_address_its_row_carries(pool_cache):
 
 def test_manifest_records_the_row_normalizer_per_subset(pool_cache):
     subsets = pool_cache.manifest["subsets"]
-    assert subsets["profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
-    assert subsets["mockaroo_profiles"]["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
+    for subset in ("profiles", "mockaroo_profiles"):
+        expected = render_row_normalizer(subset)[0]
+        assert CITY_RESAMPLE_NORMALIZER in expected
+        assert subsets[subset]["row_normalizer"] == expected
     ours = json.loads((pool_cache.root / "profiles" / "manifest.json").read_text())
-    assert ours["row_normalizer"] == CITY_RESAMPLE_NORMALIZER
+    assert ours["row_normalizer"] == render_row_normalizer("profiles")[0]
+
+
+def test_a_cached_profile_is_the_prefix_the_template_build_renders(pool_cache):
+    """A cached row is the string a document was conditioned on, token for token.
+
+    The template build renders a drawn profile through
+    `synthesis.render_row_normalizer`; the cache renders it through the same
+    chain, so sampling a pool row at inference states its IP and its postcode
+    in the forms training wrote, not the source's IPv4 and digits.
+    """
+    tokenizer = AutoTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION)
+    normalize = render_row_normalizer("profiles")[1]
+    rendered = {}
+    for index in range(64):
+        row = _row(index)
+        rendered[row["profile_id"]] = render_profile(normalize(row), TEN_M_PROFILE_KEYS)[0]
+    dataset = _open(pool_cache, "profiles", "train")
+    assert len(dataset)
+    for index in range(len(dataset)):
+        row = dataset[index]
+        decoded = tokenizer.decode(row["input_ids"], skip_special_tokens=True)
+        assert decoded == rendered[row["source_id"]]
 
 
 # --------------------------------------------------------------------------

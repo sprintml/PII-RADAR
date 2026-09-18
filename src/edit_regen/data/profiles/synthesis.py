@@ -440,10 +440,11 @@ def mix_profile_postcode_format(row: Mapping[str, Any]) -> dict[str, Any]:
     return mixed
 
 
-# Per-subset rewrites the *sample* build applies, by the name its manifest
-# records. `pool.ROW_NORMALIZERS` stays the pool cache's contract -- changing
-# a name there invalidates the 10M paired cache -- so the render-time chain is
-# named separately and the template cache's algorithm string is what goes stale.
+# Per-subset rewrites the *render* applies on top of `pool.ROW_NORMALIZERS`,
+# by the name the manifest records. The template build and the 10M pool cache
+# both render through `render_row_normalizer`, so a cached pool row and the
+# prefix a document was trained against are the same string; `profiles.lm`
+# renders `pool.ROW_NORMALIZERS` alone, which is what its own cache holds.
 RENDER_ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
     "profiles": (
         f"{STREET_RESAMPLE_NORMALIZER}+{CITY_RESAMPLE_NORMALIZER}",

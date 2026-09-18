@@ -17,11 +17,11 @@ from ..profiles.pool import (
 )
 
 
-# `full_address_v1` is the pruning being gone: a `profiles` row states the whole
-# `street, number, postcode, city, country` its source gave it, and a consumer
-# that wants a part cuts it out itself. That changed
-# `ROW_NORMALIZERS["profiles"]`, so every cache built before it is refused.
-DEFAULT_OUTPUT = "data/10M_profiles/cache/10M_profiles_full_address_v1_qwen3_0.6B"
+# `rendered_v1` is the cache holding the rendering the templates train against:
+# the whole unpruned address, a quarter of the postcodes alphanumeric and half
+# the IP addresses v6 (`synthesis.render_row_normalizer`). A cache built before
+# that states IPv4 and digits only, so every earlier cache is refused.
+DEFAULT_OUTPUT = "data/10M_profiles/cache/10M_profiles_rendered_v1_qwen3_0.6B"
 
 
 def _verify(cache_path: str, subsets: tuple[str, ...]) -> int:

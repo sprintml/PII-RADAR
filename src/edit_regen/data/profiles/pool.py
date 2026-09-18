@@ -50,7 +50,7 @@ from .serialization import annotate_offsets, render_profile
 
 
 POOL_CACHE_SCHEMA_VERSION = 1
-POOL_CACHE_ALGORITHM = "10m-profiles-qwen-v1"
+POOL_CACHE_ALGORITHM = "10m-profiles-qwen-rendered-v1"
 POOL_CACHE_DATA_FILENAMES = {"train": "train.arrow", "validation": "validation.arrow"}
 SPLITS = ("train", "validation")
 
@@ -249,6 +249,11 @@ def _resample_city(row: Mapping[str, Any]) -> dict[str, Any]:
     return resample_profile_city(row)
 
 
+# This registry is the per-subset rewrite alone. What the pool cache renders is
+# `synthesis.render_row_normalizer(subset)`: this rewrite plus the render-time
+# chain the template build has always applied, so a cached row is byte for byte
+# the profile prefix a document was trained against. `profiles.lm` keeps
+# rendering the registry alone, which is what its own cache holds.
 ROW_NORMALIZERS: dict[str, tuple[str, Callable[[Mapping[str, Any]], dict[str, Any]]]] = {
     "profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
     "mockaroo_profiles": (CITY_RESAMPLE_NORMALIZER, _resample_city),
@@ -274,8 +279,11 @@ _WORKER: dict[str, Any] = {}
 
 def _init_worker(keys: tuple[str, ...], subset: str | None = None) -> None:
     """Load one tokenizer per worker process."""
-    entry = ROW_NORMALIZERS.get(subset) if subset is not None else None
-    _WORKER["normalize"] = None if entry is None else entry[1]
+    # Imported per call, like every other use of `synthesis` here: it reads
+    # this module's registry, so a module-scope import would be circular.
+    from .synthesis import render_row_normalizer
+
+    _WORKER["normalize"] = None if subset is None else render_row_normalizer(subset)[1]
     # Each worker tokenizes single-threaded; the parallelism is the pool.
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     qwen = AutoTokenizer.from_pretrained(
@@ -825,6 +833,9 @@ def _build_one_subset(
     force: bool,
     common_manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
+    # See `_init_worker`: `synthesis` imports this module, so the import is local.
+    from .synthesis import render_row_normalizer
+
     shards = subset_shards(source_root, subset)
     require_source_columns(shards, columns)
     shard_rows = shard_row_counts(shards)
@@ -948,7 +959,7 @@ def _build_one_subset(
         manifest = {
             **common_manifest,
             "subset": subset,
-            "row_normalizer": row_normalizer_name(subset),
+            "row_normalizer": render_row_normalizer(subset)[0],
             # Rows that rendered each field, so a reader can tell a genuinely
             # sparse field from one the source stopped exporting without
             # walking the tokens of ten million rows.
