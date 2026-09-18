@@ -18,13 +18,24 @@ from ..natural import (
     normalize_pii_positions,
 )
 
-# The one generation this package builds and the one it reads. Earlier
-# generations -- the ModernBERT-column, single-persona, per-persona and
-# subject-only caches, and every text-prefix cache built before the drawn date
-# formats, the shortened states and the unpruned profile address -- are refused
-# rather than listed here: they render different documents, and a run that
-# silently trained on one would be comparing two corpora.
+# What this package builds, and what it will still load.
+#
+# `v4` is the mixture before the postal surface forms were widened: numeric
+# postcodes, states written short 40% of the time, countries always spelled
+# out. Its row layout is this one exactly -- same schema, same prefix, same
+# upsample factor -- so it is a corpus that differs only in what its documents
+# say, which is the one kind of older generation worth keeping loadable: it is
+# the before-picture any claim about the change is measured against. Nothing
+# defaults to it. `config/tasks/template_profiles.yaml` names it under its own
+# `_v6` tasks, and a run has to ask for them.
+#
+# Everything earlier stays refused rather than listed -- the ModernBERT-column,
+# single-persona, per-persona and subject-only caches, and the text-prefix
+# caches built before the drawn date formats and the unpruned profile address.
+# Those changed the row contract or the profile itself, so a run that silently
+# trained on one would not be comparing two corpora but two experiments.
 TEMPLATE_ALGORITHM = "template-profile-text-prefix-v5"
+PREVIOUS_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v4"
 PRECOMPUTE_COMMAND = "bash bash_scripts/regen/precompute_template_profiles.bash"
 
 
@@ -53,7 +64,7 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
     """Placeholder templates rendered with 10M profiles, the profile in the row."""
 
     algorithm = TEMPLATE_ALGORITHM
-    readable_algorithms = (TEMPLATE_ALGORITHM,)
+    readable_algorithms = (TEMPLATE_ALGORITHM, PREVIOUS_TEMPLATE_ALGORITHM)
     arrow_schema = staticmethod(text_profile_arrow_schema)
     profile_prefix = True
 
@@ -76,6 +87,7 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
 
 __all__ = [
     "PRECOMPUTE_COMMAND",
+    "PREVIOUS_TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHM",
     "CachedTextProfileTemplateDataset",
     "text_profile_arrow_schema",

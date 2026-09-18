@@ -20,8 +20,9 @@ both sides of the pair so a replacement always fits the span it is decoded from
 * an address layout per annotated address (:mod:`~.addresses`), because the
   first cache rendered all 1.2M of its ADDRESS edits one way and scored 0.025
   on a benchmark whose addresses are mostly a bare street;
-* whether the state is written short (:mod:`~.subdivisions`), because the pool
-  always writes ``New South Wales`` and the benchmarks always write ``NSW``;
+* whether the state is written short (:mod:`~.subdivisions`) and whether the
+  country is written as its code, because the pool always writes ``New South
+  Wales`` and ``Australia`` and the benchmarks write ``NSW`` and ``AU``;
 * a birth-date layout in the document's own language (:mod:`~.dates`), because
   the profile states one rendering and a document has to be free to write
   another.
@@ -59,6 +60,7 @@ from .corpus import (
     DEFAULT_VALIDATION_PERCENT,
 )
 from .dataset import (
+    PREVIOUS_TEMPLATE_ALGORITHM,
     TEMPLATE_ALGORITHM,
     CachedTextProfileTemplateDataset,
     text_profile_arrow_schema,
@@ -77,6 +79,7 @@ __all__ = [
     "DEFAULT_UPSAMPLE_FACTOR",
     "DEFAULT_VALIDATION_PERCENT",
     "MIXTURE_GENERATION",
+    "PREVIOUS_TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHM",
     "CachedTextProfileTemplateDataset",
     "build_template_profile_cache",

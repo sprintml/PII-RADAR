@@ -15,10 +15,12 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import yaml
 
 from src.edit_regen.data.profiles.synthesis import gazetteer_path
 from src.edit_regen.data.templates import (
     ALL_LANGUAGES,
+    PREVIOUS_TEMPLATE_ALGORITHM,
     TEMPLATE_ALGORITHM,
     CachedTextProfileTemplateDataset,
     build_template_profile_cache,
@@ -606,6 +608,28 @@ def test_the_reader_refuses_every_other_generation(tmp_path):
         with pytest.raises(RuntimeError, match="algorithm"):
             with_algorithm(algorithm)
     assert len(with_algorithm(TEMPLATE_ALGORITHM)) == 3
+    # The mixture before the postal forms were widened shares this row layout
+    # exactly, so it stays loadable as the control a comparison needs.
+    assert len(with_algorithm(PREVIOUS_TEMPLATE_ALGORITHM)) == 3
+
+
+def test_the_previous_mixture_is_selectable_but_never_the_default():
+    """A run can ask for the v6 corpus; nothing composes it without asking."""
+    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
+    for split in ("train", "validation"):
+        entry = tasks[f"template_profile_multilingual_v6_{split}"]
+        assert entry["cache_path"].endswith("openpii_privasis_multilingual_v6")
+        assert entry["split"] == split
+        # The current tasks of the same name must not have followed it back.
+        assert tasks[f"template_profile_multilingual_{split}"]["cache_path"].endswith(
+            "openpii_privasis_multilingual_v7")
+    group = yaml.safe_load(
+        Path("config/run/data/conditioned/templates_multilingual_v6.yaml").read_text())
+    assert group["tasks"] == ["template_profile_multilingual_v6_train"]
+    assert group["eval_tasks"] == ["template_profile_multilingual_v6_validation"]
+    # No preset names it: reaching it takes `data/conditioned=templates_multilingual_v6`.
+    for preset in Path("config/run/preset/regen").glob("*.yaml"):
+        assert "templates_multilingual_v6" not in preset.read_text()
 
 
 def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):

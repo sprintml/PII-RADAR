@@ -4,12 +4,15 @@
 # the profile, and only `CachedTextProfileTemplateDataset` reads it.
 #
 # Every document is read as one person's -- a mapped placeholder is an edit
-# whichever persona the corpus attributed it to -- and three things are drawn
+# whichever persona the corpus attributed it to -- and four things are drawn
 # per document and shared by both sides of the pair: an address layout per
-# annotated address, whether the state is written as its official code, and a
-# birth-date layout out of six numeric ones and the ten its language writes.
-# The profile itself is never reshaped: it states the whole address the pool
-# gave it and the document cuts the parts it wants out of that.
+# annotated address, whether the state is written as its official code, whether
+# the country is written as its ISO 3166-1 alpha-2 code, and a birth-date
+# layout out of six numeric ones and the ten its language writes. The profile
+# is reshaped in one respect only: a quarter of the pool's all-numeric
+# postcodes are rewritten with letters in, before both the prefix and the
+# document are written from it, so the two never disagree. Its address it keeps
+# whole, and the document cuts the parts it wants out of that.
 #
 # Whole documents, no length cap beyond Qwen3's positions. The cache is built
 # at upsample_factor 10, so it loads only under
@@ -18,8 +21,10 @@
 # The build names its own directory from the options that differ from the
 # defaults, so `--output` appears below only where a cache lives somewhere
 # else. A cache's manifest records the mixture under `templates.address_parts`,
-# `templates.state_codes`, `templates.date_formats` and `templates.birth_cue`,
-# and `bash bash_scripts/regen/check_template_cache.bash <cache>` accepts it.
+# `templates.state_codes`, `templates.country_codes`,
+# `templates.postcode_formats`, `templates.date_formats` and
+# `templates.birth_cue`, and
+# `bash bash_scripts/regen/check_template_cache.bash <cache>` accepts it.
 
 template_profile_en_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
@@ -50,4 +55,37 @@ template_profile_multilingual_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+
+# The previous mixture (`template-profile-text-prefix-v4`), kept selectable so
+# the postal-form change has a before-picture to be measured against: same
+# documents, same profiles, same row layout, but numeric postcodes, the state
+# written short 40% of the time instead of 75%, and the country always spelled
+# out. Nothing composes these by default -- `data/conditioned=templates_multilingual_v6`
+# asks for them -- and no `_en_v6` twin exists, because that cache was never built.
+template_profile_multilingual_v6_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
+  split: train
+  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+
+template_profile_multilingual_v6_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
+  split: validation
+  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+
+# A 300k slice of the same v7 cache, for a run that wants the mixture without
+# the 2.48M rows. `even_stride` is what makes it a slice of the corpus rather
+# than of its first corpus: the rows are written in source order -- all of
+# OpenPII, then all of Privasis-Zero -- so a prefix of 300k is 100% OpenPII and
+# 12% English, while the stride holds 52/48 and the full language tally. No
+# build of its own; it reads the cache `template_profile_multilingual_train`
+# reads. Validation is the whole held-out split, so both share one task.
+template_profile_multilingual_300k_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
+  split: train
+  num_samples: 300000
+  even_stride: true
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
