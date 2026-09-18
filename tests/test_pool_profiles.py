@@ -31,6 +31,8 @@ from src.edit_regen.data.profiles.pool import (
     address_body,
     build_pooled_profile_cache,
     parse_address,
+    profile_cache_manifests,
+    require_profile_cache,
     split_address,
     street_line,
     verify_pool_sources,
@@ -749,3 +751,35 @@ def test_street_line_joins_the_parts_the_way_the_region_writes_them():
     assert street_line({"address": "Flat 12B, 5 High St", "region": "GB"}) == \
         "Flat 12B, 5 High St"
     assert parse_address({"address": "Flat 12B, 5 High St"}).unit == "Flat 12B, "
+
+
+def test_a_paired_cache_that_is_not_on_disk_is_refused_rather_than_skipped(tmp_path):
+    """A named cache that is missing used to disable the split check silently."""
+    subsets = ("profiles", "mockaroo_profiles")
+    missing = tmp_path / "pool_cache"
+    for check in (
+        lambda: require_profile_cache(missing, subsets),
+        lambda: profile_cache_manifests(missing, subsets, validation_size=4, split_seed=1,
+                                        record_counts={subset: 10 for subset in subsets}),
+    ):
+        with pytest.raises(FileNotFoundError, match="does not exist"):
+            check()
+    # A build that says it is paired with no cache still passes, and records none.
+    require_profile_cache(None, subsets)
+    assert profile_cache_manifests(None, subsets, validation_size=4, split_seed=1,
+                                   record_counts={subset: 10 for subset in subsets}) == {}
+
+    # A cache that is there, and splits the pool the same way, is recorded.
+    for subset in subsets:
+        (missing / subset).mkdir(parents=True)
+        (missing / subset / "manifest.json").write_text(json.dumps(
+            {"validation_size": 4, "split_seed": 1, "source": {"record_count": 10}}
+        ))
+    require_profile_cache(missing, subsets)
+    recorded = profile_cache_manifests(missing, subsets, validation_size=4, split_seed=1,
+                                       record_counts={subset: 10 for subset in subsets})
+    assert set(recorded) == set(subsets)
+    # ... and one that splits it differently is refused, as before.
+    with pytest.raises(ValueError, match="would not share"):
+        profile_cache_manifests(missing, subsets, validation_size=5, split_seed=1,
+                                record_counts={subset: 10 for subset in subsets})

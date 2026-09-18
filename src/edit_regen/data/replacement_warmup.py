@@ -100,6 +100,7 @@ from .profiles.pool import (
     bounded_imap,
     materialize_pool,
     profile_cache_manifests,
+    require_profile_cache,
 )
 from .profiles.serialization import encoder_profile_ids
 from .profiles.synthesis import (
@@ -383,6 +384,7 @@ def build_replacement_warmup_cache(
         raise ValueError("upsample_factor must be a positive integer")
     if int(anglophone_profiles) < 0:
         raise ValueError("anglophone_profiles must be non-negative (0 draws none)")
+    require_profile_cache(None if profile_cache is None else Path(profile_cache), subsets)
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
     schema = TEN_M_PROFILE_SCHEMA

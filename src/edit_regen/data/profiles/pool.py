@@ -680,17 +680,47 @@ class ProfilePool:
         )
 
 
-def profile_cache_manifests(profile_cache: Path | None, subsets: Sequence[str], *,
-                            validation_size: int, split_seed: int,
-                            record_counts: Mapping[str, int]) -> dict[str, Any]:
-    """Record, and check against, the paired cache the profiles are split like."""
-    recorded: dict[str, Any] = {}
+def require_profile_cache(profile_cache: Path | None, subsets: Sequence[str]) -> None:
+    """Refuse a paired cache that is not on disk, before anything is read.
+
+    :func:`profile_cache_manifests` cannot run until the pool has been
+    materialized, because it compares record counts, and materializing is
+    minutes of reading. This is the same existence check with nothing behind
+    it, so a builder can make it as a precondition and fail in a second.
+    """
     if profile_cache is None:
-        return recorded
+        return
     for subset in subsets:
         path = profile_cache / subset / CACHE_MANIFEST_FILENAME
         if not path.is_file():
-            continue
+            raise FileNotFoundError(
+                f"{path} does not exist, so this build cannot check that the "
+                f"{subset} rows it draws are split the same way as {profile_cache}. "
+                "Build that cache first, name another one, or pass an empty "
+                "--profile-cache to state that this build is paired with none."
+            )
+
+
+def profile_cache_manifests(profile_cache: Path | None, subsets: Sequence[str], *,
+                            validation_size: int, split_seed: int,
+                            record_counts: Mapping[str, int]) -> dict[str, Any]:
+    """Record, and check against, the paired cache the profiles are split like.
+
+    The check is what keeps a document from being rendered with a profile the
+    paired cache holds out, so a build either makes it or says it is not paired
+    with a cache -- ``None``, which the CLIs spell ``--profile-cache ''``. A
+    cache that was named and is not on disk raises. It used to be skipped, which
+    left `profiles.cache_manifests` empty and said nothing, so a build that
+    never ran the check was indistinguishable in its own manifest from one that
+    passed it -- and a typo, or a default naming a cache that has not been
+    rebuilt yet, silently disabled the guard.
+    """
+    recorded: dict[str, Any] = {}
+    if profile_cache is None:
+        return recorded
+    require_profile_cache(profile_cache, subsets)
+    for subset in subsets:
+        path = profile_cache / subset / CACHE_MANIFEST_FILENAME
         manifest = read_json(path, description=str(path))
         expected = {"validation_size": validation_size, "split_seed": split_seed}
         actual = {key: manifest.get(key) for key in expected}
@@ -1259,6 +1289,7 @@ __all__ = [
     "paired_arrow_schema",
     "parse_address",
     "profile_cache_manifests",
+    "require_profile_cache",
     "require_source_columns",
     "row_normalizer_name",
     "shard_missing_columns",

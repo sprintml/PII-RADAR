@@ -47,7 +47,6 @@ from ..natural import (
     tokenize_pair,
 )
 from ..profiles.pool import (
-    DEFAULT_PROFILE_CACHE,
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
@@ -59,6 +58,7 @@ from ..profiles.pool import (
     bounded_imap,
     materialize_pool,
     profile_cache_manifests,
+    require_profile_cache,
 )
 from ..profiles.serialization import qwen_profile_ids
 from ..profiles.synthesis import render_row_normalizer
@@ -488,7 +488,15 @@ def build_template_profile_cache(
     language: str = DEFAULT_LANGUAGE,
     profile_root: str | Path = DEFAULT_SOURCE_ROOT,
     subsets: Sequence[str] = DEFAULT_SUBSETS,
-    profile_cache: str | Path | None = DEFAULT_PROFILE_CACHE,
+    # Paired with no pool cache by default. A template cache is not built from
+    # one -- the profiles are drawn from the raw pool under `profile_root` and
+    # split by `validation_size`/`split_seed` here -- and nothing trained on a
+    # template cache reads one: `regen/text_profile_ctc` is stock Qwen3 plus this
+    # data, and evaluates on this cache's own validation split. Naming a cache
+    # asks for the two to be checked to hold out the same profiles, which is
+    # what a build whose model also sees that cache wants (the reconstruction ->
+    # `regen/replacement_warmup` chain, which keeps the check by default).
+    profile_cache: str | Path | None = None,
     validation_size: int = DEFAULT_VALIDATION_SIZE,
     split_seed: int = DEFAULT_SPLIT_SEED,
     validation_percent: int = DEFAULT_VALIDATION_PERCENT,
@@ -517,6 +525,9 @@ def build_template_profile_cache(
         raise ValueError("renders_per_document must be a positive integer")
     if int(max_document_tokens) < 0:
         raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
+    # Before the tokenizer download and the minutes of materializing, so a cache
+    # that names a pool cache which is not there refuses in a second.
+    require_profile_cache(None if profile_cache is None else Path(profile_cache), subsets)
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()

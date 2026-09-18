@@ -12,6 +12,12 @@
 #
 # The build names its own directory from the options that differ from the
 # defaults, so `--output` is only needed to put a cache somewhere else.
+#
+# It needs no 10M pool cache: the profiles are drawn from the raw pool under
+# --profile-root and split here. Pass `--profile-cache <dir>` only to pair the
+# build with one, which checks the two hold out the same profiles -- what a
+# model that reads both corpora wants, and nothing trained on a template cache
+# does.
 
 set -euo pipefail
 

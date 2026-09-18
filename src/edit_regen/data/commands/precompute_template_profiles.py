@@ -8,7 +8,6 @@ import shlex
 import sys
 
 from ..profiles.pool import (
-    DEFAULT_PROFILE_CACHE,
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
@@ -60,9 +59,11 @@ def main() -> None:
         help="Repeatable pool subset; defaults to both.",
     )
     parser.add_argument(
-        "--profile-cache", default=DEFAULT_PROFILE_CACHE,
-        help="Paired 10M cache whose validation split the profile draws must respect; "
-             "pass an empty string to skip the check.",
+        "--profile-cache", default="",
+        help="Pair this build with a 10M pool cache, checking that the two hold out "
+             "the same profiles. Empty by default: a template cache is built from the "
+             "raw pool, not from a pool cache, and nothing trained on one reads a "
+             "pool cache.",
     )
     parser.add_argument("--profile-validation-size", type=int, default=DEFAULT_VALIDATION_SIZE)
     parser.add_argument("--profile-split-seed", type=int, default=DEFAULT_SPLIT_SEED)
