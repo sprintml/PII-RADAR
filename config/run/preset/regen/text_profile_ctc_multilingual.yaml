@@ -10,3 +10,6 @@ defaults:
   - _self_
 
 experiment_name: regen_text_profile_ctc_multilingual
+
+trainer:
+  lr_scheduler_type: cosine
