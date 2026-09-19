@@ -36,14 +36,27 @@ DEFAULT_TASKS = [
 # script without any arguments.
 # RENDER_MODELS = None
 RENDER_MODELS = [
-    "regen_warmed_up",
+    # "regen_warmed_up",
     # "regen_text_mult_ip_10",
     # "regen_text_fft",
-    "regen_text_profile_ctc_multilingual_300k",
-    "regen_text_profile_ctc_multilingual_300k_lora",
+    # "regen_text_profile_ctc_multilingual_300k",
+    # "regen_mult_300k_eq",
+    # "regen_text_profile_ctc_multilingual_300k_lora",
+    # "regen_mult_300k_lora_eq",
     # "regen_text_fft_0.9",
-    "regen_text_profile_ctc_multilingual_300k_0.9",
-    "regen_text_profile_ctc_multilingual_300k_lora_0.9",
+    # "regen_text_profile_ctc_multilingual_300k_0.9",
+    # "regen_mult_300k_eq_0.9",
+    # "regen_text_profile_ctc_multilingual_300k_lora_0.9",
+    # "regen_mult_300k_lora_eq_0.9",
+    "regen_mult_300k_lora_new",
+    # "regen_mult_300k_lora_eq_new",
+    "regen_text_profile_ctc_multilingual",
+    "regen_text_profile_ctc_multilingual_lora",
+    # "regen_text_profile_ctc_multilingual_lora_eq",
+    # "regen_text_up10_ip_4x_mult",
+    "mult_300k_lora_2x_edit",
+    "mult_300k_lora8",
+    "mult_300k_lora8_eq",
 ]
 
 
