@@ -118,6 +118,21 @@ RELEASES: dict[str, Release] = {
             run="regen_mult_300k_lora_eq",
             description="the rank-64 LoRA run with the copy and edit losses weighted 1.0, not 0.1",
         ),
+        Release(
+            revision="lora_full",
+            run="regen_text_profile_ctc_multilingual_lora",
+            description="the rank-64 LoRA run on the full 30-language mixture, not the 300k stride",
+        ),
+        Release(
+            revision="lora_2x",
+            run="mult_300k_lora_2x_edit",
+            description="the 300k rank-64 LoRA run with the edit loss weighted 2.0, copy left at 0.1",
+        ),
+        Release(
+            revision="lora8",
+            run="mult_300k_lora8",
+            description="the 300k LoRA run at rank 8, not rank 64",
+        ),
     )
 }
 
