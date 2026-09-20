@@ -1,4 +1,4 @@
-"""Build the template-profile replacement cache (OpenPII + Privasis x 10M pool)."""
+"""Build the template-profile replacement cache (template corpora x 10M pool)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from ..templates import (
     DEFAULT_TEMPLATES_ROOT,
     DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PERCENT,
+    TEMPLATE_SOURCES,
     build_template_profile_cache,
     cache_directory_name,
 )
@@ -39,14 +40,15 @@ ENTRYPOINT = "bash bash_scripts/regen/precompute_template_profiles.bash"
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Render OpenPII and Privasis-Zero placeholder templates with independently "
-            "sampled 10M profiles into a variable-length replacement cache."
+            "Render placeholder templates (OpenPII and Privasis-Zero by default, "
+            "AI4Privacy-300k on request) with independently sampled 10M profiles into a "
+            "variable-length replacement cache."
         )
     )
     parser.add_argument("--templates-root", default=DEFAULT_TEMPLATES_ROOT)
     parser.add_argument(
-        "--source", action="append", dest="sources", choices=list(DEFAULT_TEMPLATE_SOURCES),
-        help="Repeatable template corpus; defaults to every source.",
+        "--source", action="append", dest="sources", choices=list(TEMPLATE_SOURCES),
+        help=f"Repeatable template corpus; defaults to {' and '.join(DEFAULT_TEMPLATE_SOURCES)}.",
     )
     parser.add_argument(
         "--language", default=DEFAULT_LANGUAGE,

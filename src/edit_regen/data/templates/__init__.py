@@ -58,6 +58,7 @@ from .corpus import (
     DEFAULT_TEMPLATES_ROOT,
     DEFAULT_TEMPLATE_SOURCES,
     DEFAULT_VALIDATION_PERCENT,
+    TEMPLATE_SOURCES,
 )
 from .dataset import (
     PREVIOUS_TEMPLATE_ALGORITHM,
@@ -81,6 +82,7 @@ __all__ = [
     "MIXTURE_GENERATION",
     "PREVIOUS_TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHM",
+    "TEMPLATE_SOURCES",
     "CachedTextProfileTemplateDataset",
     "build_template_profile_cache",
     "cache_directory_name",

@@ -57,12 +57,38 @@ template_profile_multilingual_validation:
   split: validation
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
 
+# The 30-language mixture plus a third corpus: the train split of
+# ai4privacy/pii-masking-300k (six languages, ~178k documents, `<TYPE>` shards
+# written by `bash bash_scripts/regen/templatize_ai4privacy.bash` into
+# data/sources/dataset_templates/ai4privacy, beside links to the two default
+# corpora). Same algorithm, row layout and reader; a third corpus is one a
+# build has to name, so the stem sorts it first:
+# `ai4privacy_openpii_privasis_multilingual_v7`. Its name parts fuse whatever
+# their digits (`GIVENNAME1 GIVENNAME2` is one given name), its `SECADDRESS`
+# stays copy, its `IP` is an edit. Training on this split is why
+# `ai4privacy_english_10k_holdout`, which drew its records from it, no longer
+# exists. Nothing composes these by default:
+# `data/conditioned=templates_multilingual_ai4privacy` asks for them.
+template_profile_multilingual_ai4privacy_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/ai4privacy_openpii_privasis_multilingual_v7
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --templates-root data/sources/dataset_templates --workers 128 --language all --source openpii --source privasis --source ai4privacy
+
+template_profile_multilingual_ai4privacy_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/ai4privacy_openpii_privasis_multilingual_v7
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --templates-root data/sources/dataset_templates --workers 128 --language all --source openpii --source privasis --source ai4privacy
+
 # The previous mixture (`template-profile-text-prefix-v4`), kept selectable so
 # the postal-form change has a before-picture to be measured against: same
 # documents, same profiles, same row layout, but numeric postcodes, the state
 # written short 40% of the time instead of 75%, and the country always spelled
 # out. Nothing composes these by default -- `data/conditioned=templates_multilingual_v6`
 # asks for them -- and no `_en_v6` twin exists, because that cache was never built.
+# The cache itself was removed from storage1 on 2026-09-20 to make room; the
+# command below rebuilds it.
 template_profile_multilingual_v6_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6

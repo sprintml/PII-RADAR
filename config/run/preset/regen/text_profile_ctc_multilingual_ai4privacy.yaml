@@ -1,0 +1,13 @@
+# @package _global_
+
+# `regen/text_profile_ctc_multilingual` over the cache that adds the
+# ai4privacy/pii-masking-300k train split as a third template corpus. The same
+# architecture, backbone, trainables, schedule and CTC frames; nothing but the
+# data group differs.
+
+defaults:
+  - /preset/regen/text_profile_ctc_multilingual
+  - override /data/conditioned: templates_multilingual_ai4privacy
+  - _self_
+
+experiment_name: regen_text_profile_ctc_multilingual_ai4privacy

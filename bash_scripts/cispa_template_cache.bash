@@ -10,6 +10,10 @@
 #          /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train/bash_scripts/cispa_template_cache.bash \
 #          --workers 128 --language all
 #
+# Add the AI4Privacy-300k corpus (its shards under data/sources/dataset_templates/
+# ai4privacy, written by bash_scripts/regen/templatize_ai4privacy.bash) with
+#          --workers 128 --language all --source openpii --source privasis --source ai4privacy
+#
 # The build names its own directory from the options that differ from the
 # defaults, so `--output` is only needed to put a cache somewhere else.
 #

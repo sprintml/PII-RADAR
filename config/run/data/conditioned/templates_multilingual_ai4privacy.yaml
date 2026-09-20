@@ -1,0 +1,17 @@
+# @package data
+
+# `templates_multilingual` plus the train split of ai4privacy/pii-masking-300k
+# as a third template corpus: the same 30-language OpenPII and Privasis-Zero
+# documents, profiles, prefix and reader, and roughly 143k more documents in
+# six of those languages. Selectable, never the default:
+# `data/conditioned=templates_multilingual_ai4privacy` or the preset
+# `regen/text_profile_ctc_multilingual_ai4privacy` asks for it. What the
+# corpus is and how it is rendered: `config/tasks/template_profiles.yaml`.
+name: template_profile_multilingual_ai4privacy
+tasks:
+  - template_profile_multilingual_ai4privacy_train
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_ai4privacy_validation
+eval_num_samples: null

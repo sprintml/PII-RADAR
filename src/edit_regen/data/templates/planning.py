@@ -40,14 +40,17 @@ SPAN_FIELDS: dict[str, str] = {
 # the label each corpus writes rather than by the taxonomy type: Privasis says
 # `SEX` and `IP_ADDRESS`, OpenPII says `GENDER` for the same value spelled as a
 # word (`Female`, `Two-spirit`) next to a `SEX` of `M`/`F`, and `IPV4` for an
-# IP address. A label left out of this map is copy supervision, so the
-# subject's own gender word or IP would never become an edit.
+# IP address; AI4Privacy-300k says `IP`, and `SEX` for the word and the letter
+# alike. A label left out of this map is copy supervision, so the subject's own
+# gender word or IP would never become an edit. (AI4Privacy's `SECADDRESS` is
+# left out on purpose: a unit designator is copy, as the evaluation scores it.)
 KEPT_FIELDS: dict[str, str] = {
     "AGE": PII_TAXONOMY_FIELDS["AGE"],
     "SEX": PII_TAXONOMY_FIELDS["SEX"],
     "GENDER": PII_TAXONOMY_FIELDS["SEX"],
     "IP_ADDRESS": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
     "IPV4": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
+    "IP": PII_TAXONOMY_FIELDS["IP_ADDRESS"],
 }
 
 # --------------------------------------------------------------------------

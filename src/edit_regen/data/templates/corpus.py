@@ -21,7 +21,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
+# The mixture a build renders when asked for nothing else. `ai4privacy` (the
+# pii-masking-300k train split, written by
+# `commands.templatize_ai4privacy`) is a corpus a build has to name.
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
+TEMPLATE_SOURCES = ("openpii", "privasis", "ai4privacy")
 DEFAULT_LANGUAGE = "en"
 # `--language all`: render every language the shards carry instead of one.
 # OpenPII is 30 languages and only 163,740 of its 1.31M rows are English;
@@ -128,6 +132,7 @@ __all__ = [
     "DEFAULT_TEMPLATE_SOURCES",
     "DEFAULT_VALIDATION_PERCENT",
     "TEMPLATE_COLUMNS",
+    "TEMPLATE_SOURCES",
     "document_split",
     "iter_template_chunks",
     "render_ids",

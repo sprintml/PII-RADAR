@@ -51,7 +51,9 @@ MIN_DATE_PLACEHOLDERS = 200
 # English dates carried a birth cue even under the English-only v4 rule, while
 # Privasis' 274,589 English dates are appointment and admission dates and only
 # 435 did (749 under v5). A band that fits one is meaningless for the other, so
-# Privasis is reported rather than checked.
+# Privasis is reported rather than checked, and so is AI4Privacy-300k until a
+# build has measured it: it annotates births as `BOD` directly, so its bare
+# `DATE`s carry a cue less often than OpenPII's.
 BANDED_CORPORA = ("openpii",)
 # The share of a language's DATE placeholders that become `date_of_birth`.
 # Measured over 204,673 OpenPII rows with the v5 cue: 6.4% (tl) to 25.3% (de),

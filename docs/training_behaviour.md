@@ -15,7 +15,9 @@ templates filled the same way (`src/edit_regen/data/templates/`): a placeholder
 of a mapped type is a profile edit whichever persona the corpus attributed it
 to, every other placeholder keeps its template value and is copied, and
 documents are rendered whole, so a row can run to thousands of tokens.
-`templates_multilingual` is the same corpus over all 30 OpenPII languages.
+`templates_multilingual` is the same corpus over all 30 OpenPII languages, and
+`templates_multilingual_ai4privacy` adds the train split of
+`ai4privacy/pii-masking-300k` as a third template corpus.
 Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation scores detection only. Each `<task>_<phase>_metrics.json`
