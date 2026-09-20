@@ -138,6 +138,11 @@ RELEASES: dict[str, Release] = {
             run="mult_lora8_2x",
             description="rank 8 on the full mixture with the edit loss at 2.0, cosine rather than constant",
         ),
+        Release(
+            revision="lora8_10x",
+            run="mult_lora8_10x",
+            description="lora8_2x with both loss weights raised: copy 1.0 and edit 10.0, not 0.1 and 2.0",
+        ),
     )
 }
 
