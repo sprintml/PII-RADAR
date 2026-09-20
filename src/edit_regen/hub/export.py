@@ -21,7 +21,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -253,9 +255,37 @@ def _load_assembled(model: torch.nn.Module, assembled: dict[str, torch.Tensor]) 
     model.eval()
 
 
+def widen_to_directory(root: Path) -> None:
+    """Give every file under ``root`` the reach of the directory holding it.
+
+    `safetensors` opens its shards at mode 0600 whatever the umask is, so a shared
+    export is otherwise left behind a permission only the user who ran it can open,
+    while every other file in the same directory lands at the mode that directory
+    hands out.  A file is made readable and writable wherever its directory is, never
+    executable, and only ever widened: an already-open file keeps the mode it has.
+
+    Directory modes are left alone.  A shared export root carries setgid and default
+    ACLs, and `chmod` on a directory drops the setgid bit -- the very thing that makes
+    the *next* write inherit the shared group.
+    """
+    for parent, _, names in os.walk(root):
+        directory = Path(parent)
+        wanted = stat.S_IMODE(directory.stat().st_mode) & 0o666
+        for name in names:
+            path = directory / name
+            if path.is_symlink():
+                continue
+            mode = stat.S_IMODE(path.stat().st_mode)
+            if mode | wanted != mode:
+                path.chmod(mode | wanted)
+
+
 def write_export(model, output: Path, tokenizer, card: Path) -> None:
     """Write config, weights, modeling file, model card and tokenizer into ``output``."""
-    output.mkdir(parents=True, exist_ok=True)
+    # `hub/ReGen-<revision>` is a symlink onto the shared disk on this cluster, and a
+    # newly registered revision has the link before the directory behind it. `mkdir`
+    # refuses a dangling symlink however `exist_ok` is set, so create what it points at.
+    output.resolve().mkdir(parents=True, exist_ok=True)
     type(model.config).register_for_auto_class()
     type(model).register_for_auto_class("AutoModel")
     model.save_pretrained(output, safe_serialization=True, max_shard_size="20GB")
@@ -263,6 +293,7 @@ def write_export(model, output: Path, tokenizer, card: Path) -> None:
     model.config.save_pretrained(output)
     tokenizer.save_pretrained(output)
     shutil.copyfile(card, output / "README.md")
+    widen_to_directory(output)
 
 
 def export_regen(
