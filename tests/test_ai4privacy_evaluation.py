@@ -1,8 +1,6 @@
 import json
 from types import SimpleNamespace
 
-import pytest
-
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
@@ -220,8 +218,7 @@ def test_ai4privacy_keeps_documents_with_nothing_to_rewrite(monkeypatch, tmp_pat
     }
     # Only the genuinely unreadable record is dropped, and the reason says so.
     assert dataset.skipped_reasons == {
-        "malformed": 1, "language": 0, "not_selected": 0,
-        "no_pii": 0, "untargeted_only": 0,
+        "malformed": 1, "language": 0, "no_pii": 0, "untargeted_only": 0,
     }
     assert dataset.require_tokenized_pii is False
 
@@ -254,129 +251,26 @@ def test_ai4privacy_keep_negatives_false_reproduces_the_old_benchmark(
     assert dataset.require_tokenized_pii is True
 
 
-def _write_manifest(path, record_ids, **header):
-    lines = [f"# {key}: {value}" for key, value in header.items()]
-    lines.extend(record_ids)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def test_ai4privacy_manifest_pins_membership_including_negatives(
-    monkeypatch, tmp_path
-):
-    manifest = tmp_path / "membership.txt"
-    _write_manifest(
-        manifest, ["valid", "empty"],
-        dataset="fixture/ai4privacy", revision="fixture-revision",
-        data_file="validation.jsonl", targeted_records=1, no_pii_records=1,
-        untargeted_only_records=0,
-    )
-    dataset = _fixture_dataset(
-        monkeypatch, tmp_path, record_manifest=str(manifest)
-    )
-
-    assert len(dataset) == 2
-    assert [record["source_id"] for record in dataset.samples] == [
-        "valid", "empty"
-    ]
-    assert dataset.keep_negatives is True
-    assert dataset.record_kind_counts["no_pii"] == 1
-    assert dataset.record_manifest_header["revision"] == "fixture-revision"
-
-
-def test_ai4privacy_manifest_rejects_a_different_source_file(
-    monkeypatch, tmp_path
-):
-    """Bare ids are only meaningful against the file they were collected from."""
-    manifest = tmp_path / "membership.txt"
-    _write_manifest(
-        manifest, ["valid"],
-        dataset="fixture/ai4privacy", revision="fixture-revision",
-        data_file="some/other/file.jsonl",
-    )
-    with pytest.raises(ValueError, match="was built on data_file"):
-        _fixture_dataset(monkeypatch, tmp_path, record_manifest=str(manifest))
-
-
-def test_ai4privacy_manifest_requires_every_pinned_record(monkeypatch, tmp_path):
-    manifest = tmp_path / "membership.txt"
-    _write_manifest(
-        manifest, ["valid", "bad-offset"],
-        dataset="fixture/ai4privacy", revision="fixture-revision",
-        data_file="validation.jsonl",
-    )
-    with pytest.raises(ValueError, match="absent or unparseable"):
-        _fixture_dataset(monkeypatch, tmp_path, record_manifest=str(manifest))
-
-
-def test_ai4privacy_manifest_refuses_to_be_resampled(monkeypatch, tmp_path):
-    manifest = tmp_path / "membership.txt"
-    _write_manifest(
-        manifest, ["valid", "empty"],
-        dataset="fixture/ai4privacy", revision="fixture-revision",
-        data_file="validation.jsonl",
-    )
-    with pytest.raises(ValueError, match="num_samples would resample"):
-        _fixture_dataset(
-            monkeypatch, tmp_path, record_manifest=str(manifest), num_samples=1
-        )
-
-
-def test_ai4privacy_manifest_warns_when_the_taxonomy_moves(monkeypatch, tmp_path):
-    """Membership holds; what a record is scored as does not have to."""
-    manifest = tmp_path / "membership.txt"
-    _write_manifest(
-        manifest, ["valid", "empty"],
-        dataset="fixture/ai4privacy", revision="fixture-revision",
-        data_file="validation.jsonl", targeted_records=2, no_pii_records=0,
-    )
-    with pytest.warns(UserWarning, match="membership is unchanged"):
-        dataset = _fixture_dataset(
-            monkeypatch, tmp_path, record_manifest=str(manifest)
-        )
-    assert len(dataset) == 2
-    assert dataset.record_kind_counts["targeted"] == 1
-
-
-def test_ai4privacy_holdout_is_pinned_by_a_shipped_manifest():
-    task = load_task_catalog()["ai4privacy_english_10k_holdout"]
-    header, record_ids = pii_masking.read_membership_manifest(
-        pii_masking.resolve_manifest_path(task["record_manifest"])
-    )
-
-    assert task["revision"] == pii_masking.PINNED_REVISION
-    assert "num_samples" not in task
-    assert header["dataset"] == task["dataset_name"]
-    assert header["revision"] == task["revision"]
-    assert header["data_file"] == task["data_file"]
-    assert int(header["targeted_records"]) == 10000
-    assert len(record_ids) == int(header["total_records"])
-    # The point of the task: it holds documents with no edit in them.
-    assert int(header["no_pii_records"]) > 0
-    assert int(header["untargeted_only_records"]) > 0
-    assert (
-        int(header["targeted_records"])
-        + int(header["untargeted_only_records"])
-        + int(header["no_pii_records"])
-        == len(record_ids)
-    )
-
-
 def test_ai4privacy_evaluation_tasks_are_pinned():
     tasks = load_task_catalog()
     english = tasks["ai4privacy_pii_masking_300k_english_validation"]
-    holdout = tasks["ai4privacy_english_10k_holdout"]
     multilingual = tasks["ai4privacy_pii_masking_300k_validation"]
 
     assert english["revision"] == pii_masking.PINNED_REVISION
     assert english["data_file"].endswith("1english_openpii_8k.jsonl")
-    assert holdout["revision"] == pii_masking.PINNED_REVISION
-    assert holdout["split"] == "train"
-    assert holdout["data_file"].endswith("1english_openpii_30k.jsonl")
     assert multilingual["revision"] == pii_masking.PINNED_REVISION
     assert len(multilingual["data_files"]) == 6
-    # The positives-only holdout it replaces is gone: a task that drops the
-    # documents `fpr` is measured on is not a benchmark anyone should reach for.
+    # The positives-only holdout is gone: a task that drops the documents `fpr`
+    # is measured on is not a benchmark anyone should reach for. So is the
+    # frozen holdout drawn from the train split, which is training data now.
     assert "ai4privacy_pii_masking_300k_english_10k" not in tasks
+    assert "ai4privacy_english_10k_holdout" not in tasks
+    # No AI4Privacy task reads the train split.
+    assert all(
+        task.get("split") == "validation"
+        for name, task in tasks.items()
+        if name.startswith("ai4privacy")
+    )
     # No AI4Privacy task filters out a document with nothing to rewrite.
     assert not any(
         task.get("keep_negatives") is False

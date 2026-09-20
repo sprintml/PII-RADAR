@@ -32,7 +32,6 @@ from src.edit_regen.models import resolve_model_checkpoint
 from .gate import (
     DETECTION_ELIGIBLE_TASKS,
     DETECTION_TASKS,
-    HOLDOUT_TASK,
     VALIDATION_TASK,
     evaluate_gate_model,
     load_gate_dataset,
@@ -41,10 +40,6 @@ from .gate import (
 )
 
 DETECTION_PHASES = ("gate", "detection")
-# Records carrying targeted PII that the frozen holdout pins. Its manifest also
-# pins the edit-free documents in the same prefix, so the task is larger than
-# this and is checked against the manifest rather than against a total.
-HOLDOUT_RECORD_COUNT = 10_000
 SCHEMA_VERSION = 3
 
 
@@ -137,7 +132,6 @@ def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
         # that moves shows up in the artifact instead of silently redefining
         # the benchmark between two runs that look comparable.
         "skipped_reasons", "record_kind_counts",
-        "record_manifest", "record_manifest_header",
         "conditioning_profile_serialization", "conditioning_profile_fields",
         "conditioning_profiles_path", "profile_seed",
         "targeted_pii_types",
@@ -215,18 +209,10 @@ def evaluate_detection_phase(
             raise ValueError(f"Unknown detection tasks: {unknown}")
     else:
         requested = (dataset_task or VALIDATION_TASK,)
-        if requested[0] not in {VALIDATION_TASK, HOLDOUT_TASK}:
+        if requested[0] != VALIDATION_TASK:
             raise ValueError(
-                f"phase={phase!r} scores {VALIDATION_TASK} or {HOLDOUT_TASK}; "
-                f"got {requested[0]!r}"
+                f"phase={phase!r} scores {VALIDATION_TASK}; got {requested[0]!r}"
             )
-    # The holdout's membership manifest *is* the benchmark, so there is no
-    # count to cap against: any cap at all would resample it.
-    if HOLDOUT_TASK in requested and num_samples is not None:
-        raise ValueError(
-            f"{HOLDOUT_TASK} is pinned by its membership manifest; "
-            "evaluation.num_samples would resample it"
-        )
 
     selection = (
         json.loads(Path(selection_json).read_text()) if selection_json else None
@@ -261,16 +247,6 @@ def evaluate_detection_phase(
             num_samples=num_samples,
             profile_prefix=bool(getattr(model, "profile_prefix", False)),
         )
-        if task == HOLDOUT_TASK:
-            # The manifest can be rebuilt; the holdout's headline claim -- that
-            # it scores 10,000 documents the editor must rewrite -- cannot
-            # change without the artifact saying so.
-            targeted = dataset.record_kind_counts["targeted"]
-            if targeted != HOLDOUT_RECORD_COUNT:
-                raise ValueError(
-                    f"{HOLDOUT_TASK} holds {targeted} records with targeted "
-                    f"PII, not the {HOLDOUT_RECORD_COUNT} it pins"
-                )
         result = evaluate_gate_model(
             model=model, dataset=dataset, collator=collator, device=device,
             batch_size=batch_size, dataloader_num_workers=dataloader_num_workers,
@@ -314,7 +290,6 @@ def evaluate_detection_phase(
 
 __all__ = [
     "DETECTION_PHASES",
-    "HOLDOUT_RECORD_COUNT",
     "SCHEMA_VERSION",
     "evaluate_detection_phase",
     "load_evaluation_model",

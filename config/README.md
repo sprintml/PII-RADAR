@@ -374,32 +374,11 @@ benchmark between two runs that look comparable.
 `AI4PrivacyEvalDataset(..., keep_negatives=False)` reproduces the old behaviour
 if an old number has to be reconstructed.
 
-### The frozen English holdout
-
-Once edit-free documents are evaluation records, a flat `num_samples: 10000` cap
-cuts a mixture whose composition nobody chose. `ai4privacy_english_10k_holdout`
-pins both halves instead: 10,000 records carrying targeted PII plus the 2,663
-edit-free documents in the same prefix of `1english_openpii_30k.jsonl`, 12,663
-in total. Its membership is a list of source record ids in `config/benchmarks/`,
-so a taxonomy change moves how a record is scored and never which records are
-scored; `evaluation.num_samples` is refused, and the detection phase checks the
-loaded task still holds exactly 10,000 targeted records.
-
-It replaces `ai4privacy_pii_masking_300k_english_10k`, which is gone. That task
-held the same 10,000 targeted records and none of the negatives, so its
-precision, recall and per-type recall carry over unchanged while its `fpr` and
-`off_target_edit_rate` do not.
-
-Rebuild the manifest — deliberately, understanding that the resulting numbers
-are on a different record set — with:
-
-```bash
-python -m src.edit_regen.data.commands.build_ai4privacy_benchmark --force
-```
-
-If the taxonomy gains a field, the pinned records stay the same but some
-`untargeted_only` ones become `targeted`; the loader warns, and the realized
-composition is reported as `dataset.record_kind_counts`.
+The AI4Privacy benchmarks read the validation files only. The English train
+file used to back a frozen holdout, `ai4privacy_english_10k_holdout`; that
+split is training data since the `ai4privacy` template corpus, so the task,
+its membership manifest and its builder are gone, and results under that name
+are on a set the model may have seen.
 
 ## The autoregressive profile baseline
 

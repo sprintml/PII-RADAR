@@ -42,14 +42,9 @@ the text prefix. Because the dataset does not
 provide token-aligned alternative profiles, replacement accuracy on these tasks
 is same-value reconstruction; TPR/TNR are the intended metrics.
 
-`ai4privacy_english_10k_holdout` evaluates 10,000 English records carrying PII
-the editor rewrites, plus the 2,663 documents with nothing to rewrite that fall
-in the same prefix of the pinned training file: 12,663 records. It uses the
-training file because the English validation file contains fewer than 10,000
-records, and it pins its membership as a list of source record ids in
-`config/benchmarks/` rather than as whatever a `num_samples` cap happens to
-collect. It replaces `ai4privacy_pii_masking_300k_english_10k`, which held the
-same 10,000 targeted records and none of the rest.
+Both AI4Privacy tasks read validation files. The English train file is training
+data under `templates_multilingual_ai4privacy`, so no benchmark reads it; the
+frozen holdout that once did, `ai4privacy_english_10k_holdout`, is gone.
 
 The SPY evaluation tasks, `spy_legal_questions` (4,197 records) and
 `spy_medical_consultations` (4,491), read the pinned placeholder JSONL files of

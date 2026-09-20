@@ -42,13 +42,6 @@ from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
 VALIDATION_TASK = "ai4privacy_pii_masking_300k_english_validation"
-# 10,000 records carrying targeted PII plus every edit-free document in the same
-# prefix, with membership frozen in a manifest rather than implied by whatever
-# the loader currently filters. It replaces the positives-only
-# `ai4privacy_pii_masking_300k_english_10k`, on which `fpr` and
-# `off_target_edit_rate` were measured only over documents that also held an
-# edit, and were optimistic for exactly that reason.
-HOLDOUT_TASK = "ai4privacy_english_10k_holdout"
 MULTILINGUAL_TASK = "ai4privacy_pii_masking_300k_validation"
 # The transfer benchmarks: the default sweep for phase=detection.
 DETECTION_TASKS = (
@@ -61,7 +54,8 @@ DETECTION_TASKS = (
 # AI4Privacy annotates the same kind of spans and scores the same way, so it is
 # a legitimate fixed-threshold detection benchmark. It is in-domain rather than
 # transfer, so naming it is deliberate and it stays out of the default sweep.
-AI4PRIVACY_TASKS = (VALIDATION_TASK, HOLDOUT_TASK, MULTILINGUAL_TASK)
+# Both read validation files: the train split is a template corpus.
+AI4PRIVACY_TASKS = (VALIDATION_TASK, MULTILINGUAL_TASK)
 DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
 MODEL_INPUT_KEYS = {"input_ids", "attention_mask"}
 # The copy-threshold grid every detection run records. One forward pass scores
@@ -462,7 +456,6 @@ __all__ = [
     "DETECTION_ELIGIBLE_TASKS",
     "DETECTION_TASKS",
     "DETECTION_THRESHOLDS",
-    "HOLDOUT_TASK",
     "MULTILINGUAL_TASK",
     "VALIDATION_TASK",
     "eligible_thresholds",

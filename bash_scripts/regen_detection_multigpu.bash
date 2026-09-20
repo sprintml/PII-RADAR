@@ -130,7 +130,6 @@ ARGS=("$@" "${RESOLVED_ARGS[@]}")
 read -r -a TASKS <<< "${REGEN_DETECTION_TASKS:-\
 ai4privacy_pii_masking_300k_validation \
 privasis_zero_corpus_10k \
-ai4privacy_english_10k_holdout \
 ai4privacy_pii_masking_300k_english_validation \
 spy_legal_questions \
 spy_medical_consultations \

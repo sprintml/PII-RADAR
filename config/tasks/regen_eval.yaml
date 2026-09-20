@@ -69,30 +69,8 @@ ai4privacy_pii_masking_300k_english_validation:
   language: English
   data_file: data/validation/1english_openpii_8k.jsonl
 
-# The frozen English detection holdout: 10,000 records carrying PII the editor
-# rewrites, plus every document with nothing to rewrite that falls in the same
-# prefix of the source file. Those negatives are the only records on which a
-# false-positive or off-target rate means anything, so they are part of the
-# benchmark rather than filtered out of it.
-#
-# Membership is pinned by source record id in config/benchmarks/ instead of
-# being whatever the current filters happen to retain. A taxonomy change then
-# moves how a record is scored and can never move which records are scored --
-# and `num_samples` is refused, because a cap would resample the manifest.
-#
-# It replaces `ai4privacy_pii_masking_300k_english_10k`, which held the same
-# 10,000 targeted records and none of the negatives; results under that name
-# are on a different record set and its `fpr` and `off_target_edit_rate` are
-# not comparable to this task's.
-ai4privacy_english_10k_holdout:
-  _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
-  dataset_name: ai4privacy/pii-masking-300k
-  revision: c8c77895a005822682b66ab547fc0422579bc1d3
-  split: train
-  language: English
-  data_file: data/train/1english_openpii_30k.jsonl
-  record_manifest: config/benchmarks/ai4privacy_english_10k_holdout.txt
-
+# The train split is training data (`template_profile_multilingual_ai4privacy_*`),
+# so no task reads it: the frozen `ai4privacy_english_10k_holdout` that did is gone.
 ai4privacy_pii_masking_300k_validation:
   _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
   dataset_name: ai4privacy/pii-masking-300k
