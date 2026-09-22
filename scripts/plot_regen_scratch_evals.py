@@ -50,13 +50,17 @@ RENDER_MODELS = [
     # "regen_mult_300k_lora_eq_0.9",
     "regen_mult_300k_lora_new",
     # "regen_mult_300k_lora_eq_new",
-    "regen_text_profile_ctc_multilingual",
-    "regen_text_profile_ctc_multilingual_lora",
+    # "regen_text_profile_ctc_multilingual",
+    # "regen_text_profile_ctc_multilingual_lora",
     # "regen_text_profile_ctc_multilingual_lora_eq",
     # "regen_text_up10_ip_4x_mult",
+    # "mult_300k_lora8",
+    "mult_300k_lora8_2x",
+    "mult_lora8_2x",
     "mult_300k_lora_2x_edit",
-    "mult_300k_lora8",
-    "mult_300k_lora8_eq",
+    "mult_lora_2x",
+    "mult_lora8_10x",
+    "mult_lora8_10x_2k",
 ]
 
 

@@ -1,0 +1,52 @@
+# Run: python -m src.edit_regen.visualization paper --visual extraction_gain_relation --watch
+# Drop --visual to render (or watch) every visual of every family at once.
+# Paths below are relative to plot_data/extraction, whose directories are live
+# symlinks into pii_masker's extraction dump.
+# The figure is the twin of the MIA scrubber visual: x is the same recorded
+# detection TPR, y a ratio against the unscrubbed arm, drawn on a log axis with
+# the legend inside the empty high-gain/low-detection corner. The unscrubbed
+# scenario0 run is the denominator of every gain and is not drawn: its point is
+# 0% detection and gain 1.0 by construction, which is the dashed line the legend
+# names. Add scenario0 to `strategies` to plot it.
+version: 1
+shared:
+  kind: plot
+  formats: [png, pdf]     # PNG to look at, PDF to include; native widths, embedded fonts
+  digits: 2
+  style:
+    width_pt: 260
+    height_in: 2.4
+    font_size: 9             # plot_utils main text; labels 8, ticks 7
+    label_size: 12
+    dpi: 120
+    marker_size: 5
+    linewidth: 1.25
+    panel_titles: false      # The caption names the cohort; the panel need not
+    legend: inside           # In the empty upper-left corner, not above the figure
+    legend_columns: 1        # One stacked column; the corner is taller than it is wide
+    yscale: log              # Extraction gain is a ratio
+    colors: {}
+    labels: {}
+
+visuals:
+  # --- the masking scrubbers of the English-pool mockaroo corpus ------------
+  # One run per model; the unscrubbed arm is the run whose own records say
+  # scenario0, so the denominator is derived rather than declared. PrivASIS is
+  # not here: it rewrites the document instead of masking the spans it detects.
+  # `name` is left out of pii_types because the dump's story-level survivor flag
+  # reports every name as surviving even where the scrubber replaced it; add it
+  # back once that is fixed upstream. `min_baseline_hits` raises the bar for a
+  # cell to be drawn at all: at 25 the e-mail series goes, whose unscrubbed side
+  # hands back three values.
+  extraction_gain_relation:
+    runs:
+      - mockaroo/olmo_privasis_only_scenario0_mockaroo_ref_0_ep20.parquet
+      - mockaroo/olmo_privasis_only_openpipe_mockaroo_ref_0_ep20.parquet
+      - mockaroo/olmo_privasis_only_piiranha_mockaroo_ref_0_ep20.parquet
+      - mockaroo/olmo_privasis_only_presidio_mockaroo_ref_0_ep20.parquet
+      - mockaroo/olmo_privasis_only_privacy_filter_mockaroo_ref_0_ep20.parquet
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0

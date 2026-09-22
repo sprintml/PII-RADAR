@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import yaml
 from matplotlib.lines import Line2D
-from matplotlib.ticker import LogLocator, NullFormatter
+from matplotlib.ticker import FixedFormatter, FixedLocator, LogLocator, NullFormatter
 
 from .data import REPO, DataError, sha256, write_json
 from .style import (
@@ -96,8 +96,18 @@ FAMILIES = {
         "MIAData",
         CONFIG_DIR / "mia.yaml",
         CONFIG_DIR / "mia_paper.yaml",
-        "Processed input schemas, reference/resample identities and selected live-file hashes; no inference or checkpoint audit.",
+        "RMIA CSV schemas, reference/resample identities and selected live-file hashes; no inference or checkpoint audit.",
         ("paper.py", "mia.py", "mia_data.py", "style.py"),
+    ),
+    "extraction": Family(
+        "extraction",
+        "extraction_",
+        "extraction",
+        "ExtractionData",
+        CONFIG_DIR / "extraction.yaml",
+        CONFIG_DIR / "extraction_paper.yaml",
+        "Extraction-record schemas, the survivor/verbatim flags and selected live-file hashes; no generation is scored.",
+        ("paper.py", "extraction.py", "style.py"),
     ),
 }
 
@@ -164,10 +174,6 @@ class LiveFiles:
     def csv_reads(self):
         return self.reads.get("csv", 0)
 
-    @property
-    def pickle_reads(self):
-        return self.reads.get("pickle", 0)
-
     def changed(self):
         """Cheap watcher check: has any cached input's stamp moved?"""
         try:
@@ -175,13 +181,10 @@ class LiveFiles:
         except OSError:
             return True
 
-    def extra_watched(self):
-        return set()
-
     def watch_stamp(self):
         """Stamps of every watched path, including files that failed to read."""
         result = []
-        for path in sorted(self._watched | self.extra_watched()):
+        for path in sorted(self._watched):
             try:
                 stamp = self.stamp(path)
             except OSError:
@@ -197,11 +200,15 @@ class PaperStyle:
     width_pt: float = 230
     height_in: float | None = None
     font_size: float = FONT_SIZE_MAIN_PT  # plot_utils hierarchy: labels one point smaller, ticks two
+    label_size: float | None = None  # Axis labels alone; None keeps them at font_size - 1
+    panel_titles: bool = True  # False when the caption already names what a panel holds
     marker_size: float = MARKER_SIZE_PT
     linewidth: float = LINE_WIDTH_PT
     dpi: int = 120
     title: str | None = None
-    legend: bool = True
+    legend: bool | str = True  # True: above the figure; "inside": in the panel's empty corner
+    legend_columns: int | None = None  # None: as many as the figure width holds
+    yscale: str = "linear"  # "log" for a quantity whose distances are multiplicative
     annotate: bool = False
     xlim: tuple[float, float] | None = None
     ylim: tuple[float, float] | None = None
@@ -216,6 +223,16 @@ class PaperStyle:
             raise ValueError("Figure width/height must be positive")
         if min(self.font_size, self.marker_size, self.linewidth) <= 0 or self.dpi < 72:
             raise ValueError("Positive font/marker/line sizes and dpi >= 72 are required")
+        if self.label_size is not None and self.label_size <= 0:
+            raise ValueError("label_size must be positive")
+        if self.legend_columns is not None and (
+            int(self.legend_columns) != self.legend_columns or self.legend_columns < 1
+        ):
+            raise ValueError("legend_columns must be a positive integer")
+        if self.legend not in (True, False, "inside"):
+            raise ValueError('legend must be true, false or "inside"')
+        if self.yscale not in ("linear", "log"):
+            raise ValueError("yscale must be linear or log")
         for name in ("xlim", "ylim"):
             limits = getattr(self, name)
             if limits is not None and (len(limits) != 2 or limits[0] >= limits[1]):
@@ -223,9 +240,12 @@ class PaperStyle:
 
 
 def rc(style: PaperStyle):
+    # One size for both axis labels: Matplotlib keeps no separate x/y label size.
+    labels = {"axes.labelsize": style.label_size} if style.label_size else {}
     return matplotlib.rc_context(
         {
             **font_sizes(style.font_size),
+            **labels,
             "lines.linewidth": style.linewidth,
             "lines.markersize": style.marker_size,
         }
@@ -253,6 +273,28 @@ def grid(style: PaperStyle, count=1, *, columns=1, height=2.5):
     if style.title:
         fig.suptitle(style.title)
     return fig, axes
+
+
+# The 1-1.5-2-3-5-7 levels of a decade. A ratio axis usually spans less than
+# one, where matplotlib's decade ticks label two values and name none of the
+# levels a reader wants to read a ratio off.
+LOG_LEVELS = (1, 1.5, 2, 3, 5, 7)
+
+
+def log_yaxis(ax, limits):
+    """Log y-axis over ``limits``, labelled at every log level inside them."""
+    low, high = limits
+    if low <= 0:
+        raise ValueError("A log axis needs a positive lower limit")
+    ax.set_yscale("log")
+    ax.set_ylim(low, high)
+    levels = [level * 10.0**power for power in range(-3, 4) for level in LOG_LEVELS]
+    ticks = [level for level in sorted(levels) if low <= level <= high]
+    if len(ticks) >= 2:  # a span these levels miss keeps matplotlib's own ticks
+        ax.yaxis.set_major_locator(FixedLocator(ticks))
+        ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" for tick in ticks]))
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    return ax
 
 
 def series_legend(fig, style, entries, *, reference_label=None, location="outside upper center", lines=False):
@@ -613,51 +655,85 @@ def render_one(name, data, recipe=None, *, output=None, kind=None, formats=None,
     }
 
 
+def _jobs(args, names):
+    """One job per family: its visuals, its warm data cache, its recipe and output directory.
+
+    Grouping by family means a render of everything reads each family's inputs
+    once, and a family whose visuals are not selected is never loaded at all.
+    """
+    groups = {}
+    for name in names:
+        groups.setdefault(family_of(name).name, []).append(name)
+    if len(groups) > 1 and (args.config or args.recipe):
+        raise ValueError("--config/--recipe name one family's inputs; select it with --visual NAME")
+    jobs = []
+    for key, group in groups.items():
+        family = FAMILIES[key]
+        config = family.load_config(args.config)
+        if args.data_root:
+            config["data_root"] = args.data_root.resolve()
+        if args.output:
+            config["output_root"] = args.output.resolve()
+        output = config["output_root"] if args.output else config["output_root"] / family.output
+        jobs.append((group, family.data(config), Path(args.recipe or family.recipe), output))
+    return jobs
+
+
 def run(args):
-    """CLI entry for ``paper``: one-shot render, ``--watch`` loop, or ``--list-visuals``."""
+    """CLI entry for ``paper``: one-shot render, ``--watch`` loop, or ``--list-visuals``.
+
+    Without ``--visual`` every visual of every family is rendered, and in
+    ``--watch`` every one of them is rerendered when the recipe they share is
+    saved. ``--family`` narrows that to one family, which is also how a
+    ``--config``/``--recipe`` of one family's own inputs is rendered whole.
+    """
     if args.list_visuals:
         print("\n".join(list_visuals()))
         return
-    if not args.visual:
-        raise ValueError("paper mode requires --visual NAME (or --list-visuals)")
-    family = family_of(args.visual)
-    config = family.load_config(args.config)
-    if args.data_root:
-        config["data_root"] = args.data_root.resolve()
-    if args.output:
-        config["output_root"] = args.output.resolve()
-    data = family.data(config)
-    recipe = Path(args.recipe or family.recipe)
-    output = config["output_root"] if args.output else config["output_root"] / family.output
+    names = [args.visual] if args.visual else list_visuals()
+    if args.family:
+        if args.family not in FAMILIES:
+            raise ValueError(f"Unknown family {args.family!r}; choose from {sorted(FAMILIES)}")
+        names = [name for name in names if family_of(name).name == args.family]
+    if not names:
+        raise ValueError("No paper visuals are registered")
+    jobs = _jobs(args, names)
 
-    def render():
-        result = render_one(
-            args.visual, data, recipe, output=output, kind=args.kind, formats=args.formats, dpi=args.dpi
-        )
-        print(json.dumps(result), flush=True)
+    def render(group, data, recipe, output):
+        for name in group:
+            result = render_one(
+                name, data, recipe, output=output, kind=args.kind, formats=args.formats, dpi=args.dpi
+            )
+            print(json.dumps(result), flush=True)
 
     if not args.watch:
-        render()
+        for job in jobs:
+            render(*job)
         return
-    print(f"Watching {recipe}; save to rerender only {args.visual}. Ctrl-C stops.", flush=True)
+    recipes = ", ".join(str(recipe) for _, _, recipe, _ in jobs)
+    selected = args.visual or f"all {len(names)} visuals"  # of the selected family, when one was named
+    print(f"Watching {recipes}; save to rerender {selected}. Ctrl-C stops.", flush=True)
 
-    def state():
+    def state(data, recipe):
         try:
             stamp = LiveFiles.stamp(recipe)
         except OSError:
             stamp = None
         return stamp, data.watch_stamp()
 
-    previous = None
+    previous = [None] * len(jobs)
     try:
         while True:
-            # Record what triggered this render before running it, so a save that
-            # lands mid-render is seen on the next tick instead of being swallowed.
-            current = state()
-            if current != previous:
-                previous = current
+            for index, (group, data, recipe, output) in enumerate(jobs):
+                # Record what triggered this render before running it, so a save
+                # that lands mid-render is seen on the next tick instead of
+                # being swallowed.
+                current = state(data, recipe)
+                if current == previous[index]:
+                    continue
+                previous[index] = current
                 try:
-                    render()
+                    render(group, data, recipe, output)
                 except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
                     # Keep the last successful preview; a partial YAML save is not fatal.
                     print(f"Preview unchanged: {exc}", flush=True)

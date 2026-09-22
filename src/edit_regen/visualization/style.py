@@ -46,6 +46,7 @@ PII_LABELS = {
     "email": "Email",
     "phone_number": "Phone Number",
     "public_ipv4": "Public IPv4",
+    "name": "Name",
     "medical_record_summary|blood_type": "Blood Type",
     "medical_record_summary|reported_conditions:0": "Medical Conditions: 0",
     "medical_record_summary|reported_conditions:1": "Medical Conditions: 1",

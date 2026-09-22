@@ -1,112 +1,76 @@
-# Run: python -m src.edit_regen.visualization paper --visual mia_rmia_detection_relation --watch
+# Run: python -m src.edit_regen.visualization paper --visual mia_scrubber_detection_relation --watch
+# Drop --visual to render (or watch) every visual in this file at once.
 # Paths below are relative to plot_data/mia, whose directories are live symlinks.
+# Every visual is the RMIA attack's leakage gain at one metric; no loss attack
+# is run here and no metric sweep is rendered. The unscrubbed scenario0 arm is
+# the denominator of every gain but is not drawn: its point is 0% detection and
+# gain 1.0 by construction, which is the dashed reference line, named in the
+# legend. Add scenario0 to a `strategies` list to plot it.
+# Gain is a ratio, so it is drawn on a log axis, and the legend sits inside the
+# panel: the relation leaves the high-gain/low-detection corner empty, and an
+# outside legend would spend a fifth of the figure's height on itself.
 version: 1
 shared:
   kind: plot
-  formats: [png]
+  formats: [png, pdf]     # PNG to look at, PDF to include; native widths, embedded fonts
   digits: 2
+  metric: TPR@5%FPR
+  error_scale: 1.96      # Notebook's multiplier of SD; not a confidence interval.
+  pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
   style:
-    width_pt: 480
+    width_pt: 220
+    height_in: 2.0
     font_size: 9             # plot_utils main text; labels 8, ticks 7
+    label_size: 12           
     dpi: 120
     marker_size: 5
     linewidth: 1.25
-    legend: true
+    panel_titles: false      # The caption names the treatment; the panel need not
+    legend: inside           # In the empty upper-left corner, not above the figure
+    legend_columns: 1        # One stacked column; the corner is taller than it is wide
+    yscale: log              # Leakage gain is a ratio
     colors: {}
     labels: {}
 
 visuals:
-  # --- tag split: scrubbers that detect and mask PII ------------------------
-  # scrub.ipynb cell 8's loss attack, one panel per target model index.
-  mia_detection_by_reference:
-    members_globs:
-      Scrubbers: privasis/reference_pii_losses/*/*_members.pkl
-      Random: privasis_random/reference_pii_losses/*/*_members.pkl
-    signal_column: pii_losses
-    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    strategies: all
-    num_refs: 4
-    resamples: 100
-    sample_fraction: 0.95
-    seed: 42
-    exclude: {presidio: [public_ipv4]}  # Preserve scrub.ipynb cell 8's exclusion.
-    error_scale: 1.0
-    columns: 2
-    style:
-      height_in: 4.3
-      width_pt: 640
-      sharey: false
+  # --- scrubbers that detect and mask PII ----------------------------------
+  # new_mias.ipynb cells 16 and 19. One cohort, one panel, one series per PII
+  # type. No name rate was supplied for plain presidio, so that point is N/A.
+  # PrivASIS is not here: it rewrites the document instead of masking the spans
+  # it detects, so it belongs to the rewriters alone.
+  mia_scrubber_detection_relation:
+    csvs:
+      Scrubbers: privasis_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: &tag_strategies
+      [openpipe, piiranha, presidio, privacy_filter]
+    panels: cohort
 
-  # new_mias.ipynb cells 16 and 19. Add more named CSVs for new treatments.
-  mia_rmia_detection_relation:
-    csvs: &tag_csvs
-      Scrubbers: privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
-      Random replacement: privasis_random/reference_pii_losses/privasis_rmia_4refs_raw.csv
-    metric: TPR@5%FPR
-    pii_types: all
-    strategies: all
-    error_scale: 1.96
-    style: {height_in: 2.4, sharey: true}
-
-  mia_rmia_detection_relation_by_metric:
-    csvs: *tag_csvs
-    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
-    pii_types: all
-    strategies: all
-    error_scale: 1.96  # Notebook's multiplier of SD; not a confidence interval.
-    style: {height_in: 4.3, width_pt: 640, sharey: true}
-
-  # --- rewrite split: models that rewrite the document ----------------------
-  # PrivASIS rewrites as well, so it is pooled in from the scrubber CSV, which
-  # shares the same scenario0 baseline rows. Its detection rate is shown here
-  # and withheld from the tag split above.
-  mia_rewrite_detection_by_reference:
-    members_globs:
-      Rewriters:
-        - privasis_rewritten/reference_pii_losses/*/*_members.pkl
-        - privasis/reference_pii_losses/olmo_privasis_privasis/*_members.pkl
-    signal_column: pii_losses
-    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
-    strategies: all
-    # ReGen leaves one email instance unredacted; a single sample cannot carry an
-    # attack, so the group is excluded even while hide_regen withholds ReGen.
-    exclude: {regen: [email]}
-    hide_detection: []
-    hide_regen: true          # ReGen is attacked but not drawn; set false to render it.
-    num_refs: 4
-    resamples: 100
-    sample_fraction: 0.95
-    seed: 42
-    error_scale: 1.0
-    columns: 3
-    style:
-      height_in: 2.6
-      width_pt: 640
-      sharey: false
-
+  # --- models that rewrite the document ------------------------------------
+  # Laid out exactly like the scrubber visual, so the two read as a pair: one
+  # panel, one series per PII type. PrivASIS rewrites rather than masking the
+  # spans it detects, so it is drawn here and not with the scrubbers.
+  # ReGen-Text is attacked and loaded but not drawn; add
+  # regen_text to `strategies` to render it. Set `panels: pii_type` to face the
+  # PII types instead and name the models in the legend.
   mia_rewrite_detection_relation:
-    csvs: &rewrite_csvs
-      Rewriters:
-        - privasis_rewritten/reference_pii_losses/privasis_rmia_4refs_raw.csv
-        - privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
-    strategies: &rewrite_strategies [scenario0, privasis, openpipe_regen, anonymizer_4b, regen, regen_text]
-    hide_detection: []
-    hide_regen: true          # ReGen is measured but not drawn; set false to render it.
-    panels: cohort            # One panel for the split, as in the tag relation.
-    metric: TPR@5%FPR
-    pii_types: all
-    error_scale: 1.96
-    style: {height_in: 2.4, width_pt: 400, sharey: true}
+    csvs:
+      # Same run as the scrubber visual; the label names what this panel selects.
+      Rewriters: privasis_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: [privasis, openpipe_regen, anonymizer_4b]
+    panels: cohort
 
-  mia_rewrite_detection_relation_by_metric:
-    csvs: *rewrite_csvs
-    strategies: *rewrite_strategies
-    hide_detection: []
-    hide_regen: true
-    panels: pii_type
-    metrics: [TPR@5%FPR, TPR@1%FPR, AUC]
-    pii_types: all
-    error_scale: 1.96
-    style: {height_in: 5.2, width_pt: 640}
+  # --- the same scrubbers followed by random replacement --------------------
+  # This run trained no unscrubbed arm, because replacing every PII is not the
+  # absence of scrubbing, so it borrows one from the scrubber run. `reference`
+  # draws that run's own gains behind in open grey: both arms mask the same
+  # share of each PII type, so a pair asks what the scrubber's choice of which
+  # PII to mask bought over masking the same share at random.
+  mia_random_detection_relation:
+    csvs:
+      Random replacement:
+        csv: privasis_short_random/reference_pii_losses/privasis_rmia_4refs_raw.csv
+        unscrubbed_from: privasis_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    reference:
+      Scrubber-selected: privasis_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: *tag_strategies
+    panels: cohort

@@ -121,12 +121,12 @@ registered build, which is the quickest way to see two of them on the same docum
 ```bash
 uv sync --frozen --extra plots
 python -m src.edit_regen.visualization paper --list-visuals
-python -m src.edit_regen.visualization paper --visual mia_rmia_detection_relation --watch
+python -m src.edit_regen.visualization paper --visual mia_scrubber_detection_relation --watch
 ```
 
-The MIA plots ported from `multimodal_memorization/notebooks/scrub.ipynb` and
-`new_mias.ipynb` use live data symlinks under `plot_data/mia`; select prepared
-RMIA CSVs or reference-loss pickles and tune them in
+The MIA plots ported from `multimodal_memorization/notebooks/new_mias.ipynb` use
+live data symlinks under `plot_data/mia`; select the RMIA comparison CSVs and
+tune them in
 [`config/visualization/mia_paper.yaml`](config/visualization/mia_paper.yaml).
 Exports go to `plots_out/paper/mia`; new files in the linked source directories
 are available immediately, without a collection step. Use `--kind table` for

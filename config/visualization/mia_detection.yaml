@@ -1,10 +1,14 @@
 # Measured PII detection TPRs, keyed by PII type and scrubber.
 # These are fixed measurements, not inferred fractions of training data removed.
 # Update this file when new measured detection rates are available.
+# The reader floors every rate at a 1% FNR: the MIA corpus was rebuilt to keep at
+# least 1% of every PII type, so less than that cannot be left behind whatever a
+# rate here says. The measurements themselves stay as recorded.
 version: 1
 sources:
   tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
   rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
+  name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
 rates:
   credit_card|number:
     scenario0: 0.0
@@ -13,7 +17,6 @@ rates:
     presidio: 0.87
     privacy_filter: 0.66
     privasis: 0.95
-    scrubadub: 0.05
     openpipe_regen: 0.3327739998233684
     anonymizer_4b: 0.8893402808442992
     regen: 1.0
@@ -25,7 +28,6 @@ rates:
     presidio: 1.0
     privacy_filter: 0.99
     privasis: 0.98
-    scrubadub: 1.0
     openpipe_regen: 0.9644087256027555
     anonymizer_4b: 0.9770820453943301
     regen: 0.9999558420913186
@@ -37,7 +39,6 @@ rates:
     presidio: 1.0
     privacy_filter: 0.49
     privasis: 0.49
-    scrubadub: 0.17
     openpipe_regen: 0.8619623774618034
     anonymizer_4b: 0.8450057405281286
     regen: 0.9066060231387442
@@ -49,14 +50,23 @@ rates:
     presidio: 0.71
     privacy_filter: 0.70
     privasis: 0.86
-    scrubadub: 0.28
     openpipe_regen: 0.6931025346639583
     anonymizer_4b: 0.9102711295593041
     regen: 0.9906826812682151
     regen_text: 0.994038682328005
-  # No MIA measurement covers names yet; these rates are recorded, never joined.
+  # Supplied as FNRs and recorded as 1 - FNR. privasis takes the
+  # privasis_cleaner measurement, which is the same cleaner under the
+  # producer's second spelling. The presidio name rate is the presidio_t07
+  # measurement (FNR 0.07419), a different threshold from this file's other
+  # presidio rates.
   name:
     scenario0: 0.0
-    openpipe_regen: 0.9884747858341429
-    anonymizer_4b: 0.9983661573787865
+    openpipe: 0.98834
+    piiranha: 0.9694
+    presidio: 0.92581
+    privacy_filter: 0.7196
+    privasis: 0.90471
+    openpipe_regen: 0.98847
+    anonymizer_4b: 0.99837
     regen: 0.9898878389119491
+    regen_text: 0.99934
