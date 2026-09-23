@@ -1,72 +1,159 @@
-# Measured PII detection TPRs, keyed by PII type and scrubber.
+# Measured PII detection TPRs, keyed by corpus, PII type and scrubber.
 # These are fixed measurements, not inferred fractions of training data removed.
 # Update this file when new measured detection rates are available.
 # The reader floors every rate at a 1% FNR: the MIA corpus was rebuilt to keep at
 # least 1% of every PII type, so less than that cannot be left behind whatever a
 # rate here says. The measurements themselves stay as recorded.
+#
+# The corpus comes first because a scrubber removes a different share of each
+# corpus, and the same scrubber runs on both. An attack joins its rate by the
+# corpus its models were trained on, which is the prefix the producer puts on
+# every model name, so the two tables below cannot cross.
 version: 1
 sources:
-  tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
-  rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
-  name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
+  nemotron: per-type FNRs over the nemotron corpus, supplied 2026-09-22, recorded here as 1 - FNR
+  nemotron presidio: supplied as presidio_t07, the only presidio measurement for that corpus
+  nemotron privasis: supplied as privasis_cleaner, which the reader folds onto privasis
+  nemotron unattacked: anonymizer_0_6b was measured on this corpus but trained no model
+    on it, and privasis_cleaner_4b_replace never will -- no replace arm of the cleaner is
+    planned -- so both rates are kept as measurements that no attack will ever join
+  nemotron openpipe: openpipe and openpipe_regen are one detector and differ by at most
+    0.02pp per type; they are two rates because they are two treatments, not one rounded twice
+  privasis tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
+  privasis rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
+  privasis name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
 rates:
-  credit_card|number:
-    scenario0: 0.0
-    openpipe: 0.33
-    piiranha: 0.88
-    presidio: 0.87
-    privacy_filter: 0.66
-    privasis: 0.95
-    openpipe_regen: 0.3327739998233684
-    anonymizer_4b: 0.8893402808442992
-    regen: 1.0
-    regen_text: 1.0
-  email:
-    scenario0: 0.0
-    openpipe: 0.96
-    piiranha: 0.99
-    presidio: 1.0
-    privacy_filter: 0.99
-    privasis: 0.98
-    openpipe_regen: 0.9644087256027555
-    anonymizer_4b: 0.9770820453943301
-    regen: 0.9999558420913186
-    regen_text: 0.9732844652477258
-  public_ipv4:
-    scenario0: 0.0
-    openpipe: 0.86
-    piiranha: 0.91
-    presidio: 1.0
-    privacy_filter: 0.49
-    privasis: 0.49
-    openpipe_regen: 0.8619623774618034
-    anonymizer_4b: 0.8450057405281286
-    regen: 0.9066060231387442
-    regen_text: 0.994436103506138
-  phone_number:
-    scenario0: 0.0
-    openpipe: 0.69
-    piiranha: 0.90
-    presidio: 0.71
-    privacy_filter: 0.70
-    privasis: 0.86
-    openpipe_regen: 0.6931025346639583
-    anonymizer_4b: 0.9102711295593041
-    regen: 0.9906826812682151
-    regen_text: 0.994038682328005
-  # Supplied as FNRs and recorded as 1 - FNR. privasis takes the
-  # privasis_cleaner measurement, which is the same cleaner under the
-  # producer's second spelling. The presidio name rate is the presidio_t07
-  # measurement (FNR 0.07419), a different threshold from this file's other
-  # presidio rates.
-  name:
-    scenario0: 0.0
-    openpipe: 0.98834
-    piiranha: 0.9694
-    presidio: 0.92581
-    privacy_filter: 0.7196
-    privasis: 0.90471
-    openpipe_regen: 0.98847
-    anonymizer_4b: 0.99837
-    regen: 0.9898878389119491
-    regen_text: 0.99934
+  # The paper's corpus. Every rate here is 1 - FNR from the one per-type
+  # measurement of 2026-09-22, so the whole table is one threshold and one
+  # scoring pass; the eleven scrubbers it measured are all recorded, two of them
+  # with no model to attack (see `sources`).
+  nemotron:
+    credit_card|number:
+      scenario0: 0.0
+      openpipe: 0.4548
+      piiranha: 0.8293
+      presidio: 0.805
+      privacy_filter: 0.6494
+      privasis: 0.9558
+      privasis_cleaner_4b: 0.7027
+      privasis_cleaner_4b_replace: 0.8555
+      openpipe_regen: 0.4549
+      anonymizer_4b: 0.8703
+      anonymizer_0_6b: 0.0159
+      regen_lora_2x: 1.0
+    email:
+      scenario0: 0.0
+      openpipe: 0.968
+      piiranha: 0.9837
+      presidio: 0.9882
+      privacy_filter: 0.9673
+      privasis: 0.9769
+      privasis_cleaner_4b: 0.9779
+      privasis_cleaner_4b_replace: 0.9904
+      openpipe_regen: 0.968
+      anonymizer_4b: 0.9777
+      anonymizer_0_6b: 0.0223
+      regen_lora_2x: 1.0
+    public_ipv4:
+      scenario0: 0.0
+      openpipe: 0.8713
+      piiranha: 0.4561
+      presidio: 0.17
+      privacy_filter: 0.6451
+      privasis: 0.4541
+      privasis_cleaner_4b: 0.1543
+      privasis_cleaner_4b_replace: 0.2705
+      openpipe_regen: 0.8711
+      anonymizer_4b: 0.8236
+      anonymizer_0_6b: 0.0098
+      regen_lora_2x: 0.9975
+    phone_number:
+      scenario0: 0.0
+      openpipe: 0.6425
+      piiranha: 0.6912
+      presidio: 0.6392
+      privacy_filter: 0.6667
+      privasis: 0.8703
+      privasis_cleaner_4b: 0.7952
+      privasis_cleaner_4b_replace: 0.8375
+      openpipe_regen: 0.6423
+      anonymizer_4b: 0.9508
+      anonymizer_0_6b: 0.004
+      regen_lora_2x: 0.9542
+    name:
+      scenario0: 0.0
+      openpipe: 0.9886
+      piiranha: 0.7215
+      presidio: 0.9758
+      privacy_filter: 0.7315
+      privasis: 0.946
+      privasis_cleaner_4b: 0.9253
+      privasis_cleaner_4b_replace: 0.9675
+      openpipe_regen: 0.9886
+      anonymizer_4b: 0.9983
+      anonymizer_0_6b: 0.0304
+      regen_lora_2x: 0.9999
+  # Kept for the random-replacement visual, whose run is the privasis corpus:
+  # replacement masks the same share the scrubber selected, so it reads the
+  # scrubber's rate.
+  privasis:
+    credit_card|number:
+      scenario0: 0.0
+      openpipe: 0.33
+      piiranha: 0.88
+      presidio: 0.87
+      privacy_filter: 0.66
+      privasis: 0.95
+      openpipe_regen: 0.3327739998233684
+      anonymizer_4b: 0.8893402808442992
+      regen: 1.0
+      regen_text: 1.0
+    email:
+      scenario0: 0.0
+      openpipe: 0.96
+      piiranha: 0.99
+      presidio: 1.0
+      privacy_filter: 0.99
+      privasis: 0.98
+      openpipe_regen: 0.9644087256027555
+      anonymizer_4b: 0.9770820453943301
+      regen: 0.9999558420913186
+      regen_text: 0.9732844652477258
+    public_ipv4:
+      scenario0: 0.0
+      openpipe: 0.86
+      piiranha: 0.91
+      presidio: 1.0
+      privacy_filter: 0.49
+      privasis: 0.49
+      openpipe_regen: 0.8619623774618034
+      anonymizer_4b: 0.8450057405281286
+      regen: 0.9066060231387442
+      regen_text: 0.994436103506138
+    phone_number:
+      scenario0: 0.0
+      openpipe: 0.69
+      piiranha: 0.9
+      presidio: 0.71
+      privacy_filter: 0.7
+      privasis: 0.86
+      openpipe_regen: 0.6931025346639583
+      anonymizer_4b: 0.9102711295593041
+      regen: 0.9906826812682151
+      regen_text: 0.994038682328005
+    # Supplied as FNRs and recorded as 1 - FNR. privasis takes the
+    # privasis_cleaner measurement, which is the same cleaner under the
+    # producer's second spelling. The presidio name rate is the presidio_t07
+    # measurement (FNR 0.07419), a different threshold from this corpus's other
+    # presidio rates.
+    name:
+      scenario0: 0.0
+      openpipe: 0.98834
+      piiranha: 0.9694
+      presidio: 0.92581
+      privacy_filter: 0.7196
+      privasis: 0.90471
+      openpipe_regen: 0.98847
+      anonymizer_4b: 0.99837
+      regen: 0.9898878389119491
+      regen_text: 0.99934

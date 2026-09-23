@@ -37,6 +37,12 @@ MIN_FNR_PCT = 1.0
 # but names its pickles privasis_privasis, so the two producer names are one
 # scrubber and share one detection rate.
 STRATEGY_ALIASES = {"privasis_cleaner": "privasis"}
+# The producer prefixes a model with the corpus it was trained on, so one
+# scrubber appears once per corpus and a measured removal rate belongs to that
+# pair, not to the scrubber alone. A prefix that is not listed here stays on the
+# name, which shows up as an unjoined N/A rather than as another corpus's rate.
+CORPORA = ("privasis", "nemotron")
+MODEL_LABEL = re.compile(rf"(?:^|_)({'|'.join(CORPORA)})_(?:rewritten_)?(?:random_)?(.+)$")
 
 
 def fn_csv(csv, baseline=BASELINE_STRATEGY):
@@ -66,6 +72,38 @@ def leakage_gain(mia, baseline):
     return mia / baseline.where(baseline > 0)
 
 
+def parse_detection_rates(raw):
+    """The shipped measurements: one row per corpus, PII type and scrubber.
+
+    One parser for the one file, because the MIA and extraction families read
+    the same measurements and a change to its shape must not reach one of them
+    only. The 1% FNR floor is a property of the corpus rather than of a
+    measurement, so it is applied here and the recorded rates stay untouched.
+    """
+    document = yaml.safe_load(raw)
+    if document.get("version") != 1:
+        raise DataError("Expected detection-rate file version 1")
+    if unknown := set(document["rates"]) - set(CORPORA):
+        raise DataError(f"Detection rates are keyed by corpus first; unknown: {sorted(unknown)}")
+    frame = pd.DataFrame(
+        [
+            {
+                "corpus": trained_on,
+                "pii_type": pii,
+                "strategy": STRATEGY_ALIASES.get(strategy, strategy),
+                "detection_pct": 100 * rate,
+            }
+            for trained_on, types in document["rates"].items()
+            for pii, values in types.items()
+            for strategy, rate in values.items()
+        ]
+    )
+    if not frame.detection_pct.between(0, 100).all():
+        raise DataError("Detection TPR must be in [0, 1]")
+    frame["detection_pct"] = frame.detection_pct.clip(upper=100 - MIN_FNR_PCT)
+    return frame
+
+
 def load_config(path=DEFAULT_CONFIG):
     path = Path(path).resolve()
     config = yaml.safe_load(path.read_text())
@@ -77,16 +115,30 @@ def load_config(path=DEFAULT_CONFIG):
     return {**config, "config_path": path, "repository_root": root}
 
 
+def _split(model):
+    match = MODEL_LABEL.search(str(model).strip())
+    return (match[1], match[2]) if match else ("", str(model).strip())
+
+
 def scenario(model):
     """The scrubber a producer's model label names, kept verbatim when unrecognized.
 
-    Treatment prefixes (random replacement, rewritten documents, and the two
-    together) are stripped so the same scrubber joins its detection rate under
-    one name, and the aliases fold a producer's second spelling onto the first.
+    The corpus prefix and the treatment prefixes (random replacement, rewritten
+    documents, and the two together) are stripped so the same scrubber joins its
+    detection rate under one name, and the aliases fold a producer's second
+    spelling onto the first.
     """
-    match = re.search(r"(?:^|_)privasis_(?:rewritten_)?(?:random_)?(.+)$", str(model).strip())
-    name = match[1] if match else str(model).strip()
+    name = _split(model)[1]
     return STRATEGY_ALIASES.get(name, name)
+
+
+def corpus(model):
+    """The corpus a producer's model label was trained on, empty when unrecognized.
+
+    Detection rates are measured per corpus, so the corpus is half the key that
+    joins an attack to the share of PII its treatment removed.
+    """
+    return _split(model)[0]
 
 
 def _integers(series, what):
@@ -133,6 +185,7 @@ def normalize_results(frame, *, metric):
     # The treatment is named by the dataset, not the model: the transfer CSV
     # attacks every treatment's leftover PII with the same baseline models.
     frame["strategy"] = frame.dataset.map({value: scenario(value) for value in frame.dataset.unique()})
+    frame["corpus"] = frame.dataset.map({value: corpus(value) for value in frame.dataset.unique()})
     return frame
 
 
@@ -176,6 +229,25 @@ class MIAData(LiveFiles):
         frame = self.read(csv, lambda raw: pd.read_csv(io.BytesIO(raw)), kind="csv")
         return normalize_results(frame, metric=metric)
 
+    def transfer_csv(self, csv, *, metric):
+        """The baseline transfer CSV beside an RMIA CSV, named after that run's own unscrubbed arm.
+
+        The producer spells the baseline into the file name, and the spelling
+        followed the models: the privasis runs wrote the bare strategy
+        (``_scenario0_fn_raw.csv``), the nemotron runs the model name
+        (``_nemotron_scenario0_fn_raw.csv``). Both candidates come from the run's
+        own baseline rows, so the pairing stays derived rather than declared and
+        a treatment still cannot divide by another run's baseline.
+        """
+        arms = self.results(csv, metric=metric)
+        arms = arms[arms.strategy.eq(BASELINE_STRATEGY)]
+        candidates = dict.fromkeys([*sorted(set(arms.model) | set(arms.dataset)), BASELINE_STRATEGY])
+        for name in candidates:
+            if (self.root / fn_csv(csv, name)).exists():
+                return fn_csv(csv, name)
+        tried = [fn_csv(csv, name) for name in candidates]
+        raise DataError(f"No baseline transfer CSV beside {csv}; tried {tried}")
+
     @staticmethod
     def _one_dataset_per_strategy(frame, csv):
         """The gain joins by strategy, which is only a key when it names one dataset."""
@@ -211,14 +283,15 @@ class MIAData(LiveFiles):
             if lent.empty:
                 raise DataError(f"{unscrubbed} carries no {BASELINE_STRATEGY} self-attack rows to lend")
             own = pd.concat([own, lent], ignore_index=True)
-        transfer = self.results(fn_csv(unscrubbed), metric=metric)
+        transfer_csv = self.transfer_csv(unscrubbed, metric=metric)
+        transfer = self.results(transfer_csv, metric=metric)
         if not transfer.model.map(scenario).eq(BASELINE_STRATEGY).all():
-            raise DataError(f"{fn_csv(unscrubbed)} must attack only the {BASELINE_STRATEGY} models")
+            raise DataError(f"{transfer_csv} must attack only the {BASELINE_STRATEGY} models")
         # Strategy, not dataset: a borrowed denominator labels the same treatment
         # with the lending run's dataset names.
         keys = ["strategy", "pii_type", "ref_idx", "bootstrap_idx"]
         own = self._one_dataset_per_strategy(own, csv)
-        transfer = self._one_dataset_per_strategy(transfer, fn_csv(unscrubbed))
+        transfer = self._one_dataset_per_strategy(transfer, transfer_csv)
         merged = own.merge(
             transfer[[*keys, "mia"]].rename(columns={"mia": "baseline"}),
             on=keys,
@@ -231,22 +304,4 @@ class MIAData(LiveFiles):
         return merged
 
     def detection(self):
-        def parse(raw):
-            document = yaml.safe_load(raw)
-            if document.get("version") != 1:
-                raise DataError("Expected detection-rate file version 1")
-            frame = pd.DataFrame(
-                [
-                    {"pii_type": pii, "strategy": strategy, "detection_pct": 100 * rate}
-                    for pii, values in document["rates"].items()
-                    for strategy, rate in values.items()
-                ]
-            )
-            if not frame.detection_pct.between(0, 100).all():
-                raise DataError("Detection TPR must be in [0, 1]")
-            # The floor is a property of the corpus, not of the measurement, so
-            # it is applied on read and the recorded rates stay untouched.
-            frame["detection_pct"] = frame.detection_pct.clip(upper=100 - MIN_FNR_PCT)
-            return frame
-
-        return self.read(self.config["detection_rates"], parse, kind="detection").copy()
+        return self.read(self.config["detection_rates"], parse_detection_rates, kind="detection").copy()

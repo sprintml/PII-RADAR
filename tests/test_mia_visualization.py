@@ -21,6 +21,7 @@ from src.edit_regen.visualization.mia import (
     table_mia_detection_relation,
 )
 from src.edit_regen.visualization.mia_data import (
+    CORPORA,
     MIAData,
     load_config as load_mia_config,
     normalize_results,
@@ -28,7 +29,7 @@ from src.edit_regen.visualization.mia_data import (
     scenario,
 )
 from src.edit_regen.visualization.__main__ import parser
-from src.edit_regen.visualization.paper import PaperStyle, render_one, run
+from src.edit_regen.visualization.paper import FAMILIES, PaperStyle, family_of, render_one, run
 
 
 BASELINE_MODEL = "privasis_scenario0"
@@ -40,7 +41,20 @@ SCRUB_MODELS = ["privasis_scenario0", "privasis_openpipe", "privasis_privasis",
 # unscrubbed arm, because replacing every PII is not the absence of scrubbing.
 RANDOM_MODELS = ["privasis_random_openpipe", "privasis_random_privasis_cleaner",
                  "privasis_rewritten_random_anonymizer_4b"]  # fmt: skip
+# A second corpus: the producer prefixes it too, and names its transfer CSV
+# after the baseline model rather than after the bare strategy.
+NEMOTRON_MODELS = ["nemotron_scenario0", "nemotron_piiranha"]
 TAG = ["scenario0", "openpipe", "privasis"]
+# Keyed by corpus: piiranha removes a different share of each, and only the
+# corpus keeps the two rates apart. anonymizer_4b is recorded as perfect
+# detection; the reader floors it to a 1% FNR.
+PRIVASIS_RATES = {
+    "privasis": {
+        pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95, "anonymizer_4b": 1.0, "piiranha": 0.80}
+        for pii, rate in zip(PII, (0.96, 0.69))
+    }
+}
+NEMOTRON_RATES = {"nemotron": {pii: {"scenario0": 0.0, "piiranha": 0.40} for pii in PII}}
 REWRITE = ["scenario0", "privasis", "anonymizer_4b"]
 
 
@@ -56,10 +70,10 @@ def _csv_rows(models, *, explicit=True):
     return frame if explicit else frame.drop(columns="bootstrap_idx")
 
 
-def _fn_rows(frame):
+def _fn_rows(frame, baseline=BASELINE_MODEL):
     """The baseline transfer CSV: the unscrubbed models on every other treatment's false negatives."""
-    transfer = frame[frame.dataset != BASELINE_MODEL].copy()
-    transfer["model"] = BASELINE_MODEL
+    transfer = frame[frame.dataset != baseline].copy()
+    transfer["model"] = baseline
     # Varies with the draw as well as the reference, so a mean of ratios is not a ratio of means.
     transfer["score"] = 5 + transfer.ref_idx + transfer.bootstrap_idx
     return transfer
@@ -70,9 +84,15 @@ def _widen(rows):
     return rows.assign(**{"AUC": rows.score + 1, "TPR@5%FPR": rows.score}).drop(columns="score")
 
 
-def _write(directory, name, frame, *, wide=False, fn=True):
-    """An RMIA CSV and, unless the run borrows one, its ``*_scenario0_fn_raw.csv`` sibling."""
-    parts = [("", frame), ("_scenario0_fn", _fn_rows(frame))] if fn else [("", frame)]
+def _write(directory, name, frame, *, wide=False, fn=True, baseline=BASELINE_MODEL):
+    """An RMIA CSV and, unless the run borrows one, its baseline transfer sibling.
+
+    The producer spells the baseline into the sibling's name, and the spelling
+    followed the models: the bare strategy for the privasis runs, the model name
+    for the nemotron ones.
+    """
+    spelling = "scenario0" if baseline == BASELINE_MODEL else baseline
+    parts = [("", frame), (f"_{spelling}_fn", _fn_rows(frame, baseline))] if fn else [("", frame)]
     for part, rows in parts:
         (_widen(rows) if wide else rows).to_csv(directory / f"{name}{part}_raw.csv", index=False)
     return f"{name}_raw.csv"
@@ -88,6 +108,8 @@ def mia_inputs(tmp_path):
     scrub = _csv_rows(SCRUB_MODELS)
     scrub = scrub[~((scrub.model == "privasis_openpipe") & (scrub.pii_type == "email"))]
     random = _csv_rows(RANDOM_MODELS)
+    nemotron = _csv_rows(NEMOTRON_MODELS)
+    _write(source, "nemotron", nemotron, baseline="nemotron_scenario0")
     for wide in (False, True):
         suffix = "_wide" if wide else ""
         _write(source, f"scrub{suffix}", scrub, wide=wide)
@@ -95,9 +117,7 @@ def mia_inputs(tmp_path):
     detection = tmp_path / "detection.yaml"
     detection.write_text(yaml.safe_dump({
         "version": 1,
-        # anonymizer_4b is recorded as perfect; the reader floors it to a 1% FNR.
-        "rates": {pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95, "anonymizer_4b": 1.0}
-                  for pii, rate in zip(PII, (0.96, 0.69))},
+        "rates": PRIVASIS_RATES | NEMOTRON_RATES,
     }))
     config = tmp_path / "catalog.yaml"
     config.write_text(yaml.safe_dump(dict(version=1, repository_root=str(tmp_path),
@@ -105,6 +125,9 @@ def mia_inputs(tmp_path):
 
     def scrubbers(suffix=""):
         return {"Scrubbers": f"live/scrub{suffix}_raw.csv"}
+
+    def nemotrons():
+        return {"Nemotron": "live/nemotron_raw.csv"}
 
     def randoms(suffix=""):
         return {"Random replacement": {"csv": f"live/random{suffix}_raw.csv",
@@ -121,10 +144,23 @@ def mia_inputs(tmp_path):
             "mia_rewrite_detection_relation": {
                 "csvs": scrubbers(), "strategies": REWRITE, "panels": "pii_type"},
             "mia_random_detection_relation": {"csvs": randoms(), "strategies": TAG},
+            "mia_rewrite_vs_scrubber_detection_relation": {
+                "csvs": {"Rewriters": "live/scrub_raw.csv"}, "reference": {"Scrubbers": "live/scrub_raw.csv"},
+                "strategies": REWRITE, "reference_strategies": TAG},
+            "mia_openpipe_detection_relation": {
+                "csvs": {"OpenPipe + ReGen": "live/scrub_raw.csv"}, "reference": {"OpenPipe": "live/scrub_raw.csv"},
+                "strategies": ["privasis"], "reference_strategies": ["openpipe"]},
+            "mia_rewrite_random_detection_relation": {
+                "csvs": randoms(), "reference": scrubbers(), "strategies": REWRITE},
+            "mia_joint_detection_relation": {
+                "csvs": scrubbers(), "strategies": ["openpipe", "privasis", "anonymizer_4b"]},
+            "mia_joint_random_detection_relation": {
+                "csvs": randoms(), "reference": {"Scrubber Selection": "live/scrub_raw.csv"},
+                "strategies": ["openpipe", "privasis", "anonymizer_4b"]},
         },
     }))
     return dict(config=config, recipe=recipe, source=source, root=root, output=tmp_path / "out",
-                scrubbers=scrubbers, randoms=randoms,
+                scrubbers=scrubbers, randoms=randoms, nemotrons=nemotrons,
                 tag={"csvs": both, "strategies": TAG, "pii_types": list(PII)},
                 rewrite={"csvs": scrubbers(), "strategies": REWRITE, "pii_types": list(PII),
                          "panels": "pii_type"})
@@ -196,22 +232,65 @@ def test_the_recipe_selects_which_metric_the_gain_is_taken_at(mia_inputs):
 
 
 def test_detection_rates_are_floored_at_one_percent_fnr(mia_inputs):
-    rates = MIAData(mia_inputs["config"]).detection().set_index(["strategy", "pii_type"])
+    rates = MIAData(mia_inputs["config"]).detection().set_index(["corpus", "strategy", "pii_type"])
     # Recorded as perfect detection; the corpus keeps 1% of every PII type.
-    assert rates.loc[("anonymizer_4b", "email"), "detection_pct"] == 99
-    assert rates.loc[("openpipe", "email"), "detection_pct"] == 96
-    assert rates.loc[("scenario0", "email"), "detection_pct"] == 0
+    assert rates.loc[("privasis", "anonymizer_4b", "email"), "detection_pct"] == 99
+    assert rates.loc[("privasis", "openpipe", "email"), "detection_pct"] == 96
+    assert rates.loc[("privasis", "scenario0", "email"), "detection_pct"] == 0
 
 
-def test_shipped_detection_rates_cover_the_measured_strategies_only():
+def test_shipped_detection_rates_cover_every_strategy_its_recipe_draws():
     rates = yaml.safe_load((REPO / "config/visualization/mia_detection.yaml").read_text())["rates"]
-    assert not any("scrubadub" in values for values in rates.values())
-    tag = {"openpipe", "piiranha", "presidio", "privacy_filter", "privasis"}
-    assert tag <= set(rates["email"])
-    # Every tag scrubber has a name rate; presidio's is the presidio_t07
-    # measurement, recorded as 1 - its FNR of 0.07419.
-    assert tag <= set(rates["name"])
-    assert rates["name"]["presidio"] == pytest.approx(1 - 0.07419)
+    assert set(rates) <= set(CORPORA)
+    assert not any("scrubadub" in table for corpus in rates.values() for table in corpus.values())
+    recipe = yaml.safe_load((REPO / "config/visualization/mia_paper.yaml").read_text())
+    for name, visual in recipe["visuals"].items():
+        for label, spec in {**visual["csvs"], **visual.get("reference", {})}.items():
+            csv = spec["csv"] if isinstance(spec, dict) else spec
+            corpus = next(one for one in CORPORA if csv.startswith(one))
+            # A drawn strategy with no rate measured on its own corpus would sit
+            # at an unknown detection rate, so every one of them is covered.
+            for pii in recipe["shared"]["pii_types"]:
+                assert set(visual["strategies"]) <= set(rates[corpus][pii]), (name, label, pii)
+    # Both presidio columns are a threshold, and not the same one: the nemotron
+    # corpus supplied only presidio_t07 (name FNR 0.0242), the privasis corpus
+    # its own thresholds with the t07 figure for name alone (FNR 0.07419).
+    assert rates["nemotron"]["name"]["presidio"] == pytest.approx(1 - 0.0242)
+    assert rates["privasis"]["name"]["presidio"] == pytest.approx(1 - 0.07419)
+
+
+def test_a_rate_belongs_to_one_corpus_and_never_crosses_to_another(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    frame = table_mia_detection_relation(
+        data,
+        csvs={**mia_inputs["scrubbers"](), **mia_inputs["nemotrons"]()},
+        strategies=["piiranha", "openpipe"],
+        pii_types=list(PII),
+    ).data.set_index(["cohort", "strategy", "pii_type"])
+    # One scrubber name, two corpora, two measured rates. The nemotron cohort
+    # takes the nemotron one; the privasis cohort keeps its own even though it
+    # never ran piiranha, because the corpus belongs to the run, not to the row.
+    assert frame.loc[("Nemotron", "piiranha", "email"), "detection_pct"] == 40
+    assert frame.loc[("Nemotron", "piiranha", "email"), "corpus"] == "nemotron"
+    assert frame.loc[("Scrubbers", "piiranha", "email"), "detection_pct"] == 80
+    assert pd.isna(frame.loc[("Scrubbers", "piiranha", "email"), "gain"])
+    # Nothing measured openpipe on the nemotron corpus, and the privasis rate is
+    # not a substitute for it.
+    assert pd.isna(frame.loc[("Nemotron", "openpipe", "email"), "detection_pct"])
+
+
+def test_the_baseline_transfer_csv_follows_the_producer_spelling(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    # The privasis runs name it after the bare strategy and the nemotron runs
+    # after the baseline model. Neither spelling is declared in the recipe.
+    assert data.transfer_csv("live/scrub_raw.csv", metric="TPR@5%FPR") == "live/scrub_scenario0_fn_raw.csv"
+    assert (
+        data.transfer_csv("live/nemotron_raw.csv", metric="TPR@5%FPR")
+        == "live/nemotron_nemotron_scenario0_fn_raw.csv"
+    )
+    # The random run trained no arm to name, so it has no sibling to find.
+    with pytest.raises(DataError, match="No baseline transfer CSV"):
+        data.transfer_csv("live/random_raw.csv", metric="TPR@5%FPR")
 
 
 def test_privasis_is_one_strategy_across_both_runs(mia_inputs):
@@ -263,7 +342,6 @@ def test_detection_remains_known_when_a_measurement_is_missing(mia_inputs):
     assert np.isnan(row.gain)
     assert row.detection_pct == 96.0
     assert row.valid_draws == 0
-    assert "N/A" in table.latex()
 
 
 def test_one_cohort_is_one_panel_labelled_without_the_metric(mia_inputs):
@@ -416,6 +494,53 @@ def test_several_cohorts_still_face_along_the_rows(mia_inputs):
         plot.close()
 
 
+def test_a_reference_cohort_can_select_treatments_of_its_own(mia_inputs):
+    # Rewriters in colour, the same run's tag scrubbers behind them in grey.
+    data = MIAData(mia_inputs["config"])
+    table = table_mia_detection_relation(
+        data, csvs={"Rewriters": "live/scrub_raw.csv"}, reference={"Scrubbers": "live/scrub_raw.csv"},
+        strategies=["anonymizer_4b"], reference_strategies=["openpipe"], pii_types=list(PII),
+    )
+    layers = table.data.groupby("layer").strategy.unique().map(set)
+    assert layers.to_dict() == {"treatment": {"anonymizer_4b"}, "reference": {"openpipe"}}
+    assert "two clouds, not as pairs" in table.caption
+    with pytest.raises(ValueError, match="none is named"):
+        table_mia_detection_relation(data, csvs=mia_inputs["scrubbers"](), reference_strategies=["openpipe"])
+
+
+def test_an_exploration_grid_faces_metrics_and_quantities(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    plot = PLOTS["mia_scrubber_detection_relation"](
+        data, csvs=mia_inputs["scrubbers"](), strategies=TAG, pii_types=list(PII),
+        metric=["AUC", "TPR@5%FPR"], quantities=["gain", "attack", "baseline"],
+    )
+    try:
+        # A row per quantity, a column per metric.
+        assert plot.axes.shape == (3, 2)
+        assert [ax.get_title() for ax in plot.axes[0]] == ["AUC", "TPR@5%FPR"]
+        assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == [
+            "Leakage Gain", "Attack on Treatment (%)", "Attack on Unscrubbed (%)"]
+        # Raw rows mark chance at the metric's own level, not gain 1.0.
+        levels = [[line.get_ydata()[0] for line in ax.get_lines() if line.get_linestyle() == ":"]
+                  for ax in plot.axes[1]]
+        assert levels == [[50.0], [5.0]]
+        assert set(plot.table.data.metric) == {"AUC", "TPR@5%FPR"}
+    finally:
+        plot.close()
+    with pytest.raises(ValueError, match="one cohort"):
+        PLOTS["mia_scrubber_detection_relation"](
+            data, csvs=mia_inputs["tag"]["csvs"], pii_types=list(PII), metric=["AUC", "TPR@5%FPR"])
+
+
+def test_exploration_plots_render_apart_from_the_paper_figures():
+    paper, explore = FAMILIES["mia"], FAMILIES["mia_explore"]
+    assert explore.output == Path("explore/mia") and paper.output == Path("paper/mia")
+    assert not set(explore.plots) & set(paper.plots)
+    assert all(family_of(name) is explore for name in explore.plots)
+    recipe = yaml.safe_load(explore.recipe.read_text())
+    assert set(recipe["visuals"]) == set(explore.plots)
+
+
 def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
     data = MIAData(mia_inputs["config"])
     options = mia_inputs["tag"]
@@ -450,17 +575,25 @@ def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
 
 
 @pytest.mark.parametrize("name", list(PLOTS))
-def test_mia_figures_and_tables_export_from_live_inputs(mia_inputs, name):
+def test_mia_figures_export_as_png_and_pdf_and_nothing_else(mia_inputs, name):
     data = MIAData(mia_inputs["config"])
     result = render_one(name, data, mia_inputs["recipe"], output=mia_inputs["output"],
-                        kind="both", formats=["png", "pdf", "svg"])
+                        formats=["png", "pdf"])
+    assert [Path(path).suffix for path in result["paths"]] == [".png", ".pdf"]
     for path in result["paths"]:
         assert Path(path).stat().st_size > 100
-    sidecar = json.loads((mia_inputs["output"] / f"{name}.plot.json").read_text())
-    assert sidecar["selected_input_sha256"]
-    assert "mia_data.py" in sidecar["code_sha256"]
-    assert "no inference" in sidecar["validation_scope"]
+    # The figure is the whole output: no CSV, caption or provenance sidecar.
+    assert sorted(p.name for p in mia_inputs["output"].glob(f"{name}.*")) == [
+        f"{name}.pdf", f"{name}.png"
+    ]
     assert not (mia_inputs["root"] / "bundle.json").exists()
+
+
+def test_a_format_the_renderer_does_not_write_is_refused(mia_inputs):
+    data = MIAData(mia_inputs["config"])
+    with pytest.raises(ValueError, match="formats must select png and/or pdf"):
+        render_one("mia_scrubber_detection_relation", data, mia_inputs["recipe"],
+                   output=mia_inputs["output"], formats=["svg"])
 
 
 def test_no_visual_renders_every_one_of_them_from_one_warm_cache(mia_inputs, capsys):

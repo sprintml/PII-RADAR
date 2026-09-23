@@ -11,7 +11,7 @@ import hashlib
 import importlib
 import json
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import matplotlib
@@ -20,9 +20,15 @@ import numpy as np
 import pandas as pd
 import yaml
 from matplotlib.lines import Line2D
-from matplotlib.ticker import FixedFormatter, FixedLocator, LogLocator, NullFormatter
+from matplotlib.ticker import (
+    FixedFormatter,
+    FixedLocator,
+    LogLocator,
+    MaxNLocator,
+    NullFormatter,
+)
 
-from .data import REPO, DataError, sha256, write_json
+from .data import REPO, DataError
 from .style import (
     BLUE,
     FONT_SIZE_MAIN_PT,
@@ -38,28 +44,6 @@ from .style import (
 
 CONFIG_DIR = REPO / "config/visualization"
 
-TEX_REPLACEMENTS = {
-    "\\": r"\textbackslash{}",
-    "&": r"\&",
-    "%": r"\%",
-    "$": r"\$",
-    "#": r"\#",
-    "_": r"\_",
-    "{": r"\{",
-    "}": r"\}",
-    "~": r"\textasciitilde{}",
-    "^": r"\textasciicircum{}",
-    "−": "-",
-    "→": r"$\rightarrow$",
-    "×": r"$\times$",
-    "‖": r"$\Vert$",
-}
-
-
-def tex_escape(value) -> str:
-    return "".join(TEX_REPLACEMENTS.get(char, char) for char in str(value))
-
-
 @dataclass(frozen=True)
 class Family:
     """A data source with its own catalog, recipe file, data class and output directory."""
@@ -70,9 +54,10 @@ class Family:
     data_class: str
     config: Path
     recipe: Path
-    scope: str
-    code: tuple[str, ...]
-    plot_only: frozenset = frozenset()
+    # Paper figures and exploration plots of one data source render from their
+    # own registry, recipe and output directory.
+    registry: str = "PLOTS"
+    purpose: str = "paper"
 
     def load(self):
         return importlib.import_module(f"{__package__}.{self.module}")
@@ -84,8 +69,12 @@ class Family:
         return getattr(self.load(), self.data_class)(config)
 
     @property
+    def plots(self) -> dict:
+        return getattr(self.load(), self.registry)
+
+    @property
     def output(self) -> Path:
-        return Path("paper") / self.name
+        return Path(self.purpose) / self.module
 
 
 FAMILIES = {
@@ -96,8 +85,6 @@ FAMILIES = {
         "MIAData",
         CONFIG_DIR / "mia.yaml",
         CONFIG_DIR / "mia_paper.yaml",
-        "RMIA CSV schemas, reference/resample identities and selected live-file hashes; no inference or checkpoint audit.",
-        ("paper.py", "mia.py", "mia_data.py", "style.py"),
     ),
     "extraction": Family(
         "extraction",
@@ -106,8 +93,26 @@ FAMILIES = {
         "ExtractionData",
         CONFIG_DIR / "extraction.yaml",
         CONFIG_DIR / "extraction_paper.yaml",
-        "Extraction-record schemas, the survivor/verbatim flags and selected live-file hashes; no generation is scored.",
-        ("paper.py", "extraction.py", "style.py"),
+    ),
+    "mia_explore": Family(
+        "mia_explore",
+        "explore_mia_",
+        "mia",
+        "MIAData",
+        CONFIG_DIR / "mia.yaml",
+        CONFIG_DIR / "mia_explore.yaml",
+        registry="EXPLORE_PLOTS",
+        purpose="explore",
+    ),
+    "extraction_explore": Family(
+        "extraction_explore",
+        "explore_extraction_",
+        "extraction",
+        "ExtractionData",
+        CONFIG_DIR / "extraction.yaml",
+        CONFIG_DIR / "extraction_explore.yaml",
+        registry="EXPLORE_PLOTS",
+        purpose="explore",
     ),
 }
 
@@ -121,7 +126,7 @@ def family_of(name: str) -> Family:
 
 
 def list_visuals() -> list[str]:
-    return [name for family in FAMILIES.values() for name in family.load().PLOTS]
+    return [name for family in FAMILIES.values() for name in family.plots]
 
 
 class LiveFiles:
@@ -209,6 +214,9 @@ class PaperStyle:
     legend: bool | str = True  # True: above the figure; "inside": in the panel's empty corner
     legend_columns: int | None = None  # None: as many as the figure width holds
     yscale: str = "linear"  # "log" for a quantity whose distances are multiplicative
+    # "series": one colour per series and a grey backdrop; "strategy": one colour
+    # per model across both layers, the series told apart by marker shape alone.
+    color_by: str = "series"
     annotate: bool = False
     xlim: tuple[float, float] | None = None
     ylim: tuple[float, float] | None = None
@@ -231,6 +239,8 @@ class PaperStyle:
             raise ValueError("legend_columns must be a positive integer")
         if self.legend not in (True, False, "inside"):
             raise ValueError('legend must be true, false or "inside"')
+        if self.color_by not in ("series", "strategy"):
+            raise ValueError("color_by must be series or strategy")
         if self.yscale not in ("linear", "log"):
             raise ValueError("yscale must be linear or log")
         for name in ("xlim", "ylim"):
@@ -290,7 +300,11 @@ def log_yaxis(ax, limits):
     ax.set_ylim(low, high)
     levels = [level * 10.0**power for power in range(-3, 4) for level in LOG_LEVELS]
     ticks = [level for level in sorted(levels) if low <= level <= high]
-    if len(ticks) >= 2:  # a span these levels miss keeps matplotlib's own ticks
+    if len(ticks) < 2:
+        # A span narrower than two levels (an AUC gain of 1-1.4) is labelled
+        # at plain steps instead, rather than by matplotlib's powers of ten.
+        ticks = [tick for tick in MaxNLocator(4).tick_values(low, high) if low <= tick <= high]
+    if len(ticks) >= 2:
         ax.yaxis.set_major_locator(FixedLocator(ticks))
         ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" for tick in ticks]))
     ax.yaxis.set_minor_formatter(NullFormatter())
@@ -416,136 +430,21 @@ class PaperTable:
     data: pd.DataFrame
     caption: str
     parameters: dict
-    columns: list  # (column, header) pairs shown in LaTeX and the preview
     sources: dict  # input path -> sha256
     data_root: str
     family: str
-    labels: dict = field(default_factory=dict)  # display names for categorical cells
-    extra: dict = field(default_factory=dict)  # suffix -> DataFrame written beside the CSV
 
     @classmethod
-    def build(cls, data, name, frame, caption, parameters, columns, **kwargs):
+    def build(cls, data, name, frame, caption, parameters, **kwargs):
         return cls(
             name,
             pd.DataFrame(frame),
             caption,
             parameters,
-            list(columns),
             dict(data.used),
             str(data.root),
             data.family,
             **kwargs,
-        )
-
-    def _display(self, digits):
-        if digits < 0:
-            raise ValueError("digits must be nonnegative")
-        rows = []
-        for record in self.data[[column for column, _ in self.columns]].itertuples(index=False):
-            cells = []
-            for value in record:
-                if isinstance(value, (float, np.floating)):
-                    cells.append("N/A" if np.isnan(value) else f"{value:.{digits}f}")
-                elif value is None:
-                    cells.append("N/A")
-                else:
-                    cells.append(self.labels.get(str(value), str(value)))
-            rows.append(cells)
-        return [header for _, header in self.columns], rows
-
-    def latex(self, *, digits=1, caption=True):
-        """Compact, self-contained tabular snippet; booktabs is the only package."""
-        headers, rows = self._display(digits)
-        lines = [r"\begingroup\small\setlength{\tabcolsep}{3pt}"]
-        if caption:
-            lines.append(r"\noindent " + tex_escape(self.caption) + r"\par\smallskip")
-        lines += [
-            r"\begin{tabular}{" + "ll" + "r" * (len(headers) - 2) + "}",
-            r"\toprule",
-            " & ".join(map(tex_escape, headers)) + r" \\",
-            r"\midrule",
-            *(" & ".join(map(tex_escape, row)) + r" \\" for row in rows),
-            r"\bottomrule",
-            r"\end{tabular}",
-            r"\endgroup",
-            "",
-        ]
-        return "\n".join(lines)
-
-    def preview(self, *, digits=1, style=None):
-        """Fast typography/layout sketch, not a substitute for final TeX layout."""
-        style = style or PaperStyle(width_pt=480)
-        headers, rows = self._display(digits)
-        # A plot's compact height must not squeeze dozens of table rows together.
-        height = max(style.height_in or 0, 0.35 + 0.19 * (len(rows) + 1))
-        with paper_style(style.dpi), rc(style):
-            fig, axes = grid(replace(style, height_in=height))
-            ax = axes[0, 0]
-            ax.axis("off")
-            widths = np.array(
-                [max(len(str(row[i])) for row in [headers, *rows]) + 3 for i in range(len(headers))],
-                float,
-            )
-            table = ax.table(
-                cellText=rows,
-                colLabels=headers,
-                colWidths=widths / widths.sum(),
-                bbox=(0, 0, 1, 1),
-                cellLoc="right",
-            )
-            table.auto_set_font_size(False)
-            table.set_fontsize(style.font_size - 1)
-            for (row, col), cell in table.get_celld().items():
-                cell.set_linewidth(0.4)
-                cell.set_edgecolor(GRAY)
-                cell.visible_edges = "BT" if row == 0 else "B" if row == len(rows) else ""
-                if row == 0:
-                    cell.set_text_props(weight="bold")
-                if col < 2:
-                    cell.set_text_props(ha="left")
-        return PaperPlot(fig, axes, self, style)
-
-    def save(self, stem, *, digits=1, caption=True, preview=False, style=None):
-        stem = Path(stem)
-        stem.parent.mkdir(parents=True, exist_ok=True)
-        path = stem.with_suffix(".tex")
-        path.write_text(self.latex(digits=digits, caption=caption))
-        paths = [path]
-        if preview:
-            visual = self.preview(digits=digits, style=style)
-            preview_path = stem.with_suffix(".table.png")
-            try:
-                visual.figure.savefig(
-                    preview_path, dpi=visual.style.dpi, facecolor="white", transparent=False
-                )
-            finally:
-                visual.close()
-            paths.append(preview_path)
-        self._sidecars(stem, "table", paths, {"digits": digits, "caption": caption, "preview": preview})
-        return path
-
-    def _sidecars(self, stem, kind, paths, settings):
-        """Exact CSV, caption, and a JSON record binding inputs, code and outputs."""
-        written = [stem.with_suffix(".csv"), stem.with_suffix(".caption.txt")]
-        written[0].write_text(self.data.to_csv(index=False, float_format="%.17g"))
-        written[1].write_text(self.caption + "\n")
-        for suffix, frame in self.extra.items():
-            written.append(stem.with_suffix(suffix))
-            written[-1].write_text(frame.to_csv(index=False, float_format="%.17g"))
-        family = FAMILIES[self.family]
-        write_json(
-            stem.with_suffix(f".{kind}.json"),
-            {
-                "visual": self.name,
-                "kind": kind,
-                "parameters": self.parameters,
-                "settings": settings,
-                "data_root": self.data_root,
-                "selected_input_sha256": self.sources,
-                "validation_scope": family.scope,
-                "code_sha256": {name: sha256(Path(__file__).parent / name) for name in family.code},
-                "output_sha256": {p.name: sha256(p) for p in [*paths, *written]},
-            },
         )
 
 
@@ -565,11 +464,15 @@ class PaperPlot:
         return self.table.caption
 
     def save(self, stem, *, formats=("png",), dpi=None):
-        """Preview one PNG by default; request PDF/SVG only when wanted."""
+        """Preview one PNG by default; request the PDF only when wanted.
+
+        These two are the whole output: the figure is the deliverable, and a
+        sidecar nobody reads is a file to keep in step with it for nothing.
+        """
         if isinstance(formats, str):
             formats = (formats,)
-        if not formats or set(formats) - {"png", "pdf", "svg"}:
-            raise ValueError("formats must select png, pdf and/or svg")
+        if not formats or set(formats) - {"png", "pdf"}:
+            raise ValueError("formats must select png and/or pdf")
         stem = Path(stem)
         stem.parent.mkdir(parents=True, exist_ok=True)
         dpi = dpi or self.style.dpi
@@ -584,16 +487,13 @@ class PaperPlot:
                     facecolor="white" if extension == "png" else "none",
                 )
                 paths.append(path)
-        self.table._sidecars(
-            stem, "plot", paths, {**asdict(self.style), "formats": list(formats), "dpi": dpi}
-        )
         return paths
 
     def close(self):
         plt.close(self.figure)
 
 
-def read_recipe(path, name, *, kind=None, formats=None, dpi=None):
+def read_recipe(path, name, *, formats=None, dpi=None):
     recipe = yaml.safe_load(Path(path).read_text())
     if not isinstance(recipe, dict) or recipe.get("version") != 1:
         raise ValueError("Expected paper recipe version: 1")
@@ -605,49 +505,31 @@ def read_recipe(path, name, *, kind=None, formats=None, dpi=None):
         raise ValueError(f"Missing recipe for {name}")
     style = {**options.pop("style", {}), **local.get("style", {})}
     options.update({key: value for key, value in local.items() if key != "style"})
-    kind = kind or options.pop("kind", "plot")
-    options.pop("kind", None)
     formats = formats or options.pop("formats", ["png"])
     options.pop("formats", None)
-    digits = options.pop("digits", 1)
     if dpi is not None:
         style["dpi"] = dpi
-    if kind not in {"plot", "table", "both"}:
-        raise ValueError("kind must be plot, table or both")
-    return options, PaperStyle(**style), kind, formats, digits
+    return options, PaperStyle(**style), formats
 
 
-def render_one(name, data, recipe=None, *, output=None, kind=None, formats=None, dpi=None):
+def render_one(name, data, recipe=None, *, output=None, formats=None, dpi=None):
     """Render one visual from its recipe; returns elapsed time, cache reads and paths."""
     started, reads_before = time.perf_counter(), (data.csv_reads, sum(data.reads.values()))
     family = family_of(name)
-    module = family.load()
-    if name not in module.PLOTS:
+    plots = family.plots
+    if name not in plots:
         raise ValueError(f"Unknown visual {name!r}; choose from {list_visuals()}")
-    options, style, kind, formats, digits = read_recipe(
-        recipe or family.recipe, name, kind=kind, formats=formats, dpi=dpi
-    )
+    options, style, formats = read_recipe(recipe or family.recipe, name, formats=formats, dpi=dpi)
     stem = Path(output or Path(data.config["output_root"]) / family.output) / name
     plot = None
     try:
-        if kind in {"plot", "both"}:
-            plot = module.PLOTS[name](data, style=style, **options)
-            paths = plot.save(stem, formats=formats)
-            table = plot.table
-        else:
-            # Appearance-only options need not construct a Figure for a table.
-            options = {k: v for k, v in options.items() if k not in family.plot_only}
-            table = module.TABLES[name](data, **options)
-            paths = []
-        if kind in {"table", "both"}:
-            paths.append(table.save(stem, digits=digits, preview=True, style=style))
-            paths.append(stem.with_suffix(".table.png"))
+        plot = plots[name](data, style=style, **options)
+        paths = plot.save(stem, formats=formats)
     finally:
         if plot is not None:
             plot.close()
     return {
         "visual": name,
-        "kind": kind,
         "seconds": round(time.perf_counter() - started, 4),
         "csv_reads": data.csv_reads - reads_before[0],
         "reads": sum(data.reads.values()) - reads_before[1],
@@ -701,9 +583,7 @@ def run(args):
 
     def render(group, data, recipe, output):
         for name in group:
-            result = render_one(
-                name, data, recipe, output=output, kind=args.kind, formats=args.formats, dpi=args.dpi
-            )
+            result = render_one(name, data, recipe, output=output, formats=args.formats, dpi=args.dpi)
             print(json.dumps(result), flush=True)
 
     if not args.watch:

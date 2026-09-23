@@ -1,0 +1,44 @@
+# Run: python -m src.edit_regen.visualization paper --family extraction_explore [--watch]
+# Exploration plots, not paper figures: they render to plots_out/explore/extraction.
+# Each visual is one row of panels, one per y quantity:
+#   gain      the extraction gain the paper draws (dashed line: unscrubbed, 1.0)
+#   attack    the treatment's verbatim rate on its own leftover PII
+#   baseline  the unscrubbed model's verbatim rate on those same values, i.e.
+#             the gain's denominator
+version: 1
+shared:
+  formats: [png]
+  quantities: [gain, attack, baseline]
+  epoch: 20
+  pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+  strategies: all
+  min_targets: 30
+  min_baseline_hits: 0
+  style:
+    width_pt: 620
+    height_in: 2.6
+    font_size: 9
+    label_size: 10
+    dpi: 130
+    marker_size: 5
+    linewidth: 1.0
+    panel_titles: false
+    legend: true            # above the row
+    legend_columns: 7
+    yscale: log            # the gain panel only; the verbatim rates stay linear
+    colors: {}
+    labels: {}
+
+visuals:
+  # ReGen on its own plot, with the other rewriters behind it in open grey,
+  # each at its own detection rate; the twin of explore_mia_regen.
+  explore_extraction_regen:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_lora_2x_ref_0_ep20.parquet
+    reference:
+      Other rewriters:
+        - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet

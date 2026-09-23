@@ -1,8 +1,9 @@
-# Run: python -m src.edit_regen.visualization paper --visual extraction_gain_relation --watch
+# Run: python -m src.edit_regen.visualization paper --visual extraction_scrubber_gain_relation --watch
 # Drop --visual to render (or watch) every visual of every family at once.
 # Paths below are relative to plot_data/extraction, whose directories are live
 # symlinks into pii_masker's extraction dump.
-# The figure is the twin of the MIA scrubber visual: x is the same recorded
+# The two figures are the twins of the MIA scrubber and rewrite visuals, and
+# split the same cohort the same way: x is the same recorded
 # detection TPR, y a ratio against the unscrubbed arm, drawn on a log axis with
 # the legend inside the empty high-gain/low-detection corner. The unscrubbed
 # scenario0 run is the denominator of every gain and is not drawn: its point is
@@ -10,9 +11,7 @@
 # names. Add scenario0 to `strategies` to plot it.
 version: 1
 shared:
-  kind: plot
   formats: [png, pdf]     # PNG to look at, PDF to include; native widths, embedded fonts
-  digits: 2
   style:
     width_pt: 260
     height_in: 2.4
@@ -29,24 +28,114 @@ shared:
     labels: {}
 
 visuals:
-  # --- the masking scrubbers of the English-pool mockaroo corpus ------------
-  # One run per model; the unscrubbed arm is the run whose own records say
-  # scenario0, so the denominator is derived rather than declared. PrivASIS is
-  # not here: it rewrites the document instead of masking the spans it detects.
-  # `name` is left out of pii_types because the dump's story-level survivor flag
-  # reports every name as surviving even where the scrubber replaced it; add it
-  # back once that is fixed upstream. `min_baseline_hits` raises the bar for a
-  # cell to be drawn at all: at 25 the e-mail series goes, whose unscrubbed side
-  # hands back three values.
-  extraction_gain_relation:
+  # --- scrubbers that detect and mask PII ----------------------------------
+  # The nemotron-trained models, the same cohort the MIA visuals attack. Every
+  # figure lists the unscrubbed scenario0 run, which is the denominator of every
+  # gain and is not drawn: its point is 0% detection and gain 1.0 by
+  # construction, which is the dashed line the legend names. `name` is in since
+  # the 2026-09-23 dump, where the unscrubbed model hands back roughly a third of
+  # the leftover names verbatim (it returned 13 of 2,915 before);
+  # `min_baseline_hits` is the bar for a thin denominator, off here.
+  extraction_scrubber_gain_relation:
     runs:
-      - mockaroo/olmo_privasis_only_scenario0_mockaroo_ref_0_ep20.parquet
-      - mockaroo/olmo_privasis_only_openpipe_mockaroo_ref_0_ep20.parquet
-      - mockaroo/olmo_privasis_only_piiranha_mockaroo_ref_0_ep20.parquet
-      - mockaroo/olmo_privasis_only_presidio_mockaroo_ref_0_ep20.parquet
-      - mockaroo/olmo_privasis_only_privacy_filter_mockaroo_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
     epoch: 20
-    pii_types: [credit_card|number, email, phone_number, public_ipv4]
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0
+
+  # --- models that rewrite the document ------------------------------------
+  # Laid out exactly like the scrubber figure, so the two read as a pair.
+  # `privasis_cleaner` is the producer's second spelling of PrivASIS and is
+  # folded onto `privasis`, the name its detection rate carries;
+  # `privasis_cleaner_4b` is its 4B sibling. ReGen is left out here as it is out
+  # of the MIA rewrite visual; its run is
+  # nemotron/olmo_nemotron_only_regen_lora_2x_ref_0_ep20.parquet, and adding
+  # that line is all it takes to draw it.
+  extraction_rewrite_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0
+
+  # --- the rewriters read against the scrubbers ------------------------------
+  # The twin of mia_rewrite_vs_scrubber_detection_relation: the rewriters drawn
+  # in colour, the scrubbers behind them in open grey, each at its own detection
+  # rate, so the two layers are two clouds rather than pairs. Both divide by the
+  # one unscrubbed run.
+  extraction_rewrite_vs_scrubber_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    reference:
+      Scrubbers:
+        - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+    # Presidio's IPv4 sits at 17% detection, in the corner the other figures
+    # leave empty, so this one's legend goes above the panel.
+    style: {legend: true, legend_columns: 3, height_in: 2.8}
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0
+
+  # --- scrubbers and rewriters together ---------------------------------------
+  # The twin of mia_joint_random_detection_relation without its grey layer: the
+  # extraction dump has no random-replacement runs. All eight treatments in one
+  # panel, one series per PII type.
+  extraction_joint_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    # Presidio's IPv4 fills the low-detection corner, as in the figure above.
+    style: {legend: true, legend_columns: 3, height_in: 2.8}
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0
+
+  # --- OpenPipe alone: the rewrite against its own scrub ----------------------
+  # The twin of mia_openpipe_detection_relation: OpenPipe + ReGen in colour, the
+  # OpenPipe scrub behind it in open grey, both over the one unscrubbed run.
+  extraction_openpipe_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+    # One colour per model, the PII types told apart by shape alone.
+    style: {color_by: strategy, legend: true, legend_columns: 3, height_in: 2.9,
+            colors: {openpipe_regen: "#0072B2", openpipe: "#D55E00"},
+            labels: {openpipe_regen: "OpenPipe rewrite", openpipe: "OpenPipe scrub"}}
+    reference:
+      OpenPipe scrub:
+        - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
     strategies: all
     min_targets: 30
     min_baseline_hits: 0

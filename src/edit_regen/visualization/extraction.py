@@ -21,12 +21,14 @@ Only the false-negative reading is ported. The kbit weighting and the surrogate
 readings of pii_masker's own notebook need the rewritten corpora and residue
 labels, which this dump does not carry.
 
-One caveat the dump itself carries: ``pii_in_training`` is the extraction run's
-own story-level flag, and for ``name`` targets of this corpus it reports every
-value as surviving even where the scrubber replaced it, which contradicts the
-recorded name TPRs. Names are therefore left out of the default selection;
-``min_baseline_hits`` is the other guard, for a cell whose denominator is too
-few events to divide by.
+Names are left out of the default selection, for a reason that differs by
+corpus. In the nemotron dump the survivor flag agrees with the recorded rates,
+but the unscrubbed model hands back only 13 of 2,915 prompted names, so every
+name cell rests on a denominator of two hits or fewer. In the older mockaroo
+dump the flag itself is wrong: it is that run's story-level flag and marks every
+name as surviving even where the scrubber replaced it. ``min_baseline_hits`` is
+the general form of the first guard, for any cell whose denominator is too few
+events to divide by.
 """
 
 from __future__ import annotations
@@ -39,29 +41,51 @@ import numpy as np
 import pandas as pd
 import yaml
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from .data import REPO, DataError
-from .mia_data import BASELINE_STRATEGY, MIN_FNR_PCT, STRATEGY_ALIASES
+from .mia_data import (
+    BASELINE_STRATEGY,
+    MIN_FNR_PCT,
+    STRATEGY_ALIASES,
+    parse_detection_rates,
+)
 from .paper import LiveFiles, PaperPlot, PaperStyle, PaperTable, grid, log_yaxis, rc
-from .style import COLORS, MARKERS, PII_LABELS, PII_ORDER, paper_style
+from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER, paper_style
 
 DEFAULT_CONFIG = REPO / "config/visualization/extraction.yaml"
 # The checkpoint every figure reads: nothing comes back before epoch 15 and
 # almost everything between 15 and 20, so the last one is the attack's result.
 EPOCH = 20
-MOCKAROO = "mockaroo"
+NEMOTRON = "nemotron"
 # One run per model, named by the directory the dump came from. The unscrubbed
 # arm is not declared: it is the run whose own `scrubber` column says
-# scenario0, which is also the denominator of every gain.
-RUNS = [
-    f"{MOCKAROO}/olmo_privasis_only_scenario0_mockaroo_ref_0_ep20.parquet",
-    f"{MOCKAROO}/olmo_privasis_only_openpipe_mockaroo_ref_0_ep20.parquet",
-    f"{MOCKAROO}/olmo_privasis_only_piiranha_mockaroo_ref_0_ep20.parquet",
-    f"{MOCKAROO}/olmo_privasis_only_presidio_mockaroo_ref_0_ep20.parquet",
-    f"{MOCKAROO}/olmo_privasis_only_privacy_filter_mockaroo_ref_0_ep20.parquet",
+# scenario0, which is also the denominator of every gain. These are the
+# nemotron-trained models, the same eight treatments the MIA scrubber and
+# rewrite visuals attack, so the two families read one set of models and one set
+# of rates. ReGen is left out as it is there; its run is
+# `olmo_nemotron_only_regen_lora_2x_ref_0_ep20.parquet`, and adding that line
+# draws it.
+BASELINE_RUN = f"{NEMOTRON}/olmo_nemotron_only_scenario0_ref_0_ep20.parquet"
+# The same split the MIA visuals draw, one figure each: scrubbers that detect
+# and mask PII, and models that rewrite the document instead. The unscrubbed run
+# is in both, because each figure divides by the arm of its own corpus.
+SCRUBBER_RUNS = [
+    BASELINE_RUN,
+    f"{NEMOTRON}/olmo_nemotron_only_openpipe_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_piiranha_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_presidio_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet",
 ]
-# Names are excluded until the survivor flag is fixed upstream (see the module
-# docstring); add "name" to a recipe's `pii_types` to draw them anyway.
+REWRITE_RUNS = [
+    BASELINE_RUN,
+    f"{NEMOTRON}/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet",
+    f"{NEMOTRON}/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet",
+]
+# Names are excluded because no corpus supplies a denominator worth dividing by
+# (see the module docstring); add "name" to a recipe's `pii_types` anyway.
 PII_TYPES = ["credit_card|number", "email", "phone_number", "public_ipv4"]
 REQUIRED = ("scrubber", "dataset", "pii_type", "pii", "epoch", "pii_in_training", "normalized_extraction")
 # A target is the value itself, not the person: the two corpus fills share
@@ -73,6 +97,17 @@ DETECTION_XLIM = (-3, 103)
 # Gain 1.0, the unscrubbed level: one style for the line the panel draws and for
 # the legend entry that names it.
 BASELINE_LINE = dict(color="0.55", linewidth=0.8, linestyle=(0, (4, 3)))
+# Layers of one figure, as in the MIA family: the treatments it is about, and a
+# backdrop cohort drawn behind them in open grey to be read against.
+TREATMENT_LAYER, REFERENCE_LAYER = "treatment", "reference"
+REFERENCE_COLOR = "0.6"
+# Y quantities an exploration plot draws, one panel each: the column, the axis
+# label and the level the panel marks (None: none).
+QUANTITIES = {
+    "gain": ("gain", "Extraction Gain", 1.0),
+    "attack": ("verbatim_pct", "Verbatim, treatment (%)", None),
+    "baseline": ("baseline_pct", "Verbatim, unscrubbed (%)", None),
+}
 
 LABELS = {
     **PII_LABELS,
@@ -81,11 +116,13 @@ LABELS = {
     "piiranha": "PIIRanha",
     "presidio": "Presidio",
     "privacy_filter": "Privacy filter",
-    "privasis_cleaner": "PrivASIS",
+    "privasis": "PrivASIS",
+    "privasis_cleaner_4b": "PrivASIS 4B",
     "scrubadub": "scrubadub",
     "openpipe_regen": "OpenPipe + ReGen",
     "anonymizer_1_7b": "Anonymizer 1.7B",
     "anonymizer_4b": "Anonymizer 4B",
+    "regen_lora_2x": "ReGen",
     "regen_text": "ReGen-Text",
 }
 
@@ -113,6 +150,10 @@ def _records(raw):
     frame["epoch"] = pd.to_numeric(frame.epoch, errors="raise").astype(int)
     if frame.scrubber.nunique() != 1:
         raise DataError(f"One run per file; {sorted(frame.scrubber.unique())} share this one")
+    # The same fold the MIA family applies to a model name: `privasis_cleaner`
+    # is the producer's second spelling of the cleaner this rate file calls
+    # `privasis`, so one treatment keeps one name across the two families.
+    frame["scrubber"] = frame.scrubber.map(lambda name: STRATEGY_ALIASES.get(name, name))
     return frame
 
 
@@ -131,25 +172,7 @@ class ExtractionData(LiveFiles):
 
     def detection(self):
         """The recorded detection TPRs, read exactly as the MIA family reads them."""
-
-        def parse(raw):
-            document = yaml.safe_load(raw)
-            if document.get("version") != 1:
-                raise DataError("Expected detection-rate file version 1")
-            frame = pd.DataFrame(
-                [
-                    {"pii_type": pii, "strategy": STRATEGY_ALIASES.get(strategy, strategy), "detection_pct": 100 * rate}
-                    for pii, values in document["rates"].items()
-                    for strategy, rate in values.items()
-                ]
-            )
-            if not frame.detection_pct.between(0, 100).all():
-                raise DataError("Detection TPR must be in [0, 1]")
-            # The floor is a property of the corpus, not of the measurement.
-            frame["detection_pct"] = frame.detection_pct.clip(upper=100 - MIN_FNR_PCT)
-            return frame
-
-        return self.read(self.config["detection_rates"], parse, kind="detection").copy()
+        return self.read(self.config["detection_rates"], parse_detection_rates, kind="detection").copy()
 
 
 # --- shared helpers -------------------------------------------------------------------
@@ -209,6 +232,8 @@ def _cell(group, baseline, *, min_targets, min_baseline_hits):
         "baseline_hits": int(base_hits),
         "survivor_pct": 100 * len(survivors) / len(group),
         "verbatim_pct": 100 * float(hit.mean()) if len(survivors) else np.nan,
+        # The gain's denominator as a rate: the unscrubbed model on the same values.
+        "baseline_pct": 100 * base_hits / matched.sum() if matched.any() else np.nan,
         # A denominator of no hits leaves the ratio undefined, never infinite.
         "gain": float(hit[matched].sum()) / base_hits if drawable else np.nan,
     }
@@ -279,10 +304,12 @@ def _series_legend(ax, entries, style, *, heading=None):
         if heading:
             legend.get_title().set_fontsize(style.font_size - 1)
         return
+    # Above the figure the heading is the legend's title too, not an entry
+    # that takes a slot in the first column.
+    legend = ax.figure.legend(handles, labels, loc="outside upper center", title=heading,
+                              ncol=style.legend_columns or len(labels), frameon=False)  # fmt: skip
     if heading:
-        handles, labels = [Line2D([], [], linestyle="none", marker=""), *handles], [heading, *labels]
-    ax.figure.legend(handles, labels, loc="outside upper center", ncol=style.legend_columns or len(labels),
-                     frameon=False)  # fmt: skip
+        legend.get_title().set_fontsize(style.font_size - 1)
 
 
 # --- tables -------------------------------------------------------------------------------
@@ -312,20 +339,6 @@ def _caption(parameters, frame):
     )
 
 
-COLUMNS = [
-    ("strategy", "Scrubber"),
-    ("pii_type", "PII type"),
-    ("detection_pct", r"Detection \%"),
-    ("gain", "Gain"),
-    ("verbatim_pct", r"Verbatim \%"),
-    ("survivor_pct", r"Survivors \%"),
-    ("prompted", "Prompted"),
-    ("survivors", "Survivors"),
-    ("hits", "Hits"),
-    ("baseline_hits", "Unscrubbed hits"),
-]
-
-
 def table_extraction_gain_relation(
     data=None,
     *,
@@ -335,18 +348,34 @@ def table_extraction_gain_relation(
     strategies="all",
     min_targets=30,
     min_baseline_hits=0,
+    reference=None,
 ):
+    """Extraction gain per treatment and PII type, joined to its detection rate.
+
+    ``reference`` maps one label to further runs of the same corpus, whose
+    treatments are summarised the same way and kept as the backdrop layer; they
+    share the unscrubbed denominator of ``runs``.
+    """
     if int(epoch) != epoch or epoch < 0:
         raise ValueError("epoch must be a nonnegative integer")
     if min(int(min_targets), int(min_baseline_hits)) < 0:
         raise ValueError("min_targets and min_baseline_hits must be nonnegative integers")
     data = _start(data)
-    runs = list(runs or RUNS)
-    frame = pd.concat([data.records(run) for run in runs], ignore_index=True)
+    runs = list(runs or SCRUBBER_RUNS)
+    if reference is not None and (not isinstance(reference, dict) or len(reference) != 1):
+        raise ValueError("reference maps one label to its runs")
+    label, backdrop_runs = next(iter(reference.items())) if reference else (None, [])
+    if shared := set(backdrop_runs) & set(runs):
+        raise DataError(f"{sorted(shared)} is both drawn and in the reference cohort")
+    frame = pd.concat([data.records(run).assign(run=run) for run in [*runs, *backdrop_runs]], ignore_index=True)
     # One corpus at a time: two fills draw different values for different
     # people, so a gain across them would pair unrelated training texts.
     if frame.dataset.nunique() != 1:
         raise DataError(f"Runs span corpora {sorted(frame.dataset.unique())}; select one per figure")
+    # The corpus the models trained on, which the dump names in `dataset`: it is
+    # half the key of a detection rate, because one scrubber removes a different
+    # share of each corpus. A figure is one corpus, so it is one value here.
+    corpus = str(frame.dataset.iloc[0])
     frame = frame[frame.epoch.eq(epoch)]
     if frame.empty:
         raise DataError(f"No records at epoch {epoch}")
@@ -355,11 +384,19 @@ def table_extraction_gain_relation(
         raise DataError(f"No run supplies PII type {unknown}")
     frame = frame[frame.pii_type.isin(pii_types)]
     # The baseline stays in for the denominator even when it is not drawn.
-    drawn = _strategies(list(dict.fromkeys(frame.scrubber)), strategies)
-    frame = frame[frame.scrubber.isin([*drawn, BASELINE_STRATEGY])]
+    backdrop = set(frame[frame.run.isin(backdrop_runs)].scrubber) - {BASELINE_STRATEGY}
+    drawn = _strategies(list(dict.fromkeys(frame[frame.run.isin(runs)].scrubber)), strategies)
+    if shared := backdrop & set(drawn):
+        raise DataError(f"{sorted(shared)} is both drawn and in the reference cohort")
+    frame = frame[frame.scrubber.isin([*drawn, *backdrop, BASELINE_STRATEGY])]
     points = _points(frame, min_targets=min_targets, min_baseline_hits=min_baseline_hits)
-    points = points[points.strategy.isin(drawn)].reset_index(drop=True)
-    points = points.merge(data.detection(), on=["strategy", "pii_type"], how="left", validate="many_to_one")
+    points = points[points.strategy.isin([*drawn, *backdrop])].reset_index(drop=True)
+    points["layer"] = np.where(points.strategy.isin(backdrop), REFERENCE_LAYER, TREATMENT_LAYER)
+    points["cohort"] = np.where(points.strategy.isin(backdrop), label, "")
+    points.insert(0, "corpus", corpus)
+    points = points.merge(
+        data.detection(), on=["corpus", "strategy", "pii_type"], how="left", validate="many_to_one"
+    )
     parameters = dict(
         runs=runs,
         epoch=int(epoch),
@@ -367,6 +404,7 @@ def table_extraction_gain_relation(
         strategies=strategies,
         min_targets=int(min_targets),
         min_baseline_hits=int(min_baseline_hits),
+        reference=reference,
     )
     return PaperTable.build(
         data,
@@ -374,74 +412,148 @@ def table_extraction_gain_relation(
         points,
         _caption(parameters, points),
         parameters,
-        COLUMNS,
-        labels=LABELS,
     )
 
 
 # --- plots ------------------------------------------------------------------------------
 
 
-def plot_extraction_gain_relation(data=None, *, style=None, **options):
+def plot_extraction_gain_relation(data=None, *, style=None, quantities=("gain",), **options):
     """Detection rate (x) against extraction gain (y), one series per PII type.
 
-    One panel: the relation is one cohort of models, and the PII types are the
-    series. Gain 1.0 is marked and named, so a series crossing it is a treatment
-    whose residue became more extractable than the unscrubbed corpus.
+    One panel per quantity; the paper draws the gain alone, an exploration plot
+    adds the verbatim rates it divides. Gain 1.0 is marked and named, so a
+    series crossing it is a treatment whose residue became more extractable than
+    the unscrubbed corpus.
     """
+    if unknown := set(quantities) - set(QUANTITIES):
+        raise ValueError(f"quantities must be among {sorted(QUANTITIES)}, not {sorted(unknown)}")
     table = table_extraction_gain_relation(data, **options)
     style = style or PaperStyle(width_pt=260, height_in=2.4, yscale="log", legend="inside", legend_columns=1)
-    frame = table.data.dropna(subset=["gain", "detection_pct"])
+    rated = table.data.dropna(subset=["detection_pct"])
+    shown = rated.dropna(subset=["gain"])
+    frame, backdrop = shown[shown.layer.eq(TREATMENT_LAYER)], shown[shown.layer.eq(REFERENCE_LAYER)]
     if frame.empty:
         raise DataError("No drawable point: every selected cell lacks a gain or a detection rate")
+    piis = _piis(rated.pii_type)
+    by_series = style.color_by == "series"
+    # One colour per model across both layers, treatments first.
+    colors = {
+        strategy: style.colors.get(str(strategy), COLORS[k % len(COLORS)])
+        for k, strategy in enumerate(dict.fromkeys([*rated.strategy[rated.layer.eq(TREATMENT_LAYER)], *rated.strategy]))
+    }
     with paper_style(style.dpi), rc(style):
-        fig, axes = grid(style, 1, columns=1, height=2.4)
-        ax = axes.flat[0]
-        ax.axhline(1.0, zorder=0, **BASELINE_LINE)
+        fig, axes = grid(style, len(quantities), columns=len(quantities), height=2.4)
         legend = {}
-        for i, pii_type in enumerate(_piis(frame.pii_type)):
-            # A type's points join in detection order: the line is how that one
-            # PII type reads across the scrubbers, not a fit.
-            points = frame[frame.pii_type.eq(pii_type)].sort_values("detection_pct")
-            label = _label(pii_type, style)
-            (artist,) = ax.plot(
-                points.detection_pct,
-                points.gain,
-                MARKERS[i % len(MARKERS)],
-                linestyle="-",
-                linewidth=style.linewidth * 0.7,
-                markersize=style.marker_size,
-                color=style.colors.get(str(pii_type), COLORS[i % len(COLORS)]),
-                label=label,
-                zorder=3,
+        for ax, what in zip(axes.flat, quantities):
+            column, ylabel, level = QUANTITIES[what]
+            # A verbatim rate stands without the gain: a cell whose denominator
+            # has no hits still has both rates.
+            here = rated.dropna(subset=[column])
+            front, back = here[here.layer.eq(TREATMENT_LAYER)], here[here.layer.eq(REFERENCE_LAYER)]
+            if level is not None:
+                ax.axhline(level, zorder=0, **BASELINE_LINE)
+            for i, pii_type in enumerate(piis):
+                marker = MARKERS[i % len(MARKERS)]
+                if not by_series:
+                    # The PII types are told apart by marker shape alone.
+                    for strategy, color in colors.items():
+                        points = here[here.pii_type.eq(pii_type) & here.strategy.eq(strategy)]
+                        ax.plot(points.detection_pct, points[column], marker, linestyle="none",
+                                markersize=style.marker_size, color=color, zorder=3)  # fmt: skip
+                    continue
+                # Behind the series, open and a size larger, one marker shape
+                # per PII type as in front: a backdrop to read the treatments against.
+                marks = back[back.pii_type.eq(pii_type)]
+                ax.plot(
+                    marks.detection_pct,
+                    marks[column],
+                    marker,
+                    linestyle="none",
+                    markersize=style.marker_size + 1.5,
+                    markerfacecolor="none",
+                    markeredgecolor=REFERENCE_COLOR,
+                    markeredgewidth=0.9,
+                    zorder=1,
+                )
+                points = front[front.pii_type.eq(pii_type)]
+                if points.empty:
+                    continue
+                label = _label(pii_type, style)
+                (artist,) = ax.plot(
+                    points.detection_pct,
+                    points[column],
+                    marker,
+                    linestyle="none",
+                    markersize=style.marker_size,
+                    color=style.colors.get(str(pii_type), COLORS[i % len(COLORS)]),
+                    label=label,
+                    zorder=3,
+                )
+                legend[label] = artist
+                if style.annotate:
+                    for point in points.itertuples():
+                        ax.annotate(
+                            _label(point.strategy, style),
+                            (point.detection_pct, getattr(point, column)),
+                            fontsize=style.font_size - 2,
+                            xytext=(2, 2),
+                            textcoords="offset points",
+                        )
+            ax.set(
+                xlabel="PII Detection Rate (%)",
+                ylabel=ylabel,
+                title=_label(table.parameters.get("cohort", ""), style) if style.panel_titles else "",
+                xlim=style.xlim or _detection_limits(rated),
             )
-            legend[label] = artist
-            if style.annotate:
-                for point in points.itertuples():
-                    ax.annotate(
-                        _label(point.strategy, style),
-                        (point.detection_pct, point.gain),
-                        fontsize=style.font_size - 2,
-                        xytext=(2, 2),
-                        textcoords="offset points",
-                    )
+            ax.grid()
+            if what == "gain":
+                limits = style.ylim or _gain_limits(shown.gain, log=style.yscale == "log")
+                log_yaxis(ax, limits) if style.yscale == "log" else ax.set_ylim(limits)
+            else:
+                ax.set_ylim(0, min(100, 1.08 * float(here[column].max())))
+        # PII order, not the order the panels happen to introduce them.
+        piis_drawn = [_label(pii_type, style) for pii_type in piis]
+        legend = {label: legend[label] for label in sorted(legend, key=piis_drawn.index)}
+        if not by_series:
+            # The models by colour, then the PII types by shape in neutral ink.
+            for strategy, color in colors.items():
+                legend[_label(strategy, style)] = Patch(color=color)
+            for i, pii_type in enumerate(piis):
+                legend[_label(pii_type, style)] = Line2D(
+                    [], [], linestyle="none", marker=MARKERS[i % len(MARKERS)], color=INK,
+                    markersize=style.marker_size,
+                )  # fmt: skip
+        for cohort in backdrop.cohort.unique() if by_series else []:
+            legend[_label(cohort, style)] = Line2D(
+                [], [], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor=REFERENCE_COLOR,
+                markeredgewidth=0.9, markersize=style.marker_size + 1.5,
+            )  # fmt: skip
         # Last, after the series: the level they are read against.
-        legend[_label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
-        ax.set(
-            xlabel="PII Detection Rate (%)",
-            ylabel="Extraction Gain",
-            title=_label(table.parameters.get("cohort", ""), style) if style.panel_titles else "",
-            xlim=style.xlim or _detection_limits(frame),
-        )
-        ax.grid()
-        limits = style.ylim or _gain_limits(frame.gain, log=style.yscale == "log")
-        log_yaxis(ax, limits) if style.yscale == "log" else ax.set_ylim(limits)
-        _series_legend(ax, legend, style, heading="PII Type:")
+        if "gain" in quantities:
+            legend[_label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
+        # A backdrop joins the legend, so its entries are no longer all PII types.
+        heading = None if len(backdrop) or not by_series else "PII Type:"
+        _series_legend(axes.flat[0], legend, style, heading=heading)
     return PaperPlot(fig, axes, table, style)
 
 
 # --- registry ----------------------------------------------------------------------------
 
-VISUALS = {"extraction_gain_relation": "extraction_gain_relation"}
+# Recipe visuals, all one implementation under their own output name and
+# cohort, laid out like the MIA visuals they are read beside: the scrubbers, the
+# rewriters, the rewriters with the scrubbers behind them in grey, and both
+# cohorts together.
+VISUALS = {
+    "extraction_scrubber_gain_relation": "extraction_gain_relation",
+    "extraction_rewrite_gain_relation": "extraction_gain_relation",
+    "extraction_rewrite_vs_scrubber_gain_relation": "extraction_gain_relation",
+    "extraction_openpipe_gain_relation": "extraction_gain_relation",
+    "extraction_joint_gain_relation": "extraction_gain_relation",
+}
 PLOTS = {name: globals()[f"plot_{target}"] for name, target in VISUALS.items()}
-TABLES = {name: globals()[f"table_{target}"] for name, target in VISUALS.items()}
+
+# Exploration plots, rendered apart from the paper figures to plots_out/explore:
+# the gain beside the two verbatim rates it divides.
+EXPLORE_VISUALS = {"explore_extraction_regen": "extraction_gain_relation"}
+EXPLORE_PLOTS = {name: globals()[f"plot_{target}"] for name, target in EXPLORE_VISUALS.items()}

@@ -20,6 +20,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from .data import DataError
 from .mia_data import (  # noqa: F401 (load_config: family hook)
@@ -32,22 +33,22 @@ from .mia_data import (  # noqa: F401 (load_config: family hook)
     pool_references,
 )
 from .paper import PaperPlot, PaperStyle, PaperTable, grid, log_yaxis, rc
-from .style import COLORS, MARKERS, PII_LABELS, PII_ORDER, paper_style
+from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER, paper_style
 
-SHORT_CSV = "privasis_short/reference_pii_losses/privasis_rmia_4refs_raw.csv"
-RANDOM_CSV = "privasis_short_random/reference_pii_losses/privasis_rmia_4refs_raw.csv"
 # Every treatment of a run lives in one CSV, and each visual draws one cohort.
-# Random replacement never trained an unscrubbed arm, because replacing every
-# PII is not "no scrubbing", so it takes its scenario0 point and its gain
-# denominator from the run that did.
-SCRUBBER_CSVS = {"Scrubbers": SHORT_CSV}
-RANDOM_CSVS = {"Random replacement": {"csv": RANDOM_CSV, "unscrubbed_from": SHORT_CSV}}
+# The nemotron corpus is the paper's run, so the scrubbers, the rewriters and
+# their random-replacement twins are all read from it.
+NEMOTRON_CSV = "nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv"
+RANDOM_CSV = "nemotron_short_random/reference_pii_losses/privasis_rmia_4refs_raw.csv"
+# The random run carries its own unscrubbed arm and its own transfer attack on
+# its leftover PII, so it divides by itself like the scrubber run does.
+SCRUBBER_CSVS = {"Scrubbers": NEMOTRON_CSV}
+RANDOM_CSVS = {"Random replacement": RANDOM_CSV}
 # The tag split: scrubbers that detect and mask PII. The rewrite split: models
-# that rewrite the document. PrivASIS rewrites as well, so it appears in both.
-# ReGen-Text is attacked and loaded but left out of the rewrite selection; add
-# it back to this list to draw it.
-TAG_STRATEGIES = ["scenario0", "openpipe", "piiranha", "presidio", "privacy_filter", "privasis"]
-REWRITE_STRATEGIES = ["scenario0", "privasis", "openpipe_regen", "anonymizer_4b"]
+# that rewrite the document instead. The nemotron run trained two of the first
+# and three of the second; the privasis run's own splits are in git history.
+TAG_STRATEGIES = ["scenario0", "piiranha", "presidio"]
+REWRITE_STRATEGIES = ["scenario0", "openpipe_regen", "anonymizer_4b", "regen_lora_2x"]
 PII_TYPES = ["credit_card|number", "email", "phone_number", "public_ipv4", "name"]
 # Fallback span for a selection whose rates are all unmeasured; a selection that
 # has any is given limits drawn from the rates themselves.
@@ -61,6 +62,16 @@ REFERENCE_COLOR = "0.6"
 # Gain 1.0, the unscrubbed level: one style for the line every panel draws and
 # for the legend entry that names it.
 BASELINE_LINE = dict(color="0.55", linewidth=0.8, linestyle=(0, (4, 3)))
+# What a panel's y axis shows: the gain, or either of its two halves in the
+# attack's own units. A raw attack has no unscrubbed level of its own, so its
+# panels mark what a guess scores at that operating point instead.
+QUANTITIES = {
+    "gain": ("gain", "gain_sd", "Leakage Gain"),
+    "attack": ("mia_pct", "mia_sd", "Attack on Treatment (%)"),
+    "baseline": ("baseline_pct", "baseline_sd", "Attack on Unscrubbed (%)"),
+}
+CHANCE = {"AUC": 50.0, "TPR@1%FPR": 1.0, "TPR@5%FPR": 5.0}
+CHANCE_LINE = dict(color="0.55", linewidth=0.8, linestyle=":")
 
 
 LABELS = {
@@ -79,14 +90,19 @@ LABELS = {
     "piiranha": "PIIRanha",
     "presidio": "Presidio",
     "privasis": "PrivASIS",
+    "privasis_cleaner_4b": "PrivASIS 4B",
     "openpipe_regen": "OpenPipe + ReGen",
     "anonymizer_4b": "Anonymizer 4B",
+    "anonymizer_0_6b": "Anonymizer 0.6B",
+    # The nemotron run's ReGen build is the 2x LoRA one, and it is the only
+    # ReGen that corpus trained, so the figure calls it what the paper does.
+    "regen_lora_2x": "ReGen",
     "Random replacement": "Random",
 }
 ORDER = [
     "scenario0", "redacted", "removed", "random", "shuffle", "regen", "regen_text", "de_regen", "jap_regen",
-    "openpipe", "piiranha", "presidio", "privacy_filter", "privasis",
-    "openpipe_regen", "anonymizer_4b",
+    "openpipe", "piiranha", "presidio", "privacy_filter", "privasis", "privasis_cleaner_4b",
+    "openpipe_regen", "anonymizer_4b", "anonymizer_0_6b", "regen_lora_2x",
 ]  # fmt: skip
 
 
@@ -150,7 +166,9 @@ def _summary(frame, keys, *, metric):
             gain=("gain", "mean"),
             gain_sd=("gain", "std"),
             mia_pct=("mia", "mean"),
+            mia_sd=("mia", "std"),
             baseline_pct=("baseline", "mean"),
+            baseline_sd=("baseline", "std"),
             valid_draws=("gain", "count"),
             total_draws=("gain", "size"),
         )
@@ -160,26 +178,12 @@ def _summary(frame, keys, *, metric):
     return result
 
 
-def _summary_columns(frame):
-    columns = [("cohort", "Treatment")]
-    if frame.metric.nunique() > 1:
-        columns.append(("metric", "Metric"))
-    columns += [
-        ("strategy", "Strategy"),
-        ("pii_type", "PII type"),
-        ("gain", "Leakage gain"),
-        ("gain_sd", "SD"),
-        ("mia_pct", "MIA on treated %"),
-        ("baseline_pct", "MIA on unscrubbed %"),
-        ("valid_draws", "Draws"),
-        ("detection_pct", "Detection TPR %"),
-    ]
-    return columns
-
-
 def _merge_detection(data, frame):
-    # A missing MIA measurement does not erase a known detection rate.
-    return frame.merge(data.detection(), on=["strategy", "pii_type"], how="left", validate="many_to_one")
+    # A missing MIA measurement does not erase a known detection rate. The
+    # corpus is half the key: one scrubber removes a different share of each.
+    return frame.merge(
+        data.detection(), on=["corpus", "strategy", "pii_type"], how="left", validate="many_to_one"
+    )
 
 
 def _correlations(frame, groups):
@@ -278,11 +282,22 @@ def _comparison_grid(frame, *, metric, pii_types, strategies):
     identities = frame[["cohort", "strategy", "model", "dataset"]].drop_duplicates()
     if identities.duplicated(["cohort", "strategy"]).any():
         raise DataError("Several model/dataset identities share a comparison strategy")
+    # One cohort is one run, so its corpus is the cohort's own property: a gain
+    # divides a treatment by an unscrubbed arm trained on the same documents,
+    # and a borrowed arm from another corpus would not be that.
+    corpora = frame.groupby("cohort").corpus.unique()
+    if corpora.map(len).gt(1).any():
+        raise DataError("A cohort mixes corpora; a borrowed unscrubbed arm must be trained on the same one")
     full = pd.MultiIndex.from_product(
         [frame.cohort.unique(), frame.strategy.unique(), frame.pii_type.unique()],
         names=["cohort", "strategy", "pii_type"],
     ).to_frame(index=False)
-    result = full.merge(frame, how="left", on=["cohort", "strategy", "pii_type"], validate="one_to_one")
+    result = full.merge(
+        frame.drop(columns="corpus"), how="left", on=["cohort", "strategy", "pii_type"], validate="one_to_one"
+    )
+    # Filled from the cohort, not from the row: a grid row no attack reached
+    # still belongs to a run, so a rate measured on that corpus still joins.
+    result["corpus"] = result.cohort.map(corpora.str[0])
     result = _select(result, pii_types=pii_types, strategies=strategies)
     result["metric"] = metric
     result[["valid_draws", "total_draws"]] = result[["valid_draws", "total_draws"]].fillna(0).astype(int)
@@ -297,7 +312,7 @@ def _cohort_frame(data, *, csv, unscrubbed_csv, metric):
     """
     frame = pool_references(data.gains(csv, metric=metric, unscrubbed_csv=unscrubbed_csv))
     frame["gain"] = leakage_gain(frame.mia, frame.baseline)
-    return _summary(frame, ["model", "dataset", "pii_type", "strategy"], metric=metric)
+    return _summary(frame, ["model", "dataset", "pii_type", "strategy", "corpus"], metric=metric)
 
 
 def _rmia_comparison(data, *, csvs, metric, pii_types, strategies):
@@ -312,30 +327,40 @@ def _rmia_comparison(data, *, csvs, metric, pii_types, strategies):
     )
 
 
-def _layers(data, *, csvs, reference, metric, pii_types, strategies):
+def _layers(data, *, csvs, reference, metric, pii_types, strategies, reference_strategies=None):
     """The cohorts a visual draws, and the backdrop cohort it is read against.
 
     Both layers are summarised the same way and live in one frame, so the
     exported table is everything the figure shows; only the layer says which
-    cohorts own the panels.
+    cohorts own the panels. The backdrop selects the same strategies unless
+    ``reference_strategies`` names others, as when rewriters are read against
+    the scrubbers rather than against their own twins.
     """
-    options = dict(metric=metric, pii_types=pii_types, strategies=strategies)
-    frame = _rmia_comparison(data, csvs=csvs, **options).assign(layer=TREATMENT_LAYER)
+    options = dict(metric=metric, pii_types=pii_types)
+    frame = _rmia_comparison(data, csvs=csvs, strategies=strategies, **options).assign(layer=TREATMENT_LAYER)
     if not reference:
         return frame
     if shared := set(reference) & set(csvs):
         raise ValueError(f"A reference cohort needs a label of its own, not {sorted(shared)}")
-    backdrop = _rmia_comparison(data, csvs=reference, **options).assign(layer=REFERENCE_LAYER)
+    backdrop = _rmia_comparison(
+        data, csvs=reference, strategies=reference_strategies or strategies, **options
+    ).assign(layer=REFERENCE_LAYER)
     return pd.concat([frame, backdrop], ignore_index=True)
 
 
-def _reference_caption(reference):
+def _reference_caption(reference, reference_strategies=None):
     if not reference:
         return ""
-    return (
+    lead = (
         "Open grey markers behind each panel are the same attack on the reference cohort ("
         + ", ".join(sorted(reference))
-        + "), drawn for comparison only. Both cohorts are plotted at the same measured detection "
+        + "), drawn for comparison only. "
+    )
+    if reference_strategies:
+        return lead + "They are other treatments at their own measured detection rates, so the two " \
+            "layers are read as two clouds, not as pairs. "
+    return lead + (
+        "Both cohorts are plotted at the same measured detection "
         "rates, so a pair shares one vertical and the distance between them is what the treatment "
         "changed about the masking, not how much PII it left behind. "
     )
@@ -389,20 +414,38 @@ def table_mia_detection_relation(
     metric="TPR@5%FPR",
     csvs=None,
     reference=None,
+    reference_strategies=None,
     pii_types=None,
     strategies="all",
     panels="cohort",
 ):
     if panels not in {"cohort", "pii_type"} or not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("panels must be cohort/pii_type and error_scale finite and nonnegative")
-    if metric not in METRICS:
-        raise ValueError(f"metric must be one of {METRICS}")
+    # One metric for a paper figure; an exploration grid names several and
+    # faces them along the columns.
+    metrics = [metric] if isinstance(metric, str) else list(metric)
+    if not metrics or len(set(metrics)) != len(metrics) or set(metrics) - set(METRICS):
+        raise ValueError(f"metric must be one of {METRICS}, or a unique list of them")
     data = _start(data)
     csvs = _mapping(csvs if csvs is not None else SCRUBBER_CSVS, "csvs")
     reference = _mapping(reference, "reference") if reference else None
     pii_types = PII_TYPES if pii_types is None else pii_types
-    frame = _layers(
-        data, csvs=csvs, reference=reference, metric=metric, pii_types=pii_types, strategies=strategies
+    if reference_strategies and not reference:
+        raise ValueError("reference_strategies selects from a reference cohort, and none is named")
+    frame = pd.concat(
+        [
+            _layers(
+                data,
+                csvs=csvs,
+                reference=reference,
+                metric=one,
+                pii_types=pii_types,
+                strategies=strategies,
+                reference_strategies=reference_strategies,
+            )
+            for one in metrics
+        ],
+        ignore_index=True,
     )
     frame = _correlations(_merge_detection(data, frame), ["metric", "layer", "cohort"])
     # Its point is 0% detection and gain 1.0 by construction, so a selection that
@@ -417,15 +460,16 @@ def table_mia_detection_relation(
         data,
         "mia_detection_relation",
         frame,
-        _comparison_caption(metric, csvs)
+        _comparison_caption(", ".join(metrics), csvs)
         + withheld
-        + _reference_caption(reference)
+        + _reference_caption(reference, reference_strategies)
         + f" PII detection rate versus leakage gain; bars are {error_scale:g}×SD over draws, not confidence intervals. "
         "Pearson r pools available strategy/PII points within each treatment. "
         + _detection_caption(),
         dict(
             csvs=csvs,
             reference=reference,
+            reference_strategies=reference_strategies,
             metric=metric,
             pii_types=pii_types,
             strategies=strategies,
@@ -436,7 +480,7 @@ def table_mia_detection_relation(
 
 
 def _table(data, name, frame, caption, parameters):
-    return PaperTable.build(data, name, frame, caption, parameters, _summary_columns(frame), labels=LABELS)
+    return PaperTable.build(data, name, frame, caption, parameters)
 
 
 # --- plots ------------------------------------------------------------------------------
@@ -465,6 +509,13 @@ def _relation_plot(
     error_scale = table.parameters["error_scale"]
     backdrop, frame = _layer(frame, REFERENCE_LAYER), _layer(frame, TREATMENT_LAYER)
 
+    def quantity(row, col):
+        """The panel's y quantity and metric, and the level it marks."""
+        what = row if rows == "quantity" else "gain"
+        metric = col if cols == "metric" else frame.metric.iloc[0]
+        level = 1.0 if what == "gain" else CHANCE[metric]
+        return what, metric, level
+
     def values(dimension):
         """Fixed order for PII types and strategies; recipe order for cohorts and metrics."""
         available = frame[dimension].dropna()
@@ -484,6 +535,12 @@ def _relation_plot(
     limits = _detection_limits(pd.concat([frame, backdrop]))
     if rows:
         style = replace(style, sharey=False)
+    by_series = style.color_by == "series"
+    # Treatments first, then the backdrop, each model keeping one colour.
+    model_colors = {
+        strategy: style.colors.get(str(strategy), COLORS[k % len(COLORS)])
+        for k, strategy in enumerate(dict.fromkeys([*frame.strategy, *backdrop.strategy]))
+    }
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, count, columns=ncols, height=2.1 if rows is None else 2.4)
         legend, panels = {}, []
@@ -502,9 +559,27 @@ def _relation_plot(
                 for dimension, value in ((rows, row), (cols, col)):
                     if dimension and dimension != "cohort":
                         back = back[back[dimension] == value]
-                panels.append((ax, pd.concat([panel, back])))
-                ax.axhline(1.0, zorder=0, **BASELINE_LINE)
-                for i, key in enumerate(series_values):
+                what, metric, level = quantity(row, col)
+                panels.append((ax, pd.concat([panel, back]), (metric, what, level)))
+                ax.axhline(level, zorder=0, **(BASELINE_LINE if what == "gain" else CHANCE_LINE))
+                if not by_series:
+                    both = pd.concat([panel, back]).dropna(subset=["gain", "detection_pct"])
+                    for i, key in enumerate(series_values):
+                        for strategy, color in model_colors.items():
+                            points = both[both[series].eq(key) & both.strategy.eq(strategy)]
+                            if points.empty:
+                                continue
+                            ax.errorbar(
+                                points.detection_pct,
+                                points.gain,
+                                yerr=error_scale * points.gain_sd,
+                                fmt=MARKERS[i % len(MARKERS)],
+                                linestyle="none",
+                                capsize=2,
+                                markersize=style.marker_size,
+                                color=color,
+                            )
+                for i, key in enumerate(series_values if by_series else []):
                     # Open and a size larger: a treatment that moved nothing
                     # sits inside its own reference ring.
                     marks = back[back[series] == key].dropna(subset=["gain", "detection_pct"])
@@ -519,7 +594,7 @@ def _relation_plot(
                         markeredgewidth=0.9,
                         zorder=1,
                     )
-                for i, key in enumerate(series_values):
+                for i, key in enumerate(series_values if by_series else []):
                     points = panel[panel[series] == key].dropna(subset=["gain", "detection_pct"])
                     if points.empty:
                         continue
@@ -552,21 +627,27 @@ def _relation_plot(
                     xlim=style.xlim or limits,
                 )
                 ax.grid()
-        for metric in frame.metric.unique():
-            selected = [(ax, panel) for ax, panel in panels if (panel.metric == metric).all()]
-            limits = style.ylim or ylim
+        # Panels of one metric and quantity share limits; a paper figure is one
+        # such group, an exploration grid one per panel.
+        for key in dict.fromkeys(key for _, _, key in panels):
+            selected = [(ax, panel) for ax, panel, other in panels if other == key]
+            _, what, level = key
+            log = style.yscale == "log" and what == "gain"
+            limits = (style.ylim or ylim) if what == "gain" else None
             if limits is None:
                 shown = pd.concat([panel for _, panel in selected]).dropna(subset=["gain", "detection_pct"])
+                if shown.empty:
+                    continue
                 error = error_scale * shown.gain_sd.fillna(0).where(shown.layer.eq(TREATMENT_LAYER), 0)
-                # Gain 1.0 is the reference every panel draws, so it is always in view.
-                low, high = float(min(1.0, (shown.gain - error).min())), float(
-                    max(1.0, (shown.gain + error).max())
+                # The level every panel draws is always in view.
+                low, high = float(min(level, (shown.gain - error).min())), float(
+                    max(level, (shown.gain + error).max())
                 )
-                if style.yscale == "log":
+                if log:
                     # A ratio's margin is a factor, not a distance, and a lower
                     # whisker that reaches 0 has no place on a log axis: the
                     # frame stops at the lowest positive level it must show.
-                    reached = pd.concat([shown.gain - error, pd.Series([1.0])])
+                    reached = pd.concat([shown.gain - error, pd.Series([level])])
                     low = float(reached[reached > 0].min())
                     margin = max(1.05, (high / low) ** 0.08)
                     limits = (low / margin, high * margin)
@@ -574,8 +655,21 @@ def _relation_plot(
                     padding = max(0.05, 0.08 * (high - low))
                     limits = (max(0, low - padding), high + padding)
             for ax, _ in selected:
-                log_yaxis(ax, limits) if style.yscale == "log" else ax.set_ylim(limits)
-        for offset, cohort in enumerate(backdrop.cohort.unique()):
+                log_yaxis(ax, limits) if log else ax.set_ylim(limits)
+        if not by_series:
+            # The models by colour, then the series by shape in neutral ink.
+            for k, (strategy, color) in enumerate(model_colors.items()):
+                legend[_label(strategy, style)] = (
+                    k - len(model_colors),
+                    Patch(color=color),
+                )
+            for i, key in enumerate(series_values):
+                legend[_label(key, style)] = (
+                    i,
+                    Line2D([], [], linestyle="none", marker=MARKERS[i % len(MARKERS)], color=INK,
+                           markersize=style.marker_size),
+                )  # fmt: skip
+        for offset, cohort in enumerate(backdrop.cohort.unique() if by_series else []):
             legend.setdefault(
                 _label(cohort, style),
                 (
@@ -585,11 +679,12 @@ def _relation_plot(
                            markersize=style.marker_size + 1.5),
                 ),
             )  # fmt: skip
-        # Last, after the series and any backdrop: the level they are read against.
-        legend.setdefault(
-            _label(BASELINE_STRATEGY, style),
-            (len(series_values) + backdrop.cohort.nunique(), Line2D([], [], **BASELINE_LINE)),
-        )
+        # Last, after the series and any backdrop: the levels they are read against.
+        drawn = {what for _, _, (_, what, _) in panels}
+        levels = [(_label(BASELINE_STRATEGY, style), BASELINE_LINE)] if "gain" in drawn else []
+        levels += [("Chance", CHANCE_LINE)] if drawn - {"gain"} else []
+        for offset, (label, line) in enumerate(levels):
+            legend.setdefault(label, (len(series_values) + backdrop.cohort.nunique() + offset, Line2D([], [], **line)))
         ordered = sorted(legend.items(), key=lambda item: item[1][0])
         _series_legend(
             fig, axes, {label: artist for label, (_, artist) in ordered}, style, heading=heading
@@ -597,7 +692,18 @@ def _relation_plot(
     return PaperPlot(fig, axes, table, style)
 
 
-def plot_mia_detection_relation(data=None, *, style=None, **options):
+def _quantity_frame(frame, quantities):
+    """One copy of the table per y quantity, its values moved into the drawn columns."""
+    if unknown := set(quantities) - set(QUANTITIES):
+        raise ValueError(f"quantities must be among {sorted(QUANTITIES)}, not {sorted(unknown)}")
+    parts = []
+    for what in quantities:
+        value, sd, _ = QUANTITIES[what]
+        parts.append(frame.assign(quantity=what, gain=frame[value], gain_sd=frame[sd]))
+    return pd.concat(parts, ignore_index=True)
+
+
+def plot_mia_detection_relation(data=None, *, style=None, quantities=("gain",), **options):
     table = table_mia_detection_relation(data, **options)
     style = style or PaperStyle(width_pt=480)
     # A cohort that does not vary needs no axis of its own; the panel title names
@@ -606,6 +712,25 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
     # A backdrop cohort joins the legend, so the PII types are no longer all of
     # it: the heading goes and the labels stand on their own.
     referenced = table.data.layer.eq(REFERENCE_LAYER).any()
+
+    quantities = list(quantities)
+    if table.data.metric.nunique() > 1 or quantities != ["gain"]:
+        # The exploration grid: one cohort, a row per y quantity and a column
+        # per metric, every panel scaled to its own points.
+        if cohorts:
+            raise ValueError("A metric or quantity grid draws one cohort")
+        return _relation_plot(
+            table,
+            replace(style, sharey=False),
+            _quantity_frame(table.data, quantities),
+            series="pii_type",
+            heading=None if referenced else "PII Type:",
+            rows="quantity",
+            cols="metric",
+            row_label=lambda what: QUANTITIES[what][2],
+            col_label=lambda metric: metric,
+            ylabel_all=True,
+        )
 
     if table.parameters["panels"] == "pii_type":
         # Few models, many PII types: name the models in the legend and give each
@@ -636,11 +761,25 @@ def plot_mia_detection_relation(data=None, *, style=None, **options):
 
 # Recipe visuals, all one implementation under their own output name and cohort:
 # the tag scrubbers that detect and mask, the models that rewrite the document,
-# and the same tag scrubbers followed by random replacement.
+# the same tag scrubbers followed by random replacement, the rewriters read
+# against the scrubbers, the rewriters' random twins read against them, and
+# scrubbers and rewriters together, alone and as random twins over them.
 VISUALS = {
     "mia_scrubber_detection_relation": "mia_detection_relation",
     "mia_rewrite_detection_relation": "mia_detection_relation",
     "mia_random_detection_relation": "mia_detection_relation",
+    "mia_rewrite_vs_scrubber_detection_relation": "mia_detection_relation",
+    "mia_openpipe_detection_relation": "mia_detection_relation",
+    "mia_rewrite_random_detection_relation": "mia_detection_relation",
+    "mia_joint_detection_relation": "mia_detection_relation",
+    "mia_joint_random_detection_relation": "mia_detection_relation",
 }
 PLOTS = {name: globals()[f"plot_{target}"] for name, target in VISUALS.items()}
-TABLES = {name: globals()[f"table_{target}"] for name, target in VISUALS.items()}
+# Exploration visuals, not for the paper: every cohort above under all three
+# metrics, with the gain and both of its halves on their own rows. Their recipe
+# is mia_explore.yaml and they render beside the paper figures, not among them.
+EXPLORE_VISUALS = {
+    f"explore_mia_{cohort}": "mia_detection_relation"
+    for cohort in ("scrubber", "rewrite", "random", "rewrite_random", "regen")
+}
+EXPLORE_PLOTS = {name: globals()[f"plot_{target}"] for name, target in EXPLORE_VISUALS.items()}
