@@ -35,6 +35,22 @@ class Replacement:
     target_value: str
 
 
+def pii_spans_from_edits(edit_spans) -> dict[str, list[list[int]]]:
+    """One token span per edit, under each type it carries, in document coordinates.
+
+    What span-level detection scoring (``evaluation.regen.masks``) counts as
+    one PII. An edit whose values touched in the source is one span typed
+    ``a+b``; it is one PII of each, which is also how ``pii_positions`` lists
+    its tokens.
+    """
+    spans: dict[str, list[list[int]]] = {}
+    for edit in edit_spans:
+        positions = list(range(int(edit["source_start"]), int(edit["source_end"])))
+        for pii_type in str(edit["pii_type"]).split("+"):
+            spans.setdefault(pii_type, []).append(positions)
+    return spans
+
+
 def render_replacements(text: str, replacements: Sequence[Replacement]):
     """Render both documents while recording every occurrence, including repeats."""
     source_parts, target_parts, spans = [], [], []
@@ -246,4 +262,5 @@ class CachedNaturalProfileDataset(Dataset):
     def __getitem__(self, index):
         row = self._rows[self._index.resolve(index)]
         return {**row, "user_id": row["input_profile_id"], "label_user_id": row["label_profile_id"],
-                "pii_positions": normalize_pii_positions(row["pii_positions"])}
+                "pii_positions": normalize_pii_positions(row["pii_positions"]),
+                "pii_spans": pii_spans_from_edits(row["edit_spans"])}

@@ -716,6 +716,13 @@ def test_a_sampled_ip_build_renders_the_draw_with_one_ip_edit_per_document(tmp_p
         assert row["document_id"].endswith("+ip")
         assert [span["pii_type"] for span in row["char_spans"]].count("ip_address") == 1
         assert IP_PLACEHOLDER not in row["source_text"] + row["target_text"]
+        # Span-level detection scoring reads one span per PII, and those spans
+        # cover exactly the tokens `pii_positions` flattens.
+        assert row["pii_spans"]["ip_address"]
+        assert {pii_type: sorted({p for span in spans for p in span})
+                for pii_type, spans in row["pii_spans"].items()} == {
+            pii_type: sorted(set(positions))
+            for pii_type, positions in row["pii_positions"].items()}
     # Without the insertion the same build writes no IP edit at all.
     plain = _build(tmp_path, tmp_path / "plain", language=ALL_LANGUAGES)
     assert plain["templates"]["ip_insertion"] is None
@@ -827,7 +834,8 @@ def test_the_ip_top_up_is_its_own_cache_and_only_its_group_trains_on_it():
     ).read_text())
     assert by_preset["text_profile_ctc_multilingual_lora_ip_finetune"] == [
         "templates_multilingual_ip_inserted"]
-    assert preset["model"]["architecture"]["pretrained_ckpt_path"] == "???"
+    # A fine-tune starts from a trained checkpoint; the preset names one.
+    assert preset["model"]["architecture"]["pretrained_ckpt_path"]
     # Both IP groups score the top-up's own validation split: held-out
     # templates, with every PII an edit and one inserted IP each.
     for data in (group, only):

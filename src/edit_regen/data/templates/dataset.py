@@ -16,6 +16,7 @@ from ..natural import (
     CachedNaturalProfileDataset,
     natural_arrow_schema,
     normalize_pii_positions,
+    pii_spans_from_edits,
 )
 
 # What this package builds, and what it will still load.
@@ -87,7 +88,8 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
         row = self._rows[self._index.resolve(index)]
         return {**row, "user_id": row["input_profile_id"],
                 "label_user_id": row["label_profile_id"],
-                "pii_positions": normalize_pii_positions(row["pii_positions"])}
+                "pii_positions": normalize_pii_positions(row["pii_positions"]),
+                "pii_spans": pii_spans_from_edits(row["edit_spans"])}
 
 
 __all__ = [
