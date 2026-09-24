@@ -27,4 +27,4 @@ trainer:
   decoder_lora_learning_rate: 3.0e-05
   lr_scheduler_type: cosine
   warmup_steps: 0.05
-	lambda_edit: 2.0
+  lambda_edit: 2.0
