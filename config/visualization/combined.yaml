@@ -1,0 +1,4 @@
+# Figures whose panels are other families' visuals; each panel reads its own
+# family's catalog, so this one names only where the figures go.
+version: 1
+output_root: plots_out

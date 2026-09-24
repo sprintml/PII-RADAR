@@ -13,7 +13,7 @@ version: 1
 shared:
   formats: [png, pdf]     # PNG to look at, PDF to include; native widths, embedded fonts
   style:
-    width_pt: 260
+    width_pt: 240
     height_in: 2.4
     font_size: 9             # plot_utils main text; labels 8, ticks 7
     label_size: 12
@@ -90,7 +90,7 @@ visuals:
         - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
     # Presidio's IPv4 sits at 17% detection, in the corner the other figures
     # leave empty, so this one's legend goes above the panel.
-    style: {legend: true, legend_columns: 3, height_in: 2.8}
+    style: {legend: inside, legend_columns: 1}
     epoch: 20
     pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
     strategies: all
@@ -112,8 +112,8 @@ visuals:
       - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
-    # Presidio's IPv4 fills the low-detection corner, as in the figure above.
-    style: {legend: true, legend_columns: 3, height_in: 2.8}
+    # Inside like the MIA figures; the stacked legend grazes a few low-detection points.
+    style: {legend: inside, legend_columns: 1}
     epoch: 20
     pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
     strategies: all

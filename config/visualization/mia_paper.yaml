@@ -6,7 +6,7 @@
 # the denominator of every gain but is not drawn: its point is 0% detection and
 # gain 1.0 by construction, which is the dashed reference line, named in the
 # legend. Add scenario0 to a `strategies` list to plot it.
-# Gain is a ratio, so it is drawn on a log axis, and the legend sits inside the
+# Gain spans only about 1-3, so it is drawn on a linear axis, and the legend sits inside the
 # panel: the relation leaves the high-gain/low-detection corner empty, and an
 # outside legend would spend a fifth of the figure's height on itself.
 version: 1
@@ -26,7 +26,7 @@ shared:
     panel_titles: false      # The caption names the treatment; the panel need not
     legend: inside           # In the empty upper-left corner, not above the figure
     legend_columns: 1        # One stacked column; the corner is taller than it is wide
-    yscale: log              # Leakage gain is a ratio
+    yscale: linear           # Gains span ~1-3; even ticks read easier than log
     colors: {}
     labels: {}
 

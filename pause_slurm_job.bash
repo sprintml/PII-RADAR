@@ -24,8 +24,13 @@ batch_host=$(scontrol show job "$job_id" | sed -n 's/.*BatchHost=\([^ ]*\).*/\1/
 mapfile -t matches < <(
     srun --jobid="$job_id" --overlap --nodes=1 --ntasks=1 \
         --nodelist="$batch_host" --gres=none --quiet \
-        ps -u "${USER:?}" -o pid=,args= |
-    awk '/[s]run .*--container-image=/{print}'
+        ps -u "${USER:?}" -o pid=,ppid=,args= |
+    awk '
+        /[s]run .*--container-image=/ { pid[NR] = $1; ppid[NR] = $2; is_srun[$1] = 1
+            line = $0; sub(/^ *[0-9]+ +[0-9]+ /, "", line); args[NR] = line }
+        # srun forks a helper copy of itself; keep only the parent launcher.
+        END { for (i in pid) if (!(ppid[i] in is_srun)) print pid[i], args[i] }
+    '
 )
 if [[ ${#matches[@]} -ne 1 ]]; then
     echo "Expected one batch container launcher for $job_id; found ${#matches[@]}." >&2

@@ -1,0 +1,66 @@
+# Run: python -m src.edit_regen.visualization paper --family informia_explore [--watch]
+# Exploration plots, not paper figures: they render to plots_out/explore/informia.
+# Each visual is one cohort of the paper's InforMIA figures as a grid: a column per
+# InforMIA metric, and a row per y quantity:
+#   gain      the leakage gain the paper draws (dashed line: unscrubbed, 1.0)
+#   attack    the raw attack on the treatment's own models, in the metric's units
+#   baseline  the raw attack on the same leftover PII in the unscrubbed models,
+#             i.e. the gain's denominator
+# Raw rows mark chance with a dotted line (AUC 50, TPR@x%FPR x). scenario0 is
+# drawn at 0% detection, where its raw attack is the unscrubbed model's level.
+version: 1
+shared:
+  formats: [png]
+  metric: [AUC, TPR@1%FPR, TPR@5%FPR]
+  quantities: [gain, attack, baseline]
+  error_scale: 1.96
+  pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+  panels: cohort
+  style:
+    width_pt: 620
+    font_size: 9
+    label_size: 10
+    dpi: 130
+    marker_size: 4.5
+    linewidth: 1.0
+    panel_titles: true
+    legend: true            # above the grid
+    legend_columns: 7
+    yscale: log            # gain rows only; raw attack rows stay linear
+    colors: {}
+    labels: {}
+
+visuals:
+  explore_informia_scrubber:
+    csvs:
+      Scrubbers: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [scenario0, openpipe, piiranha, presidio, privacy_filter]
+
+  explore_informia_rewrite:
+    csvs:
+      Rewriters: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [scenario0, openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+
+  # ReGen on its own plot, with the other rewriters behind it in open grey,
+  # each at its own detection rate.
+  explore_informia_regen:
+    csvs:
+      ReGen: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Other rewriters: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [scenario0, regen_lora_2x]
+    reference_strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+
+  explore_informia_random:
+    csvs:
+      Random replacement: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Scrubber-selected: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [scenario0, openpipe, piiranha, presidio, privacy_filter]
+
+  explore_informia_rewrite_random:
+    csvs:
+      Random replacement: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Rewriter-selected: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [scenario0, openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]

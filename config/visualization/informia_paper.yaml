@@ -1,0 +1,151 @@
+# Run: python -m src.edit_regen.visualization paper --visual informia_scrubber_detection_relation --watch
+# Drop --visual to render (or watch) every visual in this file at once.
+# Paths below are relative to plot_data/informia, whose directories are live symlinks.
+# The MIA paper visuals under the InforMIA attack.
+# Every visual is the InforMIA attack's leakage gain at one metric; no loss attack
+# is run here and no metric sweep is rendered. The unscrubbed scenario0 arm is
+# the denominator of every gain but is not drawn: its point is 0% detection and
+# gain 1.0 by construction, which is the dashed reference line, named in the
+# legend. Add scenario0 to a `strategies` list to plot it.
+# Gain spans only about 1-3, so it is drawn on a linear axis, and the legend sits inside the
+# panel: the relation leaves the high-gain/low-detection corner empty, and an
+# outside legend would spend a fifth of the figure's height on itself.
+version: 1
+shared:
+  formats: [png, pdf]     # PNG to look at, PDF to include; native widths, embedded fonts
+  metric: TPR@5%FPR
+  error_scale: 1.96      # Notebook's multiplier of SD; not a confidence interval.
+  pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+  style:
+    width_pt: 220
+    height_in: 1.8
+    font_size: 9             # plot_utils main text; labels 8, ticks 7
+    label_size: 12           
+    dpi: 120
+    marker_size: 5
+    linewidth: 1.25
+    panel_titles: false      # The caption names the treatment; the panel need not
+    legend: inside           # In the empty upper-left corner, not above the figure
+    legend_columns: 1        # One stacked column; the corner is taller than it is wide
+    yscale: linear           # Gains span ~1-3; even ticks read easier than log
+    colors: {}
+    labels: {}
+
+visuals:
+  # --- scrubbers that detect and mask PII ----------------------------------
+  # The nemotron corpus, which is the paper's run: it trained four scrubbers.
+  # One cohort, one panel, one series per PII type.
+  informia_scrubber_detection_relation:
+    csvs:
+      Scrubbers: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter]
+    panels: cohort
+
+  # --- models that rewrite the document ------------------------------------
+  # Laid out exactly like the scrubber visual, so the two read as a pair: one
+  # panel, one series per PII type. These are the baselines this run trained;
+  # ReGen itself is not drawn here, as it is not drawn on the privasis run
+  # either, where regen_lora_2x and regen_text are trained and rated but left
+  # out of every `strategies` list. Its rate stays in the catalog, so adding
+  # regen_lora_2x below is all it takes to put it back.
+  # PrivASIS is here rather than with the scrubbers because it deletes the span
+  # it detects instead of leaving a typed mask, which is why the faker refill
+  # upstream cannot read it; `privasis` is its 0.6B cleaner, folded from the
+  # producer's `privasis_cleaner`, and `privasis_cleaner_4b` its 4B sibling; no
+  # replace arm of either is planned, so the `_replace` rate in the catalog
+  # stays undrawable. Anonymizer 0.6B likewise has a measured removal rate but
+  # no trained model. Set `panels: pii_type` to face the PII types instead and
+  # name the models in the legend.
+  informia_rewrite_detection_relation:
+    csvs:
+      # Same run as the scrubber visual; the label names what this panel selects.
+      Rewriters: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    panels: cohort
+
+  # --- scrubbers and rewriters together ------------------------------------
+  # Both paper cohorts in one panel, one series per PII type.
+  informia_joint_detection_relation:
+    csvs:
+      Scrubbers and rewriters: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    panels: cohort
+
+  # --- the rewriters read against the scrubbers ------------------------------
+  # One run, two cohorts: the rewriters drawn in colour and the scrubbers
+  # behind them in open grey, each at its own measured detection rate, so the
+  # two layers are two clouds rather than pairs. `reference_strategies` is what
+  # lets the grey layer select different treatments from the coloured one.
+  informia_rewrite_vs_scrubber_detection_relation:
+    csvs:
+      Rewriters: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Scrubbers: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    reference_strategies: [openpipe, piiranha, presidio, privacy_filter]
+    panels: cohort
+
+  # --- OpenPipe alone: the rewrite against its own scrub ----------------------
+  # The same detector twice: masked (grey) and rewritten by ReGen (colour). The
+  # detection rates differ only as far as the two runs' records do.
+  informia_openpipe_detection_relation:
+    csvs:
+      OpenPipe + ReGen: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    # One colour per model, the PII types told apart by shape alone.
+    style: {color_by: strategy, legend: true, legend_columns: 3, height_in: 2.9,
+            colors: {openpipe_regen: "#0072B2", openpipe: "#D55E00"},
+            labels: {openpipe_regen: "OpenPipe rewrite", openpipe: "OpenPipe scrub"}}
+    reference:
+      OpenPipe scrub: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe_regen]
+    reference_strategies: [openpipe]
+    panels: cohort
+
+  # --- the same scrubbers followed by random replacement --------------------
+  # The nemotron corpus again, whose random run replaces the same share of each
+  # PII type as each scrubber does, but picks which instances at random; the
+  # detection rates are the scrubbers' own, so a pair shares one vertical. The
+  # run carries its own unscrubbed arm and its own transfer attack on its
+  # leftover PII, so it divides by itself. `reference` draws the scrubber run's
+  # own gains behind in open grey, so a pair asks what the scrubber's choice of
+  # which PII to mask bought over masking the same share at random. The random
+  # run also carries the rewriters' twins (openpipe_regen, privasis,
+  # privasis_cleaner_4b, anonymizer_4b) and regen_lora_2x, so a rewrite
+  # counterpart is this entry with the rewrite `strategies`.
+  informia_random_detection_relation:
+    csvs:
+      Random replacement: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Scrubber-selected: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter]
+    panels: cohort
+
+  # --- the rewriters' random twins ------------------------------------------
+  # The rewrite counterpart of the random visual above: the same random run,
+  # whose rewriter twins replace the same share of each PII type as each
+  # rewriter does but pick which instances at random, drawn in colour over the
+  # rewriters' own gains in open grey. Each pair shares its rewriter's detection
+  # rate, so the distance between them is what the rewriter's choice bought.
+  # `privasis_cleaner` in the random run folds onto `privasis` as it does in the
+  # scrubber run.
+  informia_rewrite_random_detection_relation:
+    csvs:
+      Random replacement: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Rewriter-selected: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    panels: cohort
+
+  # --- the same, after random replacement -----------------------------------
+  # The other way round from the random visuals above: every treatment's own
+  # choice of which PII to mask in colour, and its random twin behind it in open
+  # grey, at the same detection rate, over both cohorts at once.
+  informia_joint_random_detection_relation:
+    csvs:
+      Scrubber Selection: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference:
+      Random Selection: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    panels: cohort

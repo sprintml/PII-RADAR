@@ -11,6 +11,8 @@ import hashlib
 import importlib
 import json
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,6 +60,8 @@ class Family:
     # own registry, recipe and output directory.
     registry: str = "PLOTS"
     purpose: str = "paper"
+    # Output folder under the purpose, when it is not the module's name.
+    folder: str = ""
 
     def load(self):
         return importlib.import_module(f"{__package__}.{self.module}")
@@ -74,7 +78,7 @@ class Family:
 
     @property
     def output(self) -> Path:
-        return Path(self.purpose) / self.module
+        return Path(self.purpose) / (self.folder or self.module)
 
 
 FAMILIES = {
@@ -94,6 +98,24 @@ FAMILIES = {
         CONFIG_DIR / "extraction.yaml",
         CONFIG_DIR / "extraction_paper.yaml",
     ),
+    "informia": Family(
+        "informia",
+        "informia_",
+        "mia",
+        "MIAData",
+        CONFIG_DIR / "informia.yaml",
+        CONFIG_DIR / "informia_paper.yaml",
+        registry="INFORMIA_PLOTS",
+        folder="informia",
+    ),
+    "combined": Family(
+        "combined",
+        "combined_",
+        "combined",
+        "CombinedData",
+        CONFIG_DIR / "combined.yaml",
+        CONFIG_DIR / "combined_paper.yaml",
+    ),
     "mia_explore": Family(
         "mia_explore",
         "explore_mia_",
@@ -103,6 +125,17 @@ FAMILIES = {
         CONFIG_DIR / "mia_explore.yaml",
         registry="EXPLORE_PLOTS",
         purpose="explore",
+    ),
+    "informia_explore": Family(
+        "informia_explore",
+        "explore_informia_",
+        "mia",
+        "MIAData",
+        CONFIG_DIR / "informia.yaml",
+        CONFIG_DIR / "informia_explore.yaml",
+        registry="INFORMIA_EXPLORE_PLOTS",
+        purpose="explore",
+        folder="informia",
     ),
     "extraction_explore": Family(
         "extraction_explore",
@@ -262,8 +295,26 @@ def rc(style: PaperStyle):
     )
 
 
+# The panel a single-panel visual draws into instead of a figure of its own,
+# which is how one figure holds visuals of several families.
+_TARGET: ContextVar = ContextVar("target", default=None)
+
+
+@contextmanager
+def drawing_into(ax):
+    token = _TARGET.set(ax)
+    try:
+        yield
+    finally:
+        _TARGET.reset(token)
+
+
 def grid(style: PaperStyle, count=1, *, columns=1, height=2.5):
     """Figure with ``count`` panels wrapped into ``columns``; unused panels are hidden."""
+    if (target := _TARGET.get()) is not None:
+        if count != 1:
+            raise ValueError("Only a single-panel visual can draw into another figure's panel")
+        return target.figure, np.array([[target]])
     if int(columns) != columns or columns <= 0:
         raise ValueError("columns must be a positive integer")
     columns = min(count, int(columns))

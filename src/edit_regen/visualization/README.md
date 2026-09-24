@@ -228,6 +228,23 @@ and the privasis corpus supplied its own thresholds with the t07 figure for
 descriptive; none of these plots supports a causal reading, and the
 random-replacement treatment has no measured removal rate of its own.
 
+### InforMIA visuals
+
+The `informia` family draws every MIA paper figure, named `informia_*` instead of `mia_*`, from
+the InforMIA CSVs. It reuses the MIA module under its own
+catalog (`informia.yaml`, data root `plot_data/informia`) and recipe (`informia_paper.yaml`), and it
+renders to `plots_out/paper/informia`. Its exploration twins
+(`explore_informia_*`; recipe `informia_explore.yaml`) render to
+`plots_out/explore/informia`.
+
+### Combined figures
+
+The `combined` family (`combined.py`, recipe `combined_paper.yaml`, output `plots_out/paper/combined`)
+lays other families' single-panel visuals out in one row, each drawn from its own recipe entry
+with its own y scale, and merges their legends into one above the row.
+`combined_informia_extraction_joint` puts `informia_joint_random_detection_relation` beside
+`extraction_joint_gain_relation`.
+
 ### MIA exploration plots
 
 Not paper figures: `explore_mia_{scrubber,rewrite,random,rewrite_random}` are

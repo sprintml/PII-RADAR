@@ -1,0 +1,22 @@
+# Run: python -m src.edit_regen.visualization paper --family combined [--watch]
+# Each visual is one row of other families' single-panel visuals, each drawn
+# from its own recipe entry, under one legend shared above them. A panel keeps
+# its own y scale; the legend lists every entry once, first panel first.
+version: 1
+shared:
+  formats: [png, pdf]
+  style:
+    width_pt: 480
+    height_in: 2.5
+    font_size: 9
+    label_size: 12
+    dpi: 120
+    marker_size: 5
+    linewidth: 1.25
+    legend_columns: 4
+
+visuals:
+  # InforMIA's joint figure with random selection behind it, beside extraction's
+  # joint figure, which has no random run.
+  combined_informia_extraction_joint:
+    panels: [informia_joint_random_detection_relation, extraction_joint_gain_relation]

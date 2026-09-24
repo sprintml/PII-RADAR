@@ -541,6 +541,20 @@ def test_exploration_plots_render_apart_from_the_paper_figures():
     assert set(recipe["visuals"]) == set(explore.plots)
 
 
+def test_informia_renders_the_paper_figures_into_its_own_folder():
+    family, paper = FAMILIES["informia"], FAMILIES["mia"]
+    assert family.output == Path("paper/informia")
+    assert all(family_of(name) is family for name in family.plots)
+    assert set(family.plots) == {name.replace("mia_", "informia_", 1) for name in paper.plots}
+    recipe = yaml.safe_load(family.recipe.read_text())
+    assert set(recipe["visuals"]) == set(family.plots)
+    assert family.load_config()["attack"] == "InforMIA"
+    explore = FAMILIES["informia_explore"]
+    assert explore.output == Path("explore/informia")
+    assert all(family_of(name) is explore for name in explore.plots)
+    assert set(yaml.safe_load(explore.recipe.read_text())["visuals"]) == set(explore.plots)
+
+
 def test_live_symlink_updates_invalidate_only_selected_inputs(mia_inputs):
     data = MIAData(mia_inputs["config"])
     options = mia_inputs["tag"]

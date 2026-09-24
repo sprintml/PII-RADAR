@@ -258,3 +258,13 @@ def test_the_exploration_plot_draws_the_verbatim_rates_beside_the_gain(extractio
         assert {"verbatim_pct", "baseline_pct"} <= set(plot.table.data.columns)
     finally:
         plot.close()
+
+
+def test_a_combined_row_draws_other_families_visuals_under_one_legend():
+    family = FAMILIES["combined"]
+    assert family.output == Path("paper/combined")
+    recipe = yaml.safe_load(family.recipe.read_text())
+    assert set(recipe["visuals"]) == set(family.plots)
+    for visual in recipe["visuals"].values():
+        for name in visual["panels"]:
+            assert name in family_of(name).plots

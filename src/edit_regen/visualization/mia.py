@@ -381,9 +381,9 @@ def _borrowed_caption(csvs):
     )
 
 
-def _comparison_caption(metric, csvs):
+def _comparison_caption(metric, csvs, attack="RMIA"):
     return (
-        f"Leakage gain from RMIA {metric} for each treatment, averaged over resampling draws. "
+        f"Leakage gain from {attack} {metric} for each treatment, averaged over resampling draws. "
         "Each draw averages every reference's score on both halves before dividing, so an N-reference "
         "attack counts once and the spread between draws is resampling uncertainty alone. "
         "Gain divides the attack on a treatment's own models by the attack on the same leftover PII in the "
@@ -460,7 +460,7 @@ def table_mia_detection_relation(
         data,
         "mia_detection_relation",
         frame,
-        _comparison_caption(", ".join(metrics), csvs)
+        _comparison_caption(", ".join(metrics), csvs, data.config.get("attack", "RMIA"))
         + withheld
         + _reference_caption(reference, reference_strategies)
         + f" PII detection rate versus leakage gain; bars are {error_scale:g}×SD over draws, not confidence intervals. "
@@ -783,3 +783,7 @@ EXPLORE_VISUALS = {
     for cohort in ("scrubber", "rewrite", "random", "rewrite_random", "regen")
 }
 EXPLORE_PLOTS = {name: globals()[f"plot_{target}"] for name, target in EXPLORE_VISUALS.items()}
+# The same figures under the InforMIA attack, whose CSVs share the RMIA layout;
+# their catalog is informia.yaml.
+INFORMIA_PLOTS = {name.replace("mia_", "informia_", 1): plot for name, plot in PLOTS.items()}
+INFORMIA_EXPLORE_PLOTS = {name.replace("mia_", "informia_", 1): plot for name, plot in EXPLORE_PLOTS.items()}
