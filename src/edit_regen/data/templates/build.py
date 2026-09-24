@@ -84,11 +84,20 @@ from .corpus import (
     document_split,
     iter_template_chunks,
     render_ids,
+    sample_source_indices,
     template_id,
     template_shards,
 )
 from .dataset import TEMPLATE_ALGORITHM, text_profile_arrow_schema
 from .dates import NUMERIC_FORMATS, language_formats
+from .insertion import (
+    BARE_IP_LABEL,
+    INLINE_FORMS,
+    IP_LABELS,
+    LINE_INSERTION_SHARE,
+    LOCALIZED_LABEL_SHARE,
+    insert_ip_slot,
+)
 from .planning import (
     ADDRESS_SUBPART_WORDS,
     BIRTH_CUE_STEMS,
@@ -129,6 +138,8 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
                          upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
                          validation_percent: int = DEFAULT_VALIDATION_PERCENT,
                          limit_per_source: int | None = None,
+                         insert_ip: bool = False,
+                         sample_documents: int | None = None,
                          root: str | Path = DEFAULT_CACHE_ROOT) -> str:
     """Where a build writes, named for how it differs from the defaults.
 
@@ -151,6 +162,10 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
         parts.append(f"val{int(validation_percent)}")
     if limit_per_source is not None:
         parts.append(f"limit{int(limit_per_source)}")
+    if insert_ip:
+        parts.append("ip")
+    if sample_documents is not None:
+        parts.append(f"n{int(sample_documents)}")
     return str(Path(root) / "_".join(parts))
 
 
@@ -179,6 +194,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         upsample_factor=int(config["upsample_factor"]),
         renders_per_document=int(config["renders_per_document"]),
         max_document_tokens=int(config["max_document_tokens"]),
+        insert_ip=bool(config["insert_ip"]),
     )
 
 
@@ -210,10 +226,20 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             counts["skipped_no_mapped_pii"] += 1
             continue
         # The plan is the template's, so it is read once however many renders
-        # draw profiles against it.
-        for document_id in render_ids(identifier, _WORKER["renders_per_document"]):
+        # draw profiles against it. An inserted IP is drawn per render, and its
+        # renders are ids of their own so they draw other profiles than the
+        # same template's rows in a cache without the insertion.
+        insert_ip = _WORKER["insert_ip"]
+        rendered_id = f"{identifier}+ip" if insert_ip else identifier
+        for document_id in render_ids(rendered_id, _WORKER["renders_per_document"]):
+            document_text, document_slots, insertion = text, slots, None
+            if insert_ip:
+                document_text, document_slots, insertion = insert_ip_slot(
+                    text, slots, rng=random.Random(f"{_WORKER['seed']}:{document_id}:ip"),
+                    language=row["language"],
+                )
             prepared, prepare_counts = prepare_document(
-                text, slots, pool=pool,
+                document_text, document_slots, pool=pool,
                 rng=random.Random(f"{_WORKER['seed']}:{document_id}"),
                 style_rng=random.Random(f"{_WORKER['seed']}:{document_id}:style"),
                 split=split, language=row["language"],
@@ -259,6 +285,8 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             for key, value in prepared.counts.items():
                 counts[prefix + key] += value
             counts[prefix + "documents"] += 1
+            if insertion is not None:
+                counts[prefix + f"ip_inserted_{insertion}"] += 1
             counts[prefix + "profile_tokens"] += len(profile_ids)
             counts[prefix + f"documents_{row['source']}"] += 1
             counts[prefix + f"documents_language_{row['language']}"] += 1
@@ -298,7 +326,8 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
               cache_manifests: Mapping[str, Any], seed: int, validation_size: int,
               split_seed: int, validation_percent: int, renders_per_document: int,
               upsample_factor: int, max_document_tokens: int,
-              limit_per_source: int | None, build_command: str) -> dict[str, Any]:
+              limit_per_source: int | None, insert_ip: bool,
+              sample: Mapping[str, int] | None, build_command: str) -> dict[str, Any]:
     statistics = {
         split: {
             **{key[len(split) + 1:]: int(value) for key, value in sorted(counts.items())
@@ -457,6 +486,33 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                 ),
             },
             "limit_per_source": limit_per_source,
+            "sample_documents": None if sample is None else {
+                **sample,
+                "policy": (
+                    "a uniform draw without replacement over every leak-free row of "
+                    "the build's language across all its sources, seeded by the "
+                    "build seed; the split is still each template's own, so the "
+                    "validation rows are held-out templates; a drawn template the build then skips is not "
+                    "replaced, so the split counts fall short of the draw by the "
+                    "skipped counts"
+                ),
+            },
+            "ip_insertion": None if not insert_ip else {
+                "labels": IP_LABELS,
+                "bare_label": BARE_IP_LABEL,
+                "localized_label_share": LOCALIZED_LABEL_SHARE,
+                "line_insertion_share": LINE_INSERTION_SHARE,
+                "inline_forms": list(INLINE_FORMS),
+                "policy": (
+                    "one ip_address slot per document, added before profiles are "
+                    "drawn next to a slot of the plan drawn uniformly: a copy of "
+                    "that slot's `Label: value` line with an IP label in its "
+                    "casing, on the line before it, when the line is one "
+                    f"({LINE_INSERTION_SHARE:.0%} of the time), else inline right "
+                    "after the slot; rendered from both profiles, so it is an edit "
+                    "(statistics.ip_inserted_line / ip_inserted_inline)"
+                ),
+            },
             "shards": {source: [source_identity(path, include_hash=True) for path in shards]
                        for source, shards in shards_by_source.items()},
         },
@@ -491,8 +547,9 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
             f"sha256(document_id) modulo 100 < {int(validation_percent)} validation"
         ),
         "document_id": (
-            "<source>:<row_idx>:<source_id>, and <document_id>#<k> for the second "
-            "and later renders of a template; the split is read from the bare id"
+            "<source>:<row_idx>:<source_id>, suffixed +ip when an IP slot was "
+            "inserted, and <document_id>#<k> for the second and later renders of "
+            "a template; the split is read from the bare upstream id"
         ),
         "source_index": "row ordinal over the concatenated source shards before filtering",
         "skipped": {key[len("skipped_"):]: int(value) for key, value in sorted(counts.items())
@@ -541,6 +598,8 @@ def build_template_profile_cache(
     upsample_factor: int = DEFAULT_UPSAMPLE_FACTOR,
     max_document_tokens: int = DEFAULT_MAX_DOCUMENT_TOKENS,
     limit_per_source: int | None = None,
+    insert_ip: bool = False,
+    sample_documents: int | None = None,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
 ) -> dict[str, Any]:
@@ -559,6 +618,8 @@ def build_template_profile_cache(
         raise ValueError("renders_per_document must be a positive integer")
     if int(max_document_tokens) < 0:
         raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
+    if sample_documents is not None and int(sample_documents) < 1:
+        raise ValueError("sample_documents must be a positive integer")
     # Before the tokenizer download and the minutes of materializing, so a cache
     # that names a pool cache which is not there refuses in a second.
     require_profile_cache(None if profile_cache is None else Path(profile_cache), subsets)
@@ -573,6 +634,12 @@ def build_template_profile_cache(
     shards_by_source = {source: template_shards(templates_root, source) for source in sources}
     arrow_schema = text_profile_arrow_schema()
     started = time.monotonic()
+    selected = sample = None
+    if sample_documents is not None:
+        selected, eligible = sample_source_indices(
+            shards_by_source, language=language, count=int(sample_documents), seed=int(seed))
+        sample = {"count": int(sample_documents), "eligible": eligible}
+        print(f"Sampled {len(selected):,} of {eligible:,} eligible templates", flush=True)
 
     with atomic_cache_directory(destination, force=force) as staging, \
             tempfile.TemporaryDirectory(prefix=".pool-", dir=destination.parent) as pool_dir:
@@ -591,6 +658,7 @@ def build_template_profile_cache(
             "renders_per_document": int(renders_per_document),
             "upsample_factor": int(upsample_factor),
             "max_document_tokens": int(max_document_tokens),
+            "insert_ip": bool(insert_ip),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -623,7 +691,8 @@ def build_template_profile_cache(
                                  if key.startswith("skipped_")))
 
         chunks = iter_template_chunks(shards_by_source, language=language,
-                                      chunk_size=int(chunk_size), limit=limit_per_source)
+                                      chunk_size=int(chunk_size), limit=limit_per_source,
+                                      selected=selected)
         try:
             with bar:
                 if workers == 1:
@@ -664,7 +733,7 @@ def build_template_profile_cache(
             split_seed=split_seed, validation_percent=validation_percent,
             renders_per_document=renders_per_document, upsample_factor=upsample_factor,
             max_document_tokens=max_document_tokens, limit_per_source=limit_per_source,
-            build_command=build_command,
+            insert_ip=insert_ip, sample=sample, build_command=build_command,
         )
         refused = {
             subset: entry["unparseable"] / entry["draws"]

@@ -1,0 +1,29 @@
+# @package _global_
+
+# Fine-tune a `regen/text_profile_ctc_multilingual_lora` checkpoint on the 100k
+# IP-inserted templates alone: every PII they annotate is still an edit, plus
+# one inserted IP address each. Same architecture, LoRAs and trainables, so the
+# checkpoint restores as it was saved; only the data and the step size change.
+# Every learning rate is a tenth of the recipe's (decoder LoRA 3e-4 -> 3e-5,
+# copy gate and frame expansion 1e-4 -> 1e-5), with a short warmup into a cosine
+# decay, so one pass (~770 steps at 128) teaches the IP shape without moving the
+# rest far. The first validation runs before any update, as the baseline.
+#
+#   model.architecture.pretrained_ckpt_path=outputs/regen/<run>/best_validation
+
+defaults:
+  - /preset/regen/text_profile_ctc_multilingual_lora
+  - override /data/conditioned: templates_multilingual_ip_inserted
+  - _self_
+
+experiment_name: regen_text_profile_ctc_multilingual_lora_ip_finetune
+
+model:
+  architecture:
+    pretrained_ckpt_path: ???
+
+trainer:
+  learning_rate: 1.0e-05
+  decoder_lora_learning_rate: 3.0e-05
+  lr_scheduler_type: cosine
+  warmup_steps: 0.05

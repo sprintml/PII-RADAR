@@ -226,19 +226,30 @@ class PaperPlot:
     data: pd.DataFrame
     legend: dict  # legend text -> the artist it stands for
     style: PaperStyle
+    # (panel title, its bar rows) per panel, for figures whose values are also a table.
+    table: list = field(default_factory=list)
 
-    def save(self, stem, *, formats=("png",), dpi=None):
-        """Write ``stem.png`` and/or ``stem.pdf``; the figure is the whole output."""
+    def save(self, stem, *, formats=("png",), dpi=None, label=None):
+        """Write ``stem.png`` and/or ``stem.pdf``, and ``stem.tex`` for a figure that is also a table.
+
+        The table is labelled ``tab:<label>``, the stem's name by default.
+        """
         if isinstance(formats, str):
             formats = (formats,)
-        if not formats or set(formats) - {"png", "pdf"}:
-            raise ValueError("formats must select png and/or pdf")
+        if not formats or set(formats) - {"png", "pdf", "tex"}:
+            raise ValueError("formats must select png, pdf and/or tex")
+        if "tex" in formats and not self.table:
+            raise ValueError("Only bar figures have a table to write as tex")
         stem = Path(stem)
         stem.parent.mkdir(parents=True, exist_ok=True)
         dpi = dpi or self.style.dpi
         paths = []
+        if "tex" in formats:
+            path = stem.with_suffix(".tex")
+            path.write_text(tex_table(self.table, label=label or stem.name))
+            paths.append(path)
         with paper_style(dpi), rc(self.style):
-            for extension in formats:
+            for extension in [f for f in formats if f != "tex"]:
                 path = stem.with_suffix("." + extension)
                 self.figure.savefig(
                     path,
@@ -251,6 +262,68 @@ class PaperPlot:
 
     def close(self):
         plt.close(self.figure)
+
+
+# A gain moving less than this against its reference is drawn level.
+LEVEL = 0.06
+# Up and down are a vertical arrow tilted 25 degrees to the right, steeper than 45 and narrower.
+ARROWS = {
+    "up": r"\textcolor{red!80!black}{\rotatebox[origin=c]{-25}{$\uparrow$}}",
+    "down": r"\textcolor{green!50!black}{\rotatebox[origin=c]{25}{$\downarrow$}}",
+    "level": r"\textcolor{gray}{$\rightarrow$}",
+}
+
+
+def _arrow(reference, row):
+    """The direction of ``row`` against ``reference``: level within ``LEVEL``, tilted otherwise."""
+    gap = row.gain - reference.gain
+    return ARROWS["level" if abs(gap) <= LEVEL else "up" if gap > 0 else "down"]
+
+
+def tex_table(panels, *, label):
+    """A booktabs wrap table (``wrapfig``) of bar panels: a row per pair, a column group per panel, a column per layer.
+
+    ``panels`` is (title, rows) per panel, rows as ``relation.bar_rows`` gives
+    them; the spread is not printed. Every column after a group's first (the
+    reference) carries an arrow against the reference: grey and level within
+    ``LEVEL``, red up or green down otherwise. The caption is left to the paper;
+    the preamble needs ``wrapfig``, ``booktabs``, ``graphicx`` and ``xcolor``.
+    """
+    groups = [(title, list(dict.fromkeys(rows.column))) for title, rows in panels]
+    pairs = list(dict.fromkeys(panels[0][1].pair))
+    header = " & ".join(rf"\multicolumn{{{len(columns)}}}{{c}}{{{title}}}" for title, columns in groups)
+    rules, start = [], 2
+    for _, columns in groups:
+        rules.append(rf"\cmidrule(lr){{{start}-{start + len(columns) - 1}}}")
+        start += len(columns)
+    lines = [
+        r"\begin{wraptable}{r}{0.5\textwidth}",
+        r"\centering",
+        r"\small",
+        r"\setlength{\tabcolsep}{4pt}",
+        r"\caption{}",
+        rf"\label{{tab:{label}}}",
+        # Scaled to the wrap width: the header and scrubber names run slightly past half a text width.
+        r"\resizebox{\linewidth}{!}{%",
+        r"\begin{tabular}{l" + "".join("c" * len(columns) for _, columns in groups) + "}",
+        r"\toprule",
+        rf" & {header} \\",
+        "".join(rules),
+        "Scrubber & " + " & ".join(column for _, columns in groups for column in columns) + r" \\",
+        r"\midrule",
+    ]
+    for pair in pairs:
+        cells = []
+        for (_, rows), (_, columns) in zip(panels, groups):
+            reference = None
+            for column in columns:
+                (row,) = rows[rows.pair.eq(pair) & rows.column.eq(column)].itertuples()
+                arrow = "" if reference is None else rf"\,{_arrow(reference, row)}"
+                cells.append(f"${row.gain:.2f}${arrow}")
+                reference = reference or row
+        lines.append(f"{pair} & " + " & ".join(cells) + r" \\")
+    lines += [r"\bottomrule", r"\end{tabular}}", r"\end{wraptable}", ""]
+    return "\n".join(lines)
 
 
 def load_recipe(path) -> dict:
@@ -283,9 +356,10 @@ def render_one(name, data, recipe=None, *, output=None, formats=None, dpi=None):
     started = time.perf_counter()
     family = family_of(name)
     options, style, formats = read_recipe(recipe or family.recipe, name, formats=formats, dpi=dpi)
+    label = options.pop("tex_label", None)
     plot = family.load().plot(data, style=style, **options)
     try:
-        paths = plot.save(Path(output or family.output) / name, formats=formats)
+        paths = plot.save(Path(output or family.output) / name, formats=formats, label=label)
     finally:
         plot.close()
     return {

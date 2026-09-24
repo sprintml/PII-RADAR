@@ -1,8 +1,8 @@
 # Visualization: paper figures
 
 CPU-only figures from evaluation outputs. Nothing here loads a checkpoint,
-tokenizer, training cache, GPU or W&B session. A visual is a PNG and a PDF and
-nothing else.
+tokenizer, training cache, GPU or W&B session. A visual is a PNG and a PDF, and a
+figure of bars can also write its values as a LaTeX table (`formats: [tex]`).
 
 ```bash
 uv sync --frozen --extra plots
@@ -42,17 +42,21 @@ producing repositories, so new files appear without a collection step.
 | `mia_joint_detection_relation`, `informia_joint_...` | the nemotron run's four scrubbers and four rewriters in one panel, one series per PII type |
 | `mia_joint_random_detection_relation`, `informia_joint_random_...` | the same, with each treatment's random twin behind it in open grey at the same detection rate |
 | `informia_masked_rewrite_detection_relation` | every rewriter (blue) against its masked twin (orange), the PII types by marker shape |
+| `informia_masked_rewrite_gain_bars`, `extraction_masked_rewrite_gain_bars` | the same pairs as bars, Mask beside Rewrite per scrubber, each gain averaged over every PII type |
 | `extraction_joint_gain_relation` | the extraction twin of the joint visual; the dump has no random runs |
 | `extraction_masked_rewrite_gain_relation` | the extraction twin of the masked-vs-rewrite visual |
 | `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint, one legend above both |
+| `informia_regen_detection_relation`, `extraction_regen_gain_relation` | ReGen (`regen_lora_2x`) coloured by PII type, the eight default treatments behind it in open grey |
+| `combined_informia_extraction_regen` | the two ReGen panels side by side |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
+| `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extraction gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
 
 ## Module map
 
 | File | Role |
 | --- | --- |
 | `paper.py` | `Family`/`FAMILIES`, catalogs, the `LiveFiles` cache, `PaperStyle`, `PaperPlot`, recipes, `render_one` |
-| `relation.py` | the one figure both families draw: strategy names, the detection-rate file, `draw`, legends |
+| `relation.py` | the figures both families draw: strategy names, the detection-rate file, `draw`, `bars`, legends |
 | `mia.py` | `MIAData` (comparison CSV + transfer CSV), `points`, `plot` |
 | `extraction.py` | `ExtractionData` (parquet runs), `points`, `plot` |
 | `combined.py` | `CombinedData`, `plot`: a row of other families' panels under one legend |
@@ -99,13 +103,18 @@ averaged on both halves first, because an N-reference attack is one attack,
 and the gain is the mean of the per-draw ratios. Bars are `error_scale` SDs
 over draws, not confidence intervals. The treatment is named by the CSV's
 `dataset`, and the recipe's `metric` (`TPR@5%FPR`, `TPR@1%FPR` or `AUC`)
-selects the operating point; the axis label names none of it.
+selects the operating point; the axis label names none of it. `kind: bars`
+draws one bar per strategy and layer instead, from `totals`: within a draw both
+halves average over the PII types first and divide afterwards.
 
 **Extraction gain** is the share of a treatment's surviving values its model
 hands back verbatim over the share the unscrubbed model hands back of the same
 values, matched value by value. Runs are one parquet file per model at one
 `epoch`; a cell needs `min_targets` prompted targets and at least one unscrubbed
-hit to be drawn. Counts come from single runs, so there are no bars.
+hit to be drawn. Counts come from single runs, so there are no error bars. With
+`kind: bars`, `totals` averages the per-type extraction rates of the treatment
+and of the unscrubbed model on the same values before dividing, and pairs
+`runs` with `reference_runs` by position.
 
 `PaperStyle` knobs: `width_pt` (230 one column, 480 two), `height_in`,
 `font_size` (labels and legend one point smaller, ticks two), `label_size`

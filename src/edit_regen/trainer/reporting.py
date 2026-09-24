@@ -173,6 +173,10 @@ VALIDATION_DETECTION_SWEEP_PREFIX = "valid_detect_sweep"
 VALIDATION_DETECTION_PII_RECALL_PREFIX = "valid_detect_pii_recall"
 VALIDATION_DETECTION_OFF_TARGET_PREFIX = "valid_detect_off_target"
 VALIDATION_REPLACEMENT_PREFIX = "valid_replace"
+# The held-out IP-inserted set (`data.ip_eval_tasks`): its gate rates, and each
+# PII type's recall on it, IP and every other type alike.
+VALIDATION_IP_DETECTION_PREFIX = "valid_ip_detect"
+VALIDATION_IP_DETECTION_PII_RECALL_PREFIX = "valid_ip_detect_pii_recall"
 
 _GATE_RATE_KEYS = ("precision", "recall", "f1", "fpr")
 # The counts a sweep row carries, which is exactly what `gate_rates` emits.
@@ -271,6 +275,22 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
             f"{replacement}{name}": float(diagnostic[name])
             for name in _REPLACEMENT_KEYS
         })
+    # The held-out IP set's gold IP spans, decoded whole
+    # (`data.ip_eval_tasks`); absent when the run names none.
+    ip = result.get("ip_diagnostic")
+    if ip is not None:
+        logs[f"{replacement}IP_token_error_rate"] = float(ip["token_error_rate"])
+    ip_detection = result.get("ip_detection")
+    if ip_detection is not None:
+        ip_prefix = f"{VALIDATION_IP_DETECTION_PREFIX}/"
+        ip_fixed = next(row for row in ip_detection["thresholds"]
+                        if row["copy_threshold"] == 0.5)
+        logs[f"{ip_prefix}sample_count"] = float(ip_detection["sample_count"])
+        for name in _GATE_RATE_KEYS:
+            logs[f"{ip_prefix}{name}"] = float(ip_fixed[name])
+        for pii_type, type_metrics in ip_fixed["pii_type_metrics"].items():
+            logs[f"{VALIDATION_IP_DETECTION_PII_RECALL_PREFIX}/{pii_type}"] = float(
+                type_metrics["recall"])
     return logs
 
 

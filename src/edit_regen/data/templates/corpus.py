@@ -13,6 +13,7 @@ checked -- without loading a tokenizer.
 from __future__ import annotations
 
 import hashlib
+import random
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -56,12 +57,43 @@ def template_shards(templates_root: Path, source: str) -> list[Path]:
     return shards
 
 
+def _row_mask(batch, language: str):
+    mask = pc.invert(batch["possible_leak"])
+    if language != ALL_LANGUAGES:
+        mask = pc.and_(pc.equal(batch["language"], language), mask)
+    return mask
+
+
+def sample_source_indices(shards_by_source: Mapping[str, Sequence[Path]], *, language: str,
+                          count: int, seed: int) -> tuple[frozenset[int], int]:
+    """Draw ``count`` of the rows a build would read, uniformly over every source.
+
+    Returns the drawn ``_source_index`` values and how many rows were eligible.
+    Only the language and leak columns are read, so the draw costs a scan of
+    two columns rather than of the templates.
+    """
+    eligible: list[int] = []
+    source_index = 0
+    for shards in shards_by_source.values():
+        for path in shards:
+            table = pq.read_table(path, columns=["language", "possible_leak"])
+            mask = _row_mask(table, language).to_numpy()
+            eligible.extend((source_index + np.flatnonzero(mask)).tolist())
+            source_index += table.num_rows
+    if count > len(eligible):
+        raise ValueError(f"asked for {count:,} documents; only {len(eligible):,} are eligible")
+    return frozenset(random.Random(f"{seed}:sample").sample(eligible, count)), len(eligible)
+
+
 def iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, language: str,
-                         chunk_size: int, limit: int | None) -> Iterator[tuple[int, list[dict]]]:
+                         chunk_size: int, limit: int | None,
+                         selected: frozenset[int] | None = None,
+                         ) -> Iterator[tuple[int, list[dict]]]:
     """Yield chunks of leak-free templates of one language in stable source order.
 
     ``language`` is the code the shards write (``en``), or :data:`ALL_LANGUAGES`
-    to keep every language they carry.
+    to keep every language they carry. ``selected``, from
+    :func:`sample_source_indices`, keeps only the rows it names.
 
     ``_source_index`` is the row's ordinal over every source's shards before
     filtering, so it identifies the upstream row whatever the filter.
@@ -74,13 +106,13 @@ def iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, lang
             batches = pq.ParquetFile(path).iter_batches(batch_size=chunk_size,
                                                         columns=list(TEMPLATE_COLUMNS))
             for batch in batches:
-                mask = pc.invert(batch["possible_leak"])
-                if language != ALL_LANGUAGES:
-                    mask = pc.and_(pc.equal(batch["language"], language), mask)
+                mask = _row_mask(batch, language)
                 offsets = np.flatnonzero(mask.to_numpy(zero_copy_only=False))
                 for row, offset in zip(batch.filter(mask).to_pylist(), offsets, strict=True):
                     if limit is not None and taken >= limit:
                         break
+                    if selected is not None and source_index + int(offset) not in selected:
+                        continue
                     row["source"] = source
                     row["_source_index"] = source_index + int(offset)
                     pending.append(row)
@@ -136,6 +168,7 @@ __all__ = [
     "document_split",
     "iter_template_chunks",
     "render_ids",
+    "sample_source_indices",
     "template_id",
     "template_shards",
 ]

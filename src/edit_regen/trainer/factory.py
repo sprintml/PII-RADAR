@@ -74,17 +74,20 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
             "The replacement recipe validates on its paired split; set "
             "data.eval_tasks (data/conditioned=templates_en does)"
         )
-    paired_args = replace(data_args, tasks=data_args.eval_tasks, is_test=True)
-    paired = build_data_bundle(
-        data_args=paired_args,
-        tokenizer=tokenizer,
-        mode=DataMode.PROFILE_CONDITIONED_REGEN,
-        upsample_factor=model.upsample_factor,
-        profile_prefix=bool(getattr(model, "profile_prefix", False)),
-    ).dataset
+    def held_out(tasks):
+        return build_data_bundle(
+            data_args=replace(data_args, tasks=tasks, is_test=True),
+            tokenizer=tokenizer,
+            mode=DataMode.PROFILE_CONDITIONED_REGEN,
+            upsample_factor=model.upsample_factor,
+            profile_prefix=bool(getattr(model, "profile_prefix", False)),
+        ).dataset
+
+    ip_tasks = getattr(data_args, "ip_eval_tasks", None)
     callback = ReplacementValidationCallback(
         data_args,
-        paired_dataset=paired,
+        paired_dataset=held_out(data_args.eval_tasks),
+        ip_dataset=None if ip_tasks is None else held_out(ip_tasks),
         every=int(training_args.replacement_eval_steps),
         samples=int(training_args.replacement_eval_samples),
         replacement=bool(training_args.lambda_token),

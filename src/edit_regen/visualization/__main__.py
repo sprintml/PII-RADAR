@@ -31,7 +31,7 @@ def parser():
     p.add_argument("--recipe", type=Path, help="A family's recipe, in place of its own")
     p.add_argument("--data-root", type=Path, help="Override the family's data directory")
     p.add_argument("--output", type=Path, help="Exact destination directory")
-    p.add_argument("--formats", nargs="+", choices=["pdf", "png"])
+    p.add_argument("--formats", nargs="+", choices=["pdf", "png", "tex"])
     p.add_argument("--dpi", type=int)
     p.add_argument(
         "--watch",

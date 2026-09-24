@@ -192,6 +192,35 @@ def test_gain_is_the_mean_of_per_draw_ratios_at_the_recipes_metric(mia_inputs):
         _mia_points(mia_inputs, csv="live/scrub_raw.csv", strategies=["piiranha"])
 
 
+def test_bars_divide_the_attack_averaged_over_pii_types_and_pair_the_layers(mia_inputs):
+    data = mia.MIAData(mia_inputs["catalog"])
+    options = dict(csv="live/scrub_raw.csv", reference_csv="live/scrub_raw.csv", strategies=["anonymizer_4b"],
+                   reference_strategies=["anonymizer_4b_masked"], pii_types=PII)  # fmt: skip
+    frame = mia.totals(data, **options).set_index("strategy")
+    # Each draw averages both halves over the PII types, then divides.
+    assert np.isclose(frame.loc["anonymizer_4b", "gain"], np.mean([(13 + d) / (6.5 + d) for d in range(3)]))
+    assert frame.loc["anonymizer_4b_masked", "layer"] == "reference"
+    plot = mia.plot(data, kind="bars", style=PaperStyle(labels={"treatment": "Rewrite", "reference": "Mask"}),
+                    **options)  # fmt: skip
+    assert list(plot.legend) == ["Mask", "Rewrite", "No scrubbing"]
+    assert [tick.get_text() for tick in plot.axes[0].get_xticklabels()] == ["Anonymizer 4B"]
+    # The bars are also a table: the reference column first, the spread left out.
+    (path,) = plot.save(mia_inputs["output"] / "bars", formats=["tex"])
+    tex = path.read_text()
+    assert r"\multicolumn{2}{c}{MIA Leakage Gain}" in tex and "Scrubber & Mask & Rewrite" in tex
+    assert f"Anonymizer 4B & ${plot.data.gain.iloc[1]:.2f}$" in tex and r"\pm" not in tex
+    # Only the Rewrite column carries a direction against Mask.
+    assert sum(tex.count(arrow) for arrow in paper.ARROWS.values()) == 1
+    plot.close()
+    relation = mia.plot(data, csv="live/scrub_raw.csv", strategies=["anonymizer_4b"], pii_types=PII)
+    with pytest.raises(ValueError, match="Only bar figures"):
+        relation.save(mia_inputs["output"] / "relation", formats=["tex"])
+    relation.close()
+    # An average over fewer types is another quantity: openpipe was never attacked on e-mail.
+    with pytest.raises(DataError, match="lack a selected PII type"):
+        mia.totals(data, csv="live/scrub_raw.csv", strategies=["openpipe"], pii_types=PII)
+
+
 def test_a_rate_belongs_to_the_corpus_the_models_trained_on(mia_inputs):
     data = mia.MIAData(mia_inputs["catalog"])
     assert data.transfer_csv("live/privasis_raw.csv", metric="AUC") == "live/privasis_scenario0_fn_raw.csv"
@@ -306,7 +335,7 @@ def test_render_writes_png_and_pdf_and_nothing_else(mia_inputs):
         f"{name}.pdf",
         f"{name}.png",
     ]
-    with pytest.raises(ValueError, match="formats must select png and/or pdf"):
+    with pytest.raises(ValueError, match="formats must select png, pdf and/or tex"):
         render_one(
             name,
             data,
@@ -519,6 +548,22 @@ def test_reference_runs_share_the_denominator_and_the_layers_stay_apart(
     labels = [tick.get_text() for tick in ax.get_yticklabels() if tick.get_text()]
     assert labels and all(label in {"0.5", "0.7", "1", "1.5", "2", "3", "5", "7"} for label in labels)
     assert ax.get_legend() is not None and ax.get_legend().get_title().get_text() == ""
+    plot.close()
+
+
+def test_extraction_bars_average_the_rates_over_pii_types_before_dividing(extraction_inputs):
+    data = extraction.ExtractionData(extraction_inputs["catalog"])
+    runs = extraction_inputs["runs"]
+    frame = extraction.totals(data, runs=runs[:2], reference_runs=["live/anonymizer_4b_masked.parquet"], pii_types=PII)
+    points = _extraction_points(extraction_inputs, runs=runs[:2], reference_runs=["live/anonymizer_4b_masked.parquet"])
+    assert list(frame.layer) == ["treatment", "reference"] and "scenario0" not in set(frame.strategy)
+    for strategy, row in frame.set_index("strategy").iterrows():
+        cells = points[points.strategy.eq(strategy)]
+        own = (cells.hits / cells.matched).mean()
+        assert np.isclose(row.gain, own / (cells.baseline_hits / cells.matched).mean())
+    plot = extraction.plot(data, kind="bars", style=PaperStyle(), runs=runs[:2],
+                           reference_runs=["live/anonymizer_4b_masked.parquet"], pii_types=PII)  # fmt: skip
+    assert len(plot.axes[0].patches) == 2
     plot.close()
 
 

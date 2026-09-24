@@ -34,7 +34,7 @@ class CombinedData:
 def plot(data, *, style=None, panels):
     """``panels`` side by side, each from its own recipe entry, under one shared legend."""
     style = style or PaperStyle(width_pt=760, height_in=2.5, label_size=12)
-    entries, frames = {}, []
+    entries, frames, table = {}, [], []
     with paper_style(style.dpi), rc(style):
         fig, axes = figure(style, len(panels))
         for ax, name in zip(axes, panels):
@@ -44,9 +44,12 @@ def plot(data, *, style=None, panels):
             for text, handle in part.legend.items():
                 entries.setdefault(text, handle)
             frames.append(part.data.assign(panel=name))
+            table.extend(part.table)
         # At the axis labels' size: the row's legend is read at the distance they are.
         figure_legend(
             fig, list(entries.values()), list(entries), columns=style.legend_columns,
             fontsize=style.label_size or style.font_size - 1, handlelength=1.2, handletextpad=0.3, columnspacing=0.9,
         )  # fmt: skip
-    return PaperPlot(fig, axes, pd.concat(frames, ignore_index=True), entries, style)
+    # A table only when every panel has one: a row of bar panels is also a table of their values.
+    table = table if len(table) == len(panels) else []
+    return PaperPlot(fig, axes, pd.concat(frames, ignore_index=True), entries, style, table)

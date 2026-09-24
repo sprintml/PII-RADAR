@@ -222,6 +222,49 @@ def test_validation_logs_split_detection_from_replacement():
         for key in ("valid_replace/examples", "valid_replace/scope")
     )
     assert all(isinstance(value, float) for value in logs.values())
+    # A run naming no held-out IP set logs no IP rate.
+    assert "valid_replace/IP_token_error_rate" not in logs
+
+
+def test_the_held_out_ip_set_logs_its_token_error_rate_and_every_types_recall():
+    result = _validation_result()
+    result["ip_diagnostic"] = {"documents": 936, "spans": 936, "target_tokens": 9000,
+                               "edit_distance": 900, "exact": 400, "token_error_rate": 0.1}
+    # The IP set scored like the benchmark: its own sweep and per-type recall.
+    benchmark = _validation_result()
+    result["ip_detection"] = {"sample_count": 936, "thresholds": benchmark["thresholds"],
+                              "elapsed_seconds": 1.0}
+    logs = replacement_validation_logs(result)
+    assert logs["valid_replace/IP_token_error_rate"] == pytest.approx(0.1)
+    assert logs["valid_ip_detect/recall"] == pytest.approx(logs["valid_detect/recall"])
+    assert logs["valid_ip_detect/sample_count"] == 936.0
+    assert logs["valid_ip_detect_pii_recall/EMAIL"] == pytest.approx(0.75)
+    assert not any(name.count("/") > 1 for name in logs)
+    # Without the set, none of it is logged.
+    assert not any(name.startswith("valid_ip_detect")
+                   for name in replacement_validation_logs(_validation_result()))
+
+
+def test_the_first_validation_runs_before_any_update_and_then_on_the_cadence():
+    callback = ReplacementValidationCallback(
+        SimpleNamespace(), paired_dataset=None, every=100, samples=8)
+    steps = []
+
+    def validate(args, state):
+        steps.append(state.global_step)
+        return {"best_f1": 0.0, "bad_gate_count": 0, "bad_replacement_count": 0,
+                "last_health": None, "quality_warnings": []}
+
+    callback._validate = validate
+    args, control = SimpleNamespace(device="cpu"), SimpleNamespace()
+    for step in (0, 1, 2, 100, 150, 200):
+        state = SimpleNamespace(global_step=step)
+        if step == 0:
+            callback.on_train_begin(args, state, control)
+        else:
+            callback.on_step_end(args, state, control)
+    callback.on_train_end(args, SimpleNamespace(global_step=230), control)
+    assert steps == [0, 100, 200, 230]
 
 
 def test_validation_metrics_reach_wandb_without_a_trainer_log_event(monkeypatch):

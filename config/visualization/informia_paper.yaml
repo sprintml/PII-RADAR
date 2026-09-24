@@ -28,6 +28,16 @@ visuals:
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {labels: {reference: Random Selection}}
 
+  # ReGen in colour, one series per PII type, with the eight default
+  # scrubbers and rewriters behind it in open grey.
+  informia_regen_detection_relation:
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [regen_lora_2x]
+    reference_strategies: [openpipe, piiranha, presidio, privacy_filter,
+                           openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    style: {labels: {reference: Other Methods}}
+
   # Every rewriter against its masked twin, which masks the spans the rewriter
   # detected instead of rewriting them (OpenPipe's is its scrub) and so is read
   # at the rewriter's detection rate. Colour is the kind of model; the PII
@@ -43,3 +53,17 @@ visuals:
       legend: true
       legend_columns: 4
       height_in: 2.9
+
+  # The same pairs as bars: the attack averaged over every PII type, per
+  # scrubber, Mask beside Rewrite; the MIA half of combined_masked_rewrite_gain_bars.
+  informia_masked_rewrite_gain_bars:
+    kind: bars
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [anonymizer_4b, openpipe_regen, privasis, privasis_cleaner_4b]
+    reference_strategies: [anonymizer_4b_masked, openpipe, privasis_masked, privasis_cleaner_4b_masked]
+    style:
+      width_pt: 240
+      legend: true
+      legend_columns: 3
+      labels: {treatment: Rewrite, reference: Mask, openpipe_regen: OpenPipe}

@@ -94,6 +94,10 @@ class TextDataArguments:
     tasks: str | list[str] | None = None
     eval_tasks: str | list[str] | None = None
     eval_num_samples: int | None = None
+    # ReGen: held-out rows with an inserted IP address each, whose gold
+    # `ip_address` spans the in-loop validation decodes whole into
+    # `valid_replace/IP_token_error_rate`.
+    ip_eval_tasks: str | list[str] | None = None
     is_test: bool = False
     pack_conversations: bool = False
 
@@ -108,18 +112,20 @@ class TextDataArguments:
                 raise ValueError("data_args.tasks must contain non-empty task names")
         else:
             raise ValueError("data_args.tasks must be a task name or list of names")
-        if self.eval_tasks is not None:
-            if isinstance(self.eval_tasks, str):
-                if not self.eval_tasks.strip():
-                    raise ValueError("eval_tasks must contain at least one task")
-            elif isinstance(self.eval_tasks, list):
-                if not self.eval_tasks or any(
-                    not isinstance(task, str) or not task.strip()
-                    for task in self.eval_tasks
+        for name in ("eval_tasks", "ip_eval_tasks"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if isinstance(value, str):
+                if not value.strip():
+                    raise ValueError(f"{name} must contain at least one task")
+            elif isinstance(value, list):
+                if not value or any(
+                    not isinstance(task, str) or not task.strip() for task in value
                 ):
-                    raise ValueError("eval_tasks must contain non-empty task names")
+                    raise ValueError(f"{name} must contain non-empty task names")
             else:
-                raise ValueError("eval_tasks must be a task name or list of names")
+                raise ValueError(f"{name} must be a task name or list of names")
         if self.eval_num_samples is not None:
             if (
                 isinstance(self.eval_num_samples, bool)

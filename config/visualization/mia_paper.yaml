@@ -20,7 +20,7 @@ shared:
 
 visuals:
   # The nemotron run's scrubbers (OpenPipe, PIIRanha, Presidio, the privacy
-  # filter) and rewriters (OpenPipe Rewrite, both PrivASIS cleaners, Anonymizer
+  # filter) and rewriters (OpenPipe Rewrite, both Privasis Cleaners, Anonymizer
   # 4B) in one panel, one series per PII type.
   mia_joint_detection_relation:
     csv: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv

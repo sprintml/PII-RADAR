@@ -555,3 +555,33 @@ def test_dense_text_checkpoint_restores_whatever_lora_it_was_merged_from(tmp_pat
     torch.save(payload, adapters)
     with pytest.raises(ValueError, match="lora_topology"):
         load_model_checkpoint(_text_model(), adapters)
+
+
+def test_the_ip_diagnostic_is_the_ip_spans_token_error_rate_over_the_whole_set():
+    """`IP_token_error_rate` reads the IP spans alone, and every row of the set."""
+    from src.edit_regen.trainer.replacement_callbacks import (
+        evaluate_gold_span_replacement,
+        ip_replacement_diagnostic,
+    )
+
+    torch.manual_seed(6)
+    model = _text_model()
+    batch = _text_batch()
+    batch["edit_spans"][1][0]["pii_type"] = "ip_address"
+
+    def collator(items):
+        assert len(items) == 2
+        return batch
+
+    collator.tokenizer = SimpleNamespace(decode=lambda ids: " ".join(map(str, ids)))
+    ip = ip_replacement_diagnostic(model=model, dataset=[None, None], collator=collator,
+                                   device="cpu", batch_size=2)
+    torch.manual_seed(6)
+    full = evaluate_gold_span_replacement(
+        model=_text_model(), dataset=[None, None], collator=collator, device="cpu",
+        num_samples=2, batch_size=2)
+    tally = full["per_field"]["ip_address"]
+    assert (ip["documents"], ip["spans"], ip["target_tokens"]) == (2, 1, 1)
+    assert ip["edit_distance"] == tally["edit_distance"]
+    assert ip["token_error_rate"] == pytest.approx(tally["edit_distance"] / 1)
+    assert sum(t["edit_distance"] for t in full["per_field"].values()) == full["edit_distance"]

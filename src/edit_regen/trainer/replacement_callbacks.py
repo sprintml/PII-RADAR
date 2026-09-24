@@ -143,7 +143,8 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     counts["slots"] += len(slots)
                     counts["target_tokens"] += len(target)
                     counts["output_tokens"] += len(output)
-                    counts["edit_distance"] += token_edit_distance(output, target)
+                    distance = token_edit_distance(output, target)
+                    counts["edit_distance"] += distance
 
                     field = str(span["pii_type"])
                     predicted_text, target_text = decode(output).strip(), decode(target).strip()
@@ -157,6 +158,7 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     tally["length_match"] += len(output) == len(target)
                     tally["output_tokens"] += len(output)
                     tally["target_tokens"] += len(target)
+                    tally["edit_distance"] += distance
                     if len(examples) < 8:
                         examples.append({"type": field, "target": target_text, "prediction": predicted_text})
     finally:
@@ -172,6 +174,32 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
             "examples": examples}
 
 
+IP_FIELD = "ip_address"
+
+
+def ip_replacement_diagnostic(*, model, dataset, collator, device, batch_size):
+    """The gold-span diagnostic over a held-out IP set, read for its IP spans.
+
+    Every row of the set carries one inserted IP address
+    (``templates.insertion``); the whole set is decoded, and the token error
+    rate is the IP spans' edit distance over their target tokens.
+    """
+    diagnostic = evaluate_gold_span_replacement(
+        model=model, dataset=dataset, collator=collator, device=device,
+        num_samples=len(dataset), batch_size=batch_size,
+    )
+    tally = diagnostic["per_field"].get(IP_FIELD, {})
+    target_tokens = int(tally.get("target_tokens", 0))
+    return {
+        "documents": len(dataset),
+        "spans": int(tally.get("spans", 0)),
+        "target_tokens": target_tokens,
+        "edit_distance": int(tally.get("edit_distance", 0)),
+        "exact": int(tally.get("exact", 0)),
+        "token_error_rate": int(tally.get("edit_distance", 0)) / max(target_tokens, 1),
+    }
+
+
 def _compact(row: dict[str, Any]) -> dict[str, Any]:
     per_type = ("pii_type_metrics", "off_target_metrics")
     return {key: value for key, value in row.items() if key not in per_type}
@@ -180,8 +208,10 @@ def _compact(row: dict[str, Any]) -> dict[str, Any]:
 class ReplacementValidationCallback(TrainerCallback):
     """Validate detection, select the checkpoint, and warn on collapse.
 
-    Runs on rank zero at step 1, every ``every`` steps, and at the end of
-    training. The state that decides later behaviour (the best score, the
+    Runs on rank zero before the first update (step 0, the baseline a
+    fine-tune is measured against), every ``every`` steps, and at the end of
+    training. With an ``ip_dataset`` it also scores the gate over every PII
+    type of that held-out set and decodes its gold IP spans. The state that decides later behaviour (the best score, the
     collapse counters) is broadcast back onto every rank so it stays identical
     across them.
     """
@@ -195,12 +225,14 @@ class ReplacementValidationCallback(TrainerCallback):
         samples: int,
         diagnostic_samples: int = 32,
         replacement: bool = True,
+        ip_dataset=None,
     ) -> None:
         if int(every) <= 0 or int(samples) <= 0:
             raise ValueError("Validation cadence and sample count must be positive")
         self.every = int(every)
         self.samples = int(samples)
         self.paired_dataset = paired_dataset
+        self.ip_dataset = ip_dataset
         self.trainer = None
         self._last_step: int | None = None
         self._force_validation = False
@@ -216,10 +248,16 @@ class ReplacementValidationCallback(TrainerCallback):
         self.last_health: dict[str, Any] | None = None
         self.quality_warnings: list[dict[str, Any]] = []
 
+    def on_train_begin(self, args, state, control, **kwargs):
+        self._force_validation = True
+        control = self.on_step_end(args, state, control, **kwargs)
+        self._force_validation = False
+        return control
+
     def on_step_end(self, args, state, control, **kwargs):
         if state.global_step == self._last_step:
             return control
-        due = state.global_step == 1 or state.global_step % self.every == 0
+        due = state.global_step % self.every == 0
         if not self._force_validation and not due:
             return control
         self._last_step = state.global_step
@@ -264,6 +302,20 @@ class ReplacementValidationCallback(TrainerCallback):
                 batch_size=args.per_device_train_batch_size,
             )
             result["ctc_diagnostic"] = diagnostic
+        if self.ip_dataset is not None:
+            # The whole held-out set, so a fine-tune that lifts IP recall shows
+            # whether it cost any other type its recall on the same documents.
+            result["ip_detection"] = evaluate_gate_model(
+                model=model, dataset=self.ip_dataset, collator=trainer.data_collator,
+                device=args.device, batch_size=args.per_device_train_batch_size,
+                thresholds=MONITOR_THRESHOLDS, show_progress=False,
+            )
+            if self.replacement:
+                result["ip_diagnostic"] = ip_replacement_diagnostic(
+                    model=model, dataset=self.ip_dataset,
+                    collator=trainer.data_collator, device=args.device,
+                    batch_size=args.per_device_train_batch_size,
+                )
         result.update(
             {"step": state.global_step, "epoch": state.epoch, "split": "validation"}
         )
@@ -346,5 +398,6 @@ __all__ = [
     "MONITOR_THRESHOLDS",
     "ReplacementValidationCallback",
     "evaluate_gold_span_replacement",
+    "ip_replacement_diagnostic",
     "token_edit_distance",
 ]

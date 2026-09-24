@@ -27,6 +27,8 @@ from .relation import (
     REFERENCE,
     STRATEGY_ALIASES,
     TREATMENT,
+    bar_rows,
+    bars,
     draw,
     parse_detection_rates,
     select,
@@ -161,16 +163,21 @@ class MIAData(LiveFiles):
 
 
 def _cohort(data, csv, *, metric, strategies, pii_types):
+    """Per-draw pooled attacks of one CSV's selected strategies and PII types."""
     frame = pool_references(data.gains(csv, metric=metric))
     if frame.corpus.nunique() != 1:
         raise DataError(
             f"{csv} mixes corpora {sorted(frame.corpus.unique())}; a gain divides by an arm of its own corpus"
         )
-    frame = select(select(frame, "pii_type", list(pii_types)), "strategy", strategies)
+    return select(select(frame, "pii_type", list(pii_types)), "strategy", strategies)
+
+
+def _gains(frame, keys, metric):
+    """The mean and SD over draws of each draw's ratio, grouped by ``keys``."""
     # A baseline that resolves no attack at this operating point leaves the ratio undefined, never infinite.
     frame = frame.assign(gain=frame.mia / frame.baseline.where(frame.baseline > 0))
     return (
-        frame.groupby(["corpus", "strategy", "pii_type"], sort=False)
+        frame.groupby(keys, sort=False)
         .agg(
             gain=("gain", "mean"),
             gain_sd=("gain", "std"),
@@ -181,6 +188,15 @@ def _cohort(data, csv, *, metric, strategies, pii_types):
         .reset_index()
         .assign(metric=metric)
     )
+
+
+def _layers(csv, strategies, reference_csv, reference_strategies):
+    if reference_strategies and not reference_csv:
+        raise ValueError("reference_strategies selects from reference_csv, and none is named")
+    layers = [(TREATMENT, csv, strategies)]
+    if reference_csv:
+        layers.append((REFERENCE, reference_csv, reference_strategies or strategies))
+    return layers
 
 
 def points(
@@ -198,29 +214,64 @@ def points(
     ``reference_csv`` adds the reference layer, selecting ``reference_strategies``
     or, without them, the same strategies from that run.
     """
-    if reference_strategies and not reference_csv:
-        raise ValueError("reference_strategies selects from reference_csv, and none is named")
-    layers = [(TREATMENT, csv, strategies)]
-    if reference_csv:
-        layers.append((REFERENCE, reference_csv, reference_strategies or strategies))
     frame = pd.concat(
         [
-            _cohort(data, csv, metric=metric, strategies=chosen, pii_types=pii_types).assign(layer=layer)
-            for layer, csv, chosen in layers
+            _gains(
+                _cohort(data, csv, metric=metric, strategies=chosen, pii_types=pii_types),
+                ["corpus", "strategy", "pii_type"],
+                metric,
+            ).assign(layer=layer)
+            for layer, csv, chosen in _layers(csv, strategies, reference_csv, reference_strategies)
         ],
         ignore_index=True,
     )
     return with_detection(frame, data.detection())
 
 
-def plot(data, *, style=None, ax=None, error_scale=1.96, **options):
-    """Detection rate against leakage gain; bars are ``error_scale`` SDs over draws, not confidence intervals."""
+def totals(
+    data,
+    *,
+    csv,
+    strategies,
+    reference_csv=None,
+    reference_strategies=None,
+    metric="TPR@5%FPR",
+    pii_types=PII_ORDER,
+):
+    """One row per layer and strategy: the gain of the attack averaged over every PII type.
+
+    Within a draw both halves average over the PII types first and divide
+    afterwards, so a type counts by its score, not by its ratio. A strategy
+    must carry every selected type: an average over fewer is another quantity.
+    """
+    parts = []
+    for layer, path, chosen in _layers(csv, strategies, reference_csv, reference_strategies):
+        frame = _cohort(data, path, metric=metric, strategies=chosen, pii_types=pii_types)
+        if (missing := frame.groupby("strategy").pii_type.nunique().ne(len(pii_types))).any():
+            raise DataError(f"{path}: {sorted(missing[missing].index)} lack a selected PII type")
+        pooled = frame.groupby(["corpus", "strategy", "bootstrap_idx"], sort=False)[["mia", "baseline"]].mean()
+        gains = _gains(pooled.reset_index(), ["corpus", "strategy"], metric).assign(layer=layer)
+        # In the order named: the layers pair by position.
+        parts.append(gains if chosen == "all" else gains.set_index("strategy").loc[chosen].reset_index())
+    return pd.concat(parts, ignore_index=True)
+
+
+def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **options):
+    """Detection rate against leakage gain, or with ``kind: bars`` the gain of ``totals`` as bars.
+
+    Bars pair ``strategies`` with ``reference_strategies`` by position. Error
+    bars are ``error_scale`` SDs over draws, not confidence intervals.
+    """
     if not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("error_scale must be finite and nonnegative")
-    frame = points(data, **options)
+    if kind not in ("relation", "bars"):
+        raise ValueError("kind must be relation or bars")
+    frame = (points if kind == "relation" else totals)(data, **options)
     style = style or PaperStyle(legend="inside")
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = draw(ax, frame, style, ylabel="MIA Leakage Gain", error_scale=error_scale)
-    return PaperPlot(ax.figure, [ax], frame, entries, style)
+        entries = (draw if kind == "relation" else bars)(ax, frame, style, ylabel="MIA Leakage Gain",
+                                                         error_scale=error_scale)  # fmt: skip
+    table = [] if kind == "relation" else [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))]
+    return PaperPlot(ax.figure, [ax], frame, entries, style, table)

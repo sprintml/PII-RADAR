@@ -103,6 +103,15 @@ def main() -> None:
         "--limit-per-source", type=int, default=None,
         help="Cap matching templates per source; for smoke builds.",
     )
+    parser.add_argument(
+        "--insert-ip", action="store_true",
+        help="Add one IP-address slot per document next to a PII slot it already has "
+             "(`templates.insertion`).",
+    )
+    parser.add_argument(
+        "--sample-documents", type=int, default=None,
+        help="Render a uniform seeded sample of this many templates across all sources.",
+    )
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -118,6 +127,7 @@ def main() -> None:
         upsample_factor=args.upsample_factor,
         validation_percent=args.validation_percent,
         limit_per_source=args.limit_per_source,
+        insert_ip=args.insert_ip, sample_documents=args.sample_documents,
     )
     print(
         f"Building {output}\n  templates={list(sources)} language={args.language} "
@@ -146,6 +156,8 @@ def main() -> None:
         upsample_factor=args.upsample_factor,
         max_document_tokens=args.max_document_tokens,
         limit_per_source=args.limit_per_source,
+        insert_ip=args.insert_ip,
+        sample_documents=args.sample_documents,
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
     )

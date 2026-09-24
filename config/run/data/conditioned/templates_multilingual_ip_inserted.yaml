@@ -1,0 +1,22 @@
+# @package data
+
+# The 100k IP-inserted templates alone (`template_profile_multilingual_ip_train`),
+# for fine-tuning a model already trained on the mixture. Every PII a template
+# annotates is still an edit target -- names, emails, phones, addresses, IDs,
+# ~9 edits a document -- and one inserted IP address is added to them, so the
+# fine-tune rehearses the whole task with IPs in it rather than IPs alone.
+# Validation stays the mixture's own held-out split, so what the fine-tune
+# costs the general gate is what it reports.
+name: template_profile_multilingual_ip_inserted
+tasks:
+  - template_profile_multilingual_ip_train
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_validation
+eval_num_samples: null
+# Held-out templates with an inserted IP each: the in-loop validation scores
+# detection over every PII type on them and decodes their gold IP spans into
+# IP_token_error_rate.
+ip_eval_tasks:
+  - template_profile_multilingual_ip_validation

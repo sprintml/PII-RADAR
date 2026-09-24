@@ -42,6 +42,7 @@ from src.edit_regen.data.templates.dates import (
     english_ordinal,
     render_date,
 )
+from src.edit_regen.data.templates.insertion import IP_PLACEHOLDER, insert_ip_slot
 from src.edit_regen.data.templates.planning import Slot, mapped_field, plan_template, required_fields
 from src.edit_regen.data.templates.subdivisions import (
     SUBDIVISION_CODES,
@@ -326,6 +327,69 @@ def test_the_cache_directory_names_only_the_options_that_differ():
     assert cache_directory_name(
         language=ALL_LANGUAGES, sources=("openpii", "privasis", "ai4privacy")
     ).endswith("ai4privacy_openpii_privasis_multilingual_v7")
+
+
+    assert cache_directory_name(language=ALL_LANGUAGES, insert_ip=True,
+                                sample_documents=100_000).endswith(
+        "openpii_privasis_multilingual_v7_ip_n100000")
+
+
+# --------------------------------------------------------------------------
+# IP insertion
+# --------------------------------------------------------------------------
+
+
+def _planned(template, types, language="en"):
+    spans = []
+    for type_ in types:
+        start = template.index(f"<{type_}>", spans[-1]["end"] if spans else 0)
+        spans.append(_span(start, start + len(type_) + 2, type_, "x"))
+    text, slots, _ = plan_template(template, spans, [], language=language)
+    return text, slots
+
+
+def _insertions(text, slots, language="en", seeds=range(40)):
+    for seed in seeds:
+        yield insert_ip_slot(text, slots, rng=random.Random(seed), language=language)
+
+
+def test_an_inserted_ip_is_one_more_slot_and_every_other_slot_still_holds_its_placeholder():
+    text, slots = _planned("Name: <FULL_NAME>\nEmail: <EMAIL>\nCall <PHONE> today.",
+                           ["FULL_NAME", "EMAIL", "PHONE"])
+    modes = set()
+    for new_text, new_slots, mode in _insertions(text, slots):
+        modes.add(mode)
+        assert [slot.pii_type for slot in new_slots].count("ip_address") == 1
+        assert len(new_slots) == len(slots) + 1
+        assert new_slots == sorted(new_slots, key=lambda slot: slot.start)
+        kept = [slot for slot in new_slots if slot.pii_type != "ip_address"]
+        assert [new_text[slot.start:slot.end] for slot in kept] == [
+            text[slot.start:slot.end] for slot in slots]
+        ip = next(slot for slot in new_slots if slot.pii_type == "ip_address")
+        assert new_text[ip.start:ip.end] == IP_PLACEHOLDER
+    assert modes == {"line", "inline"}
+
+
+def test_a_form_line_is_copied_with_an_ip_label_in_its_own_casing():
+    text, slots = _planned("**Email:** <EMAIL>", ["EMAIL"])
+    lines = {new_text.split("\n")[0] for new_text, _, mode in _insertions(text, slots)
+             if mode == "line"}
+    assert lines == {"**IP:** <IP_ADDRESS>", "**IP address:** <IP_ADDRESS>"}
+    text, slots = _planned('{\n  "email": "<EMAIL>"\n}', ["EMAIL"])
+    lines = {new_text.split("\n")[1] for new_text, _, mode in _insertions(text, slots)
+             if mode == "line"}
+    # A JSON member copied before the last one takes the comma the last lacks.
+    assert lines == {'  "ip_address": "<IP_ADDRESS>",'}
+
+
+def test_prose_and_multi_slot_lines_are_never_copied():
+    text, slots = _planned("Please call <PHONE> or write to <EMAIL> before noon.",
+                           ["PHONE", "EMAIL"], language="de")
+    for new_text, _, mode in _insertions(text, slots, language="de"):
+        assert mode == "inline" and "\n" not in new_text
+    labels = {new_text.split("(")[1].split(":")[0] for new_text, _, _ in
+              _insertions(text, slots, language="de") if "(" in new_text and ":" in new_text}
+    assert labels <= {"IP", "IP-Adresse"}
 
 
 # --------------------------------------------------------------------------
@@ -633,6 +697,32 @@ def test_renders_per_document_pairs_each_template_with_fresh_profiles(tmp_path):
 
 
 @needs_gazetteer
+def test_a_sampled_ip_build_renders_the_draw_with_one_ip_edit_per_document(tmp_path):
+    manifest = _build(tmp_path, tmp_path / "ip", language=ALL_LANGUAGES, insert_ip=True,
+                      sample_documents=3)
+    sample = manifest["templates"]["sample_documents"]
+    # Six rows, one flagged as a leak: five eligible, three drawn, and a drawn
+    # row with no mapped PII is skipped rather than replaced.
+    assert (sample["count"], sample["eligible"]) == (3, 5)
+    assert manifest["templates"]["ip_insertion"]["labels"]["en"] == "IP address"
+    written = manifest["split_counts"]["train"]
+    assert written == 3 - manifest["skipped"].get("no_mapped_pii", 0)
+    statistics = manifest["statistics"]["train"]
+    assert (statistics.get("ip_inserted_line", 0) + statistics.get("ip_inserted_inline", 0)
+            == written)
+    dataset = CachedTextProfileTemplateDataset(cache_path=tmp_path / "ip", split="train")
+    for index in range(len(dataset)):
+        row = dataset[index]
+        assert row["document_id"].endswith("+ip")
+        assert [span["pii_type"] for span in row["char_spans"]].count("ip_address") == 1
+        assert IP_PLACEHOLDER not in row["source_text"] + row["target_text"]
+    # Without the insertion the same build writes no IP edit at all.
+    plain = _build(tmp_path, tmp_path / "plain", language=ALL_LANGUAGES)
+    assert plain["templates"]["ip_insertion"] is None
+    assert "field_ip_address" not in plain["statistics"]["train"]
+
+
+@needs_gazetteer
 def test_the_position_cap_and_the_frame_budget_drop_documents(tmp_path):
     capped = _build(tmp_path, tmp_path / "capped", max_document_tokens=256)
     assert capped["skipped"]["document_too_long"] >= 1
@@ -709,6 +799,41 @@ def test_the_ai4privacy_mixture_has_its_own_preset_and_moves_no_other():
               if "templates_multilingual_ai4privacy" in groups}
     assert naming == {"text_profile_ctc_multilingual_ai4privacy"}
     assert by_preset["text_profile_ctc_multilingual"] == ["templates_multilingual"]
+
+
+def test_the_ip_top_up_is_its_own_cache_and_only_its_group_trains_on_it():
+    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
+    for split in ("train", "validation"):
+        entry = tasks[f"template_profile_multilingual_ip_{split}"]
+        assert entry["cache_path"].endswith("openpii_privasis_multilingual_v7_ip_n100000")
+        assert "--insert-ip --sample-documents 100000" in entry["precompute_command"]
+    group = yaml.safe_load(
+        Path("config/run/data/conditioned/templates_multilingual_ip.yaml").read_text())
+    assert group["tasks"] == ["template_profile_multilingual_train",
+                              "template_profile_multilingual_ip_train"]
+    assert group["eval_tasks"] == ["template_profile_multilingual_validation"]
+    only = yaml.safe_load(
+        Path("config/run/data/conditioned/templates_multilingual_ip_inserted.yaml").read_text())
+    assert only["tasks"] == ["template_profile_multilingual_ip_train"]
+    # The mixture plus the top-up is an override; the IP-inserted set alone is the
+    # fine-tuning preset's, which starts from a trained checkpoint it must be given.
+    by_preset = {path.stem: _data_group_overrides(path)
+                 for path in Path("config/run/preset/regen").glob("*.yaml")}
+    assert {name for name, groups in by_preset.items()
+            if any(group.startswith("templates_multilingual_ip") for group in groups)} == {
+        "text_profile_ctc_multilingual_lora_ip_finetune"}
+    preset = yaml.safe_load(Path(
+        "config/run/preset/regen/text_profile_ctc_multilingual_lora_ip_finetune.yaml"
+    ).read_text())
+    assert by_preset["text_profile_ctc_multilingual_lora_ip_finetune"] == [
+        "templates_multilingual_ip_inserted"]
+    assert preset["model"]["architecture"]["pretrained_ckpt_path"] == "???"
+    # Both IP groups score the top-up's own validation split: held-out
+    # templates, with every PII an edit and one inserted IP each.
+    for data in (group, only):
+        assert data["ip_eval_tasks"] == ["template_profile_multilingual_ip_validation"]
+    assert preset["trainer"]["learning_rate"] < 1e-4
+    assert preset["trainer"]["decoder_lora_learning_rate"] < 3e-4
 
 
 def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):

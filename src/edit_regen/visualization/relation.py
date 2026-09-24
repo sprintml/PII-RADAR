@@ -12,6 +12,9 @@ apart by marker shape.
 
 from __future__ import annotations
 
+import textwrap
+
+import numpy as np
 import pandas as pd
 import yaml
 from matplotlib.lines import Line2D
@@ -52,8 +55,8 @@ LABELS = {
     "piiranha": "PIIRanha",
     "presidio": "Presidio",
     "privacy_filter": "Privacy filter",
-    "privasis": "PrivASIS",
-    "privasis_cleaner_4b": "PrivASIS 4B",
+    "privasis": "Privasis Cleaner",
+    "privasis_cleaner_4b": "Privasis Cleaner 4B",
     "anonymizer_4b": "Anonymizer 4B",
     "regen_lora_2x": "ReGen",
 }
@@ -222,6 +225,62 @@ def draw(ax, points, style, *, ylabel, error_scale=0.0):
     log_yaxis(ax, low, high) if style.yscale == "log" else ax.set_ylim(low, high)
     if style.legend:
         _legend(ax, entries, style, heading)
+    return entries
+
+
+def bar_rows(totals, style, *, error_scale=0.0):
+    """The bars ``totals`` draws: one row per pair and layer with its pair's name, its layer's name and the value.
+
+    ``totals`` has one row per layer and strategy with ``gain`` (and ``gain_sd``
+    when it has a spread over draws); the two layers pair by their order, and a
+    pair is named by its treatment. The reference comes first: it is the arm
+    the treatment is read against. ``spread`` is ``error_scale`` SDs, or N/A.
+    """
+    treatment = totals[totals.layer.eq(TREATMENT)].reset_index(drop=True)
+    reference = totals[totals.layer.eq(REFERENCE)].reset_index(drop=True)
+    if not reference.empty and len(reference) != len(treatment):
+        raise DataError("Bars pair the reference strategies with the treatment's, so their counts must match")
+    pairs = [label(strategy, style) for strategy in treatment.strategy]
+    return pd.concat(
+        [
+            pd.DataFrame({
+                "pair": pairs, "layer": layer, "column": label(layer, style), "gain": rows.gain.to_numpy(),
+                "spread": error_scale * rows.gain_sd.to_numpy() if "gain_sd" in rows and error_scale else np.nan,
+            })  # fmt: skip
+            for layer, rows in ((REFERENCE, reference), (TREATMENT, treatment))
+            if not rows.empty
+        ],
+        ignore_index=True,
+    )
+
+
+def bars(ax, totals, style, *, ylabel, error_scale=0.0):
+    """Draw the bars of ``bar_rows`` side by side per pair and return the legend entries."""
+    rows = bar_rows(totals, style, error_scale=error_scale)
+    pairs = list(dict.fromkeys(rows.pair))
+    columns = list(dict.fromkeys(rows.layer))
+    width = 0.8 / len(columns)
+    x = np.arange(len(pairs))
+    entries = {}
+    for i, layer in enumerate(columns):
+        bar = rows[rows.layer.eq(layer)]
+        spread = None if bar.spread.isna().all() else bar.spread
+        entries[bar.column.iloc[0]] = ax.bar(
+            x + (i - (len(columns) - 1) / 2) * width, bar.gain, width, yerr=spread,
+            color=style.colors.get(layer, LAYER_COLORS[layer]), capsize=2, error_kw={"linewidth": 0.8}, zorder=2,
+        )  # fmt: skip
+    ax.axhline(1.0, zorder=3, **BASELINE_LINE)
+    entries[label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
+    # A long name breaks onto a second line rather than into its neighbour's.
+    ax.set_xticks(x, [textwrap.fill(pair, 10) if len(pair) > 13 else pair for pair in pairs])
+    ax.set(ylabel=ylabel, ylim=(0, None))
+    ax.grid(axis="y")
+    ax.set_axisbelow(True)
+    if style.legend == "inside":
+        ax.legend(list(entries.values()), list(entries), loc="upper right", frameon=False,
+                  ncol=style.legend_columns or 1)  # fmt: skip
+    elif style.legend:
+        figure_legend(ax.figure, list(entries.values()), list(entries), columns=style.legend_columns)
     return entries
 
 

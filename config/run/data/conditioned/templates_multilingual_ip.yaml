@@ -1,0 +1,22 @@
+# @package data
+
+# `templates_multilingual` plus 100k of its templates rendered again with one
+# inserted IP-address slot each (`template_profile_multilingual_ip_train`). The
+# corpora barely annotate IP addresses, so this is the top-up that teaches the
+# gate their shape; nothing composes it by default:
+# `data/conditioned=templates_multilingual_ip` asks for it. Validation stays
+# the mixture's own held-out split.
+name: template_profile_multilingual_ip
+tasks:
+  - template_profile_multilingual_train
+  - template_profile_multilingual_ip_train
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_validation
+eval_num_samples: null
+# Held-out templates with an inserted IP each: the in-loop validation scores
+# detection over every PII type on them and decodes their gold IP spans into
+# IP_token_error_rate.
+ip_eval_tasks:
+  - template_profile_multilingual_ip_validation

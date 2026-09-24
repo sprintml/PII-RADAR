@@ -23,6 +23,8 @@ from .relation import (
     REFERENCE,
     STRATEGY_ALIASES,
     TREATMENT,
+    bar_rows,
+    bars,
     draw,
     parse_detection_rates,
     select,
@@ -98,6 +100,34 @@ def _cell(group, baseline, *, min_targets):
     }
 
 
+def _load(data, runs, reference_runs, *, epoch, pii_types):
+    """The selected records at ``epoch``, their corpus, and the unscrubbed run's verbatim hit per value."""
+    if int(epoch) != epoch or epoch < 0:
+        raise ValueError("epoch must be a nonnegative integer")
+    runs, reference_runs = list(runs), list(reference_runs)
+    if shared := set(runs) & set(reference_runs):
+        raise DataError(f"{sorted(shared)} is both drawn and in the reference layer")
+    frame = pd.concat(
+        [
+            data.records(run).assign(run=run, layer=REFERENCE if run in reference_runs else TREATMENT)
+            for run in [*runs, *reference_runs]
+        ],
+        ignore_index=True,
+    )
+    # One corpus at a time: two fills draw different values for different people.
+    if frame.dataset.nunique() != 1:
+        raise DataError(f"Runs span corpora {sorted(frame.dataset.unique())}; select one per figure")
+    frame = frame[frame.epoch.eq(epoch)]
+    if frame.empty:
+        raise DataError(f"No records at epoch {epoch}")
+    frame = select(frame, "pii_type", list(pii_types))
+    baseline = frame[frame.scrubber.eq(BASELINE_STRATEGY)]
+    if baseline.empty:
+        raise DataError(f"No {BASELINE_STRATEGY} run among the selected ones; it is every gain's denominator")
+    verbatim = baseline.drop_duplicates(TARGET).set_index(TARGET)[VERBATIM].astype(float)
+    return frame, str(frame.dataset.iloc[0]), verbatim
+
+
 def points(
     data,
     *,
@@ -114,31 +144,13 @@ def points(
     the unscrubbed run every gain divides by; ``reference_runs`` are the
     reference layer's, over the same denominator.
     """
-    if int(epoch) != epoch or epoch < 0 or int(min_targets) != min_targets or min_targets < 0:
-        raise ValueError("epoch and min_targets must be nonnegative integers")
-    runs, reference_runs = list(runs), list(reference_runs)
-    if shared := set(runs) & set(reference_runs):
-        raise DataError(f"{sorted(shared)} is both drawn and in the reference layer")
-    frame = pd.concat(
-        [data.records(run).assign(run=run) for run in [*runs, *reference_runs]],
-        ignore_index=True,
-    )
-    # One corpus at a time: two fills draw different values for different people.
-    if frame.dataset.nunique() != 1:
-        raise DataError(f"Runs span corpora {sorted(frame.dataset.unique())}; select one per figure")
-    corpus = str(frame.dataset.iloc[0])
-    frame = frame[frame.epoch.eq(epoch)]
-    if frame.empty:
-        raise DataError(f"No records at epoch {epoch}")
-    frame = select(frame, "pii_type", list(pii_types))
-    baseline = frame[frame.scrubber.eq(BASELINE_STRATEGY)]
-    if baseline.empty:
-        raise DataError(f"No {BASELINE_STRATEGY} run among the selected ones; it is every gain's denominator")
-    verbatim = baseline.drop_duplicates(TARGET).set_index(TARGET)[VERBATIM].astype(float)
+    if int(min_targets) != min_targets or min_targets < 0:
+        raise ValueError("min_targets must be a nonnegative integer")
+    frame, corpus, verbatim = _load(data, runs, reference_runs, epoch=epoch, pii_types=pii_types)
     rows = [
         {
             "corpus": corpus,
-            "layer": REFERENCE if group.run.iloc[0] in reference_runs else TREATMENT,
+            "layer": group.layer.iloc[0],
             "strategy": strategy,
             "pii_type": pii_type,
             **_cell(group, verbatim, min_targets=min_targets),
@@ -159,12 +171,47 @@ def points(
     return with_detection(pd.concat([treatment, reference], ignore_index=True), data.detection())
 
 
-def plot(data, *, style=None, ax=None, **options):
-    """Detection rate against extraction gain, on a log axis by default since the gain is a ratio."""
-    frame = points(data, **options)
+def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
+    """One row per layer and run, in run order: the gain of the extraction rate averaged over every PII type.
+
+    Per type, the rate is the share of the survivors the model hands back and the
+    unscrubbed rate the share its model hands back of those same values; both
+    average over the types before dividing, as the MIA bars do. The unscrubbed
+    run is the denominator and has no row.
+    """
+    frame, corpus, verbatim = _load(data, runs, reference_runs, epoch=epoch, pii_types=pii_types)
+    rows = []
+    for run in [*runs, *reference_runs]:
+        records = frame[frame.run.eq(run)]
+        if records.scrubber.iloc[0] == BASELINE_STRATEGY:
+            continue
+        rates = []
+        for pii_type in pii_types:
+            survivors = records[records.pii_type.eq(pii_type) & records[SURVIVOR]]
+            paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
+            matched = ~np.isnan(paired)
+            if not matched.any():
+                raise DataError(f"{run} has no surviving {pii_type} the unscrubbed run was prompted with")
+            rates.append((survivors[VERBATIM].to_numpy()[matched].mean(), paired[matched].mean()))
+        own, unscrubbed = np.mean(rates, axis=0)
+        rows.append({
+            "corpus": corpus, "layer": records.layer.iloc[0], "strategy": records.scrubber.iloc[0],
+            "rate_pct": 100 * own, "baseline_pct": 100 * unscrubbed,
+            "gain": own / unscrubbed if unscrubbed > 0 else np.nan,
+        })  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def plot(data, *, style=None, ax=None, kind="relation", **options):
+    """Detection rate against extraction gain, on a log axis by default since the gain is a ratio,
+    or with ``kind: bars`` the gain of ``totals`` as bars, ``runs`` paired with ``reference_runs`` by position."""
+    if kind not in ("relation", "bars"):
+        raise ValueError("kind must be relation or bars")
+    frame = (points if kind == "relation" else totals)(data, **options)
     style = style or PaperStyle(width_pt=260, yscale="log", legend="inside")
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = draw(ax, frame, style, ylabel="Extraction Gain")
-    return PaperPlot(ax.figure, [ax], frame, entries, style)
+        entries = (draw if kind == "relation" else bars)(ax, frame, style, ylabel="Extraction Gain")
+    table = [] if kind == "relation" else [(ax.get_ylabel(), bar_rows(frame, style))]
+    return PaperPlot(ax.figure, [ax], frame, entries, style, table)

@@ -32,6 +32,23 @@ visuals:
       - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
 
+  # ReGen in colour with the eight default treatments behind it in open grey,
+  # as informia_regen_detection_relation.
+  extraction_regen_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_lora_2x_ref_0_ep20.parquet
+    reference_runs:
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    style: {labels: {reference: Other Methods}}
+
   # Every rewriter against its masked twin, as informia_masked_rewrite_detection_relation.
   extraction_masked_rewrite_gain_relation:
     runs:
@@ -51,3 +68,24 @@ visuals:
       legend: true
       legend_columns: 3
       height_in: 2.9
+
+  # The same pairs as bars, runs paired with reference_runs by position: the
+  # extraction rate averaged over every PII type, Mask beside Rewrite.
+  extraction_masked_rewrite_gain_bars:
+    kind: bars
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+    reference_runs:
+      - nemotron/olmo_nemotron_only_anonymizer_4b_masked_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_masked_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_masked_ref_0_ep20.parquet
+    style:
+      yscale: linear
+      legend: true
+      legend_columns: 3
+      labels: {treatment: Rewrite, reference: Mask, openpipe_regen: OpenPipe}
