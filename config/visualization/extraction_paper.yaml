@@ -49,6 +49,22 @@ visuals:
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
     style: {labels: {reference: Other Methods}}
 
+  # The same for the regen_ip_gurom revision, the IP fine-tune of regen_lora_2x.
+  extraction_regen_ip_gurom_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_ip_gurom_ref_0_ep20.parquet
+    reference_runs:
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    style: {labels: {reference: Other Methods}}
+
   # Every rewriter against its masked twin, as informia_masked_rewrite_detection_relation.
   extraction_masked_rewrite_gain_relation:
     runs:

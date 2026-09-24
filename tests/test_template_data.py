@@ -822,13 +822,15 @@ def test_the_ip_top_up_is_its_own_cache_and_only_its_group_trains_on_it():
     only = yaml.safe_load(
         Path("config/run/data/conditioned/templates_multilingual_ip_inserted.yaml").read_text())
     assert only["tasks"] == ["template_profile_multilingual_ip_train"]
-    # The mixture plus the top-up is an override; the IP-inserted set alone is the
-    # fine-tuning preset's, which starts from a trained checkpoint it must be given.
+    # The mixture plus the top-up is `ip_regen_lora`'s, trained from scratch; the
+    # IP-inserted set alone is the fine-tuning preset's, which starts from a
+    # trained checkpoint it must be given.
     by_preset = {path.stem: _data_group_overrides(path)
                  for path in Path("config/run/preset/regen").glob("*.yaml")}
     assert {name for name, groups in by_preset.items()
             if any(group.startswith("templates_multilingual_ip") for group in groups)} == {
-        "text_profile_ctc_multilingual_lora_ip_finetune"}
+        "text_profile_ctc_multilingual_lora_ip_finetune", "ip_regen_lora"}
+    assert by_preset["ip_regen_lora"] == ["templates_multilingual_ip"]
     preset = yaml.safe_load(Path(
         "config/run/preset/regen/text_profile_ctc_multilingual_lora_ip_finetune.yaml"
     ).read_text())

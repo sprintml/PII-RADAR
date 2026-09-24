@@ -47,6 +47,7 @@ producing repositories, so new files appear without a collection step.
 | `extraction_masked_rewrite_gain_relation` | the extraction twin of the masked-vs-rewrite visual |
 | `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint, one legend above both |
 | `informia_regen_detection_relation`, `extraction_regen_gain_relation` | ReGen (`regen_lora_2x`) coloured by PII type, the eight default treatments behind it in open grey |
+| `extraction_regen_ip_gurom_gain_relation` | the same extraction panel for the `regen_ip_gurom` revision, at the rates inferred in `mia_detection.yaml` |
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
 | `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extraction gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |

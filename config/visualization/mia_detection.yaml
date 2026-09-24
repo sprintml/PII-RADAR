@@ -19,6 +19,9 @@ sources:
     planned -- so both rates are kept as measurements that no attack will ever join
   nemotron openpipe: openpipe and openpipe_regen are one detector and differ by at most
     0.02pp per type; they are two rates because they are two treatments, not one rounded twice
+  nemotron regen_ip_gurom: inferred 2026-09-24, not supplied -- 1 - share of scenario0's member
+    values still in the scrubbed training text (pii_in_training of its extraction dump), the
+    100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
   privasis tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
   privasis rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
   privasis name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
@@ -41,6 +44,7 @@ rates:
       anonymizer_4b: 0.8703
       anonymizer_0_6b: 0.0159
       regen_lora_2x: 1.0
+      regen_ip_gurom: 1.0
     email:
       scenario0: 0.0
       openpipe: 0.968
@@ -54,6 +58,7 @@ rates:
       anonymizer_4b: 0.9777
       anonymizer_0_6b: 0.0223
       regen_lora_2x: 1.0
+      regen_ip_gurom: 1.0
     public_ipv4:
       scenario0: 0.0
       openpipe: 0.8713
@@ -67,6 +72,7 @@ rates:
       anonymizer_4b: 0.8236
       anonymizer_0_6b: 0.0098
       regen_lora_2x: 0.9975
+      regen_ip_gurom: 0.9999
     phone_number:
       scenario0: 0.0
       openpipe: 0.6425
@@ -80,6 +86,7 @@ rates:
       anonymizer_4b: 0.9508
       anonymizer_0_6b: 0.004
       regen_lora_2x: 0.9542
+      regen_ip_gurom: 0.9809
     name:
       scenario0: 0.0
       openpipe: 0.9886
@@ -93,6 +100,7 @@ rates:
       anonymizer_4b: 0.9983
       anonymizer_0_6b: 0.0304
       regen_lora_2x: 0.9999
+      regen_ip_gurom: 1.0
   # Kept for the random-replacement visual, whose run is the privasis corpus:
   # replacement masks the same share the scrubber selected, so it reads the
   # scrubber's rate.
