@@ -1,5 +1,4 @@
-# Live processed outputs from multimodal_memorization; no training inputs needed.
+# Live RMIA outputs of multimodal_memorization; no training inputs needed.
 version: 1
 data_root: plot_data/mia
-output_root: plots_out
 detection_rates: config/visualization/mia_detection.yaml

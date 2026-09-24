@@ -1,201 +1,123 @@
-"""Single-visual paper workflow: editable figures, matching tables, recipes, watch loop.
+"""The paper workflow: families of visuals, live-file caches, recipes, styles and rendering.
 
-A visual is a ``plot_NAME``/``table_NAME`` pair in a family module; ``mia``
-reads live MIA outputs. Builders return objects without writing anything;
-``.save(...)`` writes only what was requested.
+A family is one data source: a module with a data class and a ``plot`` function,
+a catalog naming its inputs, a recipe naming its visuals and an output directory
+under ``plots_out/paper``. The recipe is the registry: a visual is an entry in
+it, named with the family's prefix, and ``plot`` draws every entry. Builders
+return figures without writing; ``.save`` writes the PNG and PDF and nothing else.
 """
 
 from __future__ import annotations
 
-import hashlib
 import importlib
-import json
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import yaml
-from matplotlib.lines import Line2D
-from matplotlib.ticker import (
-    FixedFormatter,
-    FixedLocator,
-    LogLocator,
-    MaxNLocator,
-    NullFormatter,
-)
 
-from .data import REPO, DataError
 from .style import (
-    BLUE,
     FONT_SIZE_MAIN_PT,
-    GRAY,
-    INK,
     LINE_WIDTH_PT,
     MARKER_SIZE_PT,
-    SHADING_ALPHA,
+    TEX_PT_PER_IN,
     font_sizes,
     paper_style,
-    pretty,
 )
 
+REPO = Path(__file__).resolve().parents[3]
 CONFIG_DIR = REPO / "config/visualization"
+OUTPUT_ROOT = REPO / "plots_out/paper"
+
+
+class DataError(ValueError):
+    """An absent, ambiguous, changed or incompatible evaluation artifact."""
+
 
 @dataclass(frozen=True)
 class Family:
-    """A data source with its own catalog, recipe file, data class and output directory."""
+    """One data source: its module, catalog and recipe; its visuals carry ``name_`` as prefix."""
 
     name: str
-    prefix: str
     module: str
     data_class: str
-    config: Path
     recipe: Path
-    # Paper figures and exploration plots of one data source render from their
-    # own registry, recipe and output directory.
-    registry: str = "PLOTS"
-    purpose: str = "paper"
-    # Output folder under the purpose, when it is not the module's name.
-    folder: str = ""
+    catalog: Path | None = None
+
+    @property
+    def prefix(self):
+        return self.name + "_"
+
+    @property
+    def output(self):
+        return OUTPUT_ROOT / self.name
 
     def load(self):
         return importlib.import_module(f"{__package__}.{self.module}")
 
-    def load_config(self, path=None) -> dict:
-        return self.load().load_config(Path(path or self.config))
+    def data(self, catalog=None, *, data_root=None):
+        return getattr(self.load(), self.data_class)(catalog or self.catalog, data_root=data_root)
 
-    def data(self, config):
-        return getattr(self.load(), self.data_class)(config)
-
-    @property
-    def plots(self) -> dict:
-        return getattr(self.load(), self.registry)
-
-    @property
-    def output(self) -> Path:
-        return Path(self.purpose) / (self.folder or self.module)
+    def visuals(self):
+        return list(load_recipe(self.recipe)["visuals"])
 
 
 FAMILIES = {
-    "mia": Family(
-        "mia",
-        "mia_",
+    "mia": Family("mia", "mia", "MIAData", CONFIG_DIR / "mia_paper.yaml", CONFIG_DIR / "mia.yaml"),
+    "informia": Family(
+        "informia",
         "mia",
         "MIAData",
-        CONFIG_DIR / "mia.yaml",
-        CONFIG_DIR / "mia_paper.yaml",
+        CONFIG_DIR / "informia_paper.yaml",
+        CONFIG_DIR / "informia.yaml",
     ),
     "extraction": Family(
         "extraction",
-        "extraction_",
         "extraction",
         "ExtractionData",
-        CONFIG_DIR / "extraction.yaml",
         CONFIG_DIR / "extraction_paper.yaml",
-    ),
-    "informia": Family(
-        "informia",
-        "informia_",
-        "mia",
-        "MIAData",
-        CONFIG_DIR / "informia.yaml",
-        CONFIG_DIR / "informia_paper.yaml",
-        registry="INFORMIA_PLOTS",
-        folder="informia",
-    ),
-    "combined": Family(
-        "combined",
-        "combined_",
-        "combined",
-        "CombinedData",
-        CONFIG_DIR / "combined.yaml",
-        CONFIG_DIR / "combined_paper.yaml",
-    ),
-    "mia_all_pii": Family(
-        "mia_all_pii",
-        "all_pii_mia_",
-        "mia",
-        "MIAData",
-        CONFIG_DIR / "mia.yaml",
-        CONFIG_DIR / "mia_all_pii.yaml",
-        registry="ALL_PII_PLOTS",
-        folder="all_pii",
-    ),
-    "extraction_all_pii": Family(
-        "extraction_all_pii",
-        "all_pii_extraction_",
-        "extraction",
-        "ExtractionData",
         CONFIG_DIR / "extraction.yaml",
-        CONFIG_DIR / "extraction_all_pii.yaml",
-        registry="ALL_PII_PLOTS",
-        folder="all_pii",
     ),
-    "mia_explore": Family(
-        "mia_explore",
-        "explore_mia_",
-        "mia",
-        "MIAData",
-        CONFIG_DIR / "mia.yaml",
-        CONFIG_DIR / "mia_explore.yaml",
-        registry="EXPLORE_PLOTS",
-        purpose="explore",
-    ),
-    "informia_explore": Family(
-        "informia_explore",
-        "explore_informia_",
-        "mia",
-        "MIAData",
-        CONFIG_DIR / "informia.yaml",
-        CONFIG_DIR / "informia_explore.yaml",
-        registry="INFORMIA_EXPLORE_PLOTS",
-        purpose="explore",
-        folder="informia",
-    ),
-    "extraction_explore": Family(
-        "extraction_explore",
-        "explore_extraction_",
-        "extraction",
-        "ExtractionData",
-        CONFIG_DIR / "extraction.yaml",
-        CONFIG_DIR / "extraction_explore.yaml",
-        registry="EXPLORE_PLOTS",
-        purpose="explore",
-    ),
+    "combined": Family("combined", "combined", "CombinedData", CONFIG_DIR / "combined_paper.yaml"),
 }
 
 
 def family_of(name: str) -> Family:
-    """The family whose visual-name prefix matches."""
     for family in FAMILIES.values():
         if name.startswith(family.prefix):
             return family
-    raise ValueError(f"Unknown visual {name!r}; choose from {list_visuals()}")
+    raise ValueError(f"Unknown visual {name!r}; families are {sorted(FAMILIES)}")
 
 
 def list_visuals() -> list[str]:
-    return [name for family in FAMILIES.values() for name in family.plots]
+    return [name for family in FAMILIES.values() for name in family.visuals()]
+
+
+def load_catalog(path) -> dict:
+    """A family's inputs: ``data_root`` and ``detection_rates``, resolved against the repository."""
+    path = Path(path).resolve()
+    catalog = yaml.safe_load(path.read_text())
+    if not isinstance(catalog, dict) or catalog.get("version") != 1:
+        raise DataError(f"Expected catalog version 1: {path}")
+    root = Path(catalog.get("repository_root", REPO)).resolve()
+    paths = {key: root / catalog[key] for key in ("data_root", "detection_rates") if key in catalog}
+    return {**catalog, **paths, "catalog_path": path}
 
 
 class LiveFiles:
-    """Stamp-invalidated reads of live inputs, recording the hash of every file a visual used.
+    """Stamp-invalidated reads of live inputs, for notebooks and the watch loop.
 
-    Reuse one instance in a notebook or watcher. A cached parse is reused while
-    the file's size/mtime/ctime are unchanged; ``used`` holds the SHA-256 of each
-    input read since ``begin()``, which every table records as its provenance.
+    A parse is reused while the file's size, mtime and ctime are unchanged, so a
+    render of several visuals parses each input once and a watcher sees a
+    rewrite on its next tick.
     """
 
-    family = ""
-
-    def __init__(self, root):
-        self.root = Path(root)
-        self.used = {}
-        self.reads = {}
+    def __init__(self, catalog, *, data_root=None):
+        self.config = catalog if isinstance(catalog, dict) else load_catalog(catalog)
+        self.root = Path(data_root or self.config["data_root"]).absolute()
         self._cache = {}
         self._watched = set()
 
@@ -204,43 +126,20 @@ class LiveFiles:
         stat = Path(path).stat()
         return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
-    def begin(self):
-        """Start a visual's dependency record."""
-        self.used = {}
-
-    def read(self, relative, parse, *, kind="json", expected=None):
+    def read(self, relative, parse):
         path = self.root / relative
         self._watched.add(path)
-        key = path, kind
         stamp = self.stamp(path)
-        cached = self._cache.get(key)
+        cached = self._cache.get(path)
         if cached is None or cached[0] != stamp:
             raw = path.read_bytes()
-            digest = hashlib.sha256(raw).hexdigest()
-            if expected is not None and digest != expected:
-                raise DataError(f"Snapshot integrity check failed: {path}; collect --refresh explicitly")
             if self.stamp(path) != stamp:
                 raise DataError(f"Input changed while reading: {path}; retry")
-            cached = self._cache[key] = (stamp, digest, parse(raw))
-            counter = kind.split(":")[0]
-            self.reads[counter] = self.reads.get(counter, 0) + 1
-        name = path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
-        self.used[name] = cached[1]
-        return cached[2]
-
-    @property
-    def csv_reads(self):
-        return self.reads.get("csv", 0)
-
-    def changed(self):
-        """Cheap watcher check: has any cached input's stamp moved?"""
-        try:
-            return any(self.stamp(path) != entry[0] for (path, _), entry in self._cache.items())
-        except OSError:
-            return True
+            cached = self._cache[path] = (stamp, parse(raw))
+        return cached[1]
 
     def watch_stamp(self):
-        """Stamps of every watched path, including files that failed to read."""
+        """Stamps of every path read so far, None where one is missing."""
         result = []
         for path in sorted(self._watched):
             try:
@@ -253,54 +152,43 @@ class LiveFiles:
 
 @dataclass(frozen=True)
 class PaperStyle:
-    """Shared appearance knobs; all widths/heights are native, never cropped."""
+    """Appearance of one figure; widths and heights are native, never cropped."""
 
     width_pt: float = 230
-    height_in: float | None = None
-    font_size: float = FONT_SIZE_MAIN_PT  # plot_utils hierarchy: labels one point smaller, ticks two
-    label_size: float | None = None  # Axis labels alone; None keeps them at font_size - 1
-    panel_titles: bool = True  # False when the caption already names what a panel holds
+    height_in: float = 2.4
+    font_size: float = FONT_SIZE_MAIN_PT  # labels and legend one point smaller, ticks two
+    label_size: float | None = None  # the axis labels alone; None keeps them at font_size - 1
     marker_size: float = MARKER_SIZE_PT
     linewidth: float = LINE_WIDTH_PT
     dpi: int = 120
-    title: str | None = None
-    legend: bool | str = True  # True: above the figure; "inside": in the panel's empty corner
-    legend_columns: int | None = None  # None: as many as the figure width holds
-    yscale: str = "linear"  # "log" for a quantity whose distances are multiplicative
-    # "series": one colour per series and a grey backdrop; "strategy": one colour
-    # per model across both layers, the series told apart by marker shape alone;
-    # "layer": one colour per layer (treatment, reference), the series by shape.
+    legend: bool | str = True  # True above the figure, "inside" in the panel's empty corner
+    legend_columns: int | None = None  # None: as many as fit on one row above, one column inside
+    yscale: str = "linear"  # "log" for a ratio whose distances are multiplicative
+    # "series": one colour per PII type, a reference layer in open grey behind;
+    # "layer": one colour per layer, the PII types told apart by marker shape.
     color_by: str = "series"
-    annotate: bool = False
-    xlim: tuple[float, float] | None = None
-    ylim: tuple[float, float] | None = None
-    colors: dict = field(default_factory=dict)
-    labels: dict = field(default_factory=dict)
-    sharex: bool = False
-    sharey: bool = False
+    colors: dict = field(default_factory=dict)  # PII type or layer -> colour
+    labels: dict = field(default_factory=dict)  # PII type, layer or strategy -> legend text
 
     def __post_init__(self):
-        object.__setattr__(self, "colors", {"ours": BLUE, "mockaroo": INK, **self.colors})
-        if self.width_pt <= 0 or (self.height_in is not None and self.height_in <= 0):
-            raise ValueError("Figure width/height must be positive")
-        if min(self.font_size, self.marker_size, self.linewidth) <= 0 or self.dpi < 72:
-            raise ValueError("Positive font/marker/line sizes and dpi >= 72 are required")
-        if self.label_size is not None and self.label_size <= 0:
-            raise ValueError("label_size must be positive")
-        if self.legend_columns is not None and (
-            int(self.legend_columns) != self.legend_columns or self.legend_columns < 1
-        ):
+        sizes = (
+            self.width_pt,
+            self.height_in,
+            self.font_size,
+            self.marker_size,
+            self.linewidth,
+        )
+        if min(sizes) <= 0 or self.dpi < 72 or (self.label_size is not None and self.label_size <= 0):
+            raise ValueError("Positive sizes and dpi >= 72 are required")
+        columns = self.legend_columns
+        if columns is not None and (int(columns) != columns or columns < 1):
             raise ValueError("legend_columns must be a positive integer")
         if self.legend not in (True, False, "inside"):
             raise ValueError('legend must be true, false or "inside"')
-        if self.color_by not in ("series", "strategy", "layer"):
-            raise ValueError("color_by must be series, strategy or layer")
+        if self.color_by not in ("series", "layer"):
+            raise ValueError("color_by must be series or layer")
         if self.yscale not in ("linear", "log"):
             raise ValueError("yscale must be linear or log")
-        for name in ("xlim", "ylim"):
-            limits = getattr(self, name)
-            if limits is not None and (len(limits) != 2 or limits[0] >= limits[1]):
-                raise ValueError(f"{name} must be an increasing pair")
 
 
 def rc(style: PaperStyle):
@@ -316,231 +204,31 @@ def rc(style: PaperStyle):
     )
 
 
-# The panel a single-panel visual draws into instead of a figure of its own,
-# which is how one figure holds visuals of several families.
-_TARGET: ContextVar = ContextVar("target", default=None)
-
-
-@contextmanager
-def drawing_into(ax):
-    token = _TARGET.set(ax)
-    try:
-        yield
-    finally:
-        _TARGET.reset(token)
-
-
-def grid(style: PaperStyle, count=1, *, columns=1, height=2.5):
-    """Figure with ``count`` panels wrapped into ``columns``; unused panels are hidden."""
-    if (target := _TARGET.get()) is not None:
-        if count != 1:
-            raise ValueError("Only a single-panel visual can draw into another figure's panel")
-        return target.figure, np.array([[target]])
-    if int(columns) != columns or columns <= 0:
-        raise ValueError("columns must be a positive integer")
-    columns = min(count, int(columns))
-    rows = int(np.ceil(count / columns))
+def figure(style: PaperStyle, columns=1):
+    """A constrained figure of ``columns`` panels in one row, at the style's native size."""
     fig, axes = plt.subplots(
-        rows,
+        1,
         columns,
         squeeze=False,
-        figsize=(style.width_pt / 72.27, style.height_in or height * rows),
+        figsize=(style.width_pt / TEX_PT_PER_IN, style.height_in),
         dpi=style.dpi,
-        sharex=style.sharex,
-        sharey=style.sharey,
         layout="constrained",
     )
-    for ax in axes.flat[count:]:
-        ax.set_visible(False)
-    if style.title:
-        fig.suptitle(style.title)
-    return fig, axes
-
-
-# The 1-1.5-2-3-5-7 levels of a decade. A ratio axis usually spans less than
-# one, where matplotlib's decade ticks label two values and name none of the
-# levels a reader wants to read a ratio off.
-LOG_LEVELS = (1, 1.5, 2, 3, 5, 7)
-
-
-def log_yaxis(ax, limits):
-    """Log y-axis over ``limits``, labelled at every log level inside them."""
-    low, high = limits
-    if low <= 0:
-        raise ValueError("A log axis needs a positive lower limit")
-    ax.set_yscale("log")
-    ax.set_ylim(low, high)
-    levels = [level * 10.0**power for power in range(-3, 4) for level in LOG_LEVELS]
-    ticks = [level for level in sorted(levels) if low <= level <= high]
-    if len(ticks) < 2:
-        # A span narrower than two levels (an AUC gain of 1-1.4) is labelled
-        # at plain steps instead, rather than by matplotlib's powers of ten.
-        ticks = [tick for tick in MaxNLocator(4).tick_values(low, high) if low <= tick <= high]
-    if len(ticks) >= 2:
-        ax.yaxis.set_major_locator(FixedLocator(ticks))
-        ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" for tick in ticks]))
-    ax.yaxis.set_minor_formatter(NullFormatter())
-    return ax
-
-
-def series_legend(fig, style, entries, *, reference_label=None, location="outside upper center", lines=False):
-    """Figure legend of series markers (or lines), plus a gray tick for the reference when it is named."""
-    if not style.legend:
-        return
-    handles = [
-        Line2D(
-            [],
-            [],
-            color=color,
-            marker="" if lines else marker,
-            linestyle="-" if lines else "none",
-            markersize=style.marker_size,
-            label=label,
-        )
-        for label, (color, marker) in entries.items()
-    ]
-    if reference_label:
-        handles.append(
-            Line2D(
-                [],
-                [],
-                color=GRAY,
-                marker="|",
-                linestyle="none",
-                markersize=style.marker_size + 2,
-                label=reference_label,
-            )
-        )
-    fig.legend(handles=handles, loc=location, ncol=len(handles))
-
-
-def dot_rows(
-    ax,
-    frame,
-    value,
-    reference,
-    style,
-    *,
-    rows,
-    series,
-    key="field",
-    series_key="subset",
-    row_label=None,
-    log=False,
-    show_reference=True,
-    fmt=".1f",
-):
-    """One row per category: series markers against gray reference ticks.
-
-    ``series`` maps each series name, in legend order, to its (color, marker), and
-    ``frame`` holds one record per series and row (``series_key``/``key`` columns) with
-    the ``value`` and ``reference`` columns (``reference=None`` for a quantity with no
-    reference). A missing value is written as N/A rather than drawn, a missing
-    reference has no tick, and an optional boolean ``available``
-    column hides the tick where the reference is undefined (zero inventory coverage,
-    truncated listings). Rows named ``field`` are prettified; other keys (templates,
-    metric names) are literal unless ``row_label`` says otherwise.
-    """
-    if row_label is None:
-        row_label = pretty if key == "field" else str
-    for index, (name, (color, marker)) in enumerate(series.items()):
-        selected = frame.loc[frame[series_key].eq(name)].set_index(key).loc[rows]
-        y = np.arange(len(rows)) + (index - (len(series) - 1) / 2) * 0.28
-        x = selected[value].to_numpy(float)
-        target = selected[reference].to_numpy(float) if reference else np.full(len(rows), np.nan)
-        good = np.isfinite(x) & np.isfinite(target)
-        valid_x, valid_target = np.isfinite(x), np.isfinite(target)
-        if log and (np.any(x[valid_x] <= 0) or np.any(target[valid_target] <= 0)):
-            raise DataError("A log axis requires positive values")
-        if show_reference:
-            ax.hlines(y[good], x[good], target[good], color=color, linewidth=style.linewidth, alpha=SHADING_ALPHA)
-            if "available" in selected:
-                valid_target &= selected.available.to_numpy(bool)
-            ax.plot(
-                target[valid_target],
-                y[valid_target],
-                "|",
-                color=GRAY,
-                markersize=style.marker_size + 2,
-                markeredgewidth=1,
-            )
-        ax.plot(x[valid_x], y[valid_x], linestyle="none", marker=marker, color=color, markersize=style.marker_size)
-        for missing_y in y[~valid_x]:
-            ax.text(
-                0.03,
-                missing_y,
-                "N/A",
-                transform=ax.get_yaxis_transform(),
-                fontsize=style.font_size - 2,
-                color=GRAY,
-            )
-        if style.annotate:
-            for x_value, y_value in zip(x[valid_x], y[valid_x]):
-                ax.annotate(
-                    format(x_value, fmt),
-                    (x_value, y_value),
-                    xytext=(3, 2),
-                    textcoords="offset points",
-                    fontsize=style.font_size - 2,
-                )
-    ax.set_yticks(range(len(rows)), [style.labels.get(r, row_label(r)) for r in rows])
-    ax.set_ylim(len(rows) - 0.55, -0.55)
-    ax.grid(axis="x")
-    ax.set_axisbelow(True)
-    ax.tick_params(axis="y", length=0)
-    if log:
-        ax.set_xscale("log")
-        ax.xaxis.set_major_locator(LogLocator(base=10, numticks=4))
-        ax.xaxis.set_minor_formatter(NullFormatter())
-
-
-@dataclass
-class PaperTable:
-    """Exact selected data, caption, parameters and input provenance of one visual."""
-
-    name: str
-    data: pd.DataFrame
-    caption: str
-    parameters: dict
-    sources: dict  # input path -> sha256
-    data_root: str
-    family: str
-
-    @classmethod
-    def build(cls, data, name, frame, caption, parameters, **kwargs):
-        return cls(
-            name,
-            pd.DataFrame(frame),
-            caption,
-            parameters,
-            dict(data.used),
-            str(data.root),
-            data.family,
-            **kwargs,
-        )
+    return fig, list(axes[0])
 
 
 @dataclass
 class PaperPlot:
+    """A drawn visual: its figure and panels, the exact points it drew, and its legend entries."""
+
     figure: object
-    axes: np.ndarray
-    table: PaperTable
+    axes: list
+    data: pd.DataFrame
+    legend: dict  # legend text -> the artist it stands for
     style: PaperStyle
 
-    @property
-    def data(self):
-        return self.table.data
-
-    @property
-    def caption(self):
-        return self.table.caption
-
     def save(self, stem, *, formats=("png",), dpi=None):
-        """Preview one PNG by default; request the PDF only when wanted.
-
-        These two are the whole output: the figure is the deliverable, and a
-        sidecar nobody reads is a file to keep in step with it for nothing.
-        """
+        """Write ``stem.png`` and/or ``stem.pdf``; the figure is the whole output."""
         if isinstance(formats, str):
             formats = (formats,)
         if not formats or set(formats) - {"png", "pdf"}:
@@ -549,7 +237,7 @@ class PaperPlot:
         stem.parent.mkdir(parents=True, exist_ok=True)
         dpi = dpi or self.style.dpi
         paths = []
-        with paper_style(dpi):
+        with paper_style(dpi), rc(self.style):
             for extension in formats:
                 path = stem.with_suffix("." + extension)
                 self.figure.savefig(
@@ -565,12 +253,18 @@ class PaperPlot:
         plt.close(self.figure)
 
 
-def read_recipe(path, name, *, formats=None, dpi=None):
+def load_recipe(path) -> dict:
     recipe = yaml.safe_load(Path(path).read_text())
     if not isinstance(recipe, dict) or recipe.get("version") != 1:
-        raise ValueError("Expected paper recipe version: 1")
+        raise ValueError(f"Expected paper recipe version 1: {path}")
     if unknown := set(recipe) - {"version", "shared", "visuals"}:
         raise ValueError(f"Unknown recipe sections: {sorted(unknown)}")
+    return recipe
+
+
+def read_recipe(path, name, *, formats=None, dpi=None):
+    """One visual's options, style and formats: the recipe's ``shared`` section under its own entry."""
+    recipe = load_recipe(path)
     options = dict(recipe.get("shared", {}))
     local = recipe.get("visuals", {}).get(name)
     if local is None:
@@ -585,110 +279,17 @@ def read_recipe(path, name, *, formats=None, dpi=None):
 
 
 def render_one(name, data, recipe=None, *, output=None, formats=None, dpi=None):
-    """Render one visual from its recipe; returns elapsed time, cache reads and paths."""
-    started, reads_before = time.perf_counter(), (data.csv_reads, sum(data.reads.values()))
+    """Render one visual from its recipe into ``output`` (the family's directory by default)."""
+    started = time.perf_counter()
     family = family_of(name)
-    plots = family.plots
-    if name not in plots:
-        raise ValueError(f"Unknown visual {name!r}; choose from {list_visuals()}")
     options, style, formats = read_recipe(recipe or family.recipe, name, formats=formats, dpi=dpi)
-    stem = Path(output or Path(data.config["output_root"]) / family.output) / name
-    plot = None
+    plot = family.load().plot(data, style=style, **options)
     try:
-        plot = plots[name](data, style=style, **options)
-        paths = plot.save(stem, formats=formats)
+        paths = plot.save(Path(output or family.output) / name, formats=formats)
     finally:
-        if plot is not None:
-            plot.close()
+        plot.close()
     return {
         "visual": name,
         "seconds": round(time.perf_counter() - started, 4),
-        "csv_reads": data.csv_reads - reads_before[0],
-        "reads": sum(data.reads.values()) - reads_before[1],
-        "paths": [str(path) for path in paths],
+        "paths": [str(p) for p in paths],
     }
-
-
-def _jobs(args, names):
-    """One job per family: its visuals, its warm data cache, its recipe and output directory.
-
-    Grouping by family means a render of everything reads each family's inputs
-    once, and a family whose visuals are not selected is never loaded at all.
-    """
-    groups = {}
-    for name in names:
-        groups.setdefault(family_of(name).name, []).append(name)
-    if len(groups) > 1 and (args.config or args.recipe):
-        raise ValueError("--config/--recipe name one family's inputs; select it with --visual NAME")
-    jobs = []
-    for key, group in groups.items():
-        family = FAMILIES[key]
-        config = family.load_config(args.config)
-        if args.data_root:
-            config["data_root"] = args.data_root.resolve()
-        if args.output:
-            config["output_root"] = args.output.resolve()
-        output = config["output_root"] if args.output else config["output_root"] / family.output
-        jobs.append((group, family.data(config), Path(args.recipe or family.recipe), output))
-    return jobs
-
-
-def run(args):
-    """CLI entry for ``paper``: one-shot render, ``--watch`` loop, or ``--list-visuals``.
-
-    Without ``--visual`` every visual of every family is rendered, and in
-    ``--watch`` every one of them is rerendered when the recipe they share is
-    saved. ``--family`` narrows that to one family, which is also how a
-    ``--config``/``--recipe`` of one family's own inputs is rendered whole.
-    """
-    if args.list_visuals:
-        print("\n".join(list_visuals()))
-        return
-    names = [args.visual] if args.visual else list_visuals()
-    if args.family:
-        if args.family not in FAMILIES:
-            raise ValueError(f"Unknown family {args.family!r}; choose from {sorted(FAMILIES)}")
-        names = [name for name in names if family_of(name).name == args.family]
-    if not names:
-        raise ValueError("No paper visuals are registered")
-    jobs = _jobs(args, names)
-
-    def render(group, data, recipe, output):
-        for name in group:
-            result = render_one(name, data, recipe, output=output, formats=args.formats, dpi=args.dpi)
-            print(json.dumps(result), flush=True)
-
-    if not args.watch:
-        for job in jobs:
-            render(*job)
-        return
-    recipes = ", ".join(str(recipe) for _, _, recipe, _ in jobs)
-    selected = args.visual or f"all {len(names)} visuals"  # of the selected family, when one was named
-    print(f"Watching {recipes}; save to rerender {selected}. Ctrl-C stops.", flush=True)
-
-    def state(data, recipe):
-        try:
-            stamp = LiveFiles.stamp(recipe)
-        except OSError:
-            stamp = None
-        return stamp, data.watch_stamp()
-
-    previous = [None] * len(jobs)
-    try:
-        while True:
-            for index, (group, data, recipe, output) in enumerate(jobs):
-                # Record what triggered this render before running it, so a save
-                # that lands mid-render is seen on the next tick instead of
-                # being swallowed.
-                current = state(data, recipe)
-                if current == previous[index]:
-                    continue
-                previous[index] = current
-                try:
-                    render(group, data, recipe, output)
-                except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
-                    # Keep the last successful preview; a partial YAML save is not fatal.
-                    print(f"Preview unchanged: {exc}", flush=True)
-            time.sleep(0.2)
-    except KeyboardInterrupt:
-        print("Stopped watching.", flush=True)

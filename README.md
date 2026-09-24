@@ -116,20 +116,17 @@ names its own, since an export is a build under evaluation until it is published
 --sample-profile` runs one document through the export, and `--revision <name>` runs it through any
 registered build, which is the quickest way to see two of them on the same document.
 
-## Paper figures and tables
+## Paper figures
 
 ```bash
 uv sync --frozen --extra plots
-python -m src.edit_regen.visualization paper --list-visuals
-python -m src.edit_regen.visualization paper --visual mia_scrubber_detection_relation --watch
+python -m src.edit_regen.visualization --list-visuals
+python -m src.edit_regen.visualization --family informia --watch
 ```
 
-The MIA plots ported from `multimodal_memorization/notebooks/new_mias.ipynb` use
-live data symlinks under `plot_data/mia`; select the RMIA comparison CSVs and
-tune them in
-[`config/visualization/mia_paper.yaml`](config/visualization/mia_paper.yaml).
-Exports go to `plots_out/paper/mia`; new files in the linked source directories
-are available immediately, without a collection step. Use `--kind table` for
-TeX and an immediate PNG table preview, or `--formats pdf svg png` for final
-exports. See the [visualization guide](src/edit_regen/visualization/README.md)
-for the recipes and interpretation boundaries.
+The MIA, InforMIA and extraction figures read live data symlinks under
+`plot_data/` and are tuned in the recipes under
+[`config/visualization/`](config/visualization/); exports go to
+`plots_out/paper/<family>`. See the
+[visualization guide](src/edit_regen/visualization/README.md) for the families,
+the recipes and how the gains are read.

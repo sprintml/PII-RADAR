@@ -1,6 +1,4 @@
-# Live InforMIA outputs from multimodal_memorization, laid out like the RMIA run's.
+# Live InforMIA outputs of multimodal_memorization, laid out like the RMIA run's.
 version: 1
 data_root: plot_data/informia
-output_root: plots_out
 detection_rates: config/visualization/mia_detection.yaml
-attack: InforMIA
