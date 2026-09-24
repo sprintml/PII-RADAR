@@ -268,3 +268,21 @@ def test_a_combined_row_draws_other_families_visuals_under_one_legend():
     for visual in recipe["visuals"].values():
         for name in visual["panels"]:
             assert name in family_of(name).plots
+
+
+def test_merged_pii_figures_render_into_all_pii_with_one_point_per_treatment():
+    from src.edit_regen.visualization.mia_data import mean_over_pii
+
+    for key in ("mia_all_pii", "extraction_all_pii"):
+        family = FAMILIES[key]
+        assert family.output == Path("paper/all_pii")
+        assert set(yaml.safe_load(family.recipe.read_text())["visuals"]) == set(family.plots)
+        assert all(family_of(name) is family for name in family.plots)
+    import pandas as pd
+
+    frame = pd.DataFrame({"strategy": ["a", "a", "b", "b"], "pii_type": ["x", "y", "x", "y"],
+                          "gain": [1.0, 3.0, 2.0, None], "gain_sd": [0.3, 0.4, 0.1, 0.1]})
+    merged = mean_over_pii(frame, ["strategy"], ["gain"], sds=["gain_sd"]).set_index("strategy")
+    assert merged.loc["a", "gain"] == 2.0 and merged.loc["a", "gain_sd"] == pytest.approx(0.25)
+    # A treatment missing a type's value is N/A, not a mean over fewer types.
+    assert pd.isna(merged.loc["b", "gain"]) and set(merged.pii_type) == {"all"}

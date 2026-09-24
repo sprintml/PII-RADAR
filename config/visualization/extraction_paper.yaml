@@ -130,10 +130,44 @@ visuals:
     # One colour per model, the PII types told apart by shape alone.
     style: {color_by: strategy, legend: true, legend_columns: 3, height_in: 2.9,
             colors: {openpipe_regen: "#0072B2", openpipe: "#D55E00"},
-            labels: {openpipe_regen: "OpenPipe rewrite", openpipe: "OpenPipe scrub"}}
+            labels: {openpipe_regen: "OpenPipe Rewrite", openpipe: "OpenPipe Mask"}}
     reference:
-      OpenPipe scrub:
+      OpenPipe Mask:
         - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+    epoch: 20
+    pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+    strategies: all
+    min_targets: 30
+    min_baseline_hits: 0
+
+  # --- every rewriter against its own masked twin ---------------------------
+  # The MIA family's mia_masked_rewrite_detection_relation, on extraction: each
+  # rewrite in one colour, its masked twin (the same detected spans masked
+  # instead of rewritten; OpenPipe's is its scrub) in another, the PII types by
+  # shape. A masked twin is read at its rewriter's detection rate.
+  extraction_masked_rewrite_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    reference:
+      Mask:
+        - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_privasis_cleaner_masked_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_privasis_cleaner_4b_masked_ref_0_ep20.parquet
+        - nemotron/olmo_nemotron_only_anonymizer_4b_masked_ref_0_ep20.parquet
+    style:
+      color_by: strategy
+      legend: true
+      legend_columns: 3
+      height_in: 2.9
+      colors: {openpipe_regen: "#0072B2", privasis: "#0072B2", privasis_cleaner_4b: "#0072B2", anonymizer_4b: "#0072B2",
+               openpipe: "#D55E00", privasis_masked: "#D55E00", privasis_cleaner_4b_masked: "#D55E00",
+               anonymizer_4b_masked: "#D55E00"}
+      labels: {openpipe_regen: Rewrite, privasis: Rewrite, privasis_cleaner_4b: Rewrite, anonymizer_4b: Rewrite,
+               openpipe: Mask, privasis_masked: Mask, privasis_cleaner_4b_masked: Mask, anonymizer_4b_masked: Mask}
     epoch: 20
     pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
     strategies: all

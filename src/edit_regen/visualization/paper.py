@@ -116,6 +116,26 @@ FAMILIES = {
         CONFIG_DIR / "combined.yaml",
         CONFIG_DIR / "combined_paper.yaml",
     ),
+    "mia_all_pii": Family(
+        "mia_all_pii",
+        "all_pii_mia_",
+        "mia",
+        "MIAData",
+        CONFIG_DIR / "mia.yaml",
+        CONFIG_DIR / "mia_all_pii.yaml",
+        registry="ALL_PII_PLOTS",
+        folder="all_pii",
+    ),
+    "extraction_all_pii": Family(
+        "extraction_all_pii",
+        "all_pii_extraction_",
+        "extraction",
+        "ExtractionData",
+        CONFIG_DIR / "extraction.yaml",
+        CONFIG_DIR / "extraction_all_pii.yaml",
+        registry="ALL_PII_PLOTS",
+        folder="all_pii",
+    ),
     "mia_explore": Family(
         "mia_explore",
         "explore_mia_",
@@ -248,7 +268,8 @@ class PaperStyle:
     legend_columns: int | None = None  # None: as many as the figure width holds
     yscale: str = "linear"  # "log" for a quantity whose distances are multiplicative
     # "series": one colour per series and a grey backdrop; "strategy": one colour
-    # per model across both layers, the series told apart by marker shape alone.
+    # per model across both layers, the series told apart by marker shape alone;
+    # "layer": one colour per layer (treatment, reference), the series by shape.
     color_by: str = "series"
     annotate: bool = False
     xlim: tuple[float, float] | None = None
@@ -272,8 +293,8 @@ class PaperStyle:
             raise ValueError("legend_columns must be a positive integer")
         if self.legend not in (True, False, "inside"):
             raise ValueError('legend must be true, false or "inside"')
-        if self.color_by not in ("series", "strategy"):
-            raise ValueError("color_by must be series or strategy")
+        if self.color_by not in ("series", "strategy", "layer"):
+            raise ValueError("color_by must be series, strategy or layer")
         if self.yscale not in ("linear", "log"):
             raise ValueError("yscale must be linear or log")
         for name in ("xlim", "ylim"):

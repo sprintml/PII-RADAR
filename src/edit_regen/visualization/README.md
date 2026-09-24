@@ -114,7 +114,7 @@ recipes leave it out of `strategies` and the caption says so. Gain is reported a
 the recipe selects — `TPR@5%FPR`
 (the default), `TPR@1%FPR` or `AUC` give different gains — and the metric is
 named in the prose rather than on the axis, so the y-label is plain
-`Leakage Gain`. No visual sweeps several metrics. Raw attack scores are never
+`MIA Leakage Gain`. No visual sweeps several metrics. Raw attack scores are never
 plotted; both halves of the ratio stay on the table object as
 `mia_pct`/`baseline_pct`.
 
@@ -158,7 +158,7 @@ Three visuals share one implementation, differing only in the cohort their
 `csvs` names and the `strategies` they select. Two read the **nemotron** run,
 which is the paper's: its **scrubbers**, which detect and mask PII, are OpenPipe,
 PIIRanha, Presidio and the privacy filter, and its **rewriters**, which rewrite
-the document instead, are OpenPipe + ReGen, the PrivASIS cleaner in both sizes
+the document instead, are OpenPipe Rewrite, the PrivASIS cleaner in both sizes
 and Anonymizer 4B. ReGen is not drawn on either corpus: the nemotron run trained
 `regen_lora_2x` and the privasis run that and `regen_text`, all three are rated,
 and none is named in a `strategies` list — these figures are the baselines, and
@@ -189,7 +189,7 @@ so two visuals may read the same CSV under different labels.
 | `mia_joint_detection_relation` | nemotron scrubbers and rewriters together in one panel |
 | `mia_joint_random_detection_relation` | every scrubber's and rewriter's random twin in colour, the treatment's own selection behind in grey ("Scrubber Selection") on the same vertical |
 | `mia_rewrite_vs_scrubber_detection_relation` | nemotron rewriters in colour with the scrubbers behind in grey, each at its own detection rate; `reference_strategies` lets the grey layer select other treatments than the coloured one |
-| `mia_openpipe_detection_relation` | OpenPipe's rewrite (OpenPipe + ReGen) against its own scrub, with `style.color_by: strategy`: one fixed colour per model, the PII types told apart by marker shape alone |
+| `mia_openpipe_detection_relation` | OpenPipe Rewrite against OpenPipe Mask, its own scrub, with `style.color_by: strategy`: one fixed colour per model, the PII types told apart by marker shape alone |
 
 Conventions the readers enforce: CSV scores stay in producer units (percent) and
 the recipe declares the `metric` because older CSVs omit it; an N-reference RMIA
@@ -237,13 +237,24 @@ renders to `plots_out/paper/informia`. Its exploration twins
 (`explore_informia_*`; recipe `informia_explore.yaml`) render to
 `plots_out/explore/informia`.
 
+### Merged-PII figures
+
+`merge_pii: true` (a table option of both families) averages each treatment's gain, raw rates and
+detection rate over the selected PII types, arithmetically. It gives one point per treatment, and
+the series become the rewriters, in the MIA family's order so a model keeps its marker in both. A treatment missing any type's value is N/A rather than averaged over fewer types;
+MIA bars combine the per-type SDs as a mean's. `mia_all_pii.yaml` and `extraction_all_pii.yaml`
+(families `mia_all_pii`, `extraction_all_pii`) draw the masked-vs-rewrite comparison this way into
+`plots_out/paper/all_pii`: `style.color_by: layer` colours the rewrites and their masked twins, and
+each pair shares one marker (the `twin` column; `twins` pairs OpenPipe's scrub with its rewrite).
+
 ### Combined figures
 
 The `combined` family (`combined.py`, recipe `combined_paper.yaml`, output `plots_out/paper/combined`)
 lays other families' single-panel visuals out in one row, each drawn from its own recipe entry
 with its own y scale, and merges their legends into one above the row.
 `combined_informia_extraction_joint` puts `informia_joint_random_detection_relation` beside
-`extraction_joint_gain_relation`.
+`extraction_joint_gain_relation`; `combined_mia_extraction_masked_rewrite` puts the RMIA and extraction
+masked-vs-rewrite figures side by side.
 
 ### MIA exploration plots
 

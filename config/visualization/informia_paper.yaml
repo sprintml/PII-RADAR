@@ -91,13 +91,13 @@ visuals:
   # detection rates differ only as far as the two runs' records do.
   informia_openpipe_detection_relation:
     csvs:
-      OpenPipe + ReGen: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+      OpenPipe Rewrite: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
     # One colour per model, the PII types told apart by shape alone.
     style: {color_by: strategy, legend: true, legend_columns: 3, height_in: 2.9,
             colors: {openpipe_regen: "#0072B2", openpipe: "#D55E00"},
-            labels: {openpipe_regen: "OpenPipe rewrite", openpipe: "OpenPipe scrub"}}
+            labels: {openpipe_regen: "OpenPipe Rewrite", openpipe: "OpenPipe Mask"}}
     reference:
-      OpenPipe scrub: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+      OpenPipe Mask: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
     strategies: [openpipe_regen]
     reference_strategies: [openpipe]
     panels: cohort

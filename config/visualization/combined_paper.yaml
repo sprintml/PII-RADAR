@@ -6,17 +6,24 @@ version: 1
 shared:
   formats: [png, pdf]
   style:
-    width_pt: 480
+    width_pt: 760
     height_in: 2.5
     font_size: 9
     label_size: 12
     dpi: 120
     marker_size: 5
     linewidth: 1.25
-    legend_columns: 4
+    legend_columns: 7         # every entry on one row
 
 visuals:
   # InforMIA's joint figure with random selection behind it, beside extraction's
   # joint figure, which has no random run.
   combined_informia_extraction_joint:
     panels: [informia_joint_random_detection_relation, extraction_joint_gain_relation]
+
+  # Every rewriter against its masked twin: RMIA on the left (InforMIA's masked
+  # twins are still running), extraction on the right. Colour is the kind of
+  # model, Rewrite or Mask; the PII types are black markers.
+  combined_mia_extraction_masked_rewrite:
+    panels: [mia_masked_rewrite_detection_relation, extraction_masked_rewrite_gain_relation]
+    style: {legend_columns: 8}

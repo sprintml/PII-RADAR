@@ -30,7 +30,10 @@ from .mia_data import (  # noqa: F401 (load_config: family hook)
     MIAData,
     leakage_gain,
     load_config,
+    mean_over_pii,
     pool_references,
+    twin_of,
+    with_detection,
 )
 from .paper import PaperPlot, PaperStyle, PaperTable, grid, log_yaxis, rc
 from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER, paper_style
@@ -66,7 +69,7 @@ BASELINE_LINE = dict(color="0.55", linewidth=0.8, linestyle=(0, (4, 3)))
 # attack's own units. A raw attack has no unscrubbed level of its own, so its
 # panels mark what a guess scores at that operating point instead.
 QUANTITIES = {
-    "gain": ("gain", "gain_sd", "Leakage Gain"),
+    "gain": ("gain", "gain_sd", "MIA Leakage Gain"),
     "attack": ("mia_pct", "mia_sd", "Attack on Treatment (%)"),
     "baseline": ("baseline_pct", "baseline_sd", "Attack on Unscrubbed (%)"),
 }
@@ -86,12 +89,12 @@ LABELS = {
     "random": "Random",
     "shuffle": "Shuffled",
     "privacy_filter": "Privacy filter",
-    "openpipe": "OpenPipe",
+    "openpipe": "OpenPipe Mask",
     "piiranha": "PIIRanha",
     "presidio": "Presidio",
     "privasis": "PrivASIS",
     "privasis_cleaner_4b": "PrivASIS 4B",
-    "openpipe_regen": "OpenPipe + ReGen",
+    "openpipe_regen": "OpenPipe Rewrite",
     "anonymizer_4b": "Anonymizer 4B",
     "anonymizer_0_6b": "Anonymizer 0.6B",
     # The nemotron run's ReGen build is the 2x LoRA one, and it is the only
@@ -179,11 +182,8 @@ def _summary(frame, keys, *, metric):
 
 
 def _merge_detection(data, frame):
-    # A missing MIA measurement does not erase a known detection rate. The
-    # corpus is half the key: one scrubber removes a different share of each.
-    return frame.merge(
-        data.detection(), on=["corpus", "strategy", "pii_type"], how="left", validate="many_to_one"
-    )
+    # The corpus is half the key: one scrubber removes a different share of each.
+    return with_detection(frame, data.detection())
 
 
 def _correlations(frame, groups):
@@ -418,6 +418,8 @@ def table_mia_detection_relation(
     pii_types=None,
     strategies="all",
     panels="cohort",
+    merge_pii=False,
+    twins=None,
 ):
     if panels not in {"cohort", "pii_type"} or not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("panels must be cohort/pii_type and error_scale finite and nonnegative")
@@ -447,7 +449,16 @@ def table_mia_detection_relation(
         ],
         ignore_index=True,
     )
-    frame = _correlations(_merge_detection(data, frame), ["metric", "layer", "cohort"])
+    frame = _merge_detection(data, frame)
+    if merge_pii:
+        # One point per treatment: its gain, attacks and detection rate averaged over the PII types.
+        frame = mean_over_pii(
+            frame,
+            ["metric", "layer", "cohort", "corpus", "strategy"],
+            ["gain", "mia_pct", "baseline_pct", "detection_pct", "valid_draws", "total_draws"],
+            sds=["gain_sd", "mia_sd", "baseline_sd"],
+        ).assign(twin=lambda merged: twin_of(merged.strategy, twins))
+    frame = _correlations(frame, ["metric", "layer", "cohort"])
     # Its point is 0% detection and gain 1.0 by construction, so a selection that
     # leaves it out loses nothing a reader cannot read off the reference line.
     withheld = (
@@ -465,7 +476,9 @@ def table_mia_detection_relation(
         + _reference_caption(reference, reference_strategies)
         + f" PII detection rate versus leakage gain; bars are {error_scale:g}×SD over draws, not confidence intervals. "
         "Pearson r pools available strategy/PII points within each treatment. "
-        + _detection_caption(),
+        + _detection_caption()
+        + (" Each point averages its treatment's gain and detection rate over the PII types "
+           f"({', '.join(pii_types)}); its bars combine their SDs as a mean's." if merge_pii else ""),
         dict(
             csvs=csvs,
             reference=reference,
@@ -475,6 +488,8 @@ def table_mia_detection_relation(
             strategies=strategies,
             error_scale=error_scale,
             panels=panels,
+            merge_pii=merge_pii,
+            twins=twins,
         ),
     )
 
@@ -521,7 +536,7 @@ def _relation_plot(
         available = frame[dimension].dropna()
         if dimension == "pii_type":
             return _piis(available)
-        if dimension == "strategy":
+        if dimension in ("strategy", "twin"):
             return _order(available)
         return list(available.unique())
 
@@ -536,10 +551,11 @@ def _relation_plot(
     if rows:
         style = replace(style, sharey=False)
     by_series = style.color_by == "series"
-    # Treatments first, then the backdrop, each model keeping one colour.
+    # Treatments first, then the backdrop, each model (or layer) keeping one colour.
+    colored = "layer" if style.color_by == "layer" else "strategy"
     model_colors = {
         strategy: style.colors.get(str(strategy), COLORS[k % len(COLORS)])
-        for k, strategy in enumerate(dict.fromkeys([*frame.strategy, *backdrop.strategy]))
+        for k, strategy in enumerate(dict.fromkeys([*frame[colored], *backdrop[colored]]))
     }
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, count, columns=ncols, height=2.1 if rows is None else 2.4)
@@ -566,7 +582,7 @@ def _relation_plot(
                     both = pd.concat([panel, back]).dropna(subset=["gain", "detection_pct"])
                     for i, key in enumerate(series_values):
                         for strategy, color in model_colors.items():
-                            points = both[both[series].eq(key) & both.strategy.eq(strategy)]
+                            points = both[both[series].eq(key) & both[colored].eq(strategy)]
                             if points.empty:
                                 continue
                             ax.errorbar(
@@ -739,18 +755,21 @@ def plot_mia_detection_relation(data=None, *, style=None, quantities=("gain",), 
         layout = dict(
             rows=cohorts,
             cols="pii_type",
-            row_label=lambda c: "Leakage Gain" if c is None else f"{_label(c, style)} Leakage Gain",
+            row_label=lambda c: "MIA Leakage Gain" if c is None else f"{_label(c, style)} MIA Leakage Gain",
             col_label=lambda p: _label(p, style),
             ylabel_all=True,
         )
     else:
-        # One panel per cohort, one series per PII type. The metric is named in
-        # the prose, not on the axis.
-        series, heading = "pii_type", None if referenced else "PII Type:"
+        # One panel per cohort, one series per PII type, or per treatment once
+        # the PII types are merged. The metric is named in the prose, not on the axis.
+        merged = table.parameters["merge_pii"]
+        # A merged figure's series are the rewriters, a masked twin sharing its rewriter's.
+        series = "twin" if merged else "pii_type"
+        heading = None if referenced or merged else "PII Type:"
         layout = dict(
             rows=None,
             cols="cohort",
-            row_label=lambda _: "Leakage Gain",
+            row_label=lambda _: "MIA Leakage Gain",
             col_label=lambda c: _label(c, style),
             ylabel_all=not style.sharey,
         )
@@ -770,6 +789,7 @@ VISUALS = {
     "mia_random_detection_relation": "mia_detection_relation",
     "mia_rewrite_vs_scrubber_detection_relation": "mia_detection_relation",
     "mia_openpipe_detection_relation": "mia_detection_relation",
+    "mia_masked_rewrite_detection_relation": "mia_detection_relation",
     "mia_rewrite_random_detection_relation": "mia_detection_relation",
     "mia_joint_detection_relation": "mia_detection_relation",
     "mia_joint_random_detection_relation": "mia_detection_relation",
@@ -784,6 +804,10 @@ EXPLORE_VISUALS = {
 }
 EXPLORE_PLOTS = {name: globals()[f"plot_{target}"] for name, target in EXPLORE_VISUALS.items()}
 # The same figures under the InforMIA attack, whose CSVs share the RMIA layout;
-# their catalog is informia.yaml.
-INFORMIA_PLOTS = {name.replace("mia_", "informia_", 1): plot for name, plot in PLOTS.items()}
+# their catalog is informia.yaml. The InforMIA run has no masked twins.
+INFORMIA_PLOTS = {
+    name.replace("mia_", "informia_", 1): plot for name, plot in PLOTS.items() if "masked" not in name
+}
+# Every PII type merged into one point per treatment; recipe mia_all_pii.yaml.
+ALL_PII_PLOTS = {"all_pii_mia_masked_rewrite_detection_relation": plot_mia_detection_relation}
 INFORMIA_EXPLORE_PLOTS = {name.replace("mia_", "informia_", 1): plot for name, plot in EXPLORE_PLOTS.items()}

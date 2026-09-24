@@ -48,8 +48,12 @@ from .mia_data import (
     BASELINE_STRATEGY,
     MIN_FNR_PCT,
     STRATEGY_ALIASES,
+    mean_over_pii,
     parse_detection_rates,
+    twin_of,
+    with_detection,
 )
+from .mia import _order
 from .paper import LiveFiles, PaperPlot, PaperStyle, PaperTable, grid, log_yaxis, rc
 from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER, paper_style
 
@@ -112,14 +116,14 @@ QUANTITIES = {
 LABELS = {
     **PII_LABELS,
     BASELINE_STRATEGY: "No scrubbing",
-    "openpipe": "OpenPipe",
+    "openpipe": "OpenPipe Mask",
     "piiranha": "PIIRanha",
     "presidio": "Presidio",
     "privacy_filter": "Privacy filter",
     "privasis": "PrivASIS",
     "privasis_cleaner_4b": "PrivASIS 4B",
     "scrubadub": "scrubadub",
-    "openpipe_regen": "OpenPipe + ReGen",
+    "openpipe_regen": "OpenPipe Rewrite",
     "anonymizer_1_7b": "Anonymizer 1.7B",
     "anonymizer_4b": "Anonymizer 4B",
     "regen_lora_2x": "ReGen",
@@ -305,11 +309,18 @@ def _series_legend(ax, entries, style, *, heading=None):
             legend.get_title().set_fontsize(style.font_size - 1)
         return
     # Above the figure the heading is the legend's title too, not an entry
-    # that takes a slot in the first column.
-    legend = ax.figure.legend(handles, labels, loc="outside upper center", title=heading,
-                              ncol=style.legend_columns or len(labels), frameon=False)  # fmt: skip
-    if heading:
-        legend.get_title().set_fontsize(style.font_size - 1)
+    # that takes a slot in the first column. A figure legend wider than the
+    # figure is drawn past its frame, so the widest layout that fits is kept.
+    fig = ax.figure
+    for columns in range(min(style.legend_columns or len(labels), len(labels)), 0, -1):
+        legend = fig.legend(handles, labels, loc="outside upper center", title=heading,
+                            ncol=columns, frameon=False)  # fmt: skip
+        if heading:
+            legend.get_title().set_fontsize(style.font_size - 1)
+        fig.canvas.draw()
+        if columns == 1 or legend.get_window_extent().width <= fig.get_window_extent().width:
+            return
+        legend.remove()
 
 
 # --- tables -------------------------------------------------------------------------------
@@ -336,6 +347,9 @@ def _caption(parameters, frame):
         f"Detection rates are the recorded TPRs, floored at a {MIN_FNR_PCT:g}% FNR. "
         "Counts are single runs, not resampled, so the figure carries no error bars. "
         "Correlation is descriptive; none of this supports a causal reading."
+        + (" Each point averages its treatment's per-type gain and detection rate over the PII types "
+           f"({', '.join(parameters['pii_types'])}); a treatment missing any type's gain is not drawn."
+           if parameters["merge_pii"] else "")
     )
 
 
@@ -349,6 +363,8 @@ def table_extraction_gain_relation(
     min_targets=30,
     min_baseline_hits=0,
     reference=None,
+    merge_pii=False,
+    twins=None,
 ):
     """Extraction gain per treatment and PII type, joined to its detection rate.
 
@@ -394,9 +410,15 @@ def table_extraction_gain_relation(
     points["layer"] = np.where(points.strategy.isin(backdrop), REFERENCE_LAYER, TREATMENT_LAYER)
     points["cohort"] = np.where(points.strategy.isin(backdrop), label, "")
     points.insert(0, "corpus", corpus)
-    points = points.merge(
-        data.detection(), on=["corpus", "strategy", "pii_type"], how="left", validate="many_to_one"
-    )
+    points = with_detection(points, data.detection())
+    if merge_pii:
+        # One point per treatment: its rates and gain averaged over the PII types.
+        points = mean_over_pii(
+            points,
+            ["corpus", "layer", "cohort", "strategy"],
+            ["gain", "verbatim_pct", "baseline_pct", "survivor_pct", "detection_pct",
+             "prompted", "survivors", "matched", "hits", "baseline_hits"],
+        ).assign(twin=lambda merged: twin_of(merged.strategy, twins))  # fmt: skip
     parameters = dict(
         runs=runs,
         epoch=int(epoch),
@@ -405,6 +427,8 @@ def table_extraction_gain_relation(
         min_targets=int(min_targets),
         min_baseline_hits=int(min_baseline_hits),
         reference=reference,
+        merge_pii=bool(merge_pii),
+        twins=twins,
     )
     return PaperTable.build(
         data,
@@ -435,12 +459,18 @@ def plot_extraction_gain_relation(data=None, *, style=None, quantities=("gain",)
     frame, backdrop = shown[shown.layer.eq(TREATMENT_LAYER)], shown[shown.layer.eq(REFERENCE_LAYER)]
     if frame.empty:
         raise DataError("No drawable point: every selected cell lacks a gain or a detection rate")
-    piis = _piis(rated.pii_type)
+    # One series per PII type, or per treatment once the PII types are merged.
+    merged = table.parameters["merge_pii"]
+    # A merged figure's series are the rewriters, a masked twin sharing its rewriter's.
+    series = "twin" if merged else "pii_type"
+    # The MIA family's treatment order, so one treatment keeps its colour and marker in both.
+    piis = _order(rated.twin) if merged else _piis(rated.pii_type)
     by_series = style.color_by == "series"
-    # One colour per model across both layers, treatments first.
+    # One colour per model (or layer) across both layers, treatments first.
+    colored = "layer" if style.color_by == "layer" else "strategy"
     colors = {
         strategy: style.colors.get(str(strategy), COLORS[k % len(COLORS)])
-        for k, strategy in enumerate(dict.fromkeys([*rated.strategy[rated.layer.eq(TREATMENT_LAYER)], *rated.strategy]))
+        for k, strategy in enumerate(dict.fromkeys([*rated[colored][rated.layer.eq(TREATMENT_LAYER)], *rated[colored]]))
     }
     with paper_style(style.dpi), rc(style):
         fig, axes = grid(style, len(quantities), columns=len(quantities), height=2.4)
@@ -458,13 +488,13 @@ def plot_extraction_gain_relation(data=None, *, style=None, quantities=("gain",)
                 if not by_series:
                     # The PII types are told apart by marker shape alone.
                     for strategy, color in colors.items():
-                        points = here[here.pii_type.eq(pii_type) & here.strategy.eq(strategy)]
+                        points = here[here[series].eq(pii_type) & here[colored].eq(strategy)]
                         ax.plot(points.detection_pct, points[column], marker, linestyle="none",
                                 markersize=style.marker_size, color=color, zorder=3)  # fmt: skip
                     continue
                 # Behind the series, open and a size larger, one marker shape
                 # per PII type as in front: a backdrop to read the treatments against.
-                marks = back[back.pii_type.eq(pii_type)]
+                marks = back[back[series].eq(pii_type)]
                 ax.plot(
                     marks.detection_pct,
                     marks[column],
@@ -476,7 +506,7 @@ def plot_extraction_gain_relation(data=None, *, style=None, quantities=("gain",)
                     markeredgewidth=0.9,
                     zorder=1,
                 )
-                points = front[front.pii_type.eq(pii_type)]
+                points = front[front[series].eq(pii_type)]
                 if points.empty:
                     continue
                 label = _label(pii_type, style)
@@ -533,7 +563,7 @@ def plot_extraction_gain_relation(data=None, *, style=None, quantities=("gain",)
         if "gain" in quantities:
             legend[_label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
         # A backdrop joins the legend, so its entries are no longer all PII types.
-        heading = None if len(backdrop) or not by_series else "PII Type:"
+        heading = None if len(backdrop) or merged or not by_series else "PII Type:"
         _series_legend(axes.flat[0], legend, style, heading=heading)
     return PaperPlot(fig, axes, table, style)
 
@@ -549,11 +579,14 @@ VISUALS = {
     "extraction_rewrite_gain_relation": "extraction_gain_relation",
     "extraction_rewrite_vs_scrubber_gain_relation": "extraction_gain_relation",
     "extraction_openpipe_gain_relation": "extraction_gain_relation",
+    "extraction_masked_rewrite_gain_relation": "extraction_gain_relation",
     "extraction_joint_gain_relation": "extraction_gain_relation",
 }
 PLOTS = {name: globals()[f"plot_{target}"] for name, target in VISUALS.items()}
 
 # Exploration plots, rendered apart from the paper figures to plots_out/explore:
 # the gain beside the two verbatim rates it divides.
+# Every PII type merged into one point per treatment; recipe extraction_all_pii.yaml.
+ALL_PII_PLOTS = {"all_pii_extraction_masked_rewrite_gain_relation": plot_extraction_gain_relation}
 EXPLORE_VISUALS = {"explore_extraction_regen": "extraction_gain_relation"}
 EXPLORE_PLOTS = {name: globals()[f"plot_{target}"] for name, target in EXPLORE_VISUALS.items()}

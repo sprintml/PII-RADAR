@@ -140,13 +140,38 @@ visuals:
   # detection rates differ only as far as the two runs' records do.
   mia_openpipe_detection_relation:
     csvs:
-      OpenPipe + ReGen: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+      OpenPipe Rewrite: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
     # One colour per model, the PII types told apart by shape alone.
     style: {color_by: strategy, legend: true, legend_columns: 3, height_in: 2.9,
             colors: {openpipe_regen: "#0072B2", openpipe: "#D55E00"},
-            labels: {openpipe_regen: "OpenPipe rewrite", openpipe: "OpenPipe scrub"}}
+            labels: {openpipe_regen: "OpenPipe Rewrite", openpipe: "OpenPipe Mask"}}
     reference:
-      OpenPipe scrub: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+      OpenPipe Mask: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
     strategies: [openpipe_regen]
     reference_strategies: [openpipe]
     panels: cohort
+
+  # --- every rewriter against its own masked twin ---------------------------
+  # The OpenPipe figure above for all four rewriters at once: each rewrite in
+  # one colour, its masked twin (the same detected spans masked instead of
+  # rewritten; OpenPipe's is its scrub) in another, the PII types by shape. A
+  # masked twin is read at its rewriter's detection rate, so a pair shares one
+  # vertical; OpenPipe's scrub has a rate of its own.
+  mia_masked_rewrite_detection_relation:
+    csvs:
+      Rewrite: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    reference:
+      Mask: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    reference_strategies: [openpipe, privasis_masked, privasis_cleaner_4b_masked, anonymizer_4b_masked]
+    panels: cohort
+    style:
+      color_by: strategy
+      legend: true
+      legend_columns: 4
+      height_in: 2.9
+      colors: {openpipe_regen: "#0072B2", privasis: "#0072B2", privasis_cleaner_4b: "#0072B2", anonymizer_4b: "#0072B2",
+               openpipe: "#D55E00", privasis_masked: "#D55E00", privasis_cleaner_4b_masked: "#D55E00",
+               anonymizer_4b_masked: "#D55E00"}
+      labels: {openpipe_regen: Rewrite, privasis: Rewrite, privasis_cleaner_4b: Rewrite, anonymizer_4b: Rewrite,
+               openpipe: Mask, privasis_masked: Mask, privasis_cleaner_4b_masked: Mask, anonymizer_4b_masked: Mask}

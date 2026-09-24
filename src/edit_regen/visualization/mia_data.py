@@ -36,13 +36,54 @@ MIN_FNR_PCT = 1.0
 # privasis_short stores the PrivASIS cleaner under olmo_privasis_privasis_cleaner
 # but names its pickles privasis_privasis, so the two producer names are one
 # scrubber and share one detection rate.
-STRATEGY_ALIASES = {"privasis_cleaner": "privasis"}
+STRATEGY_ALIASES = {"privasis_cleaner": "privasis", "privasis_cleaner_masked": "privasis_masked"}
+# A rewriter's masked twin masks the spans the rewriter detected instead of
+# rewriting them, so it is read at the rewriter's own detection rate.
+MASKED_SUFFIX = "_masked"
 # The producer prefixes a model with the corpus it was trained on, so one
 # scrubber appears once per corpus and a measured removal rate belongs to that
 # pair, not to the scrubber alone. A prefix that is not listed here stays on the
 # name, which shows up as an unjoined N/A rather than as another corpus's rate.
 CORPORA = ("privasis", "nemotron")
 MODEL_LABEL = re.compile(rf"(?:^|_)({'|'.join(CORPORA)})_(?:rewritten_)?(?:random_)?(.+)$")
+
+
+def with_detection(frame, rates):
+    """``frame`` joined to its detection rates by corpus, strategy and PII type.
+
+    A missing measurement does not erase a known rate, and a masked twin takes
+    its rewriter's rate, since it masks the spans the rewriter detected.
+    """
+    rates = rates.rename(columns={"strategy": "rated"})
+    return (
+        frame.assign(rated=frame.strategy.str.removesuffix(MASKED_SUFFIX))
+        .merge(rates, on=["corpus", "rated", "pii_type"], how="left", validate="many_to_one")
+        .drop(columns="rated")
+    )
+
+
+def twin_of(strategies, twins=None):
+    """The rewriter each strategy belongs to: a masked twin its rewriter, others themselves.
+
+    ``twins`` names pairs the suffix cannot, as OpenPipe's scrub for its rewrite.
+    """
+    twins = twins or {}
+    return strategies.map(lambda name: twins.get(name, name.removesuffix(MASKED_SUFFIX)))
+
+
+def mean_over_pii(frame, keys, columns, sds=()):
+    """One row per ``keys`` group: the arithmetic mean of ``columns`` over its PII types.
+
+    A group missing any PII type's value is N/A rather than a mean over fewer
+    types, so every merged point averages the same types. An SD combines as that
+    of a mean of independent cells, sqrt(sum sd^2) / n.
+    """
+    grouped = frame.groupby(keys, dropna=False, sort=False)
+    out = grouped[list(columns)].agg(lambda x: x.mean() if x.notna().all() else np.nan)
+    for sd in sds:
+        out[sd] = grouped[sd].agg(lambda x: np.sqrt((x**2).sum()) / len(x) if x.notna().all() else np.nan)
+    out["pii_types"] = grouped.pii_type.nunique()
+    return out.reset_index().assign(pii_type="all")
 
 
 def fn_csv(csv, baseline=BASELINE_STRATEGY):

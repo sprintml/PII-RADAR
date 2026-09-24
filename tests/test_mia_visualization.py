@@ -150,6 +150,9 @@ def mia_inputs(tmp_path):
             "mia_openpipe_detection_relation": {
                 "csvs": {"OpenPipe + ReGen": "live/scrub_raw.csv"}, "reference": {"OpenPipe": "live/scrub_raw.csv"},
                 "strategies": ["privasis"], "reference_strategies": ["openpipe"]},
+            "mia_masked_rewrite_detection_relation": {
+                "csvs": {"Rewrite": "live/scrub_raw.csv"}, "reference": {"Mask": "live/scrub_raw.csv"},
+                "strategies": ["privasis"], "reference_strategies": ["openpipe"]},
             "mia_rewrite_random_detection_relation": {
                 "csvs": randoms(), "reference": scrubbers(), "strategies": REWRITE},
             "mia_joint_detection_relation": {
@@ -354,7 +357,7 @@ def test_one_cohort_is_one_panel_labelled_without_the_metric(mia_inputs):
         ax = plot.axes.flat[0]
         assert ax.get_title() == "Scrubbers"
         # The metric is introduced in the prose, not repeated on the axis.
-        assert ax.get_ylabel() == "Leakage Gain"
+        assert ax.get_ylabel() == "MIA Leakage Gain"
         assert ax.get_xlabel() == "PII Detection Rate (%)"
         # The rate is plotted as measured, ascending to the right.
         assert ax.get_xscale() == "linear"
@@ -433,7 +436,7 @@ def test_rewrite_panels_name_every_model_in_paper_order(mia_inputs):
         # One cohort needs no row of its own: one panel per PII type, models named.
         assert plot.axes.shape == (1, 2)
         assert [ax.get_title() for ax in plot.axes.flat] == ["Email", "Phone Number"]
-        assert [ax.get_ylabel() for ax in plot.axes.flat] == ["Leakage Gain"] * 2
+        assert [ax.get_ylabel() for ax in plot.axes.flat] == ["MIA Leakage Gain"] * 2
         labels = [text.get_text() for text in plot.figure.legends[0].get_texts()]
         assert labels == ["No scrubbing", "PrivASIS", "Anonymizer 4B"]
     finally:
@@ -488,7 +491,7 @@ def test_several_cohorts_still_face_along_the_rows(mia_inputs):
     try:
         assert plot.axes.shape == (2, 2)
         assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == [
-            "Scrubbers Leakage Gain", "Random Leakage Gain",
+            "Scrubbers MIA Leakage Gain", "Random MIA Leakage Gain",
         ]
     finally:
         plot.close()
@@ -519,7 +522,7 @@ def test_an_exploration_grid_faces_metrics_and_quantities(mia_inputs):
         assert plot.axes.shape == (3, 2)
         assert [ax.get_title() for ax in plot.axes[0]] == ["AUC", "TPR@5%FPR"]
         assert [ax.get_ylabel() for ax in plot.axes[:, 0]] == [
-            "Leakage Gain", "Attack on Treatment (%)", "Attack on Unscrubbed (%)"]
+            "MIA Leakage Gain", "Attack on Treatment (%)", "Attack on Unscrubbed (%)"]
         # Raw rows mark chance at the metric's own level, not gain 1.0.
         levels = [[line.get_ydata()[0] for line in ax.get_lines() if line.get_linestyle() == ":"]
                   for ax in plot.axes[1]]
@@ -545,7 +548,7 @@ def test_informia_renders_the_paper_figures_into_its_own_folder():
     family, paper = FAMILIES["informia"], FAMILIES["mia"]
     assert family.output == Path("paper/informia")
     assert all(family_of(name) is family for name in family.plots)
-    assert set(family.plots) == {name.replace("mia_", "informia_", 1) for name in paper.plots}
+    assert set(family.plots) == {name.replace("mia_", "informia_", 1) for name in paper.plots if "masked" not in name}
     recipe = yaml.safe_load(family.recipe.read_text())
     assert set(recipe["visuals"]) == set(family.plots)
     assert family.load_config()["attack"] == "InforMIA"

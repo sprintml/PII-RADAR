@@ -14,7 +14,16 @@ import pandas as pd
 import yaml
 
 from .data import REPO, DataError
-from .paper import PaperPlot, PaperStyle, PaperTable, drawing_into, family_of, grid, read_recipe, rc
+from .paper import (
+    PaperPlot,
+    PaperStyle,
+    PaperTable,
+    drawing_into,
+    family_of,
+    grid,
+    rc,
+    read_recipe,
+)
 from .style import paper_style
 
 DEFAULT_CONFIG = REPO / "config/visualization/combined.yaml"
@@ -84,8 +93,14 @@ def plot_row(data=None, *, style=None, panels):
                 for handle, text in zip(legend.legend_handles, legend.texts):
                     entries.setdefault(text.get_text(), drawn.get(text.get_text(), handle))
                 legend.remove()
-        fig.legend(list(entries.values()), list(entries), loc="outside upper center",
-                   ncol=style.legend_columns or len(entries), frameon=False)  # fmt: skip
+        # At the axis labels' size: the row's legend is read at the same distance they are.
+        legend = fig.legend(list(entries.values()), list(entries), loc="outside upper center",
+                   ncol=style.legend_columns or len(entries), frameon=False,
+                   fontsize=style.label_size or style.font_size - 1,
+                   handlelength=1.2, handletextpad=0.3, columnspacing=0.9)  # fmt: skip
+        fig.canvas.draw()
+        if legend.get_window_extent().width > fig.get_window_extent().width:
+            raise ValueError("The shared legend is wider than the figure; widen it or give fewer legend_columns")
     table = PaperTable(
         "combined_row",
         pd.concat([one.data.assign(panel=one.name) for one in tables], ignore_index=True),
@@ -98,4 +113,4 @@ def plot_row(data=None, *, style=None, panels):
     return PaperPlot(fig, axes, table, style)
 
 
-PLOTS = {"combined_informia_extraction_joint": plot_row}
+PLOTS = {name: plot_row for name in ("combined_informia_extraction_joint", "combined_mia_extraction_masked_rewrite")}

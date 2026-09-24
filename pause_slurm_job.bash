@@ -24,7 +24,12 @@ batch_host=$(scontrol show job "$job_id" | sed -n 's/.*BatchHost=\([^ ]*\).*/\1/
 mapfile -t matches < <(
     srun --jobid="$job_id" --overlap --nodes=1 --ntasks=1 \
         --nodelist="$batch_host" --gres=none --quiet \
-        ps -u "${USER:?}" -o pid=,ppid=,args= |
+        bash -c '
+            # Other jobs of ours can share this node; keep only this job'\''s sruns.
+            for p in $(pgrep -u "$USER" -x srun); do
+                tr "\0" "\n" < "/proc/$p/environ" 2>/dev/null | grep -qx "SLURM_JOB_ID=$1" &&
+                    ps -o pid=,ppid=,args= -p "$p"
+            done; true' _ "$job_id" |
     awk '
         /[s]run .*--container-image=/ { pid[NR] = $1; ppid[NR] = $2; is_srun[$1] = 1
             line = $0; sub(/^ *[0-9]+ +[0-9]+ /, "", line); args[NR] = line }

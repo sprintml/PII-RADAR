@@ -1,0 +1,44 @@
+# Run: python -m src.edit_regen.visualization paper --family mia_all_pii [--watch]
+# The MIA paper figures with the PII types merged: each treatment is one point,
+# its leakage gain and detection rate the arithmetic mean over the five PII
+# types, and its bars the SD of that mean.
+# Paths are relative to plot_data/mia. Renders to plots_out/paper/all_pii.
+version: 1
+shared:
+  formats: [png, pdf]
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  pii_types: [credit_card|number, email, phone_number, public_ipv4, name]
+  merge_pii: true
+  style:
+    width_pt: 260
+    height_in: 2.9
+    font_size: 9
+    label_size: 12
+    dpi: 120
+    marker_size: 5
+    linewidth: 1.25
+    panel_titles: false
+    legend: true             # above: the corner holds points
+    legend_columns: 3
+    yscale: linear
+    colors: {}
+    labels: {}
+
+visuals:
+  # mia_masked_rewrite_detection_relation with the PII types merged: each
+  # rewriter and its masked twin (OpenPipe's is its scrub) one point each, the
+  # rewrite in one colour and the mask in another, a pair sharing one marker.
+  all_pii_mia_masked_rewrite_detection_relation:
+    csvs:
+      Rewrite: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    reference:
+      Mask: nemotron_short/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: [openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    reference_strategies: [openpipe, privasis_masked, privasis_cleaner_4b_masked, anonymizer_4b_masked]
+    twins: {openpipe: openpipe_regen}
+    panels: cohort
+    style:
+      color_by: layer
+      colors: {treatment: "#0072B2", reference: "#D55E00"}
+      labels: {treatment: Rewrite, reference: Mask, openpipe_regen: OpenPipe}
