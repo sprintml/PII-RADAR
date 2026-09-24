@@ -143,6 +143,12 @@ RELEASES: dict[str, Release] = {
             run="mult_lora8_10x",
             description="lora8_2x with both loss weights raised: copy 1.0 and edit 10.0, not 0.1 and 2.0",
         ),
+        Release(
+            revision="regen_ip_gurom",
+            run="lora_2x_ip_finetune",
+            description="mult_lora_2x (rank 64, full mixture, edit 2.0) fine-tuned one pass on the 100k"
+            " IP-inserted templates, learning rates a tenth, cosine after a 5% warmup",
+        ),
     )
 }
 
