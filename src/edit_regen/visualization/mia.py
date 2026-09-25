@@ -25,6 +25,7 @@ import pandas as pd
 from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
 from .relation import (
     BASELINE_STRATEGY,
+    EXPOSURE_DRAWING,
     CORPORA,
     HALVES,
     REFERENCE,
@@ -34,6 +35,8 @@ from .relation import (
     bar_rows,
     bars,
     draw,
+    exposure,
+    exposures,
     parse_detection_rates,
     select,
     with_detection,
@@ -285,28 +288,38 @@ def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_OR
     return with_detection(scores, data.detection())
 
 
+
 def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **options):
     """Detection rate against leakage gain, with ``kind: bars`` the gain of ``totals`` as bars,
-    or with ``kind: attack`` one half of the gain itself.
+    with ``kind: attack`` one half of the gain itself, or with ``kind: exposure`` one point per method:
+    the share of all PII its scrubbed models' attack reaches (``relation.exposure``).
 
     Bars pair ``strategies`` with ``reference_strategies`` by position. Error
     bars are ``error_scale`` SDs over draws, not confidence intervals.
     """
     if not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("error_scale must be finite and nonnegative")
-    builders = {"relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores)}
+    builders = {
+        "relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores),
+        "exposure": (lambda data, **chosen: exposures(attacks(data, half="scrubbed", **chosen)), exposure),
+    }  # fmt: skip
     if kind not in builders:
         raise ValueError(f"kind must be one of {sorted(builders)}")
     build, drawer = builders[kind]
+    # What an exposure panel highlights and names is drawing, not data.
+    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind == "exposure" else {}
     frame = build(data, **options)
     style = style or PaperStyle(legend="inside")
     if kind == "attack":
         ylabel = f"MIA on {options['half'].title()} (%)"
+    elif kind == "exposure":
+        ylabel = "PII Exposed to MIA (%)"
     else:
         ylabel = "MIA Leakage Gain"
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = drawer(ax, frame, style, ylabel=ylabel, error_scale=error_scale)
+        extra = drawing if kind == "exposure" else {"error_scale": error_scale}
+        entries = drawer(ax, frame, style, ylabel=ylabel, **extra)
     table = [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))] if kind == "bars" else []
     return PaperPlot(ax.figure, [ax], frame, entries, style, table)

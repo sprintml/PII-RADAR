@@ -22,6 +22,7 @@ import pandas as pd
 from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
 from .relation import (
     BASELINE_STRATEGY,
+    EXPOSURE_DRAWING,
     HALVES,
     REFERENCE,
     STRATEGY_ALIASES,
@@ -30,6 +31,8 @@ from .relation import (
     bar_rows,
     bars,
     draw,
+    exposure,
+    exposures,
     parse_detection_rates,
     select,
     with_detection,
@@ -229,20 +232,28 @@ def attacks(data, *, runs, half, epoch=EPOCH, pii_types=PII_ORDER, min_targets=M
     return with_detection(pd.DataFrame(rows), data.detection())
 
 
+
 def plot(data, *, style=None, ax=None, kind="relation", **options):
     """Detection rate against extractability gain, on a log axis by default since the gain is a ratio,
     with ``kind: bars`` the gain of ``totals`` as bars, ``runs`` paired with ``reference_runs`` by position,
-    or with ``kind: attack`` one half of the gain itself."""
-    builders = {"relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores)}
+    with ``kind: attack`` one half of the gain itself, or with ``kind: exposure`` one point per method:
+    the share of all PII its model hands back verbatim (``relation.exposure``)."""
+    builders = {
+        "relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores),
+        "exposure": (lambda data, **chosen: exposures(attacks(data, half="scrubbed", **chosen)), exposure),
+    }  # fmt: skip
     if kind not in builders:
         raise ValueError(f"kind must be one of {sorted(builders)}")
     build, drawer = builders[kind]
+    # What an exposure panel highlights and names is drawing, not data.
+    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind == "exposure" else {}
     frame = build(data, **options)
     style = style or PaperStyle(width_pt=260, yscale="log", legend="inside")
-    ylabel = f"Extraction on {options['half'].title()} (%)" if kind == "attack" else "Extractability Gain"
+    ylabel = {"attack": f"Extraction on {options.get('half', '').title()} (%)",
+              "exposure": "PII Extracted Verbatim (%)"}.get(kind, "Extractability Gain")  # fmt: skip
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = drawer(ax, frame, style, ylabel=ylabel)
+        entries = drawer(ax, frame, style, ylabel=ylabel, **drawing)
     table = [(ax.get_ylabel(), bar_rows(frame, style))] if kind == "bars" else []
     return PaperPlot(ax.figure, [ax], frame, entries, style, table)

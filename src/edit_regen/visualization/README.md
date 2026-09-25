@@ -51,6 +51,7 @@ producing repositories, so new files appear without a collection step.
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |
 | `informia_unscrubbed_fn_attack`, `informia_scrubbed_fn_attack`, `combined_informia_fn_attacks` | `kind: attack`: each scrubber's leftover PII attacked in the unscrubbed models and in its own scrubbed models, against its detection rate (a log-FNR axis labelled as detection), colour per PII type and shape per scrubber; the combined row shares one y scale (`sharey`) |
 | `extraction_unscrubbed_fn_attack`, `extraction_scrubbed_fn_attack`, `combined_extraction_fn_attacks` | the same under extraction: the verbatim rate of each scrubber's surviving values in the unscrubbed model and in its own |
+| `informia_teaser_exposure`, `extraction_teaser_exposure`, `combined_teaser` | `kind: exposure`, the teaser: one point per method, its detection rate against the share of all PII the attack reaches, `regen_final` a red star and ReGen's masked twin one more masking method |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
 | `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extractability gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
 
@@ -118,6 +119,19 @@ hit to be drawn. Counts come from single runs, so there are no error bars. With
 `kind: bars`, `totals` averages the per-type extraction rates of the treatment
 and of the unscrubbed model on the same values before dividing, and pairs
 `runs` with `reference_runs` by position.
+
+**Exposure** (`kind: exposure`) is the share of *all* PII the attack reaches
+in the released model: per PII type the FNR times the scrubbed half of the
+attack panel (the scrubbed models' MIA on their own leftover PII, or the share
+of survivors extracted verbatim), averaged over the types, as the detection rate
+on x is. It rewards detection by construction, which is the point: it is what
+reaches an attacker. One point per method, the `highlight` a red star, the
+others open grey circles (masking: the four maskers and every `*_masked` twin)
+or diamonds (rewriting). `names: all` names every method beside its point,
+`names: highlight` only the star; `places` sets a name's offset,
+`[dx, dy, align]` in points with a fourth item `leader` for a line to the
+point. x starts at `detection_from` (70); y is linear to 1% and log above, so
+the methods near zero read as near zero and the rest keep apart.
 
 `PaperStyle` knobs: `width_pt` (230 one column, 480 two), `height_in`,
 `font_size` (labels and legend one point smaller, ticks two), `label_size`

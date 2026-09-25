@@ -14,11 +14,18 @@ prose and logs, where an ``IP:`` label is the exception. An earlier build
 labelled every insertion (``IP address: <IP_ADDRESS>``, ``(IP: <IP_ADDRESS>)``)
 and the model trained on it wrote the profile's phone number wherever a bare
 address stood.
+
+The word is at least ``MIN_WORDS_FROM_PII`` words away from every slot of the
+plan on either side, so the address never splits a postal address or sits
+right against another value; a word is one Qwen token at least, so that many
+tokens separate them too. A template too dense in PII to hold such a word is
+not given an address (``ValueError``), and the build skips it.
 """
 
 from __future__ import annotations
 
 import random
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -29,16 +36,21 @@ IP_FIELD = PII_TAXONOMY_FIELDS["IP_ADDRESS"]
 # What the filled template holds where the slot is; replaced by both profiles'
 # values at render time, so it never reaches a row.
 IP_PLACEHOLDER = "<IP_ADDRESS>"
+# Words strictly between the inserted address and the nearest other slot.
+MIN_WORDS_FROM_PII = 5
+
+WORD = re.compile(r"\S+")
 
 
 def word_starts(text: str, slots: Sequence[Slot]) -> list[int]:
-    """Positions a word starts at, outside every slot's placeholder."""
-    starts = [
-        position for position in range(len(text))
-        if not text[position].isspace() and (position == 0 or text[position - 1].isspace())
-    ]
-    return [position for position in starts
-            if not any(slot.start < position < slot.end for slot in slots)]
+    """Positions a word starts at with ``MIN_WORDS_FROM_PII`` words between it and every slot."""
+    words = [(match.start(), match.end()) for match in WORD.finditer(text)]
+    occupied = {index for index, (start, end) in enumerate(words)
+                for slot in slots if slot.start < end and start < slot.end}
+    # The address becomes word ``index``; a slot's word after it moves up one.
+    return [start for index, (start, _) in enumerate(words)
+            if all(index - word > MIN_WORDS_FROM_PII if word < index
+                   else word - index >= MIN_WORDS_FROM_PII for word in occupied)]
 
 
 def insert_ip_slot(text: str, slots: Sequence[Slot], *,
@@ -46,11 +58,12 @@ def insert_ip_slot(text: str, slots: Sequence[Slot], *,
     """Add one ``ip_address`` slot in front of a word drawn uniformly.
 
     Returns the new text and every slot in its new coordinates, the IP slot
-    among them, in document order.
+    among them, in document order. Raises ``ValueError`` when no word of the
+    text is far enough from every slot.
     """
     candidates = word_starts(text, slots)
     if not candidates:
-        raise ValueError("the template holds no word to put an IP address in front of")
+        raise ValueError(f"no word is {MIN_WORDS_FROM_PII} words clear of every PII slot")
     position = candidates[rng.randrange(len(candidates))]
     inserted = f"{IP_PLACEHOLDER} "
     moved = [replace(slot, start=slot.start + len(inserted), end=slot.end + len(inserted))
@@ -60,4 +73,4 @@ def insert_ip_slot(text: str, slots: Sequence[Slot], *,
     return text[:position] + inserted + text[position:], new_slots
 
 
-__all__ = ["IP_FIELD", "IP_PLACEHOLDER", "insert_ip_slot", "word_starts"]
+__all__ = ["IP_FIELD", "IP_PLACEHOLDER", "MIN_WORDS_FROM_PII", "insert_ip_slot", "word_starts"]

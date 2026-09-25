@@ -651,6 +651,42 @@ def test_an_attack_panel_draws_either_half_of_the_gain_itself(mia_inputs, monkey
     plot.close()
 
 
+def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_method(mia_inputs):
+    data = mia.MIAData(mia_inputs["catalog"])
+    options = dict(csv="live/scrub_raw.csv", pii_types=PII,
+                   strategies=["anonymizer_4b", "anonymizer_4b_masked", "openpipe", "privasis"])  # fmt: skip
+    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", detection_from=60,
+                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
+    frame = plot.data.set_index("strategy")
+    # Every scrubbed attack pools to 14%; a type's exposure is the share of its values missed, then hit.
+    # openpipe was never attacked on e-mail, so its phones alone (69% detected) are its exposure.
+    # The unscrubbed arm misses everything, so its exposure is its whole attack: the level drawn as a line.
+    assert frame.exposure_pct.to_dict() == pytest.approx(
+        {"scenario0": 14, "anonymizer_4b": 0.14, "anonymizer_4b_masked": 0.14, "openpipe": 4.34, "privasis": 0.7})
+    assert frame.pii_types.to_dict() == {"scenario0": 2, "anonymizer_4b": 2, "anonymizer_4b_masked": 2,
+                                         "openpipe": 1, "privasis": 2}  # fmt: skip
+    (ax,) = plot.axes
+    assert ax.get_yscale() == "function" and ax.get_xlim() == (60, 100.5)
+    assert ax.get_ylabel() == "PII Exposed to MIA (%)"
+    # The highlight is a star; the masked twin masks, as openpipe does; privasis rewrites.
+    markers = [line.get_marker() for line in ax.lines if line.get_marker() not in ("None", None, "")]
+    assert sorted(markers) == ["*", "D", "o", "o"]
+    assert list(plot.legend) == ["Masking", "Rewriting"]
+    assert len(ax.texts) == 5 and ax.texts[-1].get_text() == "No scrubbing"
+    # 14% is above the methods' 11%, so it sits past a break: 1 to 11 keeps its decade, 11 to 14 is squeezed.
+    scale = ax.yaxis.get_transform()
+    heights = scale.transform([1.0, 11.0, 14.0])
+    assert heights[1] - heights[0] == pytest.approx(np.log10(11)) and 0 < heights[2] - heights[1] < 0.35
+    assert 14 in ax.get_yticks() and ax.get_ylim()[1] > 14
+    plot.close()
+    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names="highlight",
+                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
+    assert [text.get_text() for text in plot.axes[0].texts] == ["Anonymizer 4B", "No scrubbing"]
+    plot.close()
+    with pytest.raises(DataError, match="presidio"):
+        mia.plot(data, kind="exposure", highlight="presidio", style=PaperStyle(dpi=72), **options)
+
+
 def test_shipped_recipes_name_their_family_and_only_rated_strategies():
     rates = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]["nemotron"]
     for family in FAMILIES.values():

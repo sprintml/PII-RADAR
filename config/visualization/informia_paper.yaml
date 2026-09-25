@@ -56,6 +56,33 @@ visuals:
                            openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {labels: {reference: Other Methods}}
 
+  # The teaser's left panel: one point per method, its detection rate against the
+  # share of all PII its scrubbed models' attack reaches, regen_final a red star and
+  # ReGen's masked twin one more masking method; x from 70%, y linear to 1% and log
+  # above. Each name's offset from its point is [dx, dy, align(, leader)] in points.
+  informia_teaser_exposure:
+    kind: exposure
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [regen_final, regen_lora_2x_masked, openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    highlight: regen_final
+    places:
+      regen_final: [-8, 0, right]
+      anonymizer_4b: [6, 0, left]
+      openpipe: [18, 9, left, leader]
+      privasis: [6, -1, left]
+      presidio: [-6, -34, left, leader]
+      privasis_cleaner_4b: [34, 8, left, leader]
+      privacy_filter: [-3, 8, left]
+      piiranha: [6, -22, left, leader]
+      openpipe_regen: [6, -9, left]
+    style:
+      legend: true
+      legend_columns: 3
+      label_size: 9
+      labels: {regen_final: ReGen (ours), regen_lora_2x_masked: ReGen Detector, privacy_filter: OPF,
+               privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
+
   # The two halves of the leakage gain against each scrubber's detection rate: the
   # unscrubbed models attacked on each scrubber's leftover PII, and the
   # scrubbed models attacked on their own; x is the FNR on a log scale, labelled

@@ -9,6 +9,8 @@ PII types are the colours and the reference sits behind in open grey; with
 ``color_by: layer`` the two layers are the colours and the PII types are told
 apart by marker shape. ``attack_scores`` draws an attack score itself instead,
 on a log-FNR axis labelled as the detection rate, one marker per scrubber.
+``exposure`` draws one point per method instead: its detection rate against the
+share of all PII the attack reaches, the highlighted method a star.
 """
 
 from __future__ import annotations
@@ -19,8 +21,8 @@ import numpy as np
 import pandas as pd
 import yaml
 from matplotlib.lines import Line2D
-from matplotlib.patches import Patch
-from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator, NullFormatter
+from matplotlib.patches import Patch, Rectangle
+from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator, NullFormatter, NullLocator
 
 from .paper import DataError
 from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER
@@ -51,6 +53,17 @@ LOG_LEVELS = (1, 1.5, 2, 3, 5, 7)
 HALVES = ("unscrubbed", "scrubbed")
 # One shape per scrubber of an attack panel, in the order named; the unscrubbed arm is the star.
 STRATEGY_MARKERS = (*MARKERS, "P", "h", "p", "X")
+# The methods that mask what they detect; every other one rewrites it. A masked twin masks too.
+MASKING = ("openpipe", "piiranha", "presidio", "privacy_filter")
+# An exposure panel's y: linear to 1%, log above, the linear stretch as tall as matplotlib's
+# symlog with linscale 0.7. The methods take the axis to EXPOSURE_TOP at least; the unscrubbed
+# level sits EXPOSURE_GAP decades above that, past a break, and the axis ends EXPOSURE_HEADROOM above it.
+EXPOSURE_LINEAR = 0.7 / 0.9
+EXPOSURE_TICKS = (0, 0.25, 0.5, 0.75, 1, 2, 3, 5, 10)
+EXPOSURE_TOP = 11
+EXPOSURE_GAP, EXPOSURE_HEADROOM = 0.3, 0.2
+# The options of an exposure panel that its drawer takes rather than its data.
+EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from")
 # Detection rates labelled on the log-FNR axis: even steps of FNR, read as detection.
 DETECTION_TICKS = (0, 50, 80, 90, 95, 98, 99)
 LABELS = {
@@ -346,6 +359,136 @@ def attack_scores(ax, scores, style, *, ylabel, error_scale=0.0):
     if style.legend:
         _legend(ax, entries, style, None)
     return entries
+
+
+def exposures(scores):
+    """One row per method: its detection rate and its exposure, both averaged over the PII types.
+
+    ``scores`` is the scrubbed half of an attack panel, one row per strategy and
+    PII type. A type's exposure is the share of all its values that survive
+    scrubbing and are then hit by the attack, the FNR times the survivors' hit
+    rate, in percent. The unscrubbed arm keeps its row at no detection: its
+    exposure is its attack on all of its PII, the level every method starts from.
+    """
+    frame = scores.dropna(subset=["detection_pct", "score"])
+    frame = frame.assign(exposure_pct=(100 - frame.detection_pct) / 100 * frame.score)
+    return (
+        frame.groupby(["corpus", "strategy"], sort=False)
+        .agg(detection_pct=("detection_pct", "mean"), exposure_pct=("exposure_pct", "mean"),
+             pii_types=("pii_type", "nunique"))
+        .reset_index()
+        .assign(layer=TREATMENT)
+    )  # fmt: skip
+
+
+def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, detection_from=70):
+    """Draw each method's detection rate against its exposure, ``highlight`` a red star named in red.
+
+    The others are open grey circles (masking) or diamonds (rewriting), named
+    beside their points when ``names`` is "all" and only the star when it is
+    "highlight". ``places`` sets a name's offset from its point in points,
+    ``[dx, dy, align]``, with a fourth item ``leader`` for a line to it; an
+    unnamed method is named on its left. The y axis is linear to 1% and log
+    above, so the methods near zero read as near zero and the rest keep apart.
+    The unscrubbed level is the dashed line named "No scrubbing", past a break
+    in the axis so that its height does not press the methods together.
+    """
+    base = points[points.strategy.eq(BASELINE_STRATEGY)].exposure_pct
+    points = points[points.strategy.ne(BASELINE_STRATEGY)]
+    if highlight not in set(points.strategy):
+        raise DataError(f"{highlight} is not among the drawn methods")
+    if names not in ("all", "highlight"):
+        raise ValueError('names must be "all" or "highlight"')
+    places = places or {}
+    for _, row in points.iterrows():
+        ours = row.strategy == highlight
+        if ours:
+            ax.plot(row.detection_pct, row.exposure_pct, "*", markersize=2.3 * style.marker_size, color=COLORS[2],
+                    markeredgecolor="white", markeredgewidth=0.5, zorder=5)  # fmt: skip
+        else:
+            ax.plot(row.detection_pct, row.exposure_pct, "o" if _masks(row.strategy) else "D",
+                    markersize=style.marker_size, markerfacecolor="white", markeredgecolor=REFERENCE_COLOR,
+                    markeredgewidth=1.0, zorder=3)  # fmt: skip
+        if names == "all" or ours:
+            dx, dy, align, *leader = places.get(row.strategy, (-8, 0, "right"))
+            line = {"arrowprops": dict(arrowstyle="-", color="0.7", lw=0.5, shrinkA=1, shrinkB=4)} if leader else {}
+            ax.annotate(
+                label(row.strategy, style), (row.detection_pct, row.exposure_pct), xytext=(dx, dy),
+                textcoords="offset points", ha=align, va="center", color=COLORS[2] if ours else "0.35",
+                fontsize=style.font_size - (1.5 if ours else 2.5), fontweight="bold" if ours else None, **line,
+            )  # fmt: skip
+    top = max(EXPOSURE_TOP, 1.4 * float(points.exposure_pct.max()))
+    level = float(base.iloc[0]) if not base.empty else None
+    ticks = [tick for tick in EXPOSURE_TICKS if tick <= top]
+    ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=(detection_from, 100.5))
+    if level is None or level <= top:
+        ax.set_yscale("function", functions=(_exposure_scale, _exposure_unscale))
+        ax.set_ylim(0, top if level is None else max(top, 1.2 * level))
+    else:
+        forward, inverse = _broken_scale(top, level)
+        ax.set_yscale("function", functions=(forward, inverse))
+        ax.set_ylim(0, float(inverse(forward(level) + EXPOSURE_HEADROOM)))
+        _axis_break(ax, inverse, _exposure_scale(top))
+    if level is not None:
+        ticks.append(level)
+        ax.axhline(level, zorder=1, **BASELINE_LINE)
+        ax.annotate(label(BASELINE_STRATEGY, style), (1, level), xycoords=("axes fraction", "data"),
+                    xytext=(-2, 1.5), textcoords="offset points", ha="right", va="bottom", color="0.35",
+                    fontsize=style.font_size - 2.5)  # fmt: skip
+    ax.yaxis.set_major_locator(FixedLocator(ticks))
+    ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" if tick != level else f"{tick:.0f}" for tick in ticks]))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.grid()
+    shape = dict(linestyle="none", markerfacecolor="white", markeredgecolor=REFERENCE_COLOR, markeredgewidth=1.0,
+                 markersize=style.marker_size)  # fmt: skip
+    # The highlight is named in red beside its star, so the legend only tells the grey shapes apart.
+    entries = {"Masking": Line2D([], [], marker="o", **shape), "Rewriting": Line2D([], [], marker="D", **shape)}
+    if style.legend:
+        _legend(ax, entries, style, None)
+    return entries
+
+
+def _masks(strategy):
+    return strategy in MASKING or strategy.endswith(MASKED_SUFFIX)
+
+
+def _exposure_scale(values):
+    """Linear to 1, log above, in decades."""
+    values = np.asarray(values, dtype=float)
+    return np.where(values <= 1, EXPOSURE_LINEAR * values, EXPOSURE_LINEAR + np.log10(np.maximum(values, 1)))
+
+
+def _exposure_unscale(scaled):
+    scaled = np.asarray(scaled, dtype=float)
+    return np.where(scaled <= EXPOSURE_LINEAR, scaled / EXPOSURE_LINEAR,
+                    10 ** (np.maximum(scaled, EXPOSURE_LINEAR) - EXPOSURE_LINEAR))  # fmt: skip
+
+
+def _broken_scale(top, level):
+    """The exposure scale to ``top``, then ``top`` to ``level`` squeezed into the gap, and on at that rate."""
+    start = float(_exposure_scale(top))
+    rate = EXPOSURE_GAP / (float(_exposure_scale(level)) - start)
+
+    def forward(values):
+        scaled = _exposure_scale(values)
+        return np.where(scaled <= start, scaled, start + (scaled - start) * rate)
+
+    def inverse(scaled):
+        scaled = np.asarray(scaled, dtype=float)
+        return _exposure_unscale(np.where(scaled <= start, scaled, start + (scaled - start) / rate))
+
+    return forward, inverse
+
+
+def _axis_break(ax, inverse, start):
+    """Two slashes across the y axis in the gap above ``start``, with the axis line cut between them."""
+    low, high = start + 0.25 * EXPOSURE_GAP, start + 0.75 * EXPOSURE_GAP
+    spine = ax.get_yaxis_transform()
+    ax.add_patch(Rectangle((-0.02, float(inverse(low))), 0.04, float(inverse(high) - inverse(low)),
+                           transform=spine, facecolor=ax.get_facecolor(), edgecolor="none", clip_on=False, zorder=3))
+    for edge in (low, high):
+        ax.plot([-0.018, 0.018], [float(inverse(edge - 0.04)), float(inverse(edge + 0.04))], transform=spine,
+                color="black", linewidth=0.6, clip_on=False, zorder=4)  # fmt: skip
 
 
 def _marks(ax, selected, bars, marker, color, style):

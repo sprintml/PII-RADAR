@@ -81,6 +81,31 @@ visuals:
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
     style: {labels: {reference: Other Methods}}
 
+  # The teaser's right panel, as informia_teaser_exposure: the share of all PII each
+  # model hands back verbatim. Every survivor counts (min_targets: 0), and only the
+  # star is named, since x is the left panel's.
+  extraction_teaser_exposure:
+    kind: exposure
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_final_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_lora_2x_masked_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    min_targets: 0
+    highlight: regen_final
+    names: highlight
+    places: {regen_final: [-8, 0, right]}
+    style:
+      legend: true
+      labels: {regen_final: ReGen (ours)}
+
   # The two halves of the extractability gain, as informia_unscrubbed_fn_attack and
   # informia_scrubbed_fn_attack: the unscrubbed model's verbatim rate on each
   # scrubber's surviving values, and the scrubbed model's on its own.
