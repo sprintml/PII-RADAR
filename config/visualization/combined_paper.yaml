@@ -18,12 +18,29 @@ visuals:
   combined_informia_extraction_regen:
     panels: [informia_regen_detection_relation, extraction_regen_gain_relation]
 
+  # The same for regen_ip_gurom.
+  combined_informia_extraction_regen_ip_gurom:
+    panels: [informia_regen_ip_gurom_detection_relation, extraction_regen_ip_gurom_gain_relation]
+
+  # The leftover PII of each scrubber attacked in the unscrubbed models (left)
+  # and in the scrubbed ones (right), on one y scale: the gap is the gain.
+  combined_informia_fn_attacks:
+    panels: [informia_unscrubbed_fn_attack, informia_scrubbed_fn_attack]
+    sharey: true
+    style: {height_in: 2.9, label_size: 11, legend_columns: 5}
+
+  # The same halves under extraction.
+  combined_extraction_fn_attacks:
+    panels: [extraction_unscrubbed_fn_attack, extraction_scrubbed_fn_attack]
+    sharey: true
+    style: {height_in: 2.9, label_size: 11, legend_columns: 5}
+
   # Every rewriter against its masked twin: InforMIA left, extraction right.
   combined_informia_extraction_masked_rewrite:
     panels: [informia_masked_rewrite_detection_relation, extraction_masked_rewrite_gain_relation]
 
   # Mask beside Rewrite per scrubber, each gain averaged over every PII type:
-  # MIA leakage gain left, extraction gain right.
+  # MIA leakage gain left, extractability gain right.
   # The same values as a booktabs table in the .tex beside the figure.
   combined_masked_rewrite_gain_bars:
     formats: [png, pdf, tex]

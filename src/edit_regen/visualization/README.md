@@ -47,10 +47,12 @@ producing repositories, so new files appear without a collection step.
 | `extraction_masked_rewrite_gain_relation` | the extraction twin of the masked-vs-rewrite visual |
 | `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint, one legend above both |
 | `informia_regen_detection_relation`, `extraction_regen_gain_relation` | ReGen (`regen_lora_2x`) coloured by PII type, the eight default treatments behind it in open grey |
-| `extraction_regen_ip_gurom_gain_relation` | the same extraction panel for the `regen_ip_gurom` revision, at the rates inferred in `mia_detection.yaml` |
+| `informia_regen_ip_gurom_detection_relation`, `extraction_regen_ip_gurom_gain_relation`, `combined_informia_extraction_regen_ip_gurom` | the same panels for the `regen_ip_gurom` revision, at the rates inferred in `mia_detection.yaml` |
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |
+| `informia_unscrubbed_fn_attack`, `informia_scrubbed_fn_attack`, `combined_informia_fn_attacks` | `kind: attack`: each scrubber's leftover PII attacked in the unscrubbed models and in its own scrubbed models, against its detection rate (a log-FNR axis labelled as detection), colour per PII type and shape per scrubber; the combined row shares one y scale (`sharey`) |
+| `extraction_unscrubbed_fn_attack`, `extraction_scrubbed_fn_attack`, `combined_extraction_fn_attacks` | the same under extraction: the verbatim rate of each scrubber's surviving values in the unscrubbed model and in its own |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
-| `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extraction gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
+| `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extractability gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
 
 ## Module map
 
@@ -108,7 +110,7 @@ selects the operating point; the axis label names none of it. `kind: bars`
 draws one bar per strategy and layer instead, from `totals`: within a draw both
 halves average over the PII types first and divide afterwards.
 
-**Extraction gain** is the share of a treatment's surviving values its model
+**Extractability gain** is the share of a treatment's surviving values its model
 hands back verbatim over the share the unscrubbed model hands back of the same
 values, matched value by value. Runs are one parquet file per model at one
 `epoch`; a cell needs `min_targets` prompted targets and at least one unscrubbed

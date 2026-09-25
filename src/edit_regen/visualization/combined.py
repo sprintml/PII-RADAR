@@ -31,8 +31,12 @@ class CombinedData:
         return tuple(stamp for part in self.parts.values() for stamp in part.watch_stamp())
 
 
-def plot(data, *, style=None, panels):
-    """``panels`` side by side, each from its own recipe entry, under one shared legend."""
+def plot(data, *, style=None, panels, sharey=False):
+    """``panels`` side by side, each from its own recipe entry, under one shared legend.
+
+    ``sharey`` puts every panel on the union of their y limits, for panels that
+    read one quantity; by default each keeps its own.
+    """
     style = style or PaperStyle(width_pt=760, height_in=2.5, label_size=12)
     entries, frames, table = {}, [], []
     with paper_style(style.dpi), rc(style):
@@ -45,6 +49,10 @@ def plot(data, *, style=None, panels):
                 entries.setdefault(text, handle)
             frames.append(part.data.assign(panel=name))
             table.extend(part.table)
+        if sharey:
+            lows, highs = zip(*(ax.get_ylim() for ax in axes))
+            for ax in axes:
+                ax.set_ylim(min(lows), max(highs))
         # At the axis labels' size: the row's legend is read at the distance they are.
         figure_legend(
             fig, list(entries.values()), list(entries), columns=style.legend_columns,

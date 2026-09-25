@@ -7,8 +7,10 @@ every treatment's leftover PII. Nothing is re-inferred. **Leakage gain** is the
 attack on a treatment's own models over the attack on the same leftover PII in
 the unscrubbed models: a treatment that removes most PII leaves a small,
 distinctive residue, and the gain is how much more exposed that residue is than
-with no scrubbing at all. The InforMIA family reads the same layout from its own
-catalog.
+with no scrubbing at all. ``kind: attack`` draws one half of that ratio itself
+against the detection rate: the unscrubbed models' attack on each scrubber's
+leftover PII, or the scrubbed models' attack on their own. The InforMIA family
+reads the same layout from its own catalog.
 """
 
 from __future__ import annotations
@@ -24,9 +26,11 @@ from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
 from .relation import (
     BASELINE_STRATEGY,
     CORPORA,
+    HALVES,
     REFERENCE,
     STRATEGY_ALIASES,
     TREATMENT,
+    attack_scores,
     bar_rows,
     bars,
     draw,
@@ -256,22 +260,53 @@ def totals(
     return pd.concat(parts, ignore_index=True)
 
 
+# The column of the pooled frame that holds each half.
+HALF_COLUMNS = dict(zip(HALVES, ("baseline", "mia")))
+
+
+def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_ORDER):
+    """One row per strategy and PII type: one half's pooled attack, its mean and SD over draws, and the rate.
+
+    The unscrubbed arm is always a row, at no detection: its models attacked on
+    all of their PII, the level both halves are read against.
+    """
+    if half not in HALVES:
+        raise ValueError(f"half must be one of {sorted(HALVES)}")
+    chosen = list(dict.fromkeys([*strategies, BASELINE_STRATEGY]))
+    frame = _cohort(data, csv, metric=metric, strategies=chosen, pii_types=pii_types)
+    scores = (
+        frame.groupby(["corpus", "strategy", "pii_type"], sort=False)[HALF_COLUMNS[half]]
+        .agg(score="mean", score_sd="std")
+        .reset_index()
+        .assign(metric=metric, layer=TREATMENT)
+    )
+    # In the order named: a scrubber's shape is its place in the list.
+    scores = scores.sort_values("strategy", key=lambda s: s.map(chosen.index), kind="stable", ignore_index=True)
+    return with_detection(scores, data.detection())
+
+
 def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **options):
-    """Detection rate against leakage gain, or with ``kind: bars`` the gain of ``totals`` as bars.
+    """Detection rate against leakage gain, with ``kind: bars`` the gain of ``totals`` as bars,
+    or with ``kind: attack`` one half of the gain itself.
 
     Bars pair ``strategies`` with ``reference_strategies`` by position. Error
     bars are ``error_scale`` SDs over draws, not confidence intervals.
     """
     if not np.isfinite(error_scale) or error_scale < 0:
         raise ValueError("error_scale must be finite and nonnegative")
-    if kind not in ("relation", "bars"):
-        raise ValueError("kind must be relation or bars")
-    frame = (points if kind == "relation" else totals)(data, **options)
+    builders = {"relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores)}
+    if kind not in builders:
+        raise ValueError(f"kind must be one of {sorted(builders)}")
+    build, drawer = builders[kind]
+    frame = build(data, **options)
     style = style or PaperStyle(legend="inside")
+    if kind == "attack":
+        ylabel = f"MIA on {options['half'].title()} (%)"
+    else:
+        ylabel = "MIA Leakage Gain"
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = (draw if kind == "relation" else bars)(ax, frame, style, ylabel="MIA Leakage Gain",
-                                                         error_scale=error_scale)  # fmt: skip
-    table = [] if kind == "relation" else [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))]
+        entries = drawer(ax, frame, style, ylabel=ylabel, error_scale=error_scale)
+    table = [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))] if kind == "bars" else []
     return PaperPlot(ax.figure, [ax], frame, entries, style, table)

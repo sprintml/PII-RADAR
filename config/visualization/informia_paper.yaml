@@ -38,6 +38,35 @@ visuals:
                            openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {labels: {reference: Other Methods}}
 
+  # The same for the regen_ip_gurom revision, the IP fine-tune of regen_lora_2x.
+  informia_regen_ip_gurom_detection_relation:
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [regen_ip_gurom]
+    reference_strategies: [openpipe, piiranha, presidio, privacy_filter,
+                           openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    style: {labels: {reference: Other Methods}}
+
+  # The two halves of the leakage gain against each scrubber's detection rate: the
+  # unscrubbed models attacked on each scrubber's leftover PII, and the
+  # scrubbed models attacked on their own; x is the FNR on a log scale, labelled
+  # as the detection rate. The star is the unscrubbed models attacked on all of their PII. The halves of combined_informia_fn_attacks.
+  informia_unscrubbed_fn_attack:
+    kind: attack
+    half: unscrubbed
+    style: {width_pt: 400, height_in: 3.4, label_size: 10, legend: true, legend_columns: 4}
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b, regen_lora_2x]
+
+  informia_scrubbed_fn_attack:
+    kind: attack
+    half: scrubbed
+    style: {width_pt: 400, height_in: 3.4, label_size: 10, legend: true, legend_columns: 4}
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b, regen_lora_2x]
+
   # Every rewriter against its masked twin, which masks the spans the rewriter
   # detected instead of rewriting them (OpenPipe's is its scrub) and so is read
   # at the rewriter's detection rate. Colour is the kind of model; the PII

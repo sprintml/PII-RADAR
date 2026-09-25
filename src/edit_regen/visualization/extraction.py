@@ -1,13 +1,15 @@
-"""Extraction visuals: PII detection rate against extraction gain, from pii_masker's attack records.
+"""Extraction visuals: PII detection rate against extractability gain, from pii_masker's attack records.
 
 The input boundary is that project's parquet dump: one row per prompted PII
 target per checkpoint, carrying whether the value stood in the model's training
 text (``pii_in_training``) and whether the continuation reproduced it verbatim
-(``normalized_extraction``). Nothing is re-inferred. **Extraction gain** is the
+(``normalized_extraction``). Nothing is re-inferred. **Extractability gain** is the
 share of a treatment's surviving values its model hands back verbatim over the
 share the unscrubbed model hands back of the *same* values, matched value by
-value because the corpus shares values across people. Counts come from single
-runs, so the figure carries no error bars.
+value because the corpus shares values across people. ``kind: attack`` draws
+either share itself against the detection rate: the unscrubbed model's on each
+scrubber's survivors, or the scrubbed model's on its own. Counts come from
+single runs, so the figure carries no error bars.
 """
 
 from __future__ import annotations
@@ -20,9 +22,11 @@ import pandas as pd
 from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
 from .relation import (
     BASELINE_STRATEGY,
+    HALVES,
     REFERENCE,
     STRATEGY_ALIASES,
     TREATMENT,
+    attack_scores,
     bar_rows,
     bars,
     draw,
@@ -138,7 +142,7 @@ def points(
     pii_types=PII_ORDER,
     min_targets=MIN_TARGETS,
 ):
-    """One row per layer, strategy and PII type: the extraction gain, its counts and the detection rate.
+    """One row per layer, strategy and PII type: the extractability gain, its counts and the detection rate.
 
     ``runs`` are the treatment layer's parquet files, one model each, among them
     the unscrubbed run every gain divides by; ``reference_runs`` are the
@@ -202,16 +206,43 @@ def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
     return pd.DataFrame(rows)
 
 
+def attacks(data, *, runs, half, epoch=EPOCH, pii_types=PII_ORDER, min_targets=MIN_TARGETS):
+    """One row per strategy and PII type: one half of the gain as a verbatim extraction rate, and the rate.
+
+    The scrubbed half is the share of a treatment's survivors its model hands
+    back, the unscrubbed half the share the unscrubbed model hands back of those
+    same values; the unscrubbed run's own row, at no detection, is both.
+    """
+    if half not in HALVES:
+        raise ValueError(f"half must be one of {sorted(HALVES)}")
+    frame, corpus, verbatim = _load(data, runs, (), epoch=epoch, pii_types=pii_types)
+    rows = []
+    for (strategy, pii_type), group in frame.groupby(["scrubber", "pii_type"], sort=False):
+        survivors = group[group[SURVIVOR]]
+        paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
+        matched = ~np.isnan(paired)
+        own = survivors[VERBATIM].to_numpy(dtype=float)[matched]
+        drawable = len(group) >= min_targets and matched.any()
+        score = (own if half == "scrubbed" else paired[matched]).mean() if drawable else np.nan
+        rows.append({"corpus": corpus, "strategy": strategy, "pii_type": pii_type, "layer": TREATMENT,
+                     "survivors": int(matched.sum()), "score": 100 * score, "score_sd": np.nan})  # fmt: skip
+    return with_detection(pd.DataFrame(rows), data.detection())
+
+
 def plot(data, *, style=None, ax=None, kind="relation", **options):
-    """Detection rate against extraction gain, on a log axis by default since the gain is a ratio,
-    or with ``kind: bars`` the gain of ``totals`` as bars, ``runs`` paired with ``reference_runs`` by position."""
-    if kind not in ("relation", "bars"):
-        raise ValueError("kind must be relation or bars")
-    frame = (points if kind == "relation" else totals)(data, **options)
+    """Detection rate against extractability gain, on a log axis by default since the gain is a ratio,
+    with ``kind: bars`` the gain of ``totals`` as bars, ``runs`` paired with ``reference_runs`` by position,
+    or with ``kind: attack`` one half of the gain itself."""
+    builders = {"relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores)}
+    if kind not in builders:
+        raise ValueError(f"kind must be one of {sorted(builders)}")
+    build, drawer = builders[kind]
+    frame = build(data, **options)
     style = style or PaperStyle(width_pt=260, yscale="log", legend="inside")
+    ylabel = f"Extraction on {options['half'].title()} (%)" if kind == "attack" else "Extractability Gain"
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        entries = (draw if kind == "relation" else bars)(ax, frame, style, ylabel="Extraction Gain")
-    table = [] if kind == "relation" else [(ax.get_ylabel(), bar_rows(frame, style))]
+        entries = drawer(ax, frame, style, ylabel=ylabel)
+    table = [(ax.get_ylabel(), bar_rows(frame, style))] if kind == "bars" else []
     return PaperPlot(ax.figure, [ax], frame, entries, style, table)

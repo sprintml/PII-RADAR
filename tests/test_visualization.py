@@ -544,10 +544,27 @@ def test_reference_runs_share_the_denominator_and_the_layers_stay_apart(
     (ax,) = plot.axes
     # OpenPipe's phones have no denominator, so the only drawn treatment series is e-mail.
     assert list(plot.legend) == ["Email", "Reference", "No scrubbing"]
-    assert ax.get_yscale() == "log" and ax.get_ylabel() == "Extraction Gain"
+    assert ax.get_yscale() == "log" and ax.get_ylabel() == "Extractability Gain"
     labels = [tick.get_text() for tick in ax.get_yticklabels() if tick.get_text()]
     assert labels and all(label in {"0.5", "0.7", "1", "1.5", "2", "3", "5", "7"} for label in labels)
     assert ax.get_legend() is not None and ax.get_legend().get_title().get_text() == ""
+    plot.close()
+
+
+def test_an_extraction_attack_panel_draws_either_share_on_the_treatments_survivors(extraction_inputs):
+    data = extraction.ExtractionData(extraction_inputs["catalog"])
+    options = dict(runs=extraction_inputs["runs"], pii_types=PII, min_targets=1)
+    halves = {half: extraction.attacks(data, half=half, **options).set_index(["strategy", "pii_type"]).score
+              for half in ("unscrubbed", "scrubbed")}  # fmt: skip
+    # openpipe keeps five e-mails and hands back three; the unscrubbed run hands back two of those five.
+    assert halves["scrubbed"][("openpipe", "email")] == pytest.approx(60)
+    assert halves["unscrubbed"][("openpipe", "email")] == pytest.approx(40)
+    # Its surviving phones are ones the unscrubbed run never hands back: 0%, not undefined.
+    assert halves["unscrubbed"][("openpipe", "phone_number")] == 0
+    # The unscrubbed run is its own survivor set, the same share in both halves.
+    assert halves["scrubbed"][("scenario0", "email")] == halves["unscrubbed"][("scenario0", "email")] == 20
+    plot = extraction.plot(data, kind="attack", half="scrubbed", style=PaperStyle(dpi=72), **options)
+    assert plot.axes[0].get_ylabel() == "Extraction on Scrubbed (%)" and plot.axes[0].get_xscale() == "log"
     plot.close()
 
 
@@ -599,6 +616,38 @@ def test_a_combined_row_draws_both_families_under_one_legend(mia_inputs, extract
     assert plot.figure.legends[0].texts[0].get_fontsize() == 12
     assert [ax.get_yscale() for ax in plot.axes] == ["linear", "log"]
     assert list(dict.fromkeys(plot.data.panel)) == panels
+    plot.close()
+
+
+def test_an_attack_panel_draws_either_half_of_the_gain_itself(mia_inputs, monkeypatch):
+    data = mia.MIAData(mia_inputs["catalog"])
+    options = dict(csv="live/scrub_raw.csv", strategies=["openpipe", "privasis"], pii_types=PII)
+    halves = {half: mia.attacks(data, half=half, **options).set_index(["strategy", "pii_type"])
+              for half in ("unscrubbed", "scrubbed")}  # fmt: skip
+    # The unscrubbed half is the gain's denominator, the scrubbed half its numerator, both pooled per draw.
+    assert np.isclose(halves["unscrubbed"].loc[("openpipe", "phone_number"), "score"], 7.5)
+    assert np.isclose(halves["scrubbed"].loc[("openpipe", "phone_number"), "score"], 14)
+    # The unscrubbed arm is always drawn, the same attack in both halves, at no detection.
+    for frame in halves.values():
+        base = frame.loc[("scenario0", "email")]
+        assert np.isclose(base.score, 14) and base.detection_pct == 0
+    with pytest.raises(ValueError, match="half"):
+        mia.attacks(data, half="both", **options)
+    recipe = yaml.safe_load(mia_inputs["recipe"].read_text())
+    recipe["visuals"].update({f"mia_{half}_fn_attack": {"kind": "attack", "half": half, **options}
+                              for half in ("unscrubbed", "scrubbed")})  # fmt: skip
+    mia_inputs["recipe"].write_text(yaml.safe_dump(recipe))
+    monkeypatch.setitem(FAMILIES, "mia", replace(FAMILIES["mia"], recipe=mia_inputs["recipe"],
+                                                  catalog=mia_inputs["catalog"]))  # fmt: skip
+    plot = combined.plot(combined.CombinedData(), style=PaperStyle(width_pt=700, dpi=72),
+                         panels=["mia_unscrubbed_fn_attack", "mia_scrubbed_fn_attack"], sharey=True)  # fmt: skip
+    # One y scale for the two halves, the detection rate on x, and a shape per scrubber in the legend.
+    assert plot.axes[0].get_ylim() == plot.axes[1].get_ylim()
+    assert [ax.get_xlabel() for ax in plot.axes] == ["PII Detection Rate (%)"] * 2
+    assert [ax.get_xscale() for ax in plot.axes] == ["log", "log"]
+    assert [ax.get_ylabel() for ax in plot.axes] == ["MIA on Unscrubbed (%)", "MIA on Scrubbed (%)"]
+    texts = [text.get_text() for text in plot.figure.legends[0].texts]
+    assert texts == ["Email", "Phone Number", "OpenPipe Mask", "Privasis Cleaner", "No scrubbing (all PII)"]
     plot.close()
 
 

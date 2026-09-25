@@ -7,7 +7,8 @@ scenario0 itself is that line and is not drawn. A visual has a treatment layer
 and may have a reference layer read against it. With ``color_by: series`` the
 PII types are the colours and the reference sits behind in open grey; with
 ``color_by: layer`` the two layers are the colours and the PII types are told
-apart by marker shape.
+apart by marker shape. ``attack_scores`` draws an attack score itself instead,
+on a log-FNR axis labelled as the detection rate, one marker per scrubber.
 """
 
 from __future__ import annotations
@@ -45,6 +46,13 @@ BASELINE_LINE = dict(color="0.55", linewidth=0.8, linestyle=(0, (4, 3)))
 # The 1-1.5-2-3-5-7 levels of a decade: a ratio axis spans less than one, where
 # matplotlib's decade ticks name none of the levels a reader reads a ratio off.
 LOG_LEVELS = (1, 1.5, 2, 3, 5, 7)
+# The two halves of a gain an attack panel draws: the unscrubbed models attacked on
+# a scrubber's leftover PII (the denominator), and the scrubbed models on their own.
+HALVES = ("unscrubbed", "scrubbed")
+# One shape per scrubber of an attack panel, in the order named; the unscrubbed arm is the star.
+STRATEGY_MARKERS = (*MARKERS, "P", "h", "p", "X")
+# Detection rates labelled on the log-FNR axis: even steps of FNR, read as detection.
+DETECTION_TICKS = (0, 50, 80, 90, 95, 98, 99)
 LABELS = {
     **PII_LABELS,
     BASELINE_STRATEGY: "No scrubbing",
@@ -281,6 +289,62 @@ def bars(ax, totals, style, *, ylabel, error_scale=0.0):
                   ncol=style.legend_columns or 1)  # fmt: skip
     elif style.legend:
         figure_legend(ax.figure, list(entries.values()), list(entries), columns=style.legend_columns)
+    return entries
+
+
+def attack_scores(ax, scores, style, *, ylabel, error_scale=0.0):
+    """Draw the detection rate against the attack score, colour per PII type and shape per scrubber.
+
+    ``scores`` has one row per strategy and PII type with ``detection_pct``,
+    ``score`` and ``score_sd``; the unscrubbed arm is a filled star at no
+    detection. The axis is the FNR on a log scale, reversed and labelled as the
+    detection rate, so the scrubbers crowded at 95-99% are told apart. A row
+    without a detection rate is not drawn. Returns the legend.
+    """
+    shown = scores.dropna(subset=["detection_pct", "score"])
+    strategies = [s for s in dict.fromkeys(shown.strategy) if s != BASELINE_STRATEGY]
+    if not strategies:
+        raise DataError("No drawable point: every selected scrubber lacks a score or a detection rate")
+    if len(strategies) > len(STRATEGY_MARKERS):
+        raise DataError(f"An attack panel tells at most {len(STRATEGY_MARKERS)} scrubbers apart by shape")
+    shapes = {**dict(zip(strategies, STRATEGY_MARKERS)), BASELINE_STRATEGY: "*"}
+    known = [pii for pii in PII_ORDER if pii in set(shown.pii_type)]
+    entries = {}
+    for i, pii in enumerate(known + sorted(set(shown.pii_type) - set(known))):
+        color = style.colors.get(pii, COLORS[i])
+        entries[label(pii, style)] = Line2D([], [], linestyle="none", marker="s", color=color,
+                                            markersize=style.marker_size)  # fmt: skip
+        for strategy, shape in shapes.items():
+            row = shown[shown.pii_type.eq(pii) & shown.strategy.eq(strategy)]
+            if row.empty:
+                continue
+            base = strategy == BASELINE_STRATEGY
+            # Open shapes, so that neighbours overlap legibly; lines are drawn as they are.
+            filled = base or shape in ("x", "+")
+            ax.errorbar(
+                100 - row.detection_pct, row.score, yerr=error_scale * row.score_sd.fillna(0), fmt=shape,
+                linestyle="none", capsize=0, markersize=style.marker_size * (1.8 if base else 1), color=color,
+                markerfacecolor=color if filled else "none", zorder=4 if base else 3,
+            )  # fmt: skip
+    for strategy, shape in shapes.items():
+        base = strategy == BASELINE_STRATEGY
+        entries[label(strategy, style) + (" (all PII)" if base else "")] = Line2D(
+            [], [], linestyle="none", marker=shape, color=INK, markerfacecolor=INK if base or shape in ("x", "+")
+            else "none", markersize=style.marker_size * (1.8 if base else 1),
+        )  # fmt: skip
+    reach = error_scale * shown.score_sd.fillna(0)
+    low, high = float((shown.score - reach).min()), float((shown.score + reach).max())
+    padding = max(1.0, 0.06 * (high - low))
+    fnr = 100 - shown.detection_pct
+    ax.set_xscale("log")
+    ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=(fnr.max() * 1.18, fnr.min() / 1.18),
+           ylim=(max(0.0, low - padding), high + padding))  # fmt: skip
+    ax.xaxis.set_major_locator(FixedLocator([100 - tick for tick in DETECTION_TICKS]))
+    ax.xaxis.set_major_formatter(FixedFormatter([f"{tick:g}" for tick in DETECTION_TICKS]))
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.grid()
+    if style.legend:
+        _legend(ax, entries, style, None)
     return entries
 
 
