@@ -155,6 +155,13 @@ RELEASES: dict[str, Release] = {
             description="rank-64 LoRA trained from scratch on the full mixture plus the 100k IP-inserted"
             " templates, copy 0.1 and edit 2.0, cosine at 1e-4",
         ),
+        Release(
+            revision="regen_new_better",
+            run="new_ip_regen",
+            description="final_regen's recipe on the IP templates rebuilt 2026-09-25: the address stands"
+            " unlabelled in front of a random word at least five words clear of other PII, not under"
+            " an `IP:` label beside a slot; 93.3k documents, the 5.3k templates with no such word skipped",
+        ),
     )
 }
 
