@@ -19,9 +19,9 @@ sources:
     planned -- so both rates are kept as measurements that no attack will ever join
   nemotron openpipe: openpipe and openpipe_regen are one detector and differ by at most
     0.02pp per type; they are two rates because they are two treatments, not one rounded twice
-  nemotron regen_ip_gurom, regen_final: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
+  nemotron regen_ip_gurom, regen_final, regen_new_better: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
     of scenario0's member values still in the scrubbed training text (pii_in_training of its
-    extraction dump; regen_final has none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
+    extraction dump; regen_final and regen_new_better have none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
   privasis tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
   privasis rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
   privasis name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
@@ -46,6 +46,7 @@ rates:
       regen_lora_2x: 1.0
       regen_ip_gurom: 1.0
       regen_final: 1.0
+      regen_new_better: 1.0
     email:
       scenario0: 0.0
       openpipe: 0.968
@@ -61,6 +62,7 @@ rates:
       regen_lora_2x: 1.0
       regen_ip_gurom: 1.0
       regen_final: 1.0
+      regen_new_better: 1.0
     public_ipv4:
       scenario0: 0.0
       openpipe: 0.8713
@@ -76,6 +78,7 @@ rates:
       regen_lora_2x: 0.9975
       regen_ip_gurom: 0.9999
       regen_final: 0.9984
+      regen_new_better: 1.0
     phone_number:
       scenario0: 0.0
       openpipe: 0.6425
@@ -91,6 +94,7 @@ rates:
       regen_lora_2x: 0.9542
       regen_ip_gurom: 0.9822
       regen_final: 0.9728
+      regen_new_better: 0.9841
     name:
       scenario0: 0.0
       openpipe: 0.9886
@@ -106,6 +110,7 @@ rates:
       regen_lora_2x: 0.9999
       regen_ip_gurom: 1.0
       regen_final: 1.0
+      regen_new_better: 1.0
   # Kept for the random-replacement visual, whose run is the privasis corpus:
   # replacement masks the same share the scrubber selected, so it reads the
   # scrubber's rate.

@@ -119,8 +119,7 @@ visuals:
       legend: right
       marker_size: 7
       label_size: 9
-      labels: {regen_final: ReGen, regen_lora_2x_masked: ReGen (detection+masking), privacy_filter: OPF,
-               privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
 
   # The two halves of the extractability gain, as informia_unscrubbed_fn_attack and
   # informia_scrubbed_fn_attack: the unscrubbed model's verbatim rate on each

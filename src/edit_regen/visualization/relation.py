@@ -88,13 +88,17 @@ LABELS = {
     "privasis": "Privasis Cleaner",
     "privasis_cleaner_4b": "Privasis Cleaner 4B",
     "anonymizer_4b": "Anonymizer 4B",
-    "regen_lora_2x": "ReGen",
 }
 
 
 def label(value, style=None):
+    """A value's name in a figure: the style's, then ``LABELS``, then any ReGen revision as ours."""
     value = str(value)
-    return (style.labels if style else {}).get(value, LABELS.get(value, value))
+    if value.startswith("regen_"):
+        default = "Ours (detection+masking)" if value.endswith("_masked") else "Ours"
+    else:
+        default = LABELS.get(value, value)
+    return (style.labels if style else {}).get(value, default)
 
 
 def parse_detection_rates(raw):
@@ -463,6 +467,9 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
         methods = {text: name for text, name in sorted(unnamed.items(), key=lambda item: item[0].casefold())
                    if _masks(name) == masks}
         if methods:
+            if entries:  # a blank row between the kinds
+                entries[" "] = heading
+                entries["  "] = heading
             entries[kind] = heading
             entries.update({text: Line2D([], [], **_exposure_marker(name, colors.get(name, REFERENCE_COLOR), style))
                             for text, name in methods.items()})  # fmt: skip
@@ -586,7 +593,7 @@ def _legend(ax, entries, style, heading):
     if style.legend == "right":
         legend = ax.figure.legend(
             handles, labels, loc="outside right center", ncol=style.legend_columns or 1, title=heading,
-            frameon=False, handletextpad=0.3, labelspacing=0.35,
+            frameon=False, handletextpad=0.3, labelspacing=0.35, borderaxespad=1.0, borderpad=0.1
         )  # fmt: skip
     elif style.legend == "inside":
         legend = ax.legend(

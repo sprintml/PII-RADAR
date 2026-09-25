@@ -56,29 +56,38 @@ visuals:
                            openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {labels: {reference: Other Methods}}
 
+  # The same for regen_new_better.
+  informia_regen_new_better_detection_relation:
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [regen_new_better]
+    reference_strategies: [openpipe, piiranha, presidio, privacy_filter,
+                           openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    style: {labels: {reference: Other Methods}}
+
   # The teaser's left panel: one point per method, its detection rate against the
-  # share of all PII its scrubbed models' attack reaches, regen_final a red star and
+  # share of all PII its scrubbed models' attack reaches, regen_new_better a red star and
   # ReGen's masked twin one more masking method; x from 70%, y linear to 1% and log
   # above. Each name's offset from its point is [dx, dy, align(, leader)] in points.
   informia_teaser_exposure:
     kind: exposure
     csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
-    strategies: [regen_final, regen_lora_2x_masked, openpipe, piiranha, presidio, privacy_filter,
+    strategies: [regen_new_better, regen_lora_2x_masked, openpipe, piiranha, presidio, privacy_filter,
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
-    highlight: regen_final
+    highlight: regen_new_better
     # ReGen and its detector are named beside their points, every other method in the legend.
     names: [regen_lora_2x_masked]
     frontier_without: [regen_lora_2x_masked]
     places:
-      regen_final: [-11, 0, right]
+      regen_new_better: [-11, 0, right]
     style:
       width_pt: 340
       height_in: 2.3
       legend: right
       marker_size: 7
       label_size: 9
-      labels: {regen_final: ReGen, regen_lora_2x_masked: ReGen (detection+masking), privacy_filter: OPF,
-               privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
+
 
   # The two halves of the leakage gain against each scrubber's detection rate: the
   # unscrubbed models attacked on each scrubber's leftover PII, and the

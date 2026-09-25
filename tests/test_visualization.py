@@ -683,7 +683,7 @@ def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_m
                     style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
     assert [text.get_text() for text in plot.axes[0].texts] == ["Anonymizer 4B", "No scrubbing"]
     # The methods named nowhere else are in the legend under their kind, each in its tool's colour.
-    assert list(plot.legend) == ["Masking", "anonymizer_4b_masked", "OpenPipe Mask", "Rewriting", "Privasis Cleaner"]
+    assert list(plot.legend) == ["Masking", "anonymizer_4b_masked", "OpenPipe Mask", " ", "Rewriting", "Privasis Cleaner"]
     assert plot.legend["OpenPipe Mask"].get_markerfacecolor() == "#0072B2"
     plot.close()
     plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names=["openpipe"],
