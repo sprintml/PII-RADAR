@@ -66,21 +66,18 @@ visuals:
     strategies: [regen_final, regen_lora_2x_masked, openpipe, piiranha, presidio, privacy_filter,
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     highlight: regen_final
+    # ReGen and its detector are named beside their points, every other method in the legend.
+    names: [regen_lora_2x_masked]
+    frontier_without: [regen_lora_2x_masked]
     places:
-      regen_final: [-8, 0, right]
-      anonymizer_4b: [6, 0, left]
-      openpipe: [18, 9, left, leader]
-      privasis: [6, -1, left]
-      presidio: [-6, -34, left, leader]
-      privasis_cleaner_4b: [34, 8, left, leader]
-      privacy_filter: [-3, 8, left]
-      piiranha: [6, -22, left, leader]
-      openpipe_regen: [6, -9, left]
+      regen_final: [-11, 0, right]
     style:
-      legend: true
-      legend_columns: 3
+      width_pt: 340
+      height_in: 2.3
+      legend: right
+      marker_size: 7
       label_size: 9
-      labels: {regen_final: ReGen (ours), regen_lora_2x_masked: ReGen Detector, privacy_filter: OPF,
+      labels: {regen_final: ReGen, regen_lora_2x_masked: ReGen (detection+masking), privacy_filter: OPF,
                privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
 
   # The two halves of the leakage gain against each scrubber's detection rate: the

@@ -23,6 +23,7 @@ import yaml
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator, NullFormatter, NullLocator
+from matplotlib.transforms import ScaledTranslation
 
 from .paper import DataError
 from .style import COLORS, INK, MARKERS, PII_LABELS, PII_ORDER
@@ -59,11 +60,19 @@ MASKING = ("openpipe", "piiranha", "presidio", "privacy_filter")
 # symlog with linscale 0.7. The methods take the axis to EXPOSURE_TOP at least; the unscrubbed
 # level sits EXPOSURE_GAP decades above that, past a break, and the axis ends EXPOSURE_HEADROOM above it.
 EXPOSURE_LINEAR = 0.7 / 0.9
-EXPOSURE_TICKS = (0, 0.25, 0.5, 0.75, 1, 2, 3, 5, 10)
+EXPOSURE_TICKS = (0, 0.5, 1, 2, 5, 10)
 EXPOSURE_TOP = 11
 EXPOSURE_GAP, EXPOSURE_HEADROOM = 0.3, 0.2
 # The options of an exposure panel that its drawer takes rather than its data.
-EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from")
+EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from", "frontier_without")
+# An exposure panel's colour per method, a tool's masking and rewriting alike; `style.colors` overrides
+# it, a method in neither is grey. Drawn at EXPOSURE_ALPHA, so the solid star stays in front.
+EXPOSURE_COLORS = {
+    "regen_lora_2x_masked": "#F28E9E", "privacy_filter": "#009E73", "openpipe": "#0072B2", "openpipe_regen": "#0072B2",
+    "piiranha": "#8E6BBE", "presidio": "#7F7F7F", "anonymizer_4b": "#8C564B", "privasis": "#F2C12E",
+    "privasis_cleaner_4b": "#B07D00",
+}  # fmt: skip
+EXPOSURE_ALPHA = 0.75
 # Detection rates labelled on the log-FNR axis: even steps of FNR, read as detection.
 DETECTION_TICKS = (0, 50, 80, 90, 95, 98, 99)
 LABELS = {
@@ -381,41 +390,46 @@ def exposures(scores):
     )  # fmt: skip
 
 
-def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, detection_from=70):
+def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, detection_from=70,
+             frontier_without=None):
     """Draw each method's detection rate against its exposure, ``highlight`` a red star named in red.
 
-    The others are open grey circles (masking) or diamonds (rewriting), named
-    beside their points when ``names`` is "all" and only the star when it is
-    "highlight". ``places`` sets a name's offset from its point in points,
-    ``[dx, dy, align]``, with a fourth item ``leader`` for a line to it; an
-    unnamed method is named on its left. The y axis is linear to 1% and log
+    The others are filled circles (masking) or diamonds (rewriting) in their
+    ``EXPOSURE_COLORS``. A method is named in its colour beside its point when
+    ``names`` is "all" or lists it, and in the legend otherwise, under its kind;
+    "highlight" names only the star. ``places`` sets a name's offset from its
+    point in points, ``[dx, dy, align]``, with a fourth item ``leader`` for a
+    line to it; a method not placed is named on its left. The y axis is linear to 1% and log
     above, so the methods near zero read as near zero and the rest keep apart.
     The unscrubbed level is the dashed line named "No scrubbing", past a break
-    in the axis so that its height does not press the methods together.
+    in the axis so that its height does not press the methods together. With
+    ``frontier_without`` the prior methods (all but the highlight and those
+    listed) get their Pareto frontier, the region it dominates shaded.
     """
     base = points[points.strategy.eq(BASELINE_STRATEGY)].exposure_pct
     points = points[points.strategy.ne(BASELINE_STRATEGY)]
     if highlight not in set(points.strategy):
         raise DataError(f"{highlight} is not among the drawn methods")
-    if names not in ("all", "highlight"):
-        raise ValueError('names must be "all" or "highlight"')
+    if isinstance(names, str) and names not in ("all", "highlight"):
+        raise ValueError('names must be "all", "highlight" or a list of methods')
+    named = set(points.strategy) if names == "all" else set() if names == "highlight" else set(names)
     places = places or {}
+    colors = {**EXPOSURE_COLORS, **style.colors}
     for _, row in points.iterrows():
         ours = row.strategy == highlight
+        color = COLORS[2] if ours else colors.get(row.strategy, REFERENCE_COLOR)
         if ours:
-            ax.plot(row.detection_pct, row.exposure_pct, "*", markersize=2.3 * style.marker_size, color=COLORS[2],
+            ax.plot(row.detection_pct, row.exposure_pct, "*", markersize=2.3 * style.marker_size, color=color,
                     markeredgecolor="white", markeredgewidth=0.5, zorder=5)  # fmt: skip
         else:
-            ax.plot(row.detection_pct, row.exposure_pct, "o" if _masks(row.strategy) else "D",
-                    markersize=style.marker_size, markerfacecolor="white", markeredgecolor=REFERENCE_COLOR,
-                    markeredgewidth=1.0, zorder=3)  # fmt: skip
-        if names == "all" or ours:
+            ax.plot(row.detection_pct, row.exposure_pct, **_exposure_marker(row.strategy, color, style))
+        if ours or row.strategy in named:
             dx, dy, align, *leader = places.get(row.strategy, (-8, 0, "right"))
             line = {"arrowprops": dict(arrowstyle="-", color="0.7", lw=0.5, shrinkA=1, shrinkB=4)} if leader else {}
             ax.annotate(
                 label(row.strategy, style), (row.detection_pct, row.exposure_pct), xytext=(dx, dy),
-                textcoords="offset points", ha=align, va="center", color=COLORS[2] if ours else "0.35",
-                fontsize=style.font_size - (1.5 if ours else 2.5), fontweight="bold" if ours else None, **line,
+                textcoords="offset points", ha=align, va="center", color=color, fontweight="bold",
+                fontsize=style.font_size - (0 if ours else 2.5), **line,
             )  # fmt: skip
     top = max(EXPOSURE_TOP, 1.4 * float(points.exposure_pct.max()))
     level = float(base.iloc[0]) if not base.empty else None
@@ -429,6 +443,9 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
         ax.set_yscale("function", functions=(forward, inverse))
         ax.set_ylim(0, float(inverse(forward(level) + EXPOSURE_HEADROOM)))
         _axis_break(ax, inverse, _exposure_scale(top))
+    if frontier_without is not None:
+        prior = points[~points.strategy.isin([highlight, *frontier_without])]
+        _frontier(ax, prior, level if level is not None else top, detection_from, style)
     if level is not None:
         ticks.append(level)
         ax.axhline(level, zorder=1, **BASELINE_LINE)
@@ -439,13 +456,45 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
     ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" if tick != level else f"{tick:.0f}" for tick in ticks]))
     ax.yaxis.set_minor_locator(NullLocator())
     ax.grid()
-    shape = dict(linestyle="none", markerfacecolor="white", markeredgecolor=REFERENCE_COLOR, markeredgewidth=1.0,
-                 markersize=style.marker_size)  # fmt: skip
-    # The highlight is named in red beside its star, so the legend only tells the grey shapes apart.
-    entries = {"Masking": Line2D([], [], marker="o", **shape), "Rewriting": Line2D([], [], marker="D", **shape)}
-    if style.legend:
-        _legend(ax, entries, style, None)
+    # The methods named beside no point, each kind under its heading, by name.
+    entries, heading = {}, Line2D([], [], linestyle="none")
+    unnamed = {label(name, style): name for name in points.strategy if name != highlight and name not in named}
+    for kind, masks in (("Masking", True), ("Rewriting", False)):
+        methods = {text: name for text, name in sorted(unnamed.items(), key=lambda item: item[0].casefold())
+                   if _masks(name) == masks}
+        if methods:
+            entries[kind] = heading
+            entries.update({text: Line2D([], [], **_exposure_marker(name, colors.get(name, REFERENCE_COLOR), style))
+                            for text, name in methods.items()})  # fmt: skip
+    if style.legend and entries:
+        legend = _legend(ax, entries, style, None)
+        for text in legend.get_texts():
+            if text.get_text() in ("Masking", "Rewriting"):
+                text.set_fontweight("bold")
     return entries
+
+
+def _frontier(ax, prior, top, left, style):
+    """The staircase no prior method gets past on both axes, from the left edge up to ``top``, shaded above."""
+    front, best = [], np.inf
+    for _, row in prior.sort_values("detection_pct", ascending=False).iterrows():
+        if row.exposure_pct < best:
+            best = row.exposure_pct
+            front.append((row.detection_pct, row.exposure_pct))
+    front.sort()
+    xs, ys = [left], [front[0][1]]
+    for i, (x, _) in enumerate(front):
+        xs += [x, x]
+        ys += [front[i][1], front[i + 1][1] if i + 1 < len(front) else top]
+    ax.plot(xs, ys, color="0.45", linewidth=1.0, linestyle=(0, (3, 2)), zorder=2)
+    ax.fill_between(xs, ys, top, color="0.88", linewidth=0, zorder=0)
+    ax.annotate("Prior-work frontier", (left, front[0][1]), xytext=(3, -2), textcoords="offset points", ha="left",
+                va="top", color="0.4", fontsize=style.font_size - 2.5, style="italic")  # fmt: skip
+
+
+def _exposure_marker(strategy, color, style):
+    return dict(linestyle="none", marker="o" if _masks(strategy) else "D", markersize=1.1 * style.marker_size,
+                markerfacecolor=color, markeredgecolor="white", markeredgewidth=0.6, alpha=EXPOSURE_ALPHA, zorder=3)
 
 
 def _masks(strategy):
@@ -484,8 +533,11 @@ def _axis_break(ax, inverse, start):
     """Two slashes across the y axis in the gap above ``start``, with the axis line cut between them."""
     low, high = start + 0.25 * EXPOSURE_GAP, start + 0.75 * EXPOSURE_GAP
     spine = ax.get_yaxis_transform()
-    ax.add_patch(Rectangle((-0.02, float(inverse(low))), 0.04, float(inverse(high) - inverse(low)),
-                           transform=spine, facecolor=ax.get_facecolor(), edgecolor="none", clip_on=False, zorder=3))
+    # The cut ends half a line width inside the axes, just past the spine, so nothing drawn in the panel is cut.
+    inside = ScaledTranslation(ax.spines["left"].get_linewidth() / 144, 0, ax.figure.dpi_scale_trans)
+    ax.add_patch(Rectangle((-0.02, float(inverse(low))), 0.02, float(inverse(high) - inverse(low)),
+                           transform=spine + inside, facecolor=ax.get_facecolor(), edgecolor="none", clip_on=False,
+                           zorder=3))  # fmt: skip
     for edge in (low, high):
         ax.plot([-0.018, 0.018], [float(inverse(edge - 0.04)), float(inverse(edge + 0.04))], transform=spine,
                 color="black", linewidth=0.6, clip_on=False, zorder=4)  # fmt: skip
@@ -528,9 +580,15 @@ def _gain_limits(lower, upper, *, log):
 
 
 def _legend(ax, entries, style, heading):
-    """Inside the panel's empty upper-left corner, or above the figure; the heading is the title."""
+    """Inside the panel's empty upper-left corner, in a column right of the figure, or above it;
+    the heading is the title."""
     handles, labels = list(entries.values()), list(entries)
-    if style.legend == "inside":
+    if style.legend == "right":
+        legend = ax.figure.legend(
+            handles, labels, loc="outside right center", ncol=style.legend_columns or 1, title=heading,
+            frameon=False, handletextpad=0.3, labelspacing=0.35,
+        )  # fmt: skip
+    elif style.legend == "inside":
         legend = ax.legend(
             handles, labels, loc="upper left", ncol=style.legend_columns or 1, title=heading, frameon=False,
             alignment="left", borderpad=0.1, labelspacing=0.25, handletextpad=0.4,
@@ -539,6 +597,7 @@ def _legend(ax, entries, style, heading):
         legend = figure_legend(ax.figure, handles, labels, columns=style.legend_columns, title=heading)
     if heading:
         legend.get_title().set_fontsize(style.font_size - 1)
+    return legend
 
 
 def figure_legend(fig, handles, labels, *, columns=None, **kwargs):

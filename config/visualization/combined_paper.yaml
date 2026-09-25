@@ -26,12 +26,6 @@ visuals:
   combined_informia_extraction_regen_final:
     panels: [informia_regen_final_detection_relation, extraction_regen_final_gain_relation]
 
-  # The teaser: the share of all PII the attack reaches against the detection rate,
-  # InforMIA left, verbatim extraction right, regen_final the red star.
-  combined_teaser:
-    panels: [informia_teaser_exposure, extraction_teaser_exposure]
-    style: {width_pt: 480, height_in: 2.2, label_size: 9, legend_columns: 3}
-
   # The leftover PII of each scrubber attacked in the unscrubbed models (left)
   # and in the scrubbed ones (right), on one y scale: the gap is the gain.
   combined_informia_fn_attacks:

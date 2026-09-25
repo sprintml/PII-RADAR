@@ -51,7 +51,7 @@ producing repositories, so new files appear without a collection step.
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |
 | `informia_unscrubbed_fn_attack`, `informia_scrubbed_fn_attack`, `combined_informia_fn_attacks` | `kind: attack`: each scrubber's leftover PII attacked in the unscrubbed models and in its own scrubbed models, against its detection rate (a log-FNR axis labelled as detection), colour per PII type and shape per scrubber; the combined row shares one y scale (`sharey`) |
 | `extraction_unscrubbed_fn_attack`, `extraction_scrubbed_fn_attack`, `combined_extraction_fn_attacks` | the same under extraction: the verbatim rate of each scrubber's surviving values in the unscrubbed model and in its own |
-| `informia_teaser_exposure`, `extraction_teaser_exposure`, `combined_teaser` | `kind: exposure`, the teaser: one point per method, its detection rate against the share of all PII the attack reaches, `regen_final` a red star and ReGen's masked twin one more masking method |
+| `informia_teaser_exposure` (the teaser), `extraction_teaser_exposure` | `kind: exposure`: one point per method, its detection rate against the share of all PII the attack reaches, `regen_final` a red star and ReGen's masked twin one more masking method, the other methods in a legend beside the panel |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
 | `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extractability gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
 
@@ -126,12 +126,19 @@ attack panel (the scrubbed models' MIA on their own leftover PII, or the share
 of survivors extracted verbatim), averaged over the types, as the detection rate
 on x is. It rewards detection by construction, which is the point: it is what
 reaches an attacker. One point per method, the `highlight` a red star, the
-others open grey circles (masking: the four maskers and every `*_masked` twin)
-or diamonds (rewriting). `names: all` names every method beside its point,
-`names: highlight` only the star; `places` sets a name's offset,
+others filled circles (masking: the four maskers and every `*_masked` twin) or
+diamonds (rewriting), in `EXPOSURE_COLORS` (one per tool; `style.colors`
+overrides). `names: all` names every method beside its point, `names:
+highlight` only the star, a list the star and those methods; the rest are named
+in the legend under Masking and Rewriting (`legend: right` puts it in a column
+beside the panel). `places` sets a name's offset,
 `[dx, dy, align]` in points with a fourth item `leader` for a line to the
 point. x starts at `detection_from` (70); y is linear to 1% and log above, so
-the methods near zero read as near zero and the rest keep apart.
+the methods near zero read as near zero and the rest keep apart. The unscrubbed
+level is the dashed "No scrubbing" line, past a break in the axis.
+`frontier_without` lists the methods (besides the highlight) left out of the
+prior-work frontier, the staircase no other method passes on both axes, drawn
+dashed with the region it dominates shaded up to the unscrubbed level.
 
 `PaperStyle` knobs: `width_pt` (230 one column, 480 two), `height_in`,
 `font_size` (labels and legend one point smaller, ticks two), `label_size`

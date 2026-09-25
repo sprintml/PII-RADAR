@@ -161,7 +161,7 @@ class PaperStyle:
     marker_size: float = MARKER_SIZE_PT
     linewidth: float = LINE_WIDTH_PT
     dpi: int = 120
-    legend: bool | str = True  # True above the figure, "inside" in the panel's empty corner
+    legend: bool | str = True  # True above the figure, "inside" in the panel's empty corner, "right" beside it
     legend_columns: int | None = None  # None: as many as fit on one row above, one column inside
     yscale: str = "linear"  # "log" for a ratio whose distances are multiplicative
     # "series": one colour per PII type, a reference layer in open grey behind;
@@ -183,8 +183,8 @@ class PaperStyle:
         columns = self.legend_columns
         if columns is not None and (int(columns) != columns or columns < 1):
             raise ValueError("legend_columns must be a positive integer")
-        if self.legend not in (True, False, "inside"):
-            raise ValueError('legend must be true, false or "inside"')
+        if self.legend not in (True, False, "inside", "right"):
+            raise ValueError('legend must be true, false, "inside" or "right"')
         if self.color_by not in ("series", "layer"):
             raise ValueError("color_by must be series or layer")
         if self.yscale not in ("linear", "log"):

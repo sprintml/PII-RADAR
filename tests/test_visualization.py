@@ -671,7 +671,7 @@ def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_m
     # The highlight is a star; the masked twin masks, as openpipe does; privasis rewrites.
     markers = [line.get_marker() for line in ax.lines if line.get_marker() not in ("None", None, "")]
     assert sorted(markers) == ["*", "D", "o", "o"]
-    assert list(plot.legend) == ["Masking", "Rewriting"]
+    assert plot.legend == {}  # every method is named beside its point
     assert len(ax.texts) == 5 and ax.texts[-1].get_text() == "No scrubbing"
     # 14% is above the methods' 11%, so it sits past a break: 1 to 11 keeps its decade, 11 to 14 is squeezed.
     scale = ax.yaxis.get_transform()
@@ -682,6 +682,23 @@ def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_m
     plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names="highlight",
                     style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
     assert [text.get_text() for text in plot.axes[0].texts] == ["Anonymizer 4B", "No scrubbing"]
+    # The methods named nowhere else are in the legend under their kind, each in its tool's colour.
+    assert list(plot.legend) == ["Masking", "anonymizer_4b_masked", "OpenPipe Mask", "Rewriting", "Privasis Cleaner"]
+    assert plot.legend["OpenPipe Mask"].get_markerfacecolor() == "#0072B2"
+    plot.close()
+    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names=["openpipe"],
+                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
+    assert sorted(text.get_text() for text in plot.axes[0].texts) == ["Anonymizer 4B", "No scrubbing", "OpenPipe Mask"]
+    assert "OpenPipe Mask" not in plot.legend
+    plot.close()
+    # Without the highlight and the twin, privasis (95% detected, 0.7%) beats openpipe on both axes, so the
+    # frontier is one corner at privasis, from the left edge out and up to the unscrubbed 14%.
+    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", frontier_without=["anonymizer_4b_masked"],
+                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
+    ax = plot.axes[0]
+    (line,) = [line for line in ax.lines if line.get_linestyle() == "--" and len(line.get_xdata()) > 2]
+    assert list(line.get_xdata()) == [70, 95, 95] and list(line.get_ydata()) == pytest.approx([0.7, 0.7, 14])
+    assert "Prior-work frontier" in [text.get_text() for text in ax.texts]
     plot.close()
     with pytest.raises(DataError, match="presidio"):
         mia.plot(data, kind="exposure", highlight="presidio", style=PaperStyle(dpi=72), **options)
