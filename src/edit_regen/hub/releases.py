@@ -149,6 +149,12 @@ RELEASES: dict[str, Release] = {
             description="mult_lora_2x (rank 64, full mixture, edit 2.0) fine-tuned one pass on the 100k"
             " IP-inserted templates, learning rates a tenth, cosine after a 5% warmup",
         ),
+        Release(
+            revision="final_regen",
+            run="ip_regen_lora",
+            description="rank-64 LoRA trained from scratch on the full mixture plus the 100k IP-inserted"
+            " templates, copy 0.1 and edit 2.0, cosine at 1e-4",
+        ),
     )
 }
 
