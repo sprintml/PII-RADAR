@@ -90,14 +90,7 @@ from .corpus import (
 )
 from .dataset import TEMPLATE_ALGORITHM, text_profile_arrow_schema
 from .dates import NUMERIC_FORMATS, language_formats
-from .insertion import (
-    BARE_IP_LABEL,
-    INLINE_FORMS,
-    IP_LABELS,
-    LINE_INSERTION_SHARE,
-    LOCALIZED_LABEL_SHARE,
-    insert_ip_slot,
-)
+from .insertion import insert_ip_slot
 from .planning import (
     ADDRESS_SUBPART_WORDS,
     BIRTH_CUE_STEMS,
@@ -232,11 +225,10 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
         insert_ip = _WORKER["insert_ip"]
         rendered_id = f"{identifier}+ip" if insert_ip else identifier
         for document_id in render_ids(rendered_id, _WORKER["renders_per_document"]):
-            document_text, document_slots, insertion = text, slots, None
+            document_text, document_slots = text, slots
             if insert_ip:
-                document_text, document_slots, insertion = insert_ip_slot(
+                document_text, document_slots = insert_ip_slot(
                     text, slots, rng=random.Random(f"{_WORKER['seed']}:{document_id}:ip"),
-                    language=row["language"],
                 )
             prepared, prepare_counts = prepare_document(
                 document_text, document_slots, pool=pool,
@@ -285,8 +277,7 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             for key, value in prepared.counts.items():
                 counts[prefix + key] += value
             counts[prefix + "documents"] += 1
-            if insertion is not None:
-                counts[prefix + f"ip_inserted_{insertion}"] += 1
+            counts[prefix + "ip_inserted"] += insert_ip
             counts[prefix + "profile_tokens"] += len(profile_ids)
             counts[prefix + f"documents_{row['source']}"] += 1
             counts[prefix + f"documents_language_{row['language']}"] += 1
@@ -498,19 +489,11 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                 ),
             },
             "ip_insertion": None if not insert_ip else {
-                "labels": IP_LABELS,
-                "bare_label": BARE_IP_LABEL,
-                "localized_label_share": LOCALIZED_LABEL_SHARE,
-                "line_insertion_share": LINE_INSERTION_SHARE,
-                "inline_forms": list(INLINE_FORMS),
                 "policy": (
                     "one ip_address slot per document, added before profiles are "
-                    "drawn next to a slot of the plan drawn uniformly: a copy of "
-                    "that slot's `Label: value` line with an IP label in its "
-                    "casing, on the line before it, when the line is one "
-                    f"({LINE_INSERTION_SHARE:.0%} of the time), else inline right "
-                    "after the slot; rendered from both profiles, so it is an edit "
-                    "(statistics.ip_inserted_line / ip_inserted_inline)"
+                    "drawn in front of a word drawn uniformly over the text, with a "
+                    "space after it and no label or bracket pointing at it; rendered "
+                    "from both profiles, so it is an edit (statistics.ip_inserted)"
                 ),
             },
             "shards": {source: [source_identity(path, include_hash=True) for path in shards]

@@ -105,7 +105,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--insert-ip", action="store_true",
-        help="Add one IP-address slot per document next to a PII slot it already has "
+        help="Add one unlabelled IP-address slot per document, in front of a random word "
              "(`templates.insertion`).",
     )
     parser.add_argument(

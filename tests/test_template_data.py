@@ -9,6 +9,7 @@ both sides of the pair; and the cache loads through its own reader alone.
 
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -348,17 +349,15 @@ def _planned(template, types, language="en"):
     return text, slots
 
 
-def _insertions(text, slots, language="en", seeds=range(40)):
+def _insertions(text, slots, seeds=range(200)):
     for seed in seeds:
-        yield insert_ip_slot(text, slots, rng=random.Random(seed), language=language)
+        yield insert_ip_slot(text, slots, rng=random.Random(seed))
 
 
 def test_an_inserted_ip_is_one_more_slot_and_every_other_slot_still_holds_its_placeholder():
     text, slots = _planned("Name: <FULL_NAME>\nEmail: <EMAIL>\nCall <PHONE> today.",
                            ["FULL_NAME", "EMAIL", "PHONE"])
-    modes = set()
-    for new_text, new_slots, mode in _insertions(text, slots):
-        modes.add(mode)
+    for new_text, new_slots in _insertions(text, slots):
         assert [slot.pii_type for slot in new_slots].count("ip_address") == 1
         assert len(new_slots) == len(slots) + 1
         assert new_slots == sorted(new_slots, key=lambda slot: slot.start)
@@ -367,29 +366,24 @@ def test_an_inserted_ip_is_one_more_slot_and_every_other_slot_still_holds_its_pl
             text[slot.start:slot.end] for slot in slots]
         ip = next(slot for slot in new_slots if slot.pii_type == "ip_address")
         assert new_text[ip.start:ip.end] == IP_PLACEHOLDER
-    assert modes == {"line", "inline"}
 
 
-def test_a_form_line_is_copied_with_an_ip_label_in_its_own_casing():
-    text, slots = _planned("**Email:** <EMAIL>", ["EMAIL"])
-    lines = {new_text.split("\n")[0] for new_text, _, mode in _insertions(text, slots)
-             if mode == "line"}
-    assert lines == {"**IP:** <IP_ADDRESS>", "**IP address:** <IP_ADDRESS>"}
-    text, slots = _planned('{\n  "email": "<EMAIL>"\n}', ["EMAIL"])
-    lines = {new_text.split("\n")[1] for new_text, _, mode in _insertions(text, slots)
-             if mode == "line"}
-    # A JSON member copied before the last one takes the comma the last lacks.
-    assert lines == {'  "ip_address": "<IP_ADDRESS>",'}
-
-
-def test_prose_and_multi_slot_lines_are_never_copied():
+def test_the_ip_stands_in_front_of_a_word_with_nothing_pointing_at_it():
     text, slots = _planned("Please call <PHONE> or write to <EMAIL> before noon.",
-                           ["PHONE", "EMAIL"], language="de")
-    for new_text, _, mode in _insertions(text, slots, language="de"):
-        assert mode == "inline" and "\n" not in new_text
-    labels = {new_text.split("(")[1].split(":")[0] for new_text, _, _ in
-              _insertions(text, slots, language="de") if "(" in new_text and ":" in new_text}
-    assert labels <= {"IP", "IP-Adresse"}
+                           ["PHONE", "EMAIL"])
+    positions = set()
+    for new_text, new_slots in _insertions(text, slots):
+        ip = next(slot for slot in new_slots if slot.pii_type == "ip_address")
+        # Taking the placeholder and its space back out gives the template.
+        assert new_text[:ip.start] + new_text[ip.end + 1:] == text
+        assert new_text[ip.end] == " "
+        assert ip.start == 0 or new_text[ip.start - 1].isspace()
+        positions.add(ip.start)
+    # Every word start is drawn, the first word's and a slot's included.
+    words = {match.start() for match in re.finditer(r"\S+", text)}
+    assert positions == words and 0 in positions and slots[0].start in positions
+    with pytest.raises(ValueError):
+        insert_ip_slot("   ", [], rng=random.Random(0))
 
 
 # --------------------------------------------------------------------------
@@ -704,12 +698,11 @@ def test_a_sampled_ip_build_renders_the_draw_with_one_ip_edit_per_document(tmp_p
     # Six rows, one flagged as a leak: five eligible, three drawn, and a drawn
     # row with no mapped PII is skipped rather than replaced.
     assert (sample["count"], sample["eligible"]) == (3, 5)
-    assert manifest["templates"]["ip_insertion"]["labels"]["en"] == "IP address"
+    assert "no label" in manifest["templates"]["ip_insertion"]["policy"]
     written = manifest["split_counts"]["train"]
     assert written == 3 - manifest["skipped"].get("no_mapped_pii", 0)
     statistics = manifest["statistics"]["train"]
-    assert (statistics.get("ip_inserted_line", 0) + statistics.get("ip_inserted_inline", 0)
-            == written)
+    assert statistics.get("ip_inserted", 0) == written
     dataset = CachedTextProfileTemplateDataset(cache_path=tmp_path / "ip", split="train")
     for index in range(len(dataset)):
         row = dataset[index]
