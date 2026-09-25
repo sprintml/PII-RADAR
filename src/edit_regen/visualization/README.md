@@ -43,9 +43,9 @@ producing repositories, so new files appear without a collection step.
 | `mia_joint_random_detection_relation`, `informia_joint_random_...` | the same, with each treatment's random twin behind it in open grey at the same detection rate |
 | `informia_masked_rewrite_detection_relation` | every rewriter (blue) against its masked twin (orange), the PII types by marker shape |
 | `informia_masked_rewrite_gain_bars`, `extraction_masked_rewrite_gain_bars` | the same pairs as bars, Mask beside Rewrite per scrubber, each gain averaged over every PII type |
-| `extraction_joint_gain_relation` | the extraction twin of the joint visual; the dump has no random runs |
+| `extraction_joint_gain_relation` | the extraction twin of the joint visual; with its random twins behind it too |
 | `extraction_masked_rewrite_gain_relation` | the extraction twin of the masked-vs-rewrite visual |
-| `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint, one legend above both |
+| `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint-with-random, one legend above both |
 | `informia_regen_detection_relation`, `extraction_regen_gain_relation` | ReGen (`regen_lora_2x`) coloured by PII type, the eight default treatments behind it in open grey |
 | `informia_regen_ip_gurom_detection_relation`, `extraction_regen_ip_gurom_gain_relation`, `combined_informia_extraction_regen_ip_gurom` | the same panels for the `regen_ip_gurom` revision, at the rates inferred in `mia_detection.yaml` |
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |

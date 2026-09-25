@@ -69,8 +69,9 @@ def _records(raw):
     frame["epoch"] = pd.to_numeric(frame.epoch, errors="raise").astype(int)
     if frame.scrubber.nunique() != 1:
         raise DataError(f"One run per file; {sorted(frame.scrubber.unique())} share this one")
-    # The same fold the MIA family applies, so one treatment keeps one name across both.
-    frame["scrubber"] = frame.scrubber.map(lambda name: STRATEGY_ALIASES.get(name, name))
+    # The same fold the MIA family applies, so one treatment keeps one name across both;
+    # a random-selection run names the scrubber whose detection rate it removes at.
+    frame["scrubber"] = frame.scrubber.str.removeprefix("random_").map(lambda name: STRATEGY_ALIASES.get(name, name))
     return frame
 
 
@@ -162,11 +163,9 @@ def points(
             "pii_type": pii_type,
             **_cell(group, verbatim, min_targets=min_targets),
         }
-        for (strategy, pii_type), group in frame.groupby(["scrubber", "pii_type"], sort=False)
+        for (_, strategy, pii_type), group in frame.groupby(["layer", "scrubber", "pii_type"], sort=False)
     ]
     result = pd.DataFrame(rows)
-    if (both := result.groupby("strategy").layer.nunique()).gt(1).any():
-        raise DataError(f"{sorted(both[both > 1].index)} is both drawn and in the reference layer")
     # The unscrubbed arm is not drawn: its point is 0% detection and gain 1.0 by
     # construction, the dashed line; a list naming it puts it back.
     treatment = result[result.layer.eq(TREATMENT)]

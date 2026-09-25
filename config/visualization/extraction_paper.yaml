@@ -19,7 +19,8 @@ shared:
 
 visuals:
   # All eight treatments in one panel, one series per PII type: the twin of the
-  # MIA joint visual, without a random layer since the dump has no random runs.
+  # MIA joint visual, with random selection behind it:
+  # each random run removes PII at its scrubber's detection rate, over the same denominator.
   extraction_joint_gain_relation:
     runs:
       - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
@@ -31,6 +32,16 @@ visuals:
       - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    reference_runs:
+      - nemotron/olmo_nemotron_only_random_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_random_anonymizer_4b_ref_0_ep20.parquet
+    style: {labels: {reference: Random Selection}}
 
   # ReGen in colour with the eight default treatments behind it in open grey,
   # as informia_regen_detection_relation.
