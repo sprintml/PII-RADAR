@@ -92,13 +92,29 @@ visuals:
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
     style: {labels: {reference: Other Methods}}
 
+  # The same for regen_new_better.
+  extraction_regen_new_better_gain_relation:
+    runs:
+      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_new_better_ref_0_ep20.parquet
+    reference_runs:
+      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+    style: {labels: {reference: Other Methods}}
+
   # The teaser's extraction twin, as informia_teaser_exposure: the share of all PII
   # each model hands back verbatim. Every survivor counts (min_targets: 0).
   extraction_teaser_exposure:
     kind: exposure
     runs:
       - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_regen_final_ref_0_ep20.parquet
+      - nemotron/olmo_nemotron_only_regen_new_better_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_regen_lora_2x_masked_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
@@ -109,10 +125,10 @@ visuals:
       - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
     min_targets: 0
-    highlight: regen_final
+    highlight: regen_new_better
     names: [regen_lora_2x_masked]
     frontier_without: [regen_lora_2x_masked]
-    places: {regen_final: [-11, 0, right]}
+    places: {regen_new_better: [-11, 0, right]}
     style:
       width_pt: 340
       height_in: 2.3

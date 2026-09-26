@@ -467,7 +467,7 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
         methods = {text: name for text, name in sorted(unnamed.items(), key=lambda item: item[0].casefold())
                    if _masks(name) == masks}
         if methods:
-            if entries:  # a blank row between the kinds
+            if entries:  # two blank rows between the kinds
                 entries[" "] = heading
                 entries["  "] = heading
             entries[kind] = heading
