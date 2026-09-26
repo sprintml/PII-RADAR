@@ -158,6 +158,7 @@ class PaperStyle:
     height_in: float = 2.4
     font_size: float = FONT_SIZE_MAIN_PT  # labels and legend one point smaller, ticks two
     label_size: float | None = None  # the axis labels alone; None keeps them at font_size - 1
+    legend_size: float | None = None  # the legend alone; None keeps it at font_size - 1
     marker_size: float = MARKER_SIZE_PT
     linewidth: float = LINE_WIDTH_PT
     dpi: int = 120
@@ -178,7 +179,8 @@ class PaperStyle:
             self.marker_size,
             self.linewidth,
         )
-        if min(sizes) <= 0 or self.dpi < 72 or (self.label_size is not None and self.label_size <= 0):
+        optional = [size for size in (self.label_size, self.legend_size) if size is not None]
+        if min(sizes) <= 0 or self.dpi < 72 or any(size <= 0 for size in optional):
             raise ValueError("Positive sizes and dpi >= 72 are required")
         columns = self.legend_columns
         if columns is not None and (int(columns) != columns or columns < 1):
@@ -194,6 +196,8 @@ class PaperStyle:
 def rc(style: PaperStyle):
     # One size for both axis labels: Matplotlib keeps no separate x/y label size.
     labels = {"axes.labelsize": style.label_size} if style.label_size else {}
+    if style.legend_size:
+        labels["legend.fontsize"] = style.legend_size
     return matplotlib.rc_context(
         {
             **font_sizes(style.font_size),

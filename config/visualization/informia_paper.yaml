@@ -66,26 +66,29 @@ visuals:
     style: {labels: {reference: Other Methods}}
 
   # The teaser's left panel: one point per method, its detection rate against the
-  # share of all PII its scrubbed models' attack reaches, regen_new_better a red star and
-  # ReGen's masked twin one more masking method; x from 70%, y linear to 1% and log
+  # share of all PII its scrubbed models' attack reaches, regen_new_better a red star;
+  # x from 70%, y linear to 1% and log
   # above. Each name's offset from its point is [dx, dy, align(, leader)] in points.
   informia_teaser_exposure:
     kind: exposure
     csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
-    strategies: [regen_new_better, regen_lora_2x_masked, openpipe, piiranha, presidio, privacy_filter,
+    strategies: [regen_new_better, openpipe, piiranha, presidio, privacy_filter,
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     highlight: regen_new_better
-    # ReGen and its detector are named beside their points, every other method in the legend.
-    names: [regen_lora_2x_masked]
-    frontier_without: [regen_lora_2x_masked]
+    # Only the star is named beside its point, every other method in the legend.
+    names: highlight
+    frontier_without: []
+    arrow_from: anonymizer_4b
     places:
       regen_new_better: [-11, 0, right]
     style:
-      width_pt: 340
-      height_in: 2.3
+      width_pt: 400
+      height_in: 2.9
       legend: right
       marker_size: 7
-      label_size: 9
+      font_size: 13
+      label_size: 13
+      legend_size: 10
       labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
 
 

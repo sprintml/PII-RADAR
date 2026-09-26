@@ -64,11 +64,12 @@ EXPOSURE_TICKS = (0, 0.5, 1, 2, 5, 10)
 EXPOSURE_TOP = 11
 EXPOSURE_GAP, EXPOSURE_HEADROOM = 0.3, 0.2
 # The options of an exposure panel that its drawer takes rather than its data.
-EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from", "frontier_without")
+EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from", "frontier_without", "arrow_from")
 # An exposure panel's colour per method, a tool's masking and rewriting alike; `style.colors` overrides
 # it, a method in neither is grey. Drawn at EXPOSURE_ALPHA, so the solid star stays in front.
 EXPOSURE_COLORS = {
-    "regen_lora_2x_masked": "#F28E9E", "privacy_filter": "#009E73", "openpipe": "#0072B2", "openpipe_regen": "#0072B2",
+    "regen_lora_2x_masked": "#F28E9E", "regen_new_better_masked": "#F28E9E", "privacy_filter": "#009E73",
+    "openpipe": "#0072B2", "openpipe_regen": "#0072B2",
     "piiranha": "#8E6BBE", "presidio": "#7F7F7F", "anonymizer_4b": "#8C564B", "privasis": "#F2C12E",
     "privasis_cleaner_4b": "#B07D00",
 }  # fmt: skip
@@ -95,7 +96,7 @@ def label(value, style=None):
     """A value's name in a figure: the style's, then ``LABELS``, then any ReGen revision as ours."""
     value = str(value)
     if value.startswith("regen_"):
-        default = "Ours (detection+masking)" if value.endswith("_masked") else "Ours"
+        default = "PII-RADAR (detection+masking)" if value.endswith("_masked") else "PII-RADAR"
     else:
         default = LABELS.get(value, value)
     return (style.labels if style else {}).get(value, default)
@@ -395,7 +396,7 @@ def exposures(scores):
 
 
 def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, detection_from=70,
-             frontier_without=None):
+             frontier_without=None, arrow_from=None):
     """Draw each method's detection rate against its exposure, ``highlight`` a red star named in red.
 
     The others are filled circles (masking) or diamonds (rewriting) in their
@@ -408,7 +409,9 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
     The unscrubbed level is the dashed line named "No scrubbing", past a break
     in the axis so that its height does not press the methods together. With
     ``frontier_without`` the prior methods (all but the highlight and those
-    listed) get their Pareto frontier, the region it dominates shaded.
+    listed) get their Pareto frontier, the region it dominates shaded. With
+    ``arrow_from`` an arrow runs from that method to the star, labelled with how
+    many times lower the star's exposure is.
     """
     base = points[points.strategy.eq(BASELINE_STRATEGY)].exposure_pct
     points = points[points.strategy.ne(BASELINE_STRATEGY)]
@@ -433,7 +436,7 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
             ax.annotate(
                 label(row.strategy, style), (row.detection_pct, row.exposure_pct), xytext=(dx, dy),
                 textcoords="offset points", ha=align, va="center", color=color, fontweight="bold",
-                fontsize=style.font_size - (0 if ours else 2.5), **line,
+                fontsize=style.font_size + (2.5 if ours else -2.5), **line,
             )  # fmt: skip
     top = max(EXPOSURE_TOP, 1.4 * float(points.exposure_pct.max()))
     level = float(base.iloc[0]) if not base.empty else None
@@ -447,6 +450,8 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
         ax.set_yscale("function", functions=(forward, inverse))
         ax.set_ylim(0, float(inverse(forward(level) + EXPOSURE_HEADROOM)))
         _axis_break(ax, inverse, _exposure_scale(top))
+    if arrow_from is not None:
+        _ratio_arrow(ax, points.set_index("strategy"), arrow_from, highlight, style)
     if frontier_without is not None:
         prior = points[~points.strategy.isin([highlight, *frontier_without])]
         _frontier(ax, prior, level if level is not None else top, detection_from, style)
@@ -497,6 +502,17 @@ def _frontier(ax, prior, top, left, style):
     ax.fill_between(xs, ys, top, color="0.88", linewidth=0, zorder=0)
     ax.annotate("Prior-work frontier", (left, front[0][1]), xytext=(3, -2), textcoords="offset points", ha="left",
                 va="top", color="0.4", fontsize=style.font_size - 2.5, style="italic")  # fmt: skip
+
+
+def _ratio_arrow(ax, points, source, target, style):
+    """An arrow from ``source``'s point to ``target``'s, named at its middle on the y scale by the exposure ratio."""
+    (x0, y0), (x1, y1) = (points.loc[name, ["detection_pct", "exposure_pct"]] for name in (source, target))
+    ax.annotate("", (x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", color="0.3", lw=0.9, shrinkA=7,
+                                                               shrinkB=10), zorder=4)  # fmt: skip
+    scale = ax.yaxis.get_transform()
+    middle = float(scale.inverted().transform(scale.transform(np.array([y0, y1])).mean(keepdims=True))[0])
+    ax.annotate(f"{y0 / y1:.1f}$\\times$ lower leakage", ((x0 + x1) / 2, middle), xytext=(-5, 0),
+                textcoords="offset points", ha="right", va="center", color="0.25", fontsize=style.font_size - 1.5)
 
 
 def _exposure_marker(strategy, color, style):

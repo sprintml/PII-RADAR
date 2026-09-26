@@ -249,7 +249,7 @@ def plot(data, *, style=None, ax=None, kind="relation", **options):
     frame = build(data, **options)
     style = style or PaperStyle(width_pt=260, yscale="log", legend="inside")
     ylabel = {"attack": f"Extraction on {options.get('half', '').title()} (%)",
-              "exposure": "PII Extracted Verbatim (%)"}.get(kind, "Extractability Gain")  # fmt: skip
+              "exposure": "PII Extracted (%)"}.get(kind, "Extractability Gain")  # fmt: skip
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)

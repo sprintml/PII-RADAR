@@ -52,7 +52,7 @@ producing repositories, so new files appear without a collection step.
 | `combined_informia_extraction_regen` | the two ReGen panels side by side |
 | `informia_unscrubbed_fn_attack`, `informia_scrubbed_fn_attack`, `combined_informia_fn_attacks` | `kind: attack`: each scrubber's leftover PII attacked in the unscrubbed models and in its own scrubbed models, against its detection rate (a log-FNR axis labelled as detection), colour per PII type and shape per scrubber; the combined row shares one y scale (`sharey`) |
 | `extraction_unscrubbed_fn_attack`, `extraction_scrubbed_fn_attack`, `combined_extraction_fn_attacks` | the same under extraction: the verbatim rate of each scrubber's surviving values in the unscrubbed model and in its own |
-| `informia_teaser_exposure` (the teaser), `extraction_teaser_exposure` | `kind: exposure`: one point per method, its detection rate against the share of all PII the attack reaches, `regen_new_better` a red star and ReGen's masked twin one more masking method, the other methods in a legend beside the panel |
+| `informia_teaser_exposure` (the teaser), `extraction_teaser_exposure` | `kind: exposure`: one point per method, its detection rate against the share of all PII the attack reaches, `regen_new_better` a red star, the other methods in a legend beside the panel |
 | `combined_informia_extraction_masked_rewrite` | the two masked-vs-rewrite panels side by side |
 | `combined_masked_rewrite_gain_bars` | the two bar panels side by side: MIA leakage gain, extractability gain; also written as a booktabs table (`.tex`), labelled `tab:<tex_label>` |
 
@@ -139,12 +139,14 @@ the methods near zero read as near zero and the rest keep apart. The unscrubbed
 level is the dashed "No scrubbing" line, past a break in the axis.
 `frontier_without` lists the methods (besides the highlight) left out of the
 prior-work frontier, the staircase no other method passes on both axes, drawn
-dashed with the region it dominates shaded up to the unscrubbed level.
+dashed with the region it dominates shaded up to the unscrubbed level. `arrow_from`
+names a method to draw an arrow from to the star, labelled "N× lower leakage" by
+the ratio of their exposures.
 
 `PaperStyle` knobs: `width_pt` (230 one column, 480 two), `height_in`,
 `font_size` (labels and legend one point smaller, ticks two), `label_size`
-(the axis labels alone), `marker_size`, `linewidth`, `dpi`, `legend`,
+(the axis labels alone), `legend_size` (the legend alone), `marker_size`, `linewidth`, `dpi`, `legend`,
 `legend_columns`, `yscale`, `color_by`, `colors`, `labels` (over the defaults,
-which name every `regen_*` revision "Ours", a `_masked` one "Ours (detection+masking)"). Native widths are
+which name every `regen_*` revision "PII-RADAR", a `_masked` one "PII-RADAR (detection+masking)"). Native widths are
 kept on export and PDF fonts are embedded; use `\columnwidth` for one-column
 and `\textwidth` for two-column figures.

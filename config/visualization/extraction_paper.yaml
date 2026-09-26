@@ -115,7 +115,6 @@ visuals:
     runs:
       - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_regen_new_better_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_regen_lora_2x_masked_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
       - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
@@ -126,15 +125,18 @@ visuals:
       - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
     min_targets: 0
     highlight: regen_new_better
-    names: [regen_lora_2x_masked]
-    frontier_without: [regen_lora_2x_masked]
+    names: highlight
+    frontier_without: []
+    arrow_from: anonymizer_4b
     places: {regen_new_better: [-11, 0, right]}
     style:
-      width_pt: 340
-      height_in: 2.3
+      width_pt: 400
+      height_in: 2.9
       legend: right
       marker_size: 7
-      label_size: 9
+      font_size: 13
+      label_size: 13
+      legend_size: 10
       labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
 
   # The two halves of the extractability gain, as informia_unscrubbed_fn_attack and
