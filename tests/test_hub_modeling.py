@@ -25,9 +25,10 @@ VOCAB.update({word: 6 + index for index, word in enumerate(
     "ann lee john smith email phone call at the meeting is on monday given_name last_name : ; a b c".split()
 )})
 # Only torch and transformers may be imported at module level; pyarrow is imported
-# lazily when a ReGen model first samples pool profiles.
+# lazily when a ReGen model first samples pool profiles, safetensors when it loads
+# an export of several checkpoints (transformers installs it).
 HARD_IMPORTS = {"math", "collections", "dataclasses", "typing", "torch", "transformers", "__future__"}
-LAZY_IMPORTS = {"pyarrow"}
+LAZY_IMPORTS = {"pyarrow", "safetensors"}
 
 
 def _imported_modules(nodes):
@@ -314,3 +315,54 @@ def test_export_parity_with_training_code(tmp_path):
     report = hub_export.verify_export(output, regen_path=RELEASED.checkpoint, device=device)
     assert report["gate_max_abs_diff"] <= 1e-2 and report["pool_draws_checked"] == 12
     assert (output / "README.md").is_file()
+
+
+def test_checkpoint_layout_loads_trained_tensors_over_the_base(tmp_path):
+    """An export of several checkpoints: no merged weights, each one loadable and swappable."""
+    from safetensors.torch import save_file
+
+    torch.manual_seed(1)
+    adapters = dict(lora_rank=2, lora_alpha=4.0, lora_targets=("q_proj", "k_proj", "v_proj", "o_proj"))
+    config = ReGenConfig(**{**tiny_config(None).to_dict(), **adapters})
+    trained_key = lambda key: key.endswith(("lora_A", "lora_B")) or not key.startswith("model.")  # noqa: E731
+    runs = []
+    for step in range(2):
+        model = ReGenModel(config).eval()
+        if runs:  # same frozen decoder, different training
+            model.load_state_dict({**runs[0].state_dict(), **{
+                key: value for key, value in model.state_dict().items() if trained_key(key)
+            }})
+        for key, parameter in model.named_parameters():
+            if key.endswith("lora_B"):
+                torch.nn.init.normal_(parameter, std=0.5)
+        runs.append(model)
+
+    base = tmp_path / "base"
+    base.mkdir()
+    frozen = {key: value for key, value in runs[0].state_dict().items() if not trained_key(key)}
+    save_file({**frozen, "lm_head.weight": frozen["model.embed_tokens.weight"].clone()}, str(base / "model.safetensors"))
+    export = tmp_path / "export"
+    (export / "checkpoints").mkdir(parents=True)
+    for name, model in zip(("checkpoint-1", "checkpoint-2"), runs):
+        save_file({key: value.contiguous() for key, value in model.state_dict().items() if trained_key(key)},
+                  str(export / "checkpoints" / f"{name}.safetensors"))
+    layout = ReGenConfig(**{**config.to_dict(), "checkpoints": ("checkpoint-1", "checkpoint-2"), "base_model": str(base)})
+    assert layout.default_checkpoint == "checkpoint-2"
+    layout.save_pretrained(export)
+    save_tiny_document_tokenizer(export)
+    assert not (export / "model.safetensors").exists()
+
+    loaded = ReGenModel.from_pretrained(export, checkpoint="checkpoint-1")
+    assert loaded.checkpoint == "checkpoint-1" and loaded.tokenizer is not None
+    assert not any(tensor.is_meta for tensor in [*loaded.parameters(), *loaded.buffers()])
+    assert torch.equal(loaded(TEXT_ROWS, TEXT_MASK).copy_probabilities, runs[0](TEXT_ROWS, TEXT_MASK).copy_probabilities)
+    loaded.load_checkpoint("checkpoint-2")
+    assert loaded.checkpoint == "checkpoint-2"
+    assert torch.equal(loaded(TEXT_ROWS, TEXT_MASK).copy_probabilities, runs[1](TEXT_ROWS, TEXT_MASK).copy_probabilities)
+    assert ReGenModel.from_pretrained(export).checkpoint == "checkpoint-2"
+    with pytest.raises(ValueError, match="unknown checkpoint"):
+        loaded.load_checkpoint("checkpoint-3")
+    with pytest.raises(ValueError, match="not one of"):
+        ReGenConfig(**{**layout.to_dict(), "default_checkpoint": "checkpoint-9"})
+    with pytest.raises(ValueError, match="base_model"):
+        ReGenConfig(**{**config.to_dict(), "checkpoints": ("checkpoint-1",)})

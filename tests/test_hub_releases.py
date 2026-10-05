@@ -41,10 +41,14 @@ def test_the_overrides_point_an_evaluator_at_the_revisions_own_checkpoint():
         overrides = release.overrides()
         assert f"experiment_name={release.run}" in overrides
         assert f"preset={release.preset}" in overrides
-        # The checkpoint is the one experiment_name= alone would derive, so
-        # naming the revision cannot point the run and the weights apart.
-        assert f"evaluation.target_ckpt_path={releases.RUNS / release.run / 'model.pth'}" in overrides
-        assert release.run_config.parent == release.checkpoint.parent
+        # The checkpoint lies inside the run experiment_name= names -- its final
+        # model.pth, or one of its saved checkpoints -- and restores that run's
+        # config, so naming the revision cannot point the run and the weights apart.
+        assert f"evaluation.target_ckpt_path={release.checkpoint}" in overrides
+        assert release.checkpoint.is_relative_to(releases.RUNS / release.run)
+        # `run_config_path` looks in the checkpoint's directory and its parent.
+        assert release.run_config.parent in (release.checkpoint.parent, release.checkpoint.parent.parent)
+        assert all(path.is_relative_to(releases.RUNS / release.run) for path in release.checkpoint_paths)
 
 
 def test_a_new_row_needs_only_a_revision_and_a_run():

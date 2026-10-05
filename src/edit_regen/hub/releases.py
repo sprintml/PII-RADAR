@@ -71,10 +71,22 @@ class Release:
     card: str = "ReGen.md"
     pool: str = DEFAULT_POOL
     export_directory: str | None = None
+    # A glob under the run directory naming several checkpoints of the run
+    # (``checkpoint-*/model.pth``): the export then ships each one's trained
+    # tensors and loads the stock decoder under them, rather than one merged
+    # copy per checkpoint. ``checkpoint_file`` stays the one evaluators score.
+    checkpoints: str | None = None
 
     @property
     def checkpoint(self) -> Path:
         return RUNS / self.run / self.checkpoint_file
+
+    @property
+    def checkpoint_paths(self) -> list[Path]:
+        """Every checkpoint the export ships, in training order (by the step its directory names)."""
+        if self.checkpoints is None:
+            return [self.checkpoint]
+        return sorted((RUNS / self.run).glob(self.checkpoints), key=lambda path: int(path.parent.name.rsplit("-", 1)[-1]))
 
     @property
     def run_config(self) -> Path:
@@ -162,6 +174,14 @@ RELEASES: dict[str, Release] = {
             " unlabelled in front of a random word at least five words clear of other PII, not under"
             " an `IP:` label beside a slot; 93.3k documents, the 5.3k templates with no such word skipped",
         ),
+        Release(
+            revision="regen_ckpts",
+            run="new_ip_regen_ckpt",
+            description="regen_new_better's recipe rerun under seed 33243, saving every 781 steps and stopped"
+            " at step 7029 of 20086 (35% of the epoch); ships all nine checkpoints, the last one scored",
+            checkpoint_file="checkpoint-7029/model.pth",
+            checkpoints="checkpoint-*/model.pth",
+        ),
     )
 }
 
@@ -179,7 +199,7 @@ def resolve(revision: str | None = None) -> Release:
         raise KeyError(f"unknown ReGen revision {name!r}; registered: {known}") from None
 
 
-FIELDS = ("run", "description", "preset", "checkpoint", "run_config", "directory", "card", "pool")
+FIELDS = ("run", "description", "preset", "checkpoint", "checkpoints", "run_config", "directory", "card", "pool")
 
 
 def main(argv: list[str] | None = None) -> int:

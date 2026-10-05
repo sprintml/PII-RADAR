@@ -30,8 +30,20 @@ Instead of a profile string the model can *sample* a profile from the 10M
 training pool, whose cached Qwen renderings are exactly such prefixes;
 ``config.profile_pool_path`` points at that cache on the exporting host.
 
+An export holds either every weight in ``model.safetensors`` or, when
+``config.checkpoints`` names several checkpoints of one run, only each
+checkpoint's trained tensors (LoRA adapters and heads) under
+``checkpoints/<name>.safetensors``.  The frozen decoder of the second layout is
+the stock ``config.base_model`` at ``config.base_model_revision``, read when the
+model loads; ``from_pretrained(..., checkpoint=<name>)`` picks one and
+:meth:`ReGenModel.load_checkpoint` swaps another in place:
+
+    model = AutoModel.from_pretrained(path, trust_remote_code=True, checkpoint="checkpoint-3905")
+    model.load_checkpoint("checkpoint-7029")
+
 This file depends only on ``torch`` and ``transformers``; sampling pool
-profiles additionally imports ``pyarrow`` when first used.
+profiles additionally imports ``pyarrow`` when first used, and the checkpoint
+layout reads its files with ``safetensors``, which ``transformers`` installs.
 """
 
 from __future__ import annotations
@@ -94,6 +106,11 @@ PROFILE_DRAW_ATTEMPTS = 1000
 
 HUB_KWARGS = ("revision", "token", "cache_dir", "local_files_only", "force_download", "proxies")
 
+# Where an export of several checkpoints keeps each one's trained tensors, and
+# the stock decoder's weights file those tensors sit on.
+CHECKPOINT_DIRECTORY = "checkpoints"
+BASE_WEIGHTS_FILE = "model.safetensors"
+
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -137,6 +154,15 @@ class ReGenConfig(PreTrainedConfig):
     # Provenance of the exported weights (paths, sha256, hub revisions).
     source_checkpoints: dict[str, Any] = field(default_factory=dict)
 
+    # Several checkpoints of one run: each name is ``checkpoints/<name>.safetensors``
+    # holding that checkpoint's trained tensors only, loaded over the stock
+    # ``base_model`` decoder at ``base_model_revision``.  Empty: ``model.safetensors``
+    # holds every weight.
+    checkpoints: tuple[str, ...] = ()
+    default_checkpoint: str | None = None
+    base_model: str | None = None
+    base_model_revision: str | None = None
+
     def __post_init__(self, **kwargs):
         if isinstance(self.llm_config, dict):
             self.llm_config = Qwen3Config(**self.llm_config)
@@ -149,6 +175,16 @@ class ReGenConfig(PreTrainedConfig):
         self.profile_fields = tuple(self.profile_fields)
         self.profile_pool_subsets = tuple(self.profile_pool_subsets)
         self.profile_pool_splits = tuple(self.profile_pool_splits)
+        self.checkpoints = tuple(self.checkpoints)
+        if self.checkpoints:
+            if not self.base_model:
+                raise ValueError("an export of trained tensors only needs the base_model they sit on")
+            if self.default_checkpoint is None:
+                self.default_checkpoint = self.checkpoints[-1]
+            if self.default_checkpoint not in self.checkpoints:
+                raise ValueError(f"default_checkpoint {self.default_checkpoint!r} is not one of {self.checkpoints}")
+        elif self.default_checkpoint is not None:
+            raise ValueError("default_checkpoint names one of checkpoints, and there are none")
         if isinstance(self.lora_rank, bool) or int(self.lora_rank) < 0:
             raise ValueError("lora_rank must be a non-negative integer (0 = dense decoder)")
         if (int(self.lora_rank) == 0) != (not self.lora_targets):
@@ -467,6 +503,9 @@ class ReGenModel(PreTrainedModel):
         )
         self.tokenizer = None
         self._profile_pool: ProfilePool | None = None
+        # Which of config.checkpoints is loaded, and where its siblings are read from.
+        self.checkpoint: str | None = None
+        self._checkpoint_source: tuple[str, dict[str, Any]] | None = None
         self.post_init()
 
     # -- weights -----------------------------------------------------------
@@ -482,8 +521,18 @@ class ReGenModel(PreTrainedModel):
                 module.weight.copy_(torch.eye(width).repeat(self.config.upsample_factor, 1))
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, **kwargs):
-        model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
+    def from_pretrained(cls, pretrained_model_name_or_path, *model_args, checkpoint: str | None = None, **kwargs):
+        """Load an export; ``checkpoint`` picks one of ``config.checkpoints`` (default: the config's own)."""
+        hub_kwargs = {key: kwargs[key] for key in HUB_KWARGS if key in kwargs}
+        config = kwargs.get("config")
+        if not isinstance(config, ReGenConfig):
+            config = ReGenConfig.from_pretrained(pretrained_model_name_or_path, **hub_kwargs)
+        if config.checkpoints:
+            model = cls._from_checkpoint_layout(pretrained_model_name_or_path, config, checkpoint, hub_kwargs)
+        else:
+            if checkpoint is not None:
+                raise ValueError(f"{pretrained_model_name_or_path} holds one set of weights, not named checkpoints")
+            model = super().from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         # The tokenizer is a stock Qwen3 file, so no remote code is ever needed
         # for it; a weights-only directory just disables regenerate() while
         # forward() keeps working on pre-tokenized inputs.
@@ -491,6 +540,60 @@ class ReGenModel(PreTrainedModel):
             pretrained_model_name_or_path, model.config, kwargs, padding_side="left"
         )
         return model
+
+    @classmethod
+    def _from_checkpoint_layout(cls, path, config: ReGenConfig, checkpoint: str | None, hub_kwargs: dict):
+        """Stock decoder weights plus one checkpoint's trained tensors, never a merged copy on disk."""
+        from safetensors.torch import load_file
+        from transformers.utils import cached_file
+
+        name = config.default_checkpoint if checkpoint is None else checkpoint
+        if name not in config.checkpoints:
+            raise ValueError(f"unknown checkpoint {name!r}; this export holds {list(config.checkpoints)}")
+        # Built on the meta device, so no weight is initialized only to be overwritten.
+        with torch.device("meta"):
+            model = cls(config)
+        base_kwargs = {key: value for key, value in hub_kwargs.items() if key != "revision"}
+        base = load_file(
+            cached_file(config.base_model, BASE_WEIGHTS_FILE, revision=config.base_model_revision, **base_kwargs)
+        )
+        # The stock file's lm_head is tied to embed_tokens, which ReGen decodes with.
+        state = {key: value for key, value in base.items() if key.startswith("model.")}
+        trained = model._read_checkpoint(path, name, hub_kwargs)
+        overlap = sorted(set(state) & set(trained))
+        if overlap:
+            raise ValueError(f"checkpoint {name} overrides frozen decoder tensors, e.g. {overlap[:3]}")
+        model.load_state_dict({**state, **trained}, strict=True, assign=True)
+        # Non-persistent buffers are not in any state dict; rebuild them off the meta device.
+        model.model.rotary_emb = type(model.model.rotary_emb)(config=config.llm_config)
+        model.checkpoint = name
+        model._checkpoint_source = (str(path), hub_kwargs)
+        return model.eval()
+
+    def _read_checkpoint(self, path, name: str, hub_kwargs: dict) -> dict[str, Tensor]:
+        from safetensors.torch import load_file
+        from transformers.utils import cached_file
+
+        return load_file(cached_file(path, f"{name}.safetensors", subfolder=CHECKPOINT_DIRECTORY, **hub_kwargs))
+
+    @torch.no_grad()
+    def load_checkpoint(self, name: str) -> None:
+        """Swap in the trained tensors of another of ``config.checkpoints``; the frozen decoder stays."""
+        if self._checkpoint_source is None:
+            raise RuntimeError("load_checkpoint needs a model loaded from an export of several checkpoints")
+        if name not in self.config.checkpoints:
+            raise ValueError(f"unknown checkpoint {name!r}; this export holds {list(self.config.checkpoints)}")
+        path, hub_kwargs = self._checkpoint_source
+        trained = self._read_checkpoint(path, name, hub_kwargs)
+        parameters = dict(self.named_parameters())
+        current = {key for key in parameters if key.endswith(("lora_A", "lora_B")) or not key.startswith("model.")}
+        if set(trained) != current:
+            raise ValueError(f"checkpoint {name} does not hold the trained tensors of {self.checkpoint}")
+        for key, value in trained.items():
+            if parameters[key].shape != value.shape or parameters[key].dtype != value.dtype:
+                raise ValueError(f"{key}: checkpoint {name} has {value.dtype}{tuple(value.shape)}")
+            parameters[key].copy_(value)
+        self.checkpoint = name
 
     # -- profiles ----------------------------------------------------------
 

@@ -10,6 +10,12 @@ card and the tokenizer, and records the absolute path of the 10M pool cache the
 model samples profiles from.  By default it then verifies the exported model
 against the training-time code.
 
+A revision registering several checkpoints of one run (``Release.checkpoints``)
+exports lighter: ``checkpoints/<name>.safetensors`` holds each checkpoint's
+trained tensors only (LoRA adapters and heads), and the model loads the stock
+Qwen3 decoder under whichever one it is asked for, so no merged copy of the
+decoder is written per checkpoint.  Every checkpoint is verified.
+
 What is exported is a *revision* of `releases.RELEASES`: the checkpoint, the
 pool, the card and the output directory all come from that row, and each
 `--flag` overrides one of them.  `config.json` records the revision under
@@ -29,10 +35,12 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from safetensors.torch import save_file
 from transformers import AutoTokenizer, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 from src.edit_regen.hub.modeling_regen import (
+    CHECKPOINT_DIRECTORY,
     PROFILE_FIELDS,
     REPLACEMENT_OBJECTIVE,
     ReGenConfig,
@@ -355,6 +363,121 @@ def export_regen(
     return output
 
 
+# Envelope keys that may differ between checkpoints of one run.
+PER_CHECKPOINT_KEYS = ("state_dict_sha256",)
+
+
+def export_checkpoints(
+    release: Release,
+    *,
+    pool_cache: str | Path | None = None,
+    output: str | Path | None = None,
+    card: str | Path | None = None,
+) -> Path:
+    """Write ``release``'s checkpoints as trained tensors over the stock decoder, and return the directory.
+
+    Every checkpoint must be the same LoRA model -- one envelope up to its
+    weights' hash, one set of tensor names -- since one config describes them
+    all. A dense (``merged_full``) checkpoint is the whole decoder, which is
+    exactly what this layout exists not to write.
+    """
+    if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
+        raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
+    paths = release.checkpoint_paths
+    if not paths:
+        raise FileNotFoundError(f"no checkpoint matches {release.checkpoints!r} under {release.checkpoint.parent.parent}")
+    names = [path.parent.name for path in paths]
+    if len(set(names)) != len(names):
+        raise ValueError(f"checkpoint names collide: {names}")
+    pool_cache = release.pool if pool_cache is None else pool_cache
+    card = release.card_path if card is None else Path(card)
+    output = Path(release.directory if output is None else output)
+
+    first_metadata, _ = load_regen(paths[0])
+    if first_metadata["decoder_state"] != "explicit_lora":
+        raise ValueError("only adapter checkpoints export as trained tensors; a merged_full one is the whole decoder")
+    identity = {key: value for key, value in first_metadata.items() if key not in PER_CHECKPOINT_KEYS}
+    pool = inspect_pool(
+        pool_cache,
+        qwen_repository=first_metadata["base_model_name_or_path"],
+        qwen_revision=first_metadata["qwen_revision"],
+    )
+    tokenizer, llm_config = qwen_tokenizer_and_config(first_metadata)
+    # The tensors a model built from this config trains, in the dtypes the full
+    # export stores them in: adapters in float32, everything else in bfloat16.
+    probe_config = build_config(
+        regen_metadata=first_metadata, llm_config=llm_config, pad_token_id=int(tokenizer.pad_token_id),
+        eos_token_id=int(tokenizer.eos_token_id), pool=pool, provenance={},
+    )
+    with torch.device("meta"):
+        probe = ReGenModel(probe_config)
+    trained_shapes = {
+        name: tuple(parameter.shape)
+        for name, parameter in probe.named_parameters()
+        if name.endswith(("lora_A", "lora_B")) or not name.startswith("model.")
+    }
+    del probe
+
+    output.resolve().mkdir(parents=True, exist_ok=True)
+    (output / CHECKPOINT_DIRECTORY).mkdir(exist_ok=True)
+    recorded = {}
+    for name, path in zip(names, paths):
+        metadata, state = load_regen(path)
+        drift = {
+            key: (metadata.get(key), identity.get(key))
+            for key in set(metadata) | set(identity)
+            if key not in PER_CHECKPOINT_KEYS and metadata.get(key) != identity.get(key)
+        }
+        if drift:
+            raise ValueError(f"{path} is not the same model as {paths[0]} (found, expected): {drift}")
+        if {key: tuple(value.shape) for key, value in state.items()} != trained_shapes:
+            raise ValueError(f"{path} does not hold exactly the trained tensors of a {probe_config.lora_rank}-rank ReGen")
+        tensors = {
+            key: value.to(torch.float32 if key.endswith(("lora_A", "lora_B")) else torch.bfloat16).contiguous()
+            for key, value in state.items()
+        }
+        digest = sha256_file(path)
+        save_file(
+            tensors,
+            str(output / CHECKPOINT_DIRECTORY / f"{name}.safetensors"),
+            metadata={"checkpoint": name, "source": str(path.resolve()), "source_sha256": digest},
+        )
+        recorded[name] = {"regen_checkpoint": str(path.resolve()), "regen_sha256": digest}
+        print(f"  {name}: {len(tensors)} trained tensors from {path}", flush=True)
+
+    provenance = {
+        "revision": release.revision,
+        "revision_description": release.description,
+        "checkpoints": recorded,
+        "regen_objective": first_metadata["objective"],
+        "regen_decoder_state": first_metadata["decoder_state"],
+        "regen_trainable_components": list(first_metadata.get("trainable_components") or ()),
+        "regen_lora_topology": first_metadata.get("lora_topology"),
+        "qwen": {"repository": first_metadata["base_model_name_or_path"], "revision": first_metadata["qwen_revision"]},
+        "profile_pool": pool,
+    }
+    config = build_config(
+        regen_metadata=first_metadata, llm_config=llm_config, pad_token_id=int(tokenizer.pad_token_id),
+        eos_token_id=int(tokenizer.eos_token_id), pool=pool, provenance=provenance,
+    )
+    config.checkpoints = tuple(names)
+    default = Path(release.checkpoint).parent.name
+    config.default_checkpoint = default if default in names else names[-1]
+    config.base_model = first_metadata["base_model_name_or_path"]
+    config.base_model_revision = first_metadata["qwen_revision"]
+    # No model is ever materialized, so the config carries the modeling file
+    # and both auto classes itself.
+    ReGenConfig.register_for_auto_class()
+    config.auto_map = {"AutoConfig": "modeling_regen.ReGenConfig", "AutoModel": "modeling_regen.ReGenModel"}
+    config.save_pretrained(output)
+    tokenizer.save_pretrained(output)
+    shutil.copyfile(card, output / "README.md")
+    widen_to_directory(output)
+    print(f"exported {release.revision} to {output}: {len(names)} checkpoints over "
+          f"{config.base_model}@{config.base_model_revision} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
+    return output
+
+
 # --------------------------------------------------------------------------
 # Verification against the training-time code
 # --------------------------------------------------------------------------
@@ -529,6 +652,32 @@ def verify_export(output: str | Path, *, regen_path: str | Path, device: str = "
     return report
 
 
+def verify_checkpoints(output: str | Path, *, device: str = "cpu") -> dict[str, Any]:
+    """Verify every checkpoint of a trained-tensors export against its own training envelope.
+
+    One model is loaded; each checkpoint is swapped in with ``load_checkpoint``,
+    which is the path users take, and compared with the training code restoring
+    the ``model.pth`` that checkpoint was exported from.
+    """
+    device = torch.device(device)
+    exported = ReGenModel.from_pretrained(str(output)).to(device).eval()
+    sources = exported.config.source_checkpoints["checkpoints"]
+    report: dict[str, Any] = {"checkpoints": {}}
+    for name in exported.config.checkpoints:
+        exported.load_checkpoint(name)
+        source = sources[name]["regen_checkpoint"]
+        if sha256_file(source) != sources[name]["regen_sha256"]:
+            raise AssertionError(f"{source} changed since {name} was exported")
+        result = verify_regen(exported, source, device)
+        report["checkpoints"][name] = {
+            key: result[key] for key in ("gate_max_abs_diff", "gate_exact_match_rate", "regenerate_rows_checked")
+        } | {"edits_at_0.5": result["edits_at_0.5"]}
+        print(f"  {name}: {json.dumps(report['checkpoints'][name])}", flush=True)
+    exported.load_checkpoint(exported.config.default_checkpoint)
+    report.update(verify_profile_pool(exported))
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -543,6 +692,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-verify", action="store_true", help="skip the parity check against the training code")
     args = parser.parse_args(argv)
     release = resolve(args.revision)
+    if release.checkpoints is not None:
+        if args.regen:
+            parser.error("--regen names one checkpoint; this revision ships every checkpoint its row names")
+        output = export_checkpoints(release, pool_cache=args.pool_cache, output=args.output, card=args.card)
+        if not args.no_verify:
+            print(json.dumps(verify_checkpoints(output, device=args.device), indent=2))
+        return 0
     regen_path = args.regen or release.checkpoint
     if not Path(regen_path).is_file():
         print(f"missing checkpoint: {regen_path}", file=sys.stderr)
