@@ -2,6 +2,7 @@
 
     python scripts/regen_demo.py
     python scripts/regen_demo.py --revision lora_rank64
+    python scripts/regen_demo.py --revision regen_ckpts --checkpoint checkpoint-7029
     python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
     python scripts/regen_demo.py --sample-profile --seed 7
     python scripts/regen_demo.py --sample-profile --required-field email
@@ -11,7 +12,9 @@ directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
 pass any other export directory, or a Hub id once one carries weights.
 ``--revision <name>`` names a build of ``src/edit_regen/hub/releases.py``
 instead and loads the directory that revision exports to, which is how the
-dense release and an alternative are run against the same document.  The model
+dense release and an alternative are run against the same document.  An export
+of several checkpoints (``config.checkpoints``) loads its last one unless
+``--checkpoint <name>`` picks another.  The model
 brings its own modeling code (``trust_remote_code=True``), so apart from that
 one registry lookup this script imports nothing from this repository and needs
 only ``torch`` and ``transformers``.
@@ -48,6 +51,10 @@ def main(argv: list[str] | None = None) -> int:
         "--revision",
         help="load the directory this registered build exports to, instead of --model "
         "(`python -m src.edit_regen.hub.releases` lists them)",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        help="for an export of several checkpoints: which one to load (default: the last)",
     )
     parser.add_argument("--document", default=DOCUMENT, help="document to regenerate")
     parser.add_argument("--profile", default=PROFILE, help="target profile, 'key:value; key:value'")
@@ -90,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
         except KeyError as error:
             parser.error(error.args[0])
 
-    model = AutoModel.from_pretrained(path, trust_remote_code=True)
+    options = {} if args.checkpoint is None else {"checkpoint": args.checkpoint}
+    model = AutoModel.from_pretrained(path, trust_remote_code=True, **options)
     model = model.to(torch.device(args.device)).eval()
     # Which build this directory holds, as the exporter recorded it.
     revision = (model.config.source_checkpoints or {}).get("revision")
@@ -107,7 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     profile = args.profile if result.profile_texts is None else result.profile_texts[0]
-    print(f"model:   {path}" + (f" (revision {revision})" if revision else ""))
+    print(
+        f"model:   {path}"
+        + (f" (revision {revision})" if revision else "")
+        + (f" [{model.checkpoint}]" if model.checkpoint else "")
+    )
     print(f"source:  {args.document}")
     print(f"profile: {profile}")
     print(f"output:  {result.texts[0]}")

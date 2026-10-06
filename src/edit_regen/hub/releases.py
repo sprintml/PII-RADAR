@@ -177,9 +177,8 @@ RELEASES: dict[str, Release] = {
         Release(
             revision="regen_ckpts",
             run="new_ip_regen_ckpt",
-            description="regen_new_better's recipe rerun under seed 33243, saving every 781 steps and stopped"
-            " at step 7029 of 20086 (35% of the epoch); ships all nine checkpoints, the last one scored",
-            checkpoint_file="checkpoint-7029/model.pth",
+            description="regen_new_better's recipe rerun under seed 33243, saving every 781 steps; ships all"
+            " 26 checkpoints of the epoch, the final one (step 20086) scored",
             checkpoints="checkpoint-*/model.pth",
         ),
     )
