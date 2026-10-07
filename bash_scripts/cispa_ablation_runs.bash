@@ -2,8 +2,9 @@
 # Submit the `regen/ablation/*` training runs on CISPA, each cut at
 # STOP_AT_STEP optimizer steps (`trainer.stop_at_step`): the learning-rate
 # schedule and the data order are the full run's, only the run ends early.
-# frames3/frames5 are left out until their caches exist
-# (`bash_scripts/cispa_ablation_caches.bash`).
+# frames3/frames5 read the caches `bash_scripts/cispa_ablation_caches.bash`
+# builds; submit them on their own, after those jobs, with sbatch's own
+# variable: `SBATCH_DEPENDENCY=afterok:<job>:<job> bash $0 frames3`.
 #
 # Every run trains on 2 A100s and keeps the recipe's global batch of 128
 # through accumulation: one 2-GPU slot on xe8545 or gpu (`node2`), or two
@@ -34,6 +35,8 @@ RUNS=(
     "causal                 node2 2-00:00:00"
     "left_to_right_ce       node2 2-00:00:00"
     "unconditioned          node2 2-00:00:00"
+    "frames3                node2 2-00:00:00"
+    "frames5                node2 2-00:00:00"
     "qwen3_4b               node2 6-23:00:00"
     "loss_copy1_edit1       node2 2-00:00:00"
     "loss_copy0p1_edit0p1   node2 2-00:00:00"
