@@ -183,7 +183,9 @@ def ip_replacement_diagnostic(*, model, dataset, collator, device, batch_size):
 
     Every row of the set carries one inserted IP address
     (``templates.insertion``); the whole set is decoded, and the token error
-    rate is the IP spans' edit distance over their target tokens.
+    rate is the IP spans' edit distance over their target tokens. The same
+    decode is also reported per field (``per_field``): the set is held-out
+    templates of the training mixture, so every PII type it edits is in it.
     """
     diagnostic = evaluate_gold_span_replacement(
         model=model, dataset=dataset, collator=collator, device=device,
@@ -198,6 +200,14 @@ def ip_replacement_diagnostic(*, model, dataset, collator, device, batch_size):
         "edit_distance": int(tally.get("edit_distance", 0)),
         "exact": int(tally.get("exact", 0)),
         "token_error_rate": int(tally.get("edit_distance", 0)) / max(target_tokens, 1),
+        "per_field": {
+            field: {
+                "spans": int(counts["spans"]),
+                "exact_rate": counts["exact"] / max(counts["spans"], 1),
+                "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
+            }
+            for field, counts in diagnostic["per_field"].items()
+        },
     }
 
 

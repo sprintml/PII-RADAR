@@ -585,6 +585,10 @@ def test_the_ip_diagnostic_is_the_ip_spans_token_error_rate_over_the_whole_set()
     assert ip["edit_distance"] == tally["edit_distance"]
     assert ip["token_error_rate"] == pytest.approx(tally["edit_distance"] / 1)
     assert sum(t["edit_distance"] for t in full["per_field"].values()) == full["edit_distance"]
+    # The same decode, per field, for every type the set edits.
+    assert set(ip["per_field"]) == set(full["per_field"])
+    assert ip["per_field"]["ip_address"]["token_error_rate"] == pytest.approx(
+        ip["token_error_rate"])
 
 
 def _ablation_model(**setting):

@@ -25,6 +25,8 @@ from ..templates import (
     DEFAULT_TEMPLATES_ROOT,
     DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PERCENT,
+    MIXTURE_GENERATION,
+    MIXTURES,
     build_template_profile_cache,
     cache_directory_name,
 )
@@ -110,6 +112,11 @@ def main() -> None:
         "--sample-documents", type=int, default=None,
         help="Render a uniform seeded sample of this many templates across all sources.",
     )
+    parser.add_argument(
+        "--mixture", default=MIXTURE_GENERATION, choices=list(MIXTURES),
+        help="Profile schema and edited placeholder types; `benchmaxx` needs the v2 "
+             "templates and the v2 training profiles as roots (default: %(default)s).",
+    )
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -126,6 +133,7 @@ def main() -> None:
         validation_percent=args.validation_percent,
         limit_per_source=args.limit_per_source,
         insert_ip=args.insert_ip, sample_documents=args.sample_documents,
+        mixture=args.mixture,
     )
     print(
         f"Building {output}\n  templates={list(sources)} language={args.language} "
@@ -156,6 +164,7 @@ def main() -> None:
         limit_per_source=args.limit_per_source,
         insert_ip=args.insert_ip,
         sample_documents=args.sample_documents,
+        mixture=args.mixture,
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
     )

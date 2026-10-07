@@ -1,0 +1,18 @@
+# @package data
+
+# `templates_multilingual_ip` on the `benchmaxx` mixture: the v2 templates and
+# v2 training profiles, where usernames, URLs, occupations, employers, record
+# and account numbers are edits too, plus the mixture's own 100k IP-inserted
+# templates. Validation is the mixture's held-out split. The held-out IP set
+# scores detection and the gold-span rewrite per PII type, new types included.
+name: template_profile_multilingual_benchmaxx
+tasks:
+  - template_profile_multilingual_benchmaxx_train
+  - template_profile_multilingual_benchmaxx_ip_train
+is_test: false
+pack_conversations: false
+eval_tasks:
+  - template_profile_multilingual_benchmaxx_validation
+eval_num_samples: null
+ip_eval_tasks:
+  - template_profile_multilingual_benchmaxx_ip_validation

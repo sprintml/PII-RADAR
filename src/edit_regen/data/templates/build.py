@@ -15,6 +15,7 @@ that would not fit Qwen3's 40,960 positions.
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import sys
@@ -39,7 +40,12 @@ from ..cache_utils import (
     tokenizer_fingerprint,
     write_json,
 )
-from ..contracts import COMPOSED_FIELDS, DERIVED_FIELDS, TEN_M_PROFILE_SCHEMA
+from ..contracts import (
+    BENCHMAXX_PROFILE_SCHEMA,
+    COMPOSED_FIELDS,
+    DERIVED_FIELDS,
+    TEN_M_PROFILE_SCHEMA,
+)
 from ..natural import (
     NATURAL_SCHEMA_VERSION,
     render_replacements,
@@ -98,6 +104,7 @@ from .planning import (
     BIRTH_CUE_TRAILING_WINDOW,
     BIRTH_CUE_UNIVERSAL_STEMS,
     BIRTH_CUE_WINDOW,
+    BENCHMAXX_SPAN_FIELDS,
     KEPT_FIELDS,
     SPAN_FIELDS,
     plan_template,
@@ -122,6 +129,18 @@ DEFAULT_CACHE_ROOT = "data/profile_conditioned_templates"
 # is not the algorithm version: the algorithm is what the reader refuses on
 # (`dataset.TEMPLATE_ALGORITHM`), and a directory's suffix has never tracked it.
 MIXTURE_GENERATION = "v7"
+# What a mixture reads and renders: the profile schema its prefix and draws
+# use, and the placeholder types it edits. `benchmaxx` is the v2 templates and
+# v2 training profiles (`/storage4/scronion/dataset_{templates,training}_v2`),
+# whose usernames, URLs, occupations, employers, record and account numbers
+# are edits; it names its caches in place of the generation.
+MIXTURES = {
+    MIXTURE_GENERATION: (TEN_M_PROFILE_SCHEMA, SPAN_FIELDS),
+    "benchmaxx": (BENCHMAXX_PROFILE_SCHEMA, BENCHMAXX_SPAN_FIELDS),
+}
+# The template layout version a mixture's placeholder types exist in
+# (`manifest.json`'s `template_version`; v1 shards record none).
+MIXTURE_TEMPLATE_VERSIONS = {"benchmaxx": 2}
 
 
 def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
@@ -133,6 +152,7 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
                          limit_per_source: int | None = None,
                          insert_ip: bool = False,
                          sample_documents: int | None = None,
+                         mixture: str = MIXTURE_GENERATION,
                          root: str | Path = DEFAULT_CACHE_ROOT) -> str:
     """Where a build writes, named for how it differs from the defaults.
 
@@ -144,7 +164,7 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
     stem = "_".join(sorted(sources)) if set(sources) != set(DEFAULT_TEMPLATE_SOURCES) \
         else "openpii_privasis"
     tag = "multilingual" if language == ALL_LANGUAGES else str(language)
-    parts = [f"{stem}_{tag}_{MIXTURE_GENERATION}"]
+    parts = [f"{stem}_{tag}_{mixture}"]
     if int(renders_per_document) != DEFAULT_RENDERS_PER_DOCUMENT:
         parts.append(f"x{int(renders_per_document)}")
     if int(upsample_factor) != DEFAULT_UPSAMPLE_FACTOR:
@@ -188,6 +208,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         renders_per_document=int(config["renders_per_document"]),
         max_document_tokens=int(config["max_document_tokens"]),
         insert_ip=bool(config["insert_ip"]),
+        fields=MIXTURES[config["mixture"]][1],
     )
 
 
@@ -210,6 +231,7 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
             text, slots, plan_counts = plan_template(
                 row["template"], row["spans"], row["kept_pii"],
                 language=row["language"], corpus=row["source"],
+                fields=_WORKER["fields"],
             )
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1
@@ -322,7 +344,8 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
               split_seed: int, validation_percent: int, renders_per_document: int,
               upsample_factor: int, max_document_tokens: int,
               limit_per_source: int | None, insert_ip: bool,
-              sample: Mapping[str, int] | None, build_command: str) -> dict[str, Any]:
+              sample: Mapping[str, int] | None, build_command: str,
+              mixture: str) -> dict[str, Any]:
     statistics = {
         split: {
             **{key[len(split) + 1:]: int(value) for key, value in sorted(counts.items())
@@ -346,6 +369,7 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
         "schema_version": NATURAL_SCHEMA_VERSION,
         "algorithm": TEMPLATE_ALGORITHM,
         "build_command": build_command,
+        "mixture": mixture,
         "split_counts": dict(written),
         "seed": int(seed),
         "qwen_repository": QWEN_REPOSITORY,
@@ -371,7 +395,7 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                 "people a template tells apart share the source profile in the "
                 "input and the target profile in the target"
             ),
-            "span_fields": SPAN_FIELDS,
+            "span_fields": MIXTURES[mixture][1],
             "kept_fields": KEPT_FIELDS,
             "renders_per_document": int(renders_per_document),
             "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
@@ -561,6 +585,27 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
     }
 
 
+def require_template_version(templates_root: Path, sources: Sequence[str],
+                             mixture: str) -> None:
+    """Refuse shards older than the placeholder types a mixture edits.
+
+    A v1 shard keeps the benchmaxx types verbatim in `kept_pii`, so a benchmaxx
+    build over it would quietly render the v7 mixture under another name.
+    """
+    wanted = MIXTURE_TEMPLATE_VERSIONS.get(mixture)
+    if wanted is None:
+        return
+    for source in sources:
+        manifest = templates_root / source / "manifest.json"
+        version = (json.loads(manifest.read_text()).get("template_version")
+                   if manifest.is_file() else None)
+        if version != wanted:
+            raise ValueError(
+                f"The {mixture} mixture needs template_version {wanted} shards; "
+                f"{manifest} records {version!r}"
+            )
+
+
 def build_template_profile_cache(
     *,
     cache_path: str | Path,
@@ -589,6 +634,7 @@ def build_template_profile_cache(
     limit_per_source: int | None = None,
     insert_ip: bool = False,
     sample_documents: int | None = None,
+    mixture: str = MIXTURE_GENERATION,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
 ) -> dict[str, Any]:
@@ -609,18 +655,21 @@ def build_template_profile_cache(
         raise ValueError("max_document_tokens must be non-negative (0 disables the cap)")
     if sample_documents is not None and int(sample_documents) < 1:
         raise ValueError("sample_documents must be a positive integer")
+    if mixture not in MIXTURES:
+        raise ValueError(f"Unknown mixture {mixture!r}; known: {sorted(MIXTURES)}")
     # Before the tokenizer download and the minutes of materializing, so a cache
     # that names a pool cache which is not there refuses in a second.
     require_profile_cache(None if profile_cache is None else Path(profile_cache), subsets)
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
-    schema = TEN_M_PROFILE_SCHEMA
+    schema = MIXTURES[mixture][0]
     workers = max(1, int(workers))
 
     qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
                                           use_fast=True)
     shards_by_source = {source: template_shards(templates_root, source) for source in sources}
+    require_template_version(templates_root, sources, mixture)
     arrow_schema = text_profile_arrow_schema()
     started = time.monotonic()
     selected = sample = None
@@ -648,6 +697,7 @@ def build_template_profile_cache(
             "upsample_factor": int(upsample_factor),
             "max_document_tokens": int(max_document_tokens),
             "insert_ip": bool(insert_ip),
+            "mixture": mixture,
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -723,6 +773,7 @@ def build_template_profile_cache(
             renders_per_document=renders_per_document, upsample_factor=upsample_factor,
             max_document_tokens=max_document_tokens, limit_per_source=limit_per_source,
             insert_ip=insert_ip, sample=sample, build_command=build_command,
+            mixture=mixture,
         )
         refused = {
             subset: entry["unparseable"] / entry["draws"]
@@ -756,6 +807,7 @@ __all__ = [
     "DEFAULT_CACHE_ROOT",
     "DEFAULT_MAX_DOCUMENT_TOKENS",
     "DEFAULT_UPSAMPLE_FACTOR",
+    "MIXTURES",
     "MIXTURE_GENERATION",
     "build_template_profile_cache",
     "cache_directory_name",

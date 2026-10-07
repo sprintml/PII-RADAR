@@ -241,7 +241,9 @@ def test_validation_logs_split_detection_from_replacement():
 def test_the_held_out_ip_set_logs_its_token_error_rate_and_every_types_recall():
     result = _validation_result()
     result["ip_diagnostic"] = {"documents": 936, "spans": 936, "target_tokens": 9000,
-                               "edit_distance": 900, "exact": 400, "token_error_rate": 0.1}
+                               "edit_distance": 900, "exact": 400, "token_error_rate": 0.1,
+                               "per_field": {"username": {"spans": 10, "exact_rate": 0.3,
+                                                          "token_error_rate": 0.4}}}
     # The IP set scored like the benchmark: its own sweep and per-type recall.
     benchmark = _validation_result()
     result["ip_detection"] = {"sample_count": 936, "thresholds": benchmark["thresholds"],
@@ -251,6 +253,9 @@ def test_the_held_out_ip_set_logs_its_token_error_rate_and_every_types_recall():
     assert logs["valid_ip_detect/recall"] == pytest.approx(logs["valid_detect/recall"])
     assert logs["valid_ip_detect/sample_count"] == 936.0
     assert logs["valid_ip_detect_pii_recall/EMAIL"] == pytest.approx(0.75)
+    # The gold-span rewrite per field, new benchmaxx fields included.
+    assert logs["valid_ip_replace_exact/username"] == pytest.approx(0.3)
+    assert logs["valid_ip_replace_token_error/username"] == pytest.approx(0.4)
     assert not any(name.count("/") > 1 for name in logs)
     # Without the set, none of it is logged.
     assert not any(name.startswith("valid_ip_detect")

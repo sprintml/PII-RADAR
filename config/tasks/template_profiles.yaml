@@ -208,3 +208,36 @@ template_profile_multilingual_ip_no_profile_validation:
   split: validation
   profile_prefix: false
   precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
+
+# The `benchmaxx` mixture: the v2 templates (/storage4/scronion/dataset_templates_v2)
+# rendered with the v2 training profiles (/storage4/scronion/dataset_training_v2)
+# under `--mixture benchmaxx`. Same rows, offsets, splits and draws as v7. On
+# top of that, usernames, URLs, occupations, employers, record numbers
+# (GENERIC_ID) and account numbers (ACCOUNT_NUMBER, IBAN -> iban) are edits. The
+# profile prefix states the six fields after v7's 21
+# (`contracts.BENCHMAXX_PROFILE_SCHEMA`). ORGANIZATION stays copy.
+# `data/conditioned=templates_multilingual_benchmaxx` trains on the mixture
+# plus its own 100k IP top-up.
+template_profile_multilingual_benchmaxx_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+
+template_profile_multilingual_benchmaxx_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+
+template_profile_multilingual_benchmaxx_ip_train:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx_ip_n100000
+  split: train
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+
+template_profile_multilingual_benchmaxx_ip_validation:
+  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx_ip_n100000
+  split: validation
+  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2

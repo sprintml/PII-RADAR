@@ -180,6 +180,9 @@ VALIDATION_REPLACEMENT_PREFIX = "valid_replace"
 # PII type's recall on it, IP and every other type alike.
 VALIDATION_IP_DETECTION_PREFIX = "valid_ip_detect"
 VALIDATION_IP_DETECTION_PII_RECALL_PREFIX = "valid_ip_detect_pii_recall"
+# The gold-span rewrite on that set, per profile field.
+VALIDATION_IP_REPLACEMENT_EXACT_PREFIX = "valid_ip_replace_exact"
+VALIDATION_IP_REPLACEMENT_ERROR_PREFIX = "valid_ip_replace_token_error"
 
 _GATE_RATE_KEYS = ("precision", "recall", "f1", "fpr")
 # The counts a sweep row carries, which is exactly what `gate_rates` emits.
@@ -283,6 +286,11 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     ip = result.get("ip_diagnostic")
     if ip is not None:
         logs[f"{replacement}IP_token_error_rate"] = float(ip["token_error_rate"])
+        for field, tally in ip.get("per_field", {}).items():
+            logs[f"{VALIDATION_IP_REPLACEMENT_EXACT_PREFIX}/{field}"] = float(
+                tally["exact_rate"])
+            logs[f"{VALIDATION_IP_REPLACEMENT_ERROR_PREFIX}/{field}"] = float(
+                tally["token_error_rate"])
     ip_detection = result.get("ip_detection")
     if ip_detection is not None:
         ip_prefix = f"{VALIDATION_IP_DETECTION_PREFIX}/"

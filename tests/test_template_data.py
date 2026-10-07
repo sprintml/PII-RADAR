@@ -884,3 +884,44 @@ def test_the_ablation_caches_are_the_mixture_at_another_factor_or_without_its_pr
             full = tasks[f"template_profile_{stem}_{split}"]
             assert cut["profile_prefix"] is False
             assert {k: v for k, v in cut.items() if k != "profile_prefix"} == full
+
+
+def test_benchmaxx_edits_the_v2_types_and_v7_still_copies_them():
+    from src.edit_regen.data.templates.planning import BENCHMAXX_SPAN_FIELDS
+
+    template = "<USERNAME> <URL> <OCCUPATION> <EMPLOYER> <GENERIC_ID> <IBAN> <ORGANIZATION>"
+    values = ["jdoe", "https://a.b", "Nurse", "Acme", "EMP-1", "DE89", "City Bank"]
+    spans, cursor = [], 0
+    for token, value in zip(template.split(), values, strict=True):
+        start = template.index(token, cursor)
+        spans.append(_span(start, start + len(token), token[1:-1], value))
+        cursor = start + len(token)
+    _, slots, counts = plan_template(template, spans, [], fields=BENCHMAXX_SPAN_FIELDS)
+    assert [slot.pii_type for slot in slots] == [
+        "username", "url", "occupation", "employer", "generic_id", "iban"]
+    assert counts["unmapped_ORGANIZATION"] == 1
+    _, v7, v7_counts = plan_template(template, spans, [])
+    assert v7 == [] and v7_counts["unmapped_USERNAME"] == 1
+
+
+def test_benchmaxx_caches_name_themselves_and_refuse_v1_templates(tmp_path):
+    from src.edit_regen.data.templates.build import require_template_version
+
+    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
+    for split in ("train", "validation"):
+        assert tasks[f"template_profile_multilingual_benchmaxx_{split}"]["cache_path"].endswith(
+            Path(cache_directory_name(language=ALL_LANGUAGES, mixture="benchmaxx")).name)
+        assert tasks[f"template_profile_multilingual_benchmaxx_ip_{split}"]["cache_path"].endswith(
+            Path(cache_directory_name(language=ALL_LANGUAGES, mixture="benchmaxx",
+                                      insert_ip=True, sample_documents=100000)).name)
+    # The default mixture keeps its name.
+    assert cache_directory_name(language=ALL_LANGUAGES).endswith(
+        "openpii_privasis_multilingual_v7")
+    for source, version in (("openpii", 2), ("privasis", None)):
+        (tmp_path / source).mkdir()
+        manifest = {} if version is None else {"template_version": version}
+        (tmp_path / source / "manifest.json").write_text(json.dumps(manifest))
+    require_template_version(tmp_path, ("openpii",), "benchmaxx")
+    require_template_version(tmp_path, ("privasis",), "v7")
+    with pytest.raises(ValueError, match="template_version 2"):
+        require_template_version(tmp_path, ("openpii", "privasis"), "benchmaxx")

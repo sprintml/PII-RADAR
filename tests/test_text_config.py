@@ -403,3 +403,22 @@ def test_each_ablation_changes_only_its_own_setting_of_ip_regen_lora(ablation):
 def test_the_ablation_settings_refuse_unknown_values(override, message):
     with pytest.raises(ValueError, match=message):
         args_from_config(compose_config(overrides=[TEXT, override]))
+
+
+def test_benchmaxx_is_ip_regen_lora_on_its_own_data_and_nothing_else():
+    """Same recipe as ip_regen_lora; only the data group and the run name move."""
+    from src.edit_regen.config import config_to_dict
+
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
+    config = compose_config(overrides=["preset=regen/benchmaxx"])
+    variant = _leaf_values(config_to_dict(config))
+    assert config.experiment_name == "benchmaxx"
+    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
+    changed = {path for path in set(base) | set(variant)
+               if path not in renamed and base.get(path) != variant.get(path)}
+    assert changed == _DATA_GROUP
+    _, data, _ = args_from_config(config)
+    assert data.tasks == ["template_profile_multilingual_benchmaxx_train",
+                          "template_profile_multilingual_benchmaxx_ip_train"]
+    assert data.eval_tasks == ["template_profile_multilingual_benchmaxx_validation"]
+    assert data.ip_eval_tasks == ["template_profile_multilingual_benchmaxx_ip_validation"]

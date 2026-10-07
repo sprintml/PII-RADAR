@@ -219,6 +219,35 @@ ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_s
 bash bash_scripts/train.bash preset=regen/ablation/causal
 ```
 
+### `benchmaxx`: the v2 templates and profiles
+
+`preset=regen/benchmaxx` is `ip_regen_lora` on another data group,
+`templates_multilingual_benchmaxx`. That group is built with
+`--mixture benchmaxx` from `/storage4/scronion/dataset_templates_v2` and
+`/storage4/scronion/dataset_training_v2`, with the same rows, splits and draws
+as v7. The differences:
+
+- **More edits.** The types v2 promoted out of `kept_pii` are edits: USERNAME,
+  URL, OCCUPATION, EMPLOYER, GENERIC_ID, and ACCOUNT_NUMBER/IBAN (written from
+  `iban`). ORGANIZATION stays copy.
+- **Longer profile prefix.** It states the six new fields after v7's 21
+  (`contracts.BENCHMAXX_PROFILE_SCHEMA`).
+- **Own IP top-up.** Its 100k IP-inserted templates are drawn from the v2
+  corpora, and its held-out IP split now logs every field's rewrite as well as
+  detection: `valid_ip_replace_exact/<field>` and
+  `valid_ip_replace_token_error/<field>`, next to
+  `valid_ip_detect_pii_recall/<field>`.
+
+The build refuses templates without `template_version: 2`. The evaluation
+benchmarks still score `PII_TAXONOMY_FIELDS`, so the new types stay copy
+targets there: a benchmaxx model editing them shows up in
+`valid_detect_off_target/<type>`. Those benchmarks also condition on a
+21-field profile.
+
+```bash
+ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_benchmaxx.bash"
+```
+
 ### Template documents
 
 The corpus is the OpenPII and Privasis-Zero placeholder templates

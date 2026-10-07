@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..contracts import PII_TAXONOMY_FIELDS, source_fields
+from ..contracts import BENCHMAXX_TAXONOMY_FIELDS, PII_TAXONOMY_FIELDS, source_fields
 from .corpus import ALL_LANGUAGES
 
 # The taxonomy types the corpora annotate as verbatim `kept_pii` rather than as
@@ -31,11 +31,15 @@ KEPT_TYPES = ("AGE", "SEX", "IP_ADDRESS")
 # The placeholder types rendered from a profile, and the profile field each
 # takes its value from: the shared taxonomy minus what the corpora keep
 # verbatim (KEPT_TYPES above).
-SPAN_FIELDS: dict[str, str] = {
-    pii_type: field
-    for pii_type, field in PII_TAXONOMY_FIELDS.items()
-    if pii_type not in KEPT_TYPES
-}
+def span_fields(taxonomy: Mapping[str, str]) -> dict[str, str]:
+    """A taxonomy's placeholder types and the profile field each renders from."""
+    return {pii_type: field for pii_type, field in taxonomy.items()
+            if pii_type not in KEPT_TYPES}
+
+
+SPAN_FIELDS = span_fields(PII_TAXONOMY_FIELDS)
+# The `benchmaxx` mixture: v2 templates' promoted types become edits too.
+BENCHMAXX_SPAN_FIELDS = span_fields(BENCHMAXX_TAXONOMY_FIELDS)
 # Verbatim (`kept_pii`) labels the 10M schema does have a field for, keyed by
 # the label each corpus writes rather than by the taxonomy type: Privasis says
 # `SEX` and `IP_ADDRESS`, OpenPII says `GENDER` for the same value spelled as a
@@ -208,7 +212,8 @@ def address_subpart_is_city(value: str) -> bool:
 
 
 def mapped_field(span: Mapping[str, Any], template: str,
-                 language: str | None = None) -> str | None:
+                 language: str | None = None, *,
+                 fields: Mapping[str, str] = SPAN_FIELDS) -> str | None:
     """Which profile field replaces one annotated span, if any.
 
     ``language`` selects the birth-cue vocabulary the surrounding text is read
@@ -218,7 +223,7 @@ def mapped_field(span: Mapping[str, Any], template: str,
         return ("date_of_birth"
                 if has_birth_cue(template, span["start"], span["end"], birth_cue(language))
                 else None)
-    field = SPAN_FIELDS.get(span["type"])
+    field = fields.get(span["type"])
     if field == "full_address" and address_subpart_is_city(str(span.get("value") or "")):
         return "city"
     return field
@@ -235,7 +240,8 @@ def _kept_eligible(field: str, value: str) -> bool:
 def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
                   language: str | None = None,
-                  corpus: str | None = None) -> tuple[str, list[Slot], Counter]:
+                  corpus: str | None = None,
+                  fields: Mapping[str, str] = SPAN_FIELDS) -> tuple[str, list[Slot], Counter]:
     """Fill every unmapped placeholder and return the slots left to render.
 
     Returns the filled text, the slots a profile will be drawn for, and counts
@@ -252,13 +258,17 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
     15% of OpenPII's English dates are birth dates against 0.3% of Privasis',
     whose records are mostly appointment and admission dates -- so one rate over
     both says nothing about whether the cue fired.
+
+    ``fields`` is the placeholder-type map the mixture renders: ``SPAN_FIELDS``,
+    or ``BENCHMAXX_SPAN_FIELDS``, which also edits v2 templates' usernames,
+    URLs, occupations, employers, record numbers and account numbers.
     """
     counts: Counter = Counter()
     items: list[tuple[int, int, str, str, str]] = []
     tag = "_".join(part for part in (corpus, language or ALL_LANGUAGES) if part)
     for span in sorted((dict(span) for span in spans),
                        key=lambda item: (item["start"], item["end"])):
-        field = mapped_field(span, template, language)
+        field = mapped_field(span, template, language, fields=fields)
         if field is not None:
             # A Privasis ADDRESS annotation that is really a bare place name
             # (`address_subpart_is_city`); counted so the build says how many
@@ -300,6 +310,7 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
 __all__ = [
     "ADDRESS_SUBPART_WORDS",
+    "BENCHMAXX_SPAN_FIELDS",
     "BIRTH_CUE",
     "BIRTH_CUE_ALL",
     "BIRTH_CUE_BARE_LINE",
@@ -318,4 +329,5 @@ __all__ = [
     "mapped_field",
     "plan_template",
     "required_fields",
+    "span_fields",
 ]

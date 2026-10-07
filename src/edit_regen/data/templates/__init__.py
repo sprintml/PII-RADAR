@@ -46,6 +46,7 @@ from .build import (
     DEFAULT_MAX_DOCUMENT_TOKENS,
     DEFAULT_UPSAMPLE_FACTOR,
     MIXTURE_GENERATION,
+    MIXTURES,
     build_template_profile_cache,
     cache_directory_name,
 )
@@ -79,6 +80,7 @@ __all__ = [
     "DEFAULT_UPSAMPLE_FACTOR",
     "DEFAULT_VALIDATION_PERCENT",
     "MIXTURE_GENERATION",
+    "MIXTURES",
     "PREVIOUS_TEMPLATE_ALGORITHM",
     "TEMPLATE_ALGORITHM",
     "CachedTextProfileTemplateDataset",
