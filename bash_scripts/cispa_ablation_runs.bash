@@ -3,8 +3,8 @@
 # STOP_AT_STEP optimizer steps (`trainer.stop_at_step`): the learning-rate
 # schedule and the data order are the full run's, only the run ends early.
 # frames3/frames5 read the caches `bash_scripts/cispa_ablation_caches.bash`
-# builds; submit them on their own, after those jobs, with sbatch's own
-# variable: `SBATCH_DEPENDENCY=afterok:<job>:<job> bash $0 frames3`.
+# builds; submit them on their own, after those jobs:
+# `DEPENDENCY=afterok:<job>:<job> bash $0 frames3`.
 #
 # Every run trains on 2 A100s and keeps the recipe's global batch of 128
 # through accumulation: one 2-GPU slot on xe8545 or gpu (`node2`), or two
@@ -59,6 +59,9 @@ for entry in "${RUNS[@]}"; do
         node2) resources=(--partition=xe8545,gpu --nodes=1 --gres=gpu:2 --cpus-per-task=16) ;;
         tmp2) resources=(--partition=tmp --nodes=2 --gres=gpu:1 --cpus-per-task=12) ;;
     esac
+    if [[ -n ${DEPENDENCY:-} ]]; then
+        resources+=(--dependency="$DEPENDENCY")
+    fi
     command=(
         sbatch --parsable --job-name="abl_${preset}" "${resources[@]}" --time="$limit"
         --output="logs/%x-%j.out"
