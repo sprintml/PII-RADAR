@@ -189,24 +189,6 @@ what a homogeneous cache wants.
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_300k
 ```
 
-`preset=regen/text_profile_ctc_multilingual_ai4privacy` is the multilingual run
-over a cache with a third template corpus: the train split of
-`ai4privacy/pii-masking-300k` (six languages, ~178k documents), written as
-`<TYPE>` shards by `bash_scripts/regen/templatize_ai4privacy.bash` into
-`data/sources/dataset_templates/ai4privacy`, next to links to the two default
-corpora. A build has to name that corpus, and naming every source puts it in the
-directory: `ai4privacy_openpii_privasis_multilingual_v7`. Its name parts fuse
-into one slot whatever their digits, its `SECADDRESS` stays copy and its `IP`
-is an edit; the rest is the same algorithm, row layout and reader. Training on
-that split is why no benchmark reads it any more.
-
-```bash
-bash bash_scripts/regen/templatize_ai4privacy.bash
-bash bash_scripts/regen/precompute_template_profiles.bash --templates-root data/sources/dataset_templates \
-  --workers 128 --language all --source openpii --source privasis --source ai4privacy
-bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_ai4privacy
-```
-
 ### Ablations of `ip_regen_lora`
 
 `preset=regen/ablation/<name>` is `preset=regen/ip_regen_lora` with one thing
@@ -404,11 +386,7 @@ benchmark between two runs that look comparable.
 `AI4PrivacyEvalDataset(..., keep_negatives=False)` reproduces the old behaviour
 if an old number has to be reconstructed.
 
-The AI4Privacy benchmarks read the validation files only. The English train
-file used to back a frozen holdout, `ai4privacy_english_10k_holdout`; that
-split is training data since the `ai4privacy` template corpus, so the task,
-its membership manifest and its builder are gone, and results under that name
-are on a set the model may have seen.
+The AI4Privacy benchmarks read the validation files only.
 
 ## The autoregressive profile baseline
 
@@ -518,7 +496,7 @@ config/
 │       ├── profile_lm/{ten_m,ten_m_smoke}.yaml
 │       │                       # the bounded one names bounded tasks, not a cap
 │       └── conditioned/{templates_en,templates_multilingual,templates_multilingual_300k,
-│                        templates_multilingual_ai4privacy,templates_multilingual_v6}.yaml
+│                        templates_multilingual_v6}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── profile_lm.yaml         # the 10.67M-profile pool as plain autoregressive SmolLM rows
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates

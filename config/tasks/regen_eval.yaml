@@ -69,8 +69,6 @@ ai4privacy_pii_masking_300k_english_validation:
   language: English
   data_file: data/validation/1english_openpii_8k.jsonl
 
-# The train split is training data (`template_profile_multilingual_ai4privacy_*`),
-# so no task reads it: the frozen `ai4privacy_english_10k_holdout` that did is gone.
 ai4privacy_pii_masking_300k_validation:
   _target_: src.edit_regen.data.pii_masking.AI4PrivacyEvalDataset
   dataset_name: ai4privacy/pii-masking-300k

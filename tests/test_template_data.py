@@ -151,8 +151,8 @@ def test_kept_age_and_sex_become_slots():
     # A kept item the 10M schema has no field for is copy supervision.
     _, none, _ = plan_template(template, [], [_kept(0, 3, "TIME", "14:05")])
     assert none == []
-    # Each corpus spells the IP label its own way; all three are the one field.
-    for label in ("IP_ADDRESS", "IPV4", "IP"):
+    # Each corpus spells the IP label its own way; both are the one field.
+    for label in ("IP_ADDRESS", "IPV4"):
         _, ip, _ = plan_template("IP: 10.0.0.1", [], [_kept(4, 12, label, "10.0.0.1")])
         assert [slot.pii_type for slot in ip] == ["ip_address"], label
 
@@ -324,10 +324,6 @@ def test_the_cache_directory_names_only_the_options_that_differ():
     assert cache_directory_name(upsample_factor=6, seed=7, limit_per_source=500).endswith(
         "openpii_privasis_en_v7_upsample6_seed7_limit500")
     assert cache_directory_name(sources=("openpii",), language="de").endswith("openpii_de_v7")
-    # A corpus the default mixture does not hold names the cache, sorted first.
-    assert cache_directory_name(
-        language=ALL_LANGUAGES, sources=("openpii", "privasis", "ai4privacy")
-    ).endswith("ai4privacy_openpii_privasis_multilingual_v7")
 
 
     assert cache_directory_name(language=ALL_LANGUAGES, insert_ip=True,
@@ -512,33 +508,14 @@ def _template_rows():
     return rows
 
 
-def _ai4privacy_rows():
-    """Two rows as `templatize_ai4privacy` writes them: fused name, kept `IP`, a Dutch one."""
-    english = "Name: <FULL_NAME>, IP 10.0.0.1"
-    dutch = "Naam: <FULL_NAME>"
-    return [
-        dict(source="ai4privacy", source_id="en:1A", row_idx=0, language="en", script="Latn",
-             template=english,
-             spans=[_span(6, 17, "FULL_NAME", "Matjan Levik Yammine",
-                          label="GIVENNAME1+GIVENNAME2+LASTNAME1")],
-             kept_pii=[_kept(english.index("10.0.0.1"), len(english), "IP", "10.0.0.1")],
-             unlocated=[], possible_leak=False, n_masked=1),
-        dict(source="ai4privacy", source_id="nl:1A", row_idx=1, language="nl", script="Latn",
-             template=dutch, spans=[_span(6, 17, "FULL_NAME", "Jan de Vries",
-                                          label="GIVENNAME1+LASTNAME1")],
-             kept_pii=[], unlocated=[], possible_leak=False, n_masked=1),
-    ]
-
-
-def _build(tmp_path, cache, sources=("openpii",), **overrides):
+def _build(tmp_path, cache, **overrides):
     pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
     if not pool_root.exists():
         _write_pool(pool_root, "profiles", 40)
         _write_pool(pool_root, "mockaroo_profiles", 40)
         _write_templates(templates_root, "openpii", _template_rows())
-        _write_templates(templates_root, "ai4privacy", _ai4privacy_rows())
     return build_template_profile_cache(
-        cache_path=cache, templates_root=templates_root, sources=sources,
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
         profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
         validation_percent=0, workers=1, chunk_size=2, **overrides,
     )
@@ -665,26 +642,6 @@ def test_all_languages_renders_every_language_the_shards_carry(tmp_path):
 
 
 @needs_gazetteer
-def test_a_named_corpus_renders_after_the_defaults_and_is_tallied(tmp_path):
-    """`--source ai4privacy` adds rows after the default corpora's, same reader."""
-    manifest = _build(tmp_path, tmp_path / "cache", sources=("openpii", "ai4privacy"))
-    statistics = manifest["statistics"]["train"]
-    # The language filter applies to every corpus: the Dutch row stays out.
-    assert manifest["split_counts"] == {"train": 4, "validation": 0}
-    assert statistics["documents_openpii"] == 3 and statistics["documents_ai4privacy"] == 1
-    assert list(manifest["templates"]["shards"]) == ["openpii", "ai4privacy"]
-
-    dataset = CachedTextProfileTemplateDataset(cache_path=tmp_path / "cache", split="train")
-    rows = [dataset[index] for index in range(len(dataset))]
-    # Written corpus by corpus, so the named one comes last.
-    assert rows[-1]["document_id"] == "ai4privacy:0:en:1A"
-    # The fused name is one edit, and the corpus' own `IP` label is an edit too.
-    assert {span["pii_type"] for span in rows[-1]["char_spans"]} == {"name", "ip_address"}
-    assert "Matjan Levik Yammine" not in rows[-1]["source_text"]
-    assert "10.0.0.1" not in rows[-1]["source_text"]
-
-
-@needs_gazetteer
 def test_renders_per_document_pairs_each_template_with_fresh_profiles(tmp_path):
     once = _build(tmp_path, tmp_path / "once", language=ALL_LANGUAGES)
     four = _build(tmp_path, tmp_path / "four", language=ALL_LANGUAGES, renders_per_document=4)
@@ -794,31 +751,6 @@ def _data_group_overrides(preset_path):
             for key in entry if key.endswith("/data/conditioned")]
 
 
-def test_the_ai4privacy_mixture_has_its_own_preset_and_moves_no_other():
-    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
-    for split in ("train", "validation"):
-        entry = tasks[f"template_profile_multilingual_ai4privacy_{split}"]
-        assert entry["cache_path"].endswith("ai4privacy_openpii_privasis_multilingual_v7")
-        assert entry["split"] == split
-        assert "--source ai4privacy" in entry["precompute_command"]
-        assert tasks[f"template_profile_multilingual_{split}"]["cache_path"].endswith(
-            "openpii_privasis_multilingual_v7")
-    group = yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual_ai4privacy.yaml").read_text())
-    assert group["tasks"] == ["template_profile_multilingual_ai4privacy_train"]
-    assert group["eval_tasks"] == ["template_profile_multilingual_ai4privacy_validation"]
-    assert yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual.yaml").read_text()
-    )["tasks"] == ["template_profile_multilingual_train"]
-    # Exactly one preset overrides to it; the multilingual preset still names the default.
-    by_preset = {path.stem: _data_group_overrides(path)
-                 for path in Path("config/run/preset/regen").glob("*.yaml")}
-    naming = {name for name, groups in by_preset.items()
-              if "templates_multilingual_ai4privacy" in groups}
-    assert naming == {"text_profile_ctc_multilingual_ai4privacy"}
-    assert by_preset["text_profile_ctc_multilingual"] == ["templates_multilingual"]
-
-
 def test_the_ip_top_up_is_its_own_cache_and_only_its_group_trains_on_it():
     tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
     for split in ("train", "validation"):
@@ -882,13 +814,6 @@ def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):
     command.main()
     assert recorded["cache_path"] == "cache dir"
 
-    # A named corpus joins the defaults only when every source is spelled out.
-    monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--language", "all",
-                                      "--source", "openpii", "--source", "privasis",
-                                      "--source", "ai4privacy"])
-    command.main()
-    assert recorded["cache_path"].endswith("ai4privacy_openpii_privasis_multilingual_v7")
-    assert recorded["sources"] == ("openpii", "privasis", "ai4privacy")
     monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--source", "bogus"])
     with pytest.raises(SystemExit):
         command.main()

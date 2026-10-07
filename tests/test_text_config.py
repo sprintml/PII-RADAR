@@ -88,22 +88,6 @@ def test_orthogonal_groups_compose_on_top_of_a_preset():
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
 
 
-def test_the_ai4privacy_mixture_is_a_preset_of_its_own_and_moves_no_default():
-    with_ai4privacy = compose_config(
-        overrides=["preset=regen/text_profile_ctc_multilingual_ai4privacy"]
-    )
-    _, data, training = args_from_config(with_ai4privacy)
-    assert data.tasks == ["template_profile_multilingual_ai4privacy_train"]
-    assert data.eval_tasks == ["template_profile_multilingual_ai4privacy_validation"]
-    assert experiment_name(with_ai4privacy) == "regen_text_profile_ctc_multilingual_ai4privacy"
-    # Chained from the multilingual preset, so it inherits that recipe's schedule.
-    assert training.lr_scheduler_type == "cosine"
-    _, multilingual, _ = args_from_config(
-        compose_config(overrides=["preset=regen/text_profile_ctc_multilingual"])
-    )
-    assert multilingual.tasks == ["template_profile_multilingual_train"]
-
-
 def test_validation_and_saved_config(tmp_path):
     model = TextModelArguments(model_name_or_path="model", llm_name="smol")
     data = TextDataArguments(tasks="task")

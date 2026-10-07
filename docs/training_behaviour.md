@@ -15,9 +15,7 @@ templates filled the same way (`src/edit_regen/data/templates/`): a placeholder
 of a mapped type is a profile edit whichever persona the corpus attributed it
 to, every other placeholder keeps its template value and is copied, and
 documents are rendered whole, so a row can run to thousands of tokens.
-`templates_multilingual` is the same corpus over all 30 OpenPII languages, and
-`templates_multilingual_ai4privacy` adds the train split of
-`ai4privacy/pii-masking-300k` as a third template corpus.
+`templates_multilingual` is the same corpus over all 30 OpenPII languages.
 Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation scores detection only. Each `<task>_<phase>_metrics.json`
@@ -41,10 +39,6 @@ profile-conditioned model, the drawn 10M profile is prepended to the document as
 the text prefix. Because the dataset does not
 provide token-aligned alternative profiles, replacement accuracy on these tasks
 is same-value reconstruction; TPR/TNR are the intended metrics.
-
-Both AI4Privacy tasks read validation files. The English train file is training
-data under `templates_multilingual_ai4privacy`, so no benchmark reads it; the
-frozen holdout that once did, `ai4privacy_english_10k_holdout`, is gone.
 
 The SPY evaluation tasks, `spy_legal_questions` (4,197 records) and
 `spy_medical_consultations` (4,491), read the pinned placeholder JSONL files of

@@ -54,7 +54,6 @@ DETECTION_TASKS = (
 # AI4Privacy annotates the same kind of spans and scores the same way, so it is
 # a legitimate fixed-threshold detection benchmark. It is in-domain rather than
 # transfer, so naming it is deliberate and it stays out of the default sweep.
-# Both read validation files: the train split is a template corpus.
 AI4PRIVACY_TASKS = (VALIDATION_TASK, MULTILINGUAL_TASK)
 DETECTION_ELIGIBLE_TASKS = DETECTION_TASKS + AI4PRIVACY_TASKS
 MODEL_INPUT_KEYS = {"input_ids", "attention_mask"}
