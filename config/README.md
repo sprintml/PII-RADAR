@@ -207,6 +207,36 @@ bash bash_scripts/regen/precompute_template_profiles.bash --templates-root data/
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_ai4privacy
 ```
 
+### Ablations of `ip_regen_lora`
+
+`preset=regen/ablation/<name>` is `preset=regen/ip_regen_lora` with one thing
+changed, run under `experiment_name=ip_regen_lora_<name>`:
+
+| preset | what changes |
+| --- | --- |
+| `causal` | `model.architecture.attention_mode: causal`: the stock causal mask, so a token's gate and frames see the profile and the document up to that token only |
+| `frames3`, `frames5` | 3 or 5 CTC frames per source token instead of 10, on caches built at that factor (`data/conditioned=templates_multilingual_ip_upsample{3,5}`) |
+| `left_to_right_ce` | `model.architecture.replacement_objective: left_to_right_ce`: a span's frames hold its replacement from the first frame on and PAD in the frame after it as the stop, trained with cross entropy and decoded up to the first PAD; later frames are unsupervised |
+| `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data/conditioned=templates_multilingual_ip_no_profile`) |
+| `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `ip_regen_lora` itself |
+| `qwen3_4b` | `model/backbone=qwen3_4b`, 2 rows per device rather than 8 at the same global batch |
+
+Only the frame factors need caches of their own. A left-to-right target needs
+no more frames than its CTC target, so every factor-10 row fits it, and
+Qwen3-4B's tokenizer is byte-identical to 0.6B's. Factor 3 keeps about 97% of
+the documents and factor 5 about 99.8% (measured on the factor-10 IP cache).
+`bash_scripts/cispa_ablation_caches.bash` submits the four builds on CISPA.
+
+The attention mode and the replacement objective are recorded in the checkpoint
+(`qwen_attention_mode`, `objective`) and compared on restore, so a causal or
+left-to-right checkpoint never restores into the recipe's model or the reverse,
+and the Hub export refuses both.
+
+```bash
+ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_ablation_caches.bash"
+bash bash_scripts/train.bash preset=regen/ablation/causal
+```
+
 ### Template documents
 
 The corpus is the OpenPII and Privasis-Zero placeholder templates
@@ -473,6 +503,7 @@ config/
 │   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen/text_profile_ctc{,_multilingual,_multilingual_300k}.yaml
+│   │   ├── regen/ablation/     # one change each on top of regen/ip_regen_lora
 │   │   └── profile_lm/smollm_135m.yaml
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation

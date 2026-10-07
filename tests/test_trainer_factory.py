@@ -180,3 +180,18 @@ def test_compact_console_logging_replaces_only_display_callback(
 
     assert trainer.removed == [removed]
     assert trainer.added == [added]
+
+
+def test_stop_at_step_ends_training_without_touching_the_schedule():
+    from transformers import TrainerControl, TrainerState
+
+    from src.edit_regen.trainer.callbacks import StopAtStepCallback
+
+    callback = StopAtStepCallback(3)
+    state, control = TrainerState(), TrainerControl()
+    state.max_steps = 10
+    state.global_step = 2
+    assert not callback.on_step_end(None, state, control).should_training_stop
+    state.global_step = 3
+    assert callback.on_step_end(None, state, control).should_training_stop
+    assert state.max_steps == 10

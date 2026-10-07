@@ -585,3 +585,105 @@ def test_the_ip_diagnostic_is_the_ip_spans_token_error_rate_over_the_whole_set()
     assert ip["edit_distance"] == tally["edit_distance"]
     assert ip["token_error_rate"] == pytest.approx(tally["edit_distance"] / 1)
     assert sum(t["edit_distance"] for t in full["per_field"].values()) == full["edit_distance"]
+
+
+def _ablation_model(**setting):
+    model = TextProfileConditionedQwen3RegenLM(_qwen_config())
+    model.attach_regen_heads(
+        decoder_lora_config=DecoderLoRAConfig(rank=2),
+        trainable_config=TrainableComponentsConfig(components=LORAS_HEADS),
+        base_model_name_or_path="tiny-qwen",
+        qwen_revision=None,
+        tokenizer_fingerprint="f" * 64,
+        slot_token_id=0,
+        profile_separator_id=SEPARATOR,
+        **setting,
+    )
+    model.copy_token_id = 31
+    model.finalize_trainability()
+    return model
+
+
+def test_the_recipe_records_the_attention_and_objective_every_shipped_checkpoint_has():
+    """Defaults are what checkpoints from before these knobs record, so they still load."""
+    metadata = _ablation_model().checkpoint_metadata()
+    assert metadata["qwen_attention_mode"] == "bidirectional"
+    assert metadata["objective"] == "single-pass-expanded-ctc-v1"
+
+
+@pytest.mark.parametrize(
+    ("setting", "key", "recorded"),
+    [
+        ({"attention_mode": "causal"}, "qwen_attention_mode", "causal"),
+        (
+            {"replacement_objective": "left_to_right_ce"},
+            "objective",
+            "single-pass-expanded-left-to-right-ce-v1",
+        ),
+    ],
+)
+def test_an_ablation_checkpoint_restores_only_into_its_own_ablation(
+    tmp_path, setting, key, recorded
+):
+    torch.manual_seed(9)
+    ablation = _ablation_model(**setting)
+    assert ablation.checkpoint_metadata()[key] == recorded
+    checkpoint = save_model_checkpoint(ablation, tmp_path / "ablation")
+    load_model_checkpoint(_ablation_model(**setting), checkpoint)
+    with pytest.raises(ValueError, match=key):
+        load_model_checkpoint(_ablation_model(), checkpoint)
+    recipe = save_model_checkpoint(_ablation_model(), tmp_path / "recipe")
+    with pytest.raises(ValueError, match=key):
+        load_model_checkpoint(_ablation_model(**setting), recipe)
+
+
+def test_a_causal_text_conditioned_regen_still_scores_the_document_alone():
+    torch.manual_seed(10)
+    model = _ablation_model(attention_mode="causal")
+    batch = _text_batch()
+    output = model(**batch)
+    assert torch.isfinite(output.copy_loss + output.edit_loss + output.token_loss)
+    assert int(output.counts.sum()) == 7
+    model.eval()
+    with torch.no_grad():
+        states = model.forward_backbone(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]
+        )
+        later = batch["input_ids"].clone()
+        later[0, -1] = 4
+        moved = model.forward_backbone(input_ids=later, attention_mask=batch["attention_mask"])
+    # The profile still reaches the document; the document's end reaches nothing before it.
+    torch.testing.assert_close(moved[0, :-1], states[0, :-1])
+
+
+def test_the_gold_span_diagnostic_reads_and_names_the_left_to_right_objective():
+    from src.edit_regen.models.regen import read_left_to_right
+    from src.edit_regen.trainer.replacement_callbacks import (
+        evaluate_gold_span_replacement,
+    )
+
+    torch.manual_seed(6)
+    model = _ablation_model(replacement_objective="left_to_right_ce")
+    batch = _text_batch()
+
+    def collator(items):
+        return batch
+
+    collator.tokenizer = SimpleNamespace(decode=lambda ids: " ".join(map(str, ids)))
+    diagnostic = evaluate_gold_span_replacement(
+        model=model, dataset=[None, None], collator=collator, device="cpu",
+        num_samples=2, batch_size=2,
+    )
+    assert "ce_loss" in diagnostic and "ctc_loss" not in diagnostic
+    assert diagnostic["ce_loss"] > 0
+    # Decoded the left-to-right way: whatever the frames hold up to the first PAD.
+    model.eval()
+    with torch.no_grad():
+        hidden = model.forward_backbone(
+            input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]
+        )
+        document = model.document_mask(batch["input_ids"], batch["attention_mask"])
+        start, end = model.span_bounds(document[0], 1, 2)
+        frames = model.get_output_embeddings()(model.expand_frames(hidden[0, start:end]))
+    expected = read_left_to_right(frames.argmax(-1).tolist(), 0)
+    assert diagnostic["examples"][0]["prediction"] == " ".join(map(str, expected))

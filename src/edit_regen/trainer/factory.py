@@ -7,7 +7,7 @@ from transformers import Trainer
 
 from src.edit_regen.data import DataMode, build_data_bundle
 
-from .callbacks import DatasetEpochCallback, use_compact_console_logging
+from .callbacks import DatasetEpochCallback, StopAtStepCallback, use_compact_console_logging
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .profile_lm import ProfileLMTrainer
 from .regen import ReGenTrainer
@@ -44,7 +44,14 @@ def _get_trainer(
         train_dataset=bundle.dataset,
         eval_dataset=eval_dataset,
         data_collator=bundle.collator,
-        callbacks=[DatasetEpochCallback()],
+        callbacks=[
+            DatasetEpochCallback(),
+            *(
+                [StopAtStepCallback(training_args.stop_at_step)]
+                if getattr(training_args, "stop_at_step", None)
+                else []
+            ),
+        ],
         **(trainer_kwargs or {}),
     )
     if data_mode is DataMode.PROFILE_CONDITIONED_REGEN:

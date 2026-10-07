@@ -103,3 +103,20 @@ class DatasetEpochCallback(TrainerCallback):
         dataset = getattr(train_dataloader, "dataset", None)
         _set_dataset_epoch(dataset, epoch)
         return control
+
+
+class StopAtStepCallback(TrainerCallback):
+    """End training at a fixed optimizer step without shortening the run it belongs to.
+
+    ``max_steps`` would also shrink the learning-rate schedule to the cut; this
+    leaves the schedule and the data order those of the full run and only
+    stops early, so a truncated run is the full run's prefix.
+    """
+
+    def __init__(self, stop_at_step: int) -> None:
+        self.stop_at_step = int(stop_at_step)
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step >= self.stop_at_step:
+            control.should_training_stop = True
+        return control

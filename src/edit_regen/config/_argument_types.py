@@ -71,6 +71,15 @@ class TextModelArguments:
     # may be up to this many times longer than the span. The caches are built
     # to the same bound.
     upsample_factor: int = 2
+    # ReGen: what a position attends to. `bidirectional` is the recipe; `causal`
+    # is the stock decoder's mask, the ablation in which a token's gate and
+    # frames see only the profile and the document up to that token.
+    attention_mode: str = "bidirectional"
+    # ReGen: how a span's frames are read against its replacement. `ctc` is
+    # PAD-blank CTC over them; `left_to_right_ce` writes the replacement from
+    # the span's first frame on, PAD in the frame after its last token as the
+    # stop, and trains each of those frames with cross entropy.
+    replacement_objective: str = "ctc"
 
     def validate(self) -> None:
         if not self.model_name_or_path:
@@ -80,6 +89,10 @@ class TextModelArguments:
         if self.attn_implementation != "sdpa":
             raise ValueError("Standalone Edit ReGen requires native SDPA")
         self.validate_upsample_factor()
+        if self.attention_mode not in {"bidirectional", "causal"}:
+            raise ValueError("attention_mode must be 'bidirectional' or 'causal'")
+        if self.replacement_objective not in {"ctc", "left_to_right_ce"}:
+            raise ValueError("replacement_objective must be 'ctc' or 'left_to_right_ce'")
 
     def validate_upsample_factor(self) -> None:
         if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
@@ -155,6 +168,9 @@ class TextTrainingArguments(HFTrainingArguments):
     replacement_eval_steps: int = 100
     replacement_eval_samples: int = 512
     prediction_logging_steps: int | None = None
+    # Stop at this optimizer step while keeping the full run's schedule and
+    # data order (unlike max_steps, which also shortens the schedule).
+    stop_at_step: int | None = None
     decoder_lora_learning_rate: float = 3e-4
     decoder_lora_weight_decay: float = 0.01
     copy_gate_learning_rate: float | None = None
@@ -270,6 +286,10 @@ class TextTrainingArguments(HFTrainingArguments):
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
         self.validate_prediction_logging()
+        if self.stop_at_step is not None:
+            if isinstance(self.stop_at_step, bool) or int(self.stop_at_step) <= 0:
+                raise ValueError("stop_at_step must be a positive integer")
+            self.stop_at_step = int(self.stop_at_step)
         for name in ("replacement_eval_steps", "replacement_eval_samples"):
             value = getattr(self, name)
             if isinstance(value, bool) or int(value) <= 0:

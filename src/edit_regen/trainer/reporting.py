@@ -100,12 +100,15 @@ class ReGenReportingStrategy:
     There is no story-aligned vocabulary distribution to decode prediction
     tables from: replacements are CTC-decoded from a span's expanded frames.
     The gate confusion is counted in the model's forward instead, at the fixed
-    0.5 threshold the checkpoint-selection metrics use.
+    0.5 threshold the checkpoint-selection metrics use. The replacement loss is
+    logged under its objective's name, ``ctc_loss`` unless the model reads its
+    frames another way.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, token_loss_name: str = "ctc_loss") -> None:
         self._component_stats = _DistributedTensorAccumulator()
         self._gate_counts = _DistributedTensorAccumulator()
+        self.token_loss_name = token_loss_name
 
     def should_capture(self, *, trainer, model) -> bool:
         # This does not check `report_to`: these three scalars and four
@@ -150,7 +153,7 @@ class ReGenReportingStrategy:
         logs.update({
             "copy_loss": component_means[0].item(),
             "edit_loss": component_means[1].item(),
-            "ctc_loss": component_means[2].item(),
+            self.token_loss_name: component_means[2].item(),
         })
 
         gate_counts = self._gate_counts.reduce_and_reset(trainer)

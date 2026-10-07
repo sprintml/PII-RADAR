@@ -270,3 +270,59 @@ def test_regen_qwen_uses_bidirectional_attention_with_padding(tmp_path):
         for module in regen_model.modules()
         if hasattr(module, "is_causal")
     )
+
+
+def test_regen_qwen_causal_mode_is_the_stock_mask_and_survives_left_padding(tmp_path):
+    """The causal ablation: what the stock decoder computes, padding included.
+
+    A left-padded row must read exactly what it reads unpadded, no later token
+    may reach an earlier state, and the padding -- which under a causal mask
+    attends to nothing at all -- must stay finite, since the losses' graph-
+    connected zeros sum over every position.
+    """
+    torch.manual_seed(7)
+    config = Qwen3Config(
+        vocab_size=32,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=8,
+        max_position_embeddings=16,
+        use_cache=False,
+    )
+    stock = Qwen3ForCausalLM(config).eval()
+    stock.save_pretrained(tmp_path)
+    regen = NonConditionedQwen3RegenLM.from_pretrained(
+        tmp_path, attn_implementation="sdpa"
+    ).eval()
+    regen._set_attention_mode("causal")
+    assert regen.attention_mode == "causal" and regen.config.is_causal is True
+    assert all(
+        module.is_causal is True for module in regen.modules() if hasattr(module, "is_causal")
+    )
+
+    row = torch.tensor([[1, 2, 3, 4]])
+    padded = torch.tensor([[0, 0, 1, 2, 3, 4], [0, 5, 6, 7, 8, 9]])
+    mask = torch.tensor([[0, 0, 1, 1, 1, 1], [0, 1, 1, 1, 1, 1]])
+    changed = padded.clone()
+    changed[0, -1] = 9
+    with torch.no_grad():
+        expected = stock.model(input_ids=row).last_hidden_state
+        alone = regen.forward_backbone(input_ids=row, attention_mask=torch.ones_like(row))
+        states = regen.forward_backbone(input_ids=padded, attention_mask=mask)
+        moved = regen.forward_backbone(input_ids=changed, attention_mask=mask)
+    torch.testing.assert_close(alone, expected)
+    assert torch.isfinite(states).all()
+    torch.testing.assert_close(states[0, 2:], expected[0], rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(moved[0, 2:5], states[0, 2:5])
+    assert not torch.allclose(moved[0, 5], states[0, 5])
+
+    regen._set_attention_mode("bidirectional")
+    with torch.no_grad():
+        bidirectional = regen.forward_backbone(input_ids=padded, attention_mask=mask)
+        bidirectional_moved = regen.forward_backbone(input_ids=changed, attention_mask=mask)
+    assert not torch.allclose(bidirectional[0, 2], bidirectional_moved[0, 2])
+    with pytest.raises(ValueError, match="attention_mode"):
+        regen._set_attention_mode("sliding")

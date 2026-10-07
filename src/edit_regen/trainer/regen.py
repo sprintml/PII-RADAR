@@ -11,8 +11,8 @@ from .sampling import PrecomputedLengthGroupedSamplerMixin
 class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
     """Trainer that optimizes a weighted combination of three model losses.
 
-    The CTC term comes back from the model per replacement target token and is
-    weighed in as is.
+    The replacement term -- CTC, or the left-to-right CE ablation -- comes back
+    from the model per replacement target token and is weighed in as is.
     """
 
     def __init__(
@@ -30,8 +30,11 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         self.lambda_copy = lambda_copy
         self.lambda_edit = lambda_edit
         self.lambda_token = lambda_token
+        objective = getattr(self.model, "objective", None)
         self._reporting_strategy: ReportingStrategy[ReGenReportBatch] = (
             ReGenReportingStrategy()
+            if objective is None
+            else ReGenReportingStrategy(token_loss_name=objective.log_name)
         )
 
     def _copy_token_id(self, model) -> int | None:

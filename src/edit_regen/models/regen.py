@@ -27,11 +27,17 @@ The conditioning is the target profile as text: :class:`TextProfileConditionedQw
 reads ``[profile tokens, EOS, document tokens, EOS]`` and scores the document
 alone. :class:`NonConditionedQwen3RegenLM` reads the document alone, the
 ablation that measures what detection and replacement owe to the profile.
+
+Two more ablations are settings of the same classes rather than classes of
+their own: ``attention_mode="causal"`` gives the decoder back its stock causal
+mask, and ``replacement_objective="left_to_right_ce"`` reads a span's frames
+as its replacement written from the first frame on and stopped by PAD, trained
+with cross entropy, instead of with CTC (:data:`REPLACEMENT_OBJECTIVES`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -46,7 +52,12 @@ from .lora import (
     inject_qwen_attention_lora,
     merge_qwen_attention_lora,
 )
-from .losses import LABEL_IGNORE_INDEX, masked_gate_loss, span_ctc_loss
+from .losses import (
+    LABEL_IGNORE_INDEX,
+    masked_gate_loss,
+    span_ctc_loss,
+    span_left_to_right_ce_loss,
+)
 
 COPY_TOKEN = "[COPY]"
 
@@ -123,6 +134,55 @@ def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
     return result
 
 
+def read_left_to_right(ids: Sequence[int], stop_token_id: int) -> list[int]:
+    """Every token before the first stop: the left-to-right decoder.
+
+    Repeats are kept, since nothing in this reading marks one off as an
+    alignment artefact; the frames after the stop were never supervised.
+    """
+    result = []
+    for value in ids:
+        value = int(value)
+        if value == stop_token_id:
+            break
+        result.append(value)
+    return result
+
+
+@dataclass(frozen=True)
+class ReplacementObjective:
+    """How a span's frames are trained against its replacement and read back.
+
+    ``checkpoint_name`` is what a checkpoint records as its ``objective``, an
+    identity key, so a model never restores weights trained under the other
+    reading. ``loss`` takes ``(hidden, spans, expand, unembedding, pad,
+    frames_per_token)`` and returns the batch's summed negative
+    log-likelihood; ``log_name`` is the training-log key its per-token mean
+    is reported under.
+    """
+
+    checkpoint_name: str
+    loss: Callable[..., Tensor]
+    read: Callable[[Sequence[int], int], list[int]]
+    log_name: str
+
+
+REPLACEMENT_OBJECTIVES: dict[str, ReplacementObjective] = {
+    # PAD-blank CTC over all of a span's frames, read back by collapsing.
+    "ctc": ReplacementObjective(
+        "single-pass-expanded-ctc-v1", span_ctc_loss, collapse_ctc, "ctc_loss"
+    ),
+    # The replacement from the span's first frame on, PAD as its stop.
+    "left_to_right_ce": ReplacementObjective(
+        "single-pass-expanded-left-to-right-ce-v1",
+        span_left_to_right_ce_loss,
+        read_left_to_right,
+        "ce_loss",
+    ),
+}
+ATTENTION_MODES = ("bidirectional", "causal")
+
+
 def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
     """Return half-open ``(start, end)`` runs of true positions."""
     result, start = [], None
@@ -148,9 +208,12 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
 
     # Set by attach_regen_heads. ``upsample_factor`` is how many CTC frames one
     # source token expands into, which bounds how much longer a replacement may
-    # be than the span it replaces. PAD is the CTC blank.
+    # be than the span it replaces. PAD is the CTC blank, and the stop of the
+    # left-to-right reading.
     upsample_factor: int = 2
     slot_token_id: int | None = None
+    replacement_objective: str = "ctc"
+    attention_mode: str = "bidirectional"
     # The evaluation datasets read this off the model: whether the drawn
     # profile is prepended to the document in decoder tokens.
     profile_prefix = False
@@ -161,9 +224,24 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         config.is_causal = False
         super().__init__(config)
         self.copy_gate = nn.Linear(config.hidden_size, 1)
+        self._set_attention_mode("bidirectional")
+
+    def _set_attention_mode(self, attention_mode: str) -> None:
+        """Let every position see the whole row, or only what precedes it.
+
+        The decoder builds its mask from ``config.is_causal``, and each
+        attention module hands its own ``is_causal`` to SDPA whenever the mask
+        is skipped, so both are set: either one left behind would make the
+        other's mode leak or truncate context on some batches.
+        """
+        if attention_mode not in ATTENTION_MODES:
+            raise ValueError(f"attention_mode must be one of {ATTENTION_MODES}")
+        causal = attention_mode == "causal"
+        self.config.is_causal = causal
         for module in self.modules():
             if hasattr(module, "is_causal"):
-                module.is_causal = False
+                module.is_causal = causal
+        self.attention_mode = attention_mode
 
     def attach_regen_heads(
         self,
@@ -175,10 +253,13 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         tokenizer_fingerprint: str,
         upsample_factor: int = 2,
         slot_token_id: int | None = None,
+        attention_mode: str = "bidirectional",
+        replacement_objective: str = "ctc",
     ) -> None:
-        """Attach the decoder LoRAs and the frame expansion."""
+        """Attach the decoder LoRAs and the frame expansion; set the attention mask."""
         if hasattr(self, "decoder_lora_inventory"):
             raise RuntimeError("ReGen heads are already attached")
+        self._set_attention_mode(attention_mode)
         if decoder_lora_config is not None:
             decoder_lora_config.validate()
         trainable_config.validate()
@@ -213,12 +294,15 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         self.lora_merged = False
         self.prior_lora_merged = False
         self.initialization_ancestry: dict[str, object] = {}
-        self._attach_frame_expansion(upsample_factor, slot_token_id)
+        self._attach_frame_expansion(upsample_factor, slot_token_id, replacement_objective)
 
     def _attach_frame_expansion(
-        self, upsample_factor: int, slot_token_id: int | None
+        self,
+        upsample_factor: int,
+        slot_token_id: int | None,
+        replacement_objective: str = "ctc",
     ) -> None:
-        """Attach the CTC frame expansion: the factor, its matrix, and the blank.
+        """Attach the frames: the factor, the expansion, PAD, and how they are read.
 
         ``frame_expand`` is initialized to ``upsample_factor`` stacked
         identities plus a small perturbation, so an untrained model reads each
@@ -230,6 +314,10 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         """
         if isinstance(upsample_factor, bool) or int(upsample_factor) < 1:
             raise ValueError("upsample_factor must be a positive integer")
+        if replacement_objective not in REPLACEMENT_OBJECTIVES:
+            raise ValueError(
+                f"replacement_objective must be one of {sorted(REPLACEMENT_OBJECTIVES)}"
+            )
         if slot_token_id is None:
             raise ValueError(
                 "The CTC objective needs a blank token; PAD is both the batch "
@@ -239,6 +327,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             raise ValueError("The blank must be an existing output-vocabulary token")
         self.upsample_factor = int(upsample_factor)
         self.slot_token_id = int(slot_token_id)
+        self.replacement_objective = replacement_objective
         unembedding = self.get_output_embeddings().weight
         width = unembedding.shape[1]
         self.frame_expand = nn.Linear(
@@ -284,6 +373,15 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         block contiguous and its capacity proportional to its length.
         """
         return self.frame_expand(states).view(-1, self.frame_expand.in_features)
+
+    @property
+    def objective(self) -> ReplacementObjective:
+        """The objective a span's frames are trained and read under."""
+        return REPLACEMENT_OBJECTIVES[self.replacement_objective]
+
+    def decode_frames(self, ids: Sequence[int]) -> list[int]:
+        """Read one span's per-frame argmax back into its replacement."""
+        return self.objective.read(ids, self.slot_token_id)
 
     def span_bounds(
         self, attention_mask_row: Tensor, source_start: int, source_end: int
@@ -378,13 +476,15 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         edit_spans: Sequence[Sequence[Mapping[str, object]]],
         zero: Tensor | None = None,
     ) -> tuple[Tensor, int]:
-        """Return the mean-per-target-token CTC loss over every span, and that count.
+        """Return the replacement loss per target token over every span, and that count.
 
         No gate logic: the caller owns detection. Spans are read in source
         coordinates; a span is supervised by the frames its own token states
         expand into, so capacity is ``upsample_factor`` times its length.
         Bounds are resolved against a host copy of the mask, so a batch of
-        spans costs one device synchronization rather than two per span.
+        spans costs one device synchronization rather than two per span. The
+        objective decides how the frames are scored; either one returns a
+        summed negative log-likelihood, so both are reported per target token.
         """
         if zero is None:
             zero = hidden.sum() * 0.0
@@ -408,7 +508,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             # rank to produce a gradient for every trained parameter.
             return zero + self.frame_expand.weight.sum() * 0.0, 0
 
-        total = span_ctc_loss(
+        total = self.objective.loss(
             hidden,
             spans,
             self.expand_frames,
@@ -426,11 +526,12 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         copy_threshold: float = 0.5,
         **kwargs,
     ) -> RegenLMGenerationOutput:
-        """Detect spans, CTC-decode the frames each expands into, and splice.
+        """Detect spans, decode the frames each expands into, and splice.
 
         Copied IDs are preserved exactly: only detected spans are rewritten.
         ``sequences`` hold the scored tokens only, and ``edit_mask`` is false
-        outside them.
+        outside them. A span's frames are read by the training objective:
+        CTC-collapsed, or left to right up to the first PAD.
         """
         del kwargs
         if input_ids.ndim != 2:
@@ -487,9 +588,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             result, cursor = [], 0
             for start, end, offset, count in plan:
                 result.extend(source[cursor:start])
-                result.extend(
-                    collapse_ctc(predicted[offset : offset + count], self.slot_token_id)
-                )
+                result.extend(self.decode_frames(predicted[offset : offset + count]))
                 cursor = end
             result.extend(source[cursor:])
             sequences.append(result)
@@ -554,7 +653,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             "format_version": 1,
             "base_model_name_or_path": self.base_model_name_or_path,
             "qwen_revision": self.qwen_revision,
-            "qwen_attention_mode": "bidirectional",
+            "qwen_attention_mode": self.attention_mode,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
             "decoder_state": self._decoder_state(),
             "lora_topology": (
@@ -570,7 +669,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             ),
             "trainable_components": list(self.trainable_components),
             "initialization_ancestry": dict(self.initialization_ancestry),
-            "objective": "single-pass-expanded-ctc-v1",
+            "objective": self.objective.checkpoint_name,
             "upsample_factor": int(self.upsample_factor),
             "slot_token_id": self.slot_token_id,
         }
@@ -632,6 +731,8 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         profile_separator_id: int,
         upsample_factor: int = 2,
         slot_token_id: int | None = None,
+        attention_mode: str = "bidirectional",
+        replacement_objective: str = "ctc",
     ) -> None:
         """Attach the decoder LoRAs and the frame expansion; record the separator."""
         super().attach_regen_heads(
@@ -642,6 +743,8 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
             tokenizer_fingerprint=tokenizer_fingerprint,
             upsample_factor=upsample_factor,
             slot_token_id=slot_token_id,
+            attention_mode=attention_mode,
+            replacement_objective=replacement_objective,
         )
         separator = int(profile_separator_id)
         if not 0 <= separator < self.get_output_embeddings().out_features:

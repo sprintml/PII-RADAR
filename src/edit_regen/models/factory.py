@@ -171,6 +171,8 @@ def load_model_and_tokenizer(
             # PAD is both the batch padding and the CTC blank, so the
             # objective introduces no vocabulary of its own.
             slot_token_id=tokenizer.pad_token_id,
+            attention_mode=model_args.attention_mode,
+            replacement_objective=model_args.replacement_objective,
             **(
                 {"profile_separator_id": tokenizer.eos_token_id}
                 if llm_name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES

@@ -1,4 +1,4 @@
-"""Gate masks and the gate/CTC losses of the single-pass ReGen objective."""
+"""Gate masks and the gate, CTC and left-to-right CE losses of the single-pass ReGen objective."""
 
 from __future__ import annotations
 
@@ -174,3 +174,75 @@ def span_ctc_loss(
         reduction="sum",
         zero_infinity=False,
     )
+
+
+def span_left_to_right_ce_loss(
+    hidden: Tensor,
+    spans: Sequence[tuple[int, int, int, Sequence[int]]],
+    expand,
+    unembedding,
+    stop_token_id: int,
+    frames_per_token: int,
+    chunk_positions: int = 256,
+) -> Tensor:
+    """Summed cross entropy over every span, the replacement written left to right.
+
+    The fixed-alignment ablation of :func:`span_ctc_loss`, over the same spans
+    and the same frames. Frame ``j`` of a span is trained towards target token
+    ``j``, the frame after the last target token towards PAD -- the stop --
+    and every frame after that is unsupervised, so a replacement is read back
+    as the frames' argmax up to the first PAD. A target that fills all of its
+    span's frames needs no stop, since the span ends where it does. That keeps
+    the frames a target needs at its own length, which every span a CTC cache
+    admits already satisfies, so the two objectives train on the same rows.
+
+    Only the frames that carry a label are computed: a span's leading tokens
+    are expanded until they cover its target and stop, and the rest of the
+    span never reaches the vocabulary projection. Each chunk is projected and
+    scored inside its own checkpoint, so the ``[frames, vocabulary]`` logits do
+    not outlive the chunk. The sum is accumulated in at least float32.
+    """
+    if not spans:
+        raise ValueError("span_left_to_right_ce_loss needs at least one span")
+    if frames_per_token < 1:
+        raise ValueError("frames_per_token must be positive")
+    rows: list[int] = []
+    columns: list[int] = []
+    labels: list[int] = []
+    for row, start, end, target in spans:
+        target = [int(token) for token in target]
+        capacity = (end - start) * frames_per_token
+        if not target or len(target) > capacity:
+            raise ValueError(
+                f"Left-to-right target needs {len(target)} frames, got {capacity}"
+            )
+        if stop_token_id in target:
+            raise ValueError("The stop token must not occur in a replacement target")
+        supervised = target if len(target) == capacity else [*target, int(stop_token_id)]
+        tokens = -(-len(supervised) // frames_per_token)
+        rows.extend([row] * tokens)
+        columns.extend(range(start, start + tokens))
+        labels.extend(supervised)
+        labels.extend([LABEL_IGNORE_INDEX] * (tokens * frames_per_token - len(supervised)))
+
+    device = hidden.device
+    targets = torch.tensor(labels, dtype=torch.long, device=device)
+    accumulate = torch.promote_types(hidden.dtype, torch.float32)
+
+    def score(states: Tensor, frame_labels: Tensor) -> Tensor:
+        logits = unembedding(expand(states)).to(accumulate)
+        return F.cross_entropy(
+            logits, frame_labels, ignore_index=LABEL_IGNORE_INDEX, reduction="sum"
+        )
+
+    stride = max(1, chunk_positions // frames_per_token)
+    states = hidden[
+        torch.tensor(rows, dtype=torch.long, device=device),
+        torch.tensor(columns, dtype=torch.long, device=device),
+    ]
+    total = hidden.new_zeros((), dtype=accumulate)
+    for index, chunk in enumerate(states.split(stride)):
+        offset = index * stride * frames_per_token
+        frame_labels = targets[offset : offset + chunk.shape[0] * frames_per_token]
+        total = total + checkpoint(score, chunk, frame_labels, use_reentrant=False)
+    return total

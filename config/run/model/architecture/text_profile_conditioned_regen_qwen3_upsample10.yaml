@@ -14,3 +14,12 @@ trust_remote_code: false
 # (`--upsample-factor 10`). `frame_expand` is `hidden x upsample_factor*hidden`,
 # so no checkpoint crosses factors. PAD is the CTC blank.
 upsample_factor: 10
+
+# What a position attends to: the whole row, or (`causal`, an ablation) only
+# the positions before it.
+attention_mode: bidirectional
+# How a span's frames are read: PAD-blank CTC, or (`left_to_right_ce`, an
+# ablation) the replacement from the first frame on, PAD as its stop, trained
+# with cross entropy. Recorded in the checkpoint, so neither restores into the
+# other.
+replacement_objective: ctc

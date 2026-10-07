@@ -1,0 +1,18 @@
+# @package _global_
+
+# Ablation of `regen/ip_regen_lora`: no profile at all. The non-conditioned
+# ReGen reads each document alone -- ip_regen_lora's rows with their profile
+# prefix cut off -- so detection can lean only on the document and a
+# replacement only on the marginal of the values it was trained on.
+defaults:
+  - /preset/regen/ip_regen_lora
+  - override /model/architecture: non_conditioned_regen_qwen3
+  - override /data/conditioned: templates_multilingual_ip_no_profile
+  - _self_
+
+experiment_name: ip_regen_lora_unconditioned
+
+model:
+  architecture:
+    # The caches are built to ten frames per source token.
+    upsample_factor: 10

@@ -1,0 +1,17 @@
+# @package _global_
+
+# Ablation of `regen/ip_regen_lora`: 5 CTC frames per source token instead
+# of 10, so a replacement may run at most 5 times the span it replaces.
+# Trained on the mixture built at that factor, which is the factor-10 corpus
+# minus the documents a factor of 5 cannot fit; build it first with
+# `bash_scripts/cispa_ablation_caches.bash`.
+defaults:
+  - /preset/regen/ip_regen_lora
+  - override /data/conditioned: templates_multilingual_ip_upsample5
+  - _self_
+
+experiment_name: ip_regen_lora_frames5
+
+model:
+  architecture:
+    upsample_factor: 5

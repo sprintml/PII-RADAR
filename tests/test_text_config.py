@@ -333,3 +333,89 @@ def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):
     )
     restored = with_run_model_config(composed, overrides=[])
     assert restored.model == composed.model
+
+
+def _leaf_values(payload, prefix=""):
+    leaves = {}
+    for key, value in payload.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict):
+            leaves.update(_leaf_values(value, f"{path}."))
+        else:
+            leaves[path] = value
+    return leaves
+
+
+_DATA_GROUP = {"data.name", "data.tasks", "data.eval_tasks", "data.ip_eval_tasks"}
+ABLATIONS = {
+    "causal": {"model.architecture.attention_mode": "causal"},
+    "frames3": {"model.architecture.upsample_factor": 3, **dict.fromkeys(_DATA_GROUP)},
+    "frames5": {"model.architecture.upsample_factor": 5, **dict.fromkeys(_DATA_GROUP)},
+    "left_to_right_ce": {"model.architecture.replacement_objective": "left_to_right_ce"},
+    "unconditioned": {
+        "model.architecture.name": "non_conditioned_regen",
+        "model.architecture.llm_name": "non_conditioned_regen_qwen3",
+        **dict.fromkeys(_DATA_GROUP),
+    },
+    "qwen3_4b": {
+        "model.backbone.name": "qwen3_4b",
+        "model.backbone.model_name_or_path": "Qwen/Qwen3-4B",
+        "model.backbone.revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+        "trainer.per_device_train_batch_size": 2,
+    },
+    **{
+        f"loss_copy{str(copy).replace('.', 'p')}_edit{str(edit).replace('.', 'p')}": {
+            "trainer.lambda_copy": copy,
+            "trainer.lambda_edit": edit,
+        }
+        for copy, edit in [(1, 1), (0.1, 0.1), (0.5, 0.5), (2, 2), (5, 5), (10, 10),
+                           (0.1, 0.5), (0.1, 5), (0.1, 10)]
+    },
+}
+
+
+def test_the_ablation_presets_are_exactly_the_ones_documented():
+    assert sorted(
+        path.stem for path in (PRESET_DIR / "regen" / "ablation").glob("*.yaml")
+    ) == sorted(ABLATIONS)
+
+
+@pytest.mark.parametrize("ablation", sorted(ABLATIONS))
+def test_each_ablation_changes_only_its_own_setting_of_ip_regen_lora(ablation):
+    from src.edit_regen.config import config_to_dict
+
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
+    config = compose_config(overrides=[f"preset=regen/ablation/{ablation}"])
+    variant = _leaf_values(config_to_dict(config))
+    # The run name is the point of a preset of its own; everything it feeds
+    # (W&B run, output directory) follows it.
+    assert config.experiment_name == f"ip_regen_lora_{ablation}"
+    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
+    changed = {
+        path for path in set(base) | set(variant)
+        if path not in renamed and base.get(path) != variant.get(path)
+    }
+    expected = {
+        path for path, value in ABLATIONS[ablation].items()
+        if value is None or base.get(path) != value
+    }
+    assert changed == expected
+    for path, value in ABLATIONS[ablation].items():
+        if value is not None:
+            assert variant[path] == value
+    # The loss weights are written out, so every run's resolved config says
+    # what all three were.
+    assert variant["trainer.lambda_token"] == 1.0
+    args_from_config(config)
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("model.architecture.attention_mode=sliding", "attention_mode"),
+        ("model.architecture.replacement_objective=mse", "replacement_objective"),
+    ],
+)
+def test_the_ablation_settings_refuse_unknown_values(override, message):
+    with pytest.raises(ValueError, match=message):
+        args_from_config(compose_config(overrides=[TEXT, override]))

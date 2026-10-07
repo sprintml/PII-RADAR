@@ -41,7 +41,6 @@ from src.edit_regen.evaluation.regen.gate import (
     load_gate_dataset,
 )
 from src.edit_regen.models.checkpoints import save_model_checkpoint
-from src.edit_regen.models.regen import collapse_ctc
 from src.edit_regen.runtime.distributed import main_process_call
 from src.edit_regen.trainer.reporting import (
     log_validation_metrics,
@@ -105,8 +104,10 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
     BPE segmentation of the right string is not an error; ``changed_spans`` and
     ``exact_changed`` leave out spans whose target equals the source, which are
     copy-through targets that read as solved from step one; ``length_match`` is
-    the decoded token count equalling the target's. ``ctc_loss`` is the
-    cohort's mean-per-target-token replacement loss.
+    the decoded token count equalling the target's. The cohort's
+    mean-per-target-token replacement loss is reported under the objective's
+    own name, ``ctc_loss`` or ``ce_loss``, and the frames are read back the way
+    that objective reads them.
     """
     blank_token_id = int(model.slot_token_id)
     data = Subset(dataset, range(min(num_samples, len(dataset))))
@@ -134,7 +135,7 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     )
                     frames = model.expand_frames(hidden[row, start:end])
                     slots = unembedding(frames).argmax(-1).tolist()
-                    output = collapse_ctc(slots, blank_token_id)
+                    output = model.decode_frames(slots)
                     target = list(span["target_ids"])
                     counts["spans"] += 1
                     counts["empty_spans"] += not output
@@ -169,7 +170,7 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
             "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
             "output_target_length_ratio": counts["output_tokens"] / max(counts["target_tokens"], 1),
             "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
-            "ctc_loss": loss_total / max(loss_tokens, 1),
+            model.objective.log_name: loss_total / max(loss_tokens, 1),
             "per_field": {field: dict(tally) for field, tally in sorted(per_field.items())},
             "examples": examples}
 

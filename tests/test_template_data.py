@@ -892,3 +892,70 @@ def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["precompute_template_profiles", "--source", "bogus"])
     with pytest.raises(SystemExit):
         command.main()
+
+
+@needs_gazetteer
+def test_the_reader_can_cut_the_profile_prefix_for_the_unconditioned_ablation(tmp_path):
+    """The same rows from the document on; only a model without the prefix reads them."""
+    from types import SimpleNamespace
+
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.data.factory import DataMode, build_data_bundle
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    cache = tmp_path / "cache"
+    _build(tmp_path, cache)
+    with_prefix = CachedTextProfileTemplateDataset(cache_path=cache, split="train")
+    without = CachedTextProfileTemplateDataset(cache_path=cache, split="train",
+                                               profile_prefix=False)
+    assert with_prefix.profile_prefix and not without.profile_prefix
+    assert len(without) == len(with_prefix) == 3
+    for index in range(len(without)):
+        row, cut = with_prefix[index], without[index]
+        start = row["profile_length"]
+        assert cut["input_ids"] == row["input_ids"][start:]
+        assert cut["labels"] == row["labels"][start:] and -100 not in cut["labels"]
+        assert cut["length"] == len(cut["input_ids"]) == without.sequence_lengths[index]
+        assert cut["profile_length"] == 0
+        # Spans were in document coordinates all along, so they still splice.
+        assert cut["edit_spans"] == row["edit_spans"]
+        spliced, cursor = [], 0
+        for edit in cut["edit_spans"]:
+            spliced.extend(cut["input_ids"][cursor:edit["source_start"]])
+            spliced.extend(edit["target_ids"])
+            cursor = edit["source_end"]
+        spliced.extend(cut["input_ids"][cursor:])
+        assert spliced == cut["target_input_ids"]
+
+    tokenizer = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
+                                               local_files_only=True)
+    catalog = {"cut": {"_target_": "src.edit_regen.data.templates.CachedTextProfileTemplateDataset",
+                       "cache_path": str(cache), "split": "train", "profile_prefix": False}}
+    bundle = build_data_bundle(SimpleNamespace(tasks=["cut"]), tokenizer,
+                               mode=DataMode.PROFILE_CONDITIONED_REGEN, catalog=catalog,
+                               upsample_factor=10, profile_prefix=False)
+    assert len(bundle.dataset) == 3
+    with pytest.raises(ValueError, match="does not carry"):
+        build_data_bundle(SimpleNamespace(tasks=["cut"]), tokenizer,
+                          mode=DataMode.PROFILE_CONDITIONED_REGEN, catalog=catalog,
+                          upsample_factor=10, profile_prefix=True)
+
+
+def test_the_ablation_caches_are_the_mixture_at_another_factor_or_without_its_prefix():
+    """Each ablation task names the cache its build writes, or the mixture's own."""
+    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
+    for factor in (3, 5):
+        for stem, flags in (("multilingual", dict(language="all")),
+                            ("multilingual_ip", dict(language="all", insert_ip=True,
+                                                     sample_documents=100000))):
+            name = cache_directory_name(upsample_factor=factor, **flags)
+            for split in ("train", "validation"):
+                entry = tasks[f"template_profile_{stem}_upsample{factor}_{split}"]
+                assert entry["cache_path"] == name and entry["split"] == split
+                assert f"--upsample-factor {factor}" in entry["precompute_command"]
+    for stem in ("multilingual", "multilingual_ip"):
+        for split in ("train", "validation"):
+            cut = tasks[f"template_profile_{stem}_no_profile_{split}"]
+            full = tasks[f"template_profile_{stem}_{split}"]
+            assert cut["profile_prefix"] is False
+            assert {k: v for k, v in cut.items() if k != "profile_prefix"} == full

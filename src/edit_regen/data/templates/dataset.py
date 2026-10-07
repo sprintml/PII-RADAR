@@ -6,6 +6,8 @@ sequence: ``[target profile in Qwen tokens, EOS, document, EOS]``, labels
 ``-100`` over the profile. Only the text-conditioned ReGen
 reads these rows correctly and it reads no other cache -- the model and this
 reader both declare ``profile_prefix`` and the data bundle refuses a mismatch.
+A task can ask the reader to cut the prefix off (``profile_prefix: false``),
+which is how the unconditioned ablation trains on the same documents.
 """
 
 from __future__ import annotations
@@ -67,16 +69,29 @@ def text_profile_arrow_schema() -> pa.Schema:
 
 
 class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
-    """Placeholder templates rendered with 10M profiles, the profile in the row."""
+    """Placeholder templates rendered with 10M profiles, the profile in the row.
+
+    ``profile_prefix=False`` reads the same cache without the prefix: each row
+    starts at its document, which is what the unconditioned ReGen trains on.
+    The profile and its EOS are cut at ``profile_length``; nothing else moves,
+    since spans and positions are in document coordinates already.
+    """
 
     algorithm = TEMPLATE_ALGORITHM
     readable_algorithms = (TEMPLATE_ALGORITHM, PREVIOUS_TEMPLATE_ALGORITHM)
     arrow_schema = staticmethod(text_profile_arrow_schema)
-    profile_prefix = True
 
-    def __init__(self, *args, precompute_command: str = PRECOMPUTE_COMMAND, **kwargs):
+    def __init__(self, *args, precompute_command: str = PRECOMPUTE_COMMAND,
+                 profile_prefix: bool = True, **kwargs):
         self.precompute_command = precompute_command
+        self.profile_prefix = bool(profile_prefix)
         super().__init__(*args, **kwargs)
+        if not self.profile_prefix:
+            prefixes = self._index.repeat(
+                self._rows.column_values("profile_length", self._index.span))
+            self.sequence_lengths = tuple(
+                length - prefix for length, prefix in zip(self.sequence_lengths, prefixes,
+                                                          strict=True))
 
     def _fail(self, message):
         raise RuntimeError(
@@ -86,6 +101,10 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
 
     def __getitem__(self, index):
         row = self._rows[self._index.resolve(index)]
+        if not self.profile_prefix:
+            cut = row["profile_length"]
+            row = {**row, "input_ids": row["input_ids"][cut:], "labels": row["labels"][cut:],
+                   "length": row["length"] - cut, "profile_length": 0}
         return {**row, "user_id": row["input_profile_id"],
                 "label_user_id": row["label_profile_id"],
                 "pii_positions": normalize_pii_positions(row["pii_positions"]),

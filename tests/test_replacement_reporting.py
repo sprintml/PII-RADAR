@@ -81,6 +81,18 @@ def test_reporting_logs_component_losses_and_gate_rates():
     assert "copy_loss" not in second
 
 
+def test_reporting_names_the_replacement_loss_after_its_objective():
+    """The left-to-right CE ablation must not log its loss as a CTC one."""
+    model = _Model()
+    trainer = _Trainer(model)
+    strategy = ReGenReportingStrategy(token_loss_name="ce_loss")
+    strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 1.0, 4.0, [1, 1, 1, 1]))
+    logs = {"loss": 1.0}
+    strategy.flush(trainer=trainer, logs=logs)
+    assert logs["ce_loss"] == pytest.approx(4.0)
+    assert "ctc_loss" not in logs
+
+
 def test_reporting_is_independent_of_wandb_being_configured():
     """The only interpretable view of this loss must survive report_to=[]."""
     model = _Model()

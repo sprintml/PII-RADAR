@@ -12,14 +12,16 @@ import pytest
 import torch
 from transformers import Qwen3Config
 
-from src.edit_regen.models.losses import span_ctc_loss
+from src.edit_regen.models.losses import span_ctc_loss, span_left_to_right_ce_loss
 from src.edit_regen.models.regen import (
+    REPLACEMENT_OBJECTIVES,
     NonConditionedQwen3RegenLM,
     Qwen3RegenLM,
     RegenLMGenerationOutput,
     RegenLMOutput,
     collapse_ctc,
     contiguous_spans,
+    read_left_to_right,
 )
 
 
@@ -38,10 +40,12 @@ class TinyRegenModel(torch.nn.Module):
     replacement_loss = Qwen3RegenLM.replacement_loss
     generate = Qwen3RegenLM.generate
     expand_frames = Qwen3RegenLM.expand_frames
+    objective = Qwen3RegenLM.objective
+    decode_frames = Qwen3RegenLM.decode_frames
     span_bounds = Qwen3RegenLM.span_bounds
     _attach_frame_expansion = Qwen3RegenLM._attach_frame_expansion
 
-    def __init__(self, upsample_factor=2, slot_token_id=0):
+    def __init__(self, upsample_factor=2, slot_token_id=0, replacement_objective="ctc"):
         super().__init__()
         self.embedding = torch.nn.Embedding(11, 6)
         self.backbone = torch.nn.Linear(6, 6, bias=False)
@@ -56,7 +60,7 @@ class TinyRegenModel(torch.nn.Module):
         self.seen_backbone_inputs = []
         # Attached last, as in the real model: frame_expand is a trained head,
         # so it stays outside the frozen set.
-        self._attach_frame_expansion(upsample_factor, slot_token_id)
+        self._attach_frame_expansion(upsample_factor, slot_token_id, replacement_objective)
 
     def get_output_embeddings(self):
         return self.unembedding
@@ -386,3 +390,104 @@ def test_real_backbone_reads_one_position_per_token():
     assert outputs.target_tokens == 2
     assert torch.isfinite(outputs.token_loss)
     assert (model.upsample_factor, model.slot_token_id) == (2, 0)
+
+
+@pytest.mark.parametrize("frames_per_token", [1, 2, 3])
+def test_left_to_right_ce_matches_per_frame_cross_entropy(frames_per_token):
+    """Target, then the stop, then nothing: and no frame counted twice or missed.
+
+    The reference expands every frame of every span and labels it by hand, so
+    this pins the frame order, the stop, the unsupervised tail, a target that
+    fills its span (no stop), and that projecting only the labelled frames, in
+    any chunking, changes neither the value nor the gradient.
+    """
+    torch.manual_seed(4)
+    projection = torch.nn.Linear(5, 11, bias=False).requires_grad_(False).double()
+    expansion = torch.nn.Linear(5, frames_per_token * 5, bias=False).requires_grad_(False).double()
+    hidden = torch.randn(3, 12, 5, dtype=torch.float64, requires_grad=True)
+    expand = lambda states: expansion(states).view(-1, 5)
+    spans = [
+        (0, 0, 6, [1, 1, 2]),
+        (2, 4, 12, [3, 4, 5, 6]),
+        (1, 2, 5, list(range(1, 1 + 3 * frames_per_token))),
+    ]
+
+    reference = hidden.new_zeros(())
+    for row, start, end, target in spans:
+        logits = projection(expand(hidden[row, start:end]))
+        labels = torch.full((logits.shape[0],), -100)
+        labels[: len(target)] = torch.tensor(target)
+        if len(target) < logits.shape[0]:
+            labels[len(target)] = 0
+        reference = reference + torch.nn.functional.cross_entropy(
+            logits, labels, reduction="sum"
+        )
+    reference.backward()
+    reference_grad = hidden.grad.clone()
+
+    for chunk_positions in (256, frames_per_token):
+        hidden.grad = None
+        batched = span_left_to_right_ce_loss(
+            hidden, spans, expand, projection, 0, frames_per_token,
+            chunk_positions=chunk_positions,
+        )
+        assert torch.allclose(batched, reference, atol=1e-10)
+        batched.backward()
+        assert torch.allclose(hidden.grad, reference_grad, atol=1e-10)
+    # The frames after the stop are never read: tokens past the first span's
+    # stop receive no gradient at all.
+    stop_tokens = -(-4 // frames_per_token)
+    assert hidden.grad[0, stop_tokens:6].abs().sum() == 0
+
+
+def test_left_to_right_ce_refuses_impossible_targets_and_reads_up_to_the_stop():
+    assert read_left_to_right([3, 3, 4, 0, 5, 0], 0) == [3, 3, 4]
+    assert read_left_to_right([3, 4], 0) == [3, 4]
+    assert read_left_to_right([0, 3], 0) == []
+    projection = torch.nn.Linear(5, 7, bias=False).requires_grad_(False)
+    hidden = torch.randn(1, 4, 5)
+    identity = lambda states: states
+    # Two frames hold a two-token target with no room for the stop, which is
+    # also where CTC needs three for a repeat; three tokens do not fit at all.
+    assert torch.isfinite(
+        span_left_to_right_ce_loss(hidden, [(0, 0, 2, [1, 1])], identity, projection, 0, 1)
+    )
+    with pytest.raises(ValueError, match="needs 3 frames, got 2"):
+        span_left_to_right_ce_loss(hidden, [(0, 0, 2, [1, 2, 3])], identity, projection, 0, 1)
+    with pytest.raises(ValueError, match="stop token must not occur"):
+        span_left_to_right_ce_loss(hidden, [(0, 0, 4, [1, 0])], identity, projection, 0, 1)
+    with pytest.raises(ValueError, match="at least one span"):
+        span_left_to_right_ce_loss(hidden, [], identity, projection, 0, 1)
+    with pytest.raises(ValueError, match="frames_per_token must be positive"):
+        span_left_to_right_ce_loss(hidden, [(0, 0, 4, [1])], identity, projection, 0, 0)
+    with pytest.raises(ValueError, match="replacement_objective must be one of"):
+        TinyRegenModel(replacement_objective="mse")
+
+
+def test_left_to_right_objective_trains_and_decodes_through_the_same_heads():
+    """Same pass, same frames; only the loss and the reading change."""
+    torch.manual_seed(12)
+    model = TinyRegenModel(replacement_objective="left_to_right_ce")
+    assert model.objective is REPLACEMENT_OBJECTIVES["left_to_right_ce"]
+    assert model.objective.checkpoint_name != REPLACEMENT_OBJECTIVES["ctc"].checkpoint_name
+    assert model.objective.log_name == "ce_loss"
+    batch = _tiny_batch()
+    outputs = model(**batch)
+    assert outputs.target_tokens == 5
+    assert torch.isfinite(outputs.token_loss) and outputs.token_loss > 0
+    gradients = torch.autograd.grad(
+        outputs.token_loss, (model.lora_A, model.frame_expand.weight)
+    )
+    assert all(torch.isfinite(g).all() and g.abs().sum() > 0 for g in gradients)
+
+    model.eval()
+    inputs = {k: v for k, v in batch.items() if k not in {"labels", "edit_spans"}}
+    everything = model.generate(**inputs, copy_threshold=1.0)
+    hidden = model.forward_backbone(**inputs)
+    for row, sequence in enumerate(everything.sequences):
+        low, high = model.span_bounds(
+            batch["attention_mask"][row], 0, int(batch["attention_mask"][row].sum())
+        )
+        frames = model.expand_frames(hidden[row, low:high])
+        predicted = model.get_output_embeddings()(frames).argmax(-1).tolist()
+        assert sequence == read_left_to_right(predicted, 0)

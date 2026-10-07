@@ -84,6 +84,7 @@ set -- "${ARGV[@]}"
 # upsample factor has to be replayed on the command line.
 declare -A LLM_NAME_TO_PRESET=(
     [text_profile_conditioned_regen_qwen3]=regen/text_profile_ctc
+    [non_conditioned_regen_qwen3]=regen/ablation/unconditioned
 )
 HAS_PRESET=0
 HAS_TARGET_CKPT=0
