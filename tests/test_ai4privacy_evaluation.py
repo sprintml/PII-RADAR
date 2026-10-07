@@ -337,3 +337,39 @@ def test_the_pinned_conditioning_cohort_states_every_field_and_renders():
     ids = qwen_profile_ids(profiles[0], tokenizer, TEN_M_PROFILE_SCHEMA.keys)
     assert ids[-1] == tokenizer.eos_token_id
     assert tokenizer.eos_token_id not in ids[:-1]
+
+
+def test_a_benchmaxx_run_scores_usernames_as_edits_on_its_own_profile(monkeypatch, tmp_path):
+    """The run's mixture makes USERNAME an edit, and conditions on its schema."""
+    from src.edit_regen.data.contracts import BENCHMAXX_PROFILE_SCHEMA
+
+    text = "Email ada at bob"
+    rows = [{"id": "u", "language": "English", "source_text": text, "privacy_mask": [
+        {"value": "ada", "start": 6, "end": 9, "label": "USERNAME"},
+        {"value": "bob", "start": 13, "end": 16, "label": "TIME"},
+    ]}]
+    fixture_path = tmp_path / "validation.jsonl"
+    fixture_path.write_text("".join(f"{json.dumps(row)}\n" for row in rows), encoding="utf-8")
+    monkeypatch.setattr(pii_masking, "hf_hub_download", lambda **kwargs: str(fixture_path))
+
+    def load(mixture):
+        return pii_masking.AI4PrivacyEvalDataset(
+            args=SimpleNamespace(mixture=mixture), tokenizer=_regen_tokenizer(),
+            dataset_name="fixture/ai4privacy", revision="fixture-revision",
+            split="validation", data_file="validation.jsonl", language="English",
+        )
+
+    v7, benchmaxx = load("v7"), load("benchmaxx")
+    assert v7.record_kind_counts["untargeted_only"] == 1
+    assert benchmaxx.record_kind_counts["targeted"] == 1
+    assert "USERNAME" in benchmaxx.targeted_pii_types
+    assert "USERNAME" not in v7.targeted_pii_types
+    sample = benchmaxx[0]
+    username = sample["pii_positions"]["USERNAME"]
+    assert username and all(sample["labels"][p] == sample["input_ids"][p] for p in username)
+    assert all(v7[0]["labels"][p] == v7.copy_token_id for p in username)
+    # Conditioned on the benchmaxx cohort, in the benchmaxx schema.
+    assert benchmaxx.conditioning_profile_fields == BENCHMAXX_PROFILE_SCHEMA.keys
+    assert benchmaxx.conditioning_profiles_path.endswith("conditioning_profiles_benchmaxx.json")
+    assert v7.conditioning_profiles_path.endswith("conditioning_profiles.json")
+    assert {"username"} <= set(benchmaxx._required_fields({"USERNAME": [(6, 9)]}))

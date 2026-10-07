@@ -22,8 +22,10 @@ A subclass supplies:
     How its own annotation labels map onto the shared PII taxonomy
     (:data:`~src.edit_regen.data.contracts.PII_TAXONOMY_FIELDS`). Spans are
     reported and scored under the taxonomy type, and whether the editor
-    rewrites that type follows from the taxonomy alone: a type with no profile
-    field is PII the editor is trained to *copy*, and is scored as such.
+    rewrites that type follows from the run's mixture alone
+    (``data.mixture``, :data:`~src.edit_regen.data.contracts.MIXTURES`): a type
+    its taxonomy has no profile field for is PII the editor is trained to
+    *copy*, and is scored as such.
 
 The conditioning profile is not one of those differences and is owned here:
 every corpus is conditioned on a profile drawn from the 10M pool's validation
@@ -51,7 +53,7 @@ from src.edit_regen.config.arguments import PROJECT_ROOT
 
 from .base import TaskDataset
 from .cache_utils import read_json
-from .contracts import PII_TAXONOMY_FIELDS, TEN_M_PROFILE_SCHEMA, source_fields
+from .contracts import DEFAULT_MIXTURE, MIXTURES, TEN_M_PROFILE_SCHEMA, source_fields
 from .pii_positions import (
     CharacterSpan,
     token_positions_for_spans,
@@ -75,9 +77,12 @@ from .pii_positions import (
 # and it is drawn from the pool's *validation* split, so no identity here was
 # ever a training target.
 CONDITIONING_PROFILES_PATH = PROJECT_ROOT / "config" / "benchmarks" / "conditioning_profiles.json"
-# A field's index in the schema is its id in a cached profile's field vector,
-# which is how a drawn profile is checked for the fields it must state.
-TEN_M_FIELD_IDS = {key: index for index, key in enumerate(TEN_M_PROFILE_SCHEMA.keys)}
+# One cohort per mixture, in that mixture's schema. The benchmaxx cohort is the
+# same profiles, each with the six fields the v2 training view adds.
+CONDITIONING_PROFILES_PATHS = {
+    DEFAULT_MIXTURE: CONDITIONING_PROFILES_PATH,
+    "benchmaxx": CONDITIONING_PROFILES_PATH.with_name("conditioning_profiles_benchmaxx.json"),
+}
 
 # What a record contributes to a benchmark.
 #
@@ -120,9 +125,13 @@ class ExternalPIIEvalDataset(TaskDataset):
     # Provenance the detection phases surface into the metrics JSON.
     annotation_source: str | None = None
     # One profile story for every external corpus: a 10M pool row, rendered and
-    # tokenized by the pool cache exactly as training rendered its targets.
+    # tokenized by the pool cache exactly as training rendered its targets. The
+    # class states v7's; an instance states its run's mixture's.
     conditioning_profile_serialization: str | None = TEN_M_PROFILE_SCHEMA.serialization
     conditioning_profile_fields: tuple[str, ...] = TEN_M_PROFILE_SCHEMA.keys
+    # The run's mixture (``data.mixture``): which types are edits, and the
+    # schema the conditioning profile is written in.
+    mixture: str = DEFAULT_MIXTURE
 
     # A document with nothing to rewrite is a document the editor must leave
     # alone, and the only kind on which a false-positive rate means anything.
@@ -189,6 +198,15 @@ class ExternalPIIEvalDataset(TaskDataset):
             )
 
         self.tokenizer = tokenizer
+        # Before `super().__init__`, which reads the records and classifies each
+        # against this taxonomy.
+        self.mixture = str(getattr(args, "mixture", DEFAULT_MIXTURE))
+        schema = MIXTURES[self.mixture].schema
+        self.conditioning_profile_serialization = schema.serialization
+        self.conditioning_profile_fields = schema.keys
+        # A field's index in the schema is how a drawn profile is checked for
+        # the fields it must state.
+        self._field_ids = {key: index for index, key in enumerate(schema.keys)}
         # The text-conditioned ReGen reads ``[profile, EOS, document, EOS]``:
         # the drawn pool row's Qwen ids go before the document, labels ignore
         # them, and pii_positions stay in document coordinates.
@@ -202,7 +220,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         self.record_kind_counts: dict[str, int] = dict.fromkeys(RECORD_KINDS, 0)
         # A string, because it is reported as artifact provenance.
         self.conditioning_profiles_path = str(
-            CONDITIONING_PROFILES_PATH if conditioning_profiles is None
+            CONDITIONING_PROFILES_PATHS[self.mixture] if conditioning_profiles is None
             else conditioning_profiles
         )
         self.profile_seed = int(profile_seed)
@@ -224,10 +242,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         self.skipped_record_count += 1
         self.skipped_reasons[reason] += 1
 
-    @classmethod
-    def record_kind(
-        cls, spans_by_type: Mapping[str, Sequence[Any]]
-    ) -> str:
+    def record_kind(self, spans_by_type: Mapping[str, Sequence[Any]]) -> str:
         """Classify one record by what its annotation asks the editor to do.
 
         Only a type with at least one located span counts: a corpus that keeps
@@ -235,7 +250,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         literally, which leaves nothing to rewrite at any position.
         """
         annotated = [pii_type for pii_type, spans in spans_by_type.items() if len(spans)]
-        if any(cls.targeted_field(pii_type) is not None for pii_type in annotated):
+        if any(self.targeted_field(pii_type) is not None for pii_type in annotated):
             return "targeted"
         return "untargeted_only" if annotated else "no_pii"
 
@@ -244,10 +259,9 @@ class ExternalPIIEvalDataset(TaskDataset):
         """The taxonomy type an annotation label is reported under."""
         return cls.label_types.get(str(label), str(label))
 
-    @classmethod
-    def targeted_field(cls, pii_type: str) -> str | None:
-        """The profile field a type is rewritten from, or ``None`` if copied."""
-        return PII_TAXONOMY_FIELDS.get(str(pii_type))
+    def targeted_field(self, pii_type: str) -> str | None:
+        """The profile field the run's mixture rewrites a type from, or ``None``."""
+        return MIXTURES[self.mixture].taxonomy.get(str(pii_type))
 
     @property
     def targeted_pii_types(self) -> list[str]:
@@ -256,7 +270,7 @@ class ExternalPIIEvalDataset(TaskDataset):
             {
                 pii_type
                 for pii_type in self.label_types.values()
-                if pii_type in PII_TAXONOMY_FIELDS
+                if self.targeted_field(pii_type) is not None
             }
         )
 
@@ -273,10 +287,11 @@ class ExternalPIIEvalDataset(TaskDataset):
             pinned = read_json(Path(self.conditioning_profiles_path),
                                description=self.conditioning_profiles_path)
             keys = tuple(pinned["keys"])
-            if keys != TEN_M_PROFILE_SCHEMA.keys:
+            schema = MIXTURES[self.mixture].schema
+            if keys != schema.keys:
                 raise ValueError(
                     f"{self.conditioning_profiles_path} states {list(keys)}, which is "
-                    f"not the {TEN_M_PROFILE_SCHEMA.name} field order the models read"
+                    f"not the {schema.name} field order the {self.mixture} models read"
                 )
             rendered = []
             for profile in pinned["profiles"]:
@@ -286,7 +301,7 @@ class ExternalPIIEvalDataset(TaskDataset):
                     # decides whether this profile can be the target of a record
                     # whose annotation asks for it.
                     "stated": frozenset(
-                        TEN_M_FIELD_IDS[key] for key in keys
+                        self._field_ids[key] for key in keys
                         if str(profile.get(key) or "")
                     ),
                 }
@@ -319,7 +334,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         the editor must replace. The draw is seeded from the record id, so a
         record is conditioned on the same identity in every run.
         """
-        wanted = frozenset(TEN_M_FIELD_IDS[field_name] for field_name in required)
+        wanted = frozenset(self._field_ids[field_name] for field_name in required)
         eligible = [profile for profile in self._conditioning_profiles()
                     if wanted <= profile["stated"]]
         if not eligible:
@@ -452,6 +467,7 @@ class ExternalPIIEvalDataset(TaskDataset):
 
 __all__ = [
     "CONDITIONING_PROFILES_PATH",
+    "CONDITIONING_PROFILES_PATHS",
     "RECORD_KINDS",
     "ExternalPIIEvalDataset",
     "ResolvedRecord",

@@ -40,12 +40,7 @@ from ..cache_utils import (
     tokenizer_fingerprint,
     write_json,
 )
-from ..contracts import (
-    BENCHMAXX_PROFILE_SCHEMA,
-    COMPOSED_FIELDS,
-    DERIVED_FIELDS,
-    TEN_M_PROFILE_SCHEMA,
-)
+from ..contracts import COMPOSED_FIELDS, DEFAULT_MIXTURE, DERIVED_FIELDS, MIXTURES
 from ..natural import (
     NATURAL_SCHEMA_VERSION,
     render_replacements,
@@ -104,10 +99,9 @@ from .planning import (
     BIRTH_CUE_TRAILING_WINDOW,
     BIRTH_CUE_UNIVERSAL_STEMS,
     BIRTH_CUE_WINDOW,
-    BENCHMAXX_SPAN_FIELDS,
     KEPT_FIELDS,
-    SPAN_FIELDS,
     plan_template,
+    span_fields,
 )
 from .subdivisions import SUBDIVISION_CODES, SUBDIVISION_TYPE_PREFIXES
 from .values import prepare_document
@@ -128,16 +122,14 @@ DEFAULT_CACHE_ROOT = "data/profile_conditioned_templates"
 # The data mixture this package renders, as the directory name records it. It
 # is not the algorithm version: the algorithm is what the reader refuses on
 # (`dataset.TEMPLATE_ALGORITHM`), and a directory's suffix has never tracked it.
-MIXTURE_GENERATION = "v7"
-# What a mixture reads and renders: the profile schema its prefix and draws
-# use, and the placeholder types it edits. `benchmaxx` is the v2 templates and
-# v2 training profiles (`/storage4/scronion/dataset_{templates,training}_v2`),
-# whose usernames, URLs, occupations, employers, record and account numbers
-# are edits; it names its caches in place of the generation.
-MIXTURES = {
-    MIXTURE_GENERATION: (TEN_M_PROFILE_SCHEMA, SPAN_FIELDS),
-    "benchmaxx": (BENCHMAXX_PROFILE_SCHEMA, BENCHMAXX_SPAN_FIELDS),
-}
+MIXTURE_GENERATION = DEFAULT_MIXTURE
+# A build renders one mixture (`contracts.MIXTURES`): its profile schema is the
+# prefix and the draws, its taxonomy the placeholder types it edits. A mixture
+# other than the default names its caches in place of the generation:
+# `benchmaxx` is the v2 templates and v2 training profiles
+# (`/storage4/scronion/dataset_{templates,training}_v2`), whose usernames,
+# URLs, occupations, employers, record and account numbers are edits.
+#
 # The template layout version a mixture's placeholder types exist in
 # (`manifest.json`'s `template_version`; v1 shards record none).
 MIXTURE_TEMPLATE_VERSIONS = {"benchmaxx": 2}
@@ -208,7 +200,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         renders_per_document=int(config["renders_per_document"]),
         max_document_tokens=int(config["max_document_tokens"]),
         insert_ip=bool(config["insert_ip"]),
-        fields=MIXTURES[config["mixture"]][1],
+        fields=span_fields(MIXTURES[config["mixture"]].taxonomy),
     )
 
 
@@ -395,7 +387,7 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                 "people a template tells apart share the source profile in the "
                 "input and the target profile in the target"
             ),
-            "span_fields": MIXTURES[mixture][1],
+            "span_fields": span_fields(MIXTURES[mixture].taxonomy),
             "kept_fields": KEPT_FIELDS,
             "renders_per_document": int(renders_per_document),
             "composed_fields": {key: list(value) for key, value in COMPOSED_FIELDS.items()},
@@ -663,7 +655,7 @@ def build_template_profile_cache(
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
-    schema = MIXTURES[mixture][0]
+    schema = MIXTURES[mixture].schema
     workers = max(1, int(workers))
 
     qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
@@ -807,7 +799,6 @@ __all__ = [
     "DEFAULT_CACHE_ROOT",
     "DEFAULT_MAX_DOCUMENT_TOKENS",
     "DEFAULT_UPSAMPLE_FACTOR",
-    "MIXTURES",
     "MIXTURE_GENERATION",
     "build_template_profile_cache",
     "cache_directory_name",

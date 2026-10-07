@@ -161,9 +161,8 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             self.languages = sorted(self._observed_languages)
         self.pii_types = sorted(self._observed_labels)
 
-    @classmethod
     def _parse_record(
-        cls,
+        self,
         row: Mapping[str, Any],
         *,
         source_file: str,
@@ -206,7 +205,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                 raise ValueError(
                     f"Record {record_id!r} has a PII value/offset mismatch"
                 )
-            masks.append((start, end, cls.canonical_type(label.strip()), value))
+            masks.append((start, end, self.canonical_type(label.strip()), value))
 
         spans_by_type: dict[str, set[tuple[int, int]]] = {}
         for start, end, pii_type, _ in sorted(masks):
@@ -214,7 +213,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         # Nothing to rewrite means every one of the record's tokens is a copy
         # target: either it annotates no PII at all, or only PII outside the
         # profile schema.
-        kind = cls.record_kind(spans_by_type)
+        kind = self.record_kind(spans_by_type)
 
         language = row.get("language")
         if language is not None and not isinstance(language, str):

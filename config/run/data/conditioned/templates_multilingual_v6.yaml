@@ -8,6 +8,7 @@
 # code. It is here to be trained against as the control, not as an alternative:
 # `templates_multilingual` is the mixture.
 name: template_profile_multilingual_v6
+mixture: v7
 tasks:
   - template_profile_multilingual_v6_train
 is_test: false

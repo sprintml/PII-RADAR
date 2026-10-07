@@ -238,11 +238,25 @@ as v7. The differences:
   `valid_ip_replace_token_error/<field>`, next to
   `valid_ip_detect_pii_recall/<field>`.
 
-The build refuses templates without `template_version: 2`. The evaluation
-benchmarks still score `PII_TAXONOMY_FIELDS`, so the new types stay copy
-targets there: a benchmaxx model editing them shows up in
-`valid_detect_off_target/<type>`. Those benchmarks also condition on a
-21-field profile.
+The build refuses templates without `template_version: 2`.
+
+`data.mixture: benchmaxx` (`contracts.MIXTURES`) carries this through every
+benchmark:
+
+- **New types are edits there too.** The in-loop AI4Privacy validation that
+  picks the checkpoint, and every detection task, score the new types as
+  edits. AI4Privacy's `USERNAME`, SPY's `URL`/`USERNAME` and Privasis-Zero's
+  `USERNAME`/`URL` reach `valid_detect_pii_recall/<type>`, not the
+  off-target rates.
+- **Same profile schema.** Benchmarks condition on
+  `config/benchmarks/conditioning_profiles_benchmaxx.json`: the same 512
+  identities as v7's cohort, each with its six v2 fields.
+- **Evaluation follows the run.** It takes `data.mixture` from the run's
+  `resolved_config.yaml`, so a checkpoint is scored under the mixture it
+  trained on whatever preset composes the command. Naming `data.mixture` on
+  the command line overrides it.
+- **Mismatches are refused.** A template cache records its mixture and
+  refuses a run that names another.
 
 ```bash
 ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_benchmaxx.bash"

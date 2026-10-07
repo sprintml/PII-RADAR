@@ -5,6 +5,7 @@
 # 163,740 English rows, which is roughly 2.5M documents. The birth cue, the
 # date-format inventory and nothing else read the row's language.
 name: template_profile_multilingual
+mixture: v7
 tasks:
   - template_profile_multilingual_train
 is_test: false

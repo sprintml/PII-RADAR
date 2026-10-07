@@ -24,6 +24,8 @@ from ._argument_parsing import config_to_dict
 
 # Written by `save_args` into every run's output directory.
 RESOLVED_CONFIG_FILENAME = "resolved_config.yaml"
+# The one data leaf a run's config decides for its evaluation.
+MIXTURE_PATH = "data.mixture"
 
 _UNSET = "<unset>"
 
@@ -72,7 +74,7 @@ def _pinned_paths(overrides: Sequence[str]) -> list[str]:
     pinned = []
     for item in overrides:
         key = str(item).split("=", 1)[0].strip().lstrip("+~")
-        if key.startswith("model."):
+        if key.startswith("model.") or key == MIXTURE_PATH:
             pinned.append(key)
         elif key.startswith("model/"):
             pinned.append("model." + key.split("/")[1])
@@ -131,7 +133,10 @@ def with_run_model_config(
 
     ``evaluation.target_ckpt_path`` names the run; its ``resolved_config.yaml``
     then replaces every ``model.*`` section, except the paths ``overrides``
-    names (defaulting to this process's Hydra command line). A checkpoint with
+    names (defaulting to this process's Hydra command line). ``data.mixture``
+    comes along: what the run was trained to rewrite is what its benchmarks
+    score as edits, so a benchmaxx checkpoint is never scored under v7's
+    taxonomy. A run that predates mixtures trained on v7's. A checkpoint with
     no resolved config next to it -- an exported or hand-copied one -- is left
     to the composed preset, with a warning, since there is nothing to read.
     """
@@ -147,7 +152,8 @@ def with_run_model_config(
             "checkpoint was trained."
         )
         return merged
-    saved_model = config_to_dict(OmegaConf.load(source)).get("model")
+    saved = config_to_dict(OmegaConf.load(source))
+    saved_model = saved.get("model")
     if not isinstance(saved_model, Mapping):
         raise ValueError(f"{source} records no model section")
     pinned = {
@@ -161,6 +167,14 @@ def with_run_model_config(
     for path, value in pinned.items():
         OmegaConf.update(merged, path, value, force_add=True)
     _report(source, before, config_to_dict(merged).get("model", {}), pinned)
+    if MIXTURE_PATH not in pinned:
+        # Imported here: `data` imports this package at module scope.
+        from src.edit_regen.data.contracts import DEFAULT_MIXTURE
+
+        trained = (saved.get("data") or {}).get("mixture", DEFAULT_MIXTURE)
+        if OmegaConf.select(merged, MIXTURE_PATH) != trained:
+            print(f"  {MIXTURE_PATH}: {OmegaConf.select(merged, MIXTURE_PATH)} -> {trained}")
+        OmegaConf.update(merged, MIXTURE_PATH, trained, force_add=True)
     return merged
 
 

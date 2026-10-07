@@ -416,9 +416,45 @@ def test_benchmaxx_is_ip_regen_lora_on_its_own_data_and_nothing_else():
     renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
     changed = {path for path in set(base) | set(variant)
                if path not in renamed and base.get(path) != variant.get(path)}
-    assert changed == _DATA_GROUP
+    assert changed == _DATA_GROUP | {"data.mixture"}
     _, data, _ = args_from_config(config)
+    # Every benchmark of the run scores the mixture's types as edits.
+    assert data.mixture == "benchmaxx"
     assert data.tasks == ["template_profile_multilingual_benchmaxx_train",
                           "template_profile_multilingual_benchmaxx_ip_train"]
     assert data.eval_tasks == ["template_profile_multilingual_benchmaxx_validation"]
     assert data.ip_eval_tasks == ["template_profile_multilingual_benchmaxx_ip_validation"]
+
+
+def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
+    """A benchmaxx checkpoint's benchmarks call its new types edits, whatever preset."""
+    from src.edit_regen.config import with_run_model_config
+
+    _saved_run(tmp_path, overrides=["preset=regen/benchmaxx"])
+    checkpoint = f"evaluation.target_ckpt_path={tmp_path / 'model.pth'}"
+    composed = compose_config(
+        config_name="evaluate", overrides=["preset=regen/ip_regen_lora", checkpoint])
+    assert composed.data.mixture == "v7"
+    assert with_run_model_config(composed, overrides=[]).data.mixture == "benchmaxx"
+    # Named on the command line, it is the caller's.
+    pinned = compose_config(config_name="evaluate", overrides=[
+        "preset=regen/ip_regen_lora", checkpoint, "data.mixture=v7"])
+    assert with_run_model_config(
+        pinned, overrides=["data.mixture=v7"]).data.mixture == "v7"
+    # A run that predates mixtures trained on v7's.
+    older = tmp_path / "older"
+    older.mkdir()
+    _saved_run(older, overrides=["preset=regen/ip_regen_lora"])
+    from omegaconf import OmegaConf
+    saved = OmegaConf.load(older / "resolved_config.yaml")
+    del saved.data["mixture"]
+    OmegaConf.save(saved, older / "resolved_config.yaml")
+    benchmaxx = compose_config(config_name="evaluate", overrides=[
+        "preset=regen/benchmaxx", f"evaluation.target_ckpt_path={older / 'model.pth'}"])
+    assert with_run_model_config(benchmaxx, overrides=[]).data.mixture == "v7"
+
+
+def test_an_unknown_mixture_is_refused():
+    with pytest.raises(ValueError, match="data.mixture"):
+        args_from_config(compose_config(overrides=["preset=regen/benchmaxx",
+                                                   "data.mixture=v9"]))

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pyarrow as pa
 
+from ..contracts import DEFAULT_MIXTURE
 from ..natural import (
     CachedNaturalProfileDataset,
     natural_arrow_schema,
@@ -85,7 +86,14 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
                  profile_prefix: bool = True, **kwargs):
         self.precompute_command = precompute_command
         self.profile_prefix = bool(profile_prefix)
+        data_args = kwargs.get("args", args[0] if args else None)
         super().__init__(*args, **kwargs)
+        # A cache predating mixtures is v7's. A run naming another mixture would
+        # score its benchmarks under a taxonomy this cache did not train.
+        built = self.manifest.get("mixture", DEFAULT_MIXTURE)
+        wanted = getattr(data_args, "mixture", None)
+        if wanted is not None and wanted != built:
+            self._fail(f"built for mixture {built!r}, but the run names data.mixture={wanted!r}")
         if not self.profile_prefix:
             prefixes = self._index.repeat(
                 self._rows.column_values("profile_length", self._index.span))

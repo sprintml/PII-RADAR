@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import NotRequired, TypedDict
 
@@ -249,8 +249,7 @@ PII_TAXONOMY_FIELDS: dict[str, str] = {
 }
 # The `benchmaxx` mixture's taxonomy: the eight types v2 templates promoted out
 # of `kept_pii`, minus ORGANIZATION, which stays copy as the v2 README
-# suggests. Only the template build reads it; every evaluation still scores
-# PII_TAXONOMY_FIELDS, so these types stay copy targets there.
+# suggests. A benchmaxx run trains and is evaluated under it (`MIXTURES`).
 BENCHMAXX_TAXONOMY_FIELDS: dict[str, str] = {
     **PII_TAXONOMY_FIELDS,
     "USERNAME": "username",
@@ -261,6 +260,42 @@ BENCHMAXX_TAXONOMY_FIELDS: dict[str, str] = {
     "ACCOUNT_NUMBER": "iban",
     "IBAN": "iban",
 }
+
+
+@dataclass(frozen=True)
+class Mixture:
+    """What a model is trained on: the profile it reads and the PII it rewrites.
+
+    A run names one (``data.mixture``), and everything that decides what an
+    edit is follows it: the template build renders its taxonomy's types from
+    its schema's fields, and every evaluation benchmark scores those types as
+    edits and conditions on a profile in that schema. A benchmark scored under
+    another mixture's taxonomy would call the model's own edits off-target.
+    """
+
+    name: str
+    schema: ProfileSchema
+    taxonomy: Mapping[str, str]
+
+
+DEFAULT_MIXTURE = "v7"
+MIXTURES: dict[str, Mixture] = {
+    mixture.name: mixture
+    for mixture in (
+        Mixture(DEFAULT_MIXTURE, TEN_M_PROFILE_SCHEMA, PII_TAXONOMY_FIELDS),
+        Mixture("benchmaxx", BENCHMAXX_PROFILE_SCHEMA, BENCHMAXX_TAXONOMY_FIELDS),
+    )
+}
+
+
+def mixture(name: str) -> Mixture:
+    """Look up a registered mixture by name."""
+    try:
+        return MIXTURES[name]
+    except KeyError:
+        raise KeyError(f"Unknown mixture {name!r}; known: {sorted(MIXTURES)}") from None
+
+
 # Values that are composed from several profile fields rather than read from
 # one. A corpus annotating a composed type needs every field listed here.
 COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -391,7 +426,10 @@ __all__ = [
     "BENCHMAXX_PROFILE_SCHEMA",
     "BENCHMAXX_TAXONOMY_FIELDS",
     "COMPOSED_FIELDS",
+    "DEFAULT_MIXTURE",
     "DERIVED_FIELDS",
+    "MIXTURES",
+    "Mixture",
     "PII_TAXONOMY",
     "PII_TAXONOMY_FIELDS",
     "PRIVASIS_PROFILE_SCHEMA",
@@ -414,6 +452,7 @@ __all__ = [
     "ReGenSample",
     "TextSample",
     "grammar_for_keys",
+    "mixture",
     "profile_grammar",
     "profile_schema",
     "resolve_profile_keys",

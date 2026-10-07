@@ -7,6 +7,7 @@ import os
 import shlex
 import sys
 
+from ..contracts import MIXTURES
 from ..profiles.pool import (
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
@@ -26,7 +27,6 @@ from ..templates import (
     DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PERCENT,
     MIXTURE_GENERATION,
-    MIXTURES,
     build_template_profile_cache,
     cache_directory_name,
 )

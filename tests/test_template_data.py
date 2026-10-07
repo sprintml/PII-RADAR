@@ -662,6 +662,16 @@ def test_renders_per_document_pairs_each_template_with_fresh_profiles(tmp_path):
         renders = [rows[f"{document_id}#{replica}"] for replica in range(1, 4)]
         assert len({render["label_profile_id"] for render in renders} |
                    {row["label_profile_id"]}) == 4
+    # A cache records its mixture, and a run naming another one is refused:
+    # its benchmarks would score a taxonomy this cache never trained.
+    from types import SimpleNamespace
+
+    assert once["mixture"] == "v7"
+    CachedTextProfileTemplateDataset(args=SimpleNamespace(mixture="v7"),
+                                     cache_path=tmp_path / "once", split="train")
+    with pytest.raises(RuntimeError, match="data.mixture='benchmaxx'"):
+        CachedTextProfileTemplateDataset(args=SimpleNamespace(mixture="benchmaxx"),
+                                         cache_path=tmp_path / "once", split="train")
 
 
 @needs_gazetteer
@@ -887,7 +897,8 @@ def test_the_ablation_caches_are_the_mixture_at_another_factor_or_without_its_pr
 
 
 def test_benchmaxx_edits_the_v2_types_and_v7_still_copies_them():
-    from src.edit_regen.data.templates.planning import BENCHMAXX_SPAN_FIELDS
+    from src.edit_regen.data.contracts import BENCHMAXX_TAXONOMY_FIELDS
+    from src.edit_regen.data.templates.planning import span_fields
 
     template = "<USERNAME> <URL> <OCCUPATION> <EMPLOYER> <GENERIC_ID> <IBAN> <ORGANIZATION>"
     values = ["jdoe", "https://a.b", "Nurse", "Acme", "EMP-1", "DE89", "City Bank"]
@@ -896,7 +907,8 @@ def test_benchmaxx_edits_the_v2_types_and_v7_still_copies_them():
         start = template.index(token, cursor)
         spans.append(_span(start, start + len(token), token[1:-1], value))
         cursor = start + len(token)
-    _, slots, counts = plan_template(template, spans, [], fields=BENCHMAXX_SPAN_FIELDS)
+    _, slots, counts = plan_template(
+        template, spans, [], fields=span_fields(BENCHMAXX_TAXONOMY_FIELDS))
     assert [slot.pii_type for slot in slots] == [
         "username", "url", "occupation", "employer", "generic_id", "iban"]
     assert counts["unmapped_ORGANIZATION"] == 1

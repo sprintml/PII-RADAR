@@ -5,6 +5,7 @@
 # `[document, EOS]`. Only the unconditioned ReGen (`non_conditioned_regen_qwen3`)
 # reads them; the data bundle refuses it for a model that expects the prefix.
 name: template_profile_multilingual_ip_no_profile
+mixture: v7
 tasks:
   - template_profile_multilingual_no_profile_train
   - template_profile_multilingual_ip_no_profile_train

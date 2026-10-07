@@ -5,7 +5,11 @@
 # and account numbers are edits too, plus the mixture's own 100k IP-inserted
 # templates. Validation is the mixture's held-out split. The held-out IP set
 # scores detection and the gold-span rewrite per PII type, new types included.
+# `mixture` makes every benchmark -- the in-loop AI4Privacy validation that
+# selects the checkpoint, and the detection evaluation -- score the new types
+# as edits and condition on a benchmaxx profile.
 name: template_profile_multilingual_benchmaxx
+mixture: benchmaxx
 tasks:
   - template_profile_multilingual_benchmaxx_train
   - template_profile_multilingual_benchmaxx_ip_train

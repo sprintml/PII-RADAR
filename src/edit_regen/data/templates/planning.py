@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..contracts import BENCHMAXX_TAXONOMY_FIELDS, PII_TAXONOMY_FIELDS, source_fields
+from ..contracts import PII_TAXONOMY_FIELDS, source_fields
 from .corpus import ALL_LANGUAGES
 
 # The taxonomy types the corpora annotate as verbatim `kept_pii` rather than as
@@ -38,8 +38,6 @@ def span_fields(taxonomy: Mapping[str, str]) -> dict[str, str]:
 
 
 SPAN_FIELDS = span_fields(PII_TAXONOMY_FIELDS)
-# The `benchmaxx` mixture: v2 templates' promoted types become edits too.
-BENCHMAXX_SPAN_FIELDS = span_fields(BENCHMAXX_TAXONOMY_FIELDS)
 # Verbatim (`kept_pii`) labels the 10M schema does have a field for, keyed by
 # the label each corpus writes rather than by the taxonomy type: Privasis says
 # `SEX` and `IP_ADDRESS`, OpenPII says `GENDER` for the same value spelled as a
@@ -259,9 +257,8 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
     whose records are mostly appointment and admission dates -- so one rate over
     both says nothing about whether the cue fired.
 
-    ``fields`` is the placeholder-type map the mixture renders: ``SPAN_FIELDS``,
-    or ``BENCHMAXX_SPAN_FIELDS``, which also edits v2 templates' usernames,
-    URLs, occupations, employers, record numbers and account numbers.
+    ``fields`` is the placeholder-type map the build's mixture renders,
+    ``span_fields(mixture.taxonomy)``; the default is v7's.
     """
     counts: Counter = Counter()
     items: list[tuple[int, int, str, str, str]] = []
@@ -310,7 +307,6 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
 __all__ = [
     "ADDRESS_SUBPART_WORDS",
-    "BENCHMAXX_SPAN_FIELDS",
     "BIRTH_CUE",
     "BIRTH_CUE_ALL",
     "BIRTH_CUE_BARE_LINE",

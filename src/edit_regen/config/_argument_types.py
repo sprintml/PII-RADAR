@@ -111,6 +111,11 @@ class TextDataArguments:
     # `ip_address` spans the in-loop validation decodes whole into
     # `valid_replace/IP_token_error_rate`.
     ip_eval_tasks: str | list[str] | None = None
+    # ReGen: the mixture the run trains on (`data.contracts.MIXTURES`). It is
+    # what every validation and evaluation benchmark scores as an edit, and the
+    # profile schema they condition on; the template caches record theirs and
+    # refuse a run that names another.
+    mixture: str = "v7"
     is_test: bool = False
     pack_conversations: bool = False
 
@@ -148,6 +153,11 @@ class TextDataArguments:
             self.eval_num_samples = int(self.eval_num_samples)
         if self.pack_conversations:
             raise ValueError("Standalone Edit ReGen supports unpacked text only")
+        from src.edit_regen.data.contracts import MIXTURES
+
+        if self.mixture not in MIXTURES:
+            raise ValueError(
+                f"data.mixture={self.mixture!r} is not one of {sorted(MIXTURES)}")
 
 
 @dataclass
