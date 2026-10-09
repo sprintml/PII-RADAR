@@ -2,7 +2,9 @@
 # Submit the `benchmaxx` mixture on CISPA: its two template caches on CPU, then
 # `preset=regen/benchmaxx` training once both have built. The training job
 # waits on the caches through `--dependency=afterok`, and is laid out like the
-# ablation runs (`cispa_ablation_runs.bash`, `node2`).
+# ablation runs (`cispa_ablation_runs.bash`, `node2`). It trains the full
+# schedule; `STOP_AT_STEP=<n>` ends it early with that schedule kept, as the
+# 7810-step ablations do.
 #
 # The caches read the v2 corpora, copied from storage1's
 # /storage4/scronion/dataset_{templates,training}_v2 into
@@ -21,7 +23,10 @@ set -euo pipefail
 REPOSITORY_ROOT=/home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train
 cd "$REPOSITORY_ROOT"
 
-STOP_AT_STEP=${STOP_AT_STEP:-7810}
+STOP=()
+if [[ -n ${STOP_AT_STEP:-} ]]; then
+    STOP=("+trainer.stop_at_step=${STOP_AT_STEP}")
+fi
 DRY_RUN=0
 SKIP_CACHES=0
 for argument in "$@"; do
@@ -74,5 +79,5 @@ run=$(submit sbatch --parsable --job-name=benchmaxx "${dependency[@]}" \
     --partition=xe8545,gpu --nodes=1 --gres=gpu:2 --cpus-per-task=16 --time=2-00:00:00 \
     --output="logs/%x-%j.out" \
     bash_scripts/cispa_run.bash "$REPOSITORY_ROOT/bash_scripts/train.bash" \
-    "preset=regen/benchmaxx" "+trainer.stop_at_step=${STOP_AT_STEP}")
+    "preset=regen/benchmaxx" ${STOP[@]+"${STOP[@]}"})
 echo "benchmaxx: job $run"
