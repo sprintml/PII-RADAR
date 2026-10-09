@@ -6,6 +6,7 @@
     python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
     python scripts/regen_demo.py --sample-profile --seed 7
     python scripts/regen_demo.py --sample-profile --required-field email
+    python scripts/regen_demo.py --revision abl_unconditioned   # reads no profile at all
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
 directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
@@ -57,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         help="for an export of several checkpoints: which one to load (default: the last)",
     )
     parser.add_argument("--document", default=DOCUMENT, help="document to regenerate")
-    parser.add_argument("--profile", default=PROFILE, help="target profile, 'key:value; key:value'")
+    parser.add_argument("--profile", help="target profile, 'key:value; key:value' (default: a fixed example)")
     parser.add_argument(
         "--sample-profile",
         action="store_true",
@@ -102,19 +103,23 @@ def main(argv: list[str] | None = None) -> int:
     model = model.to(torch.device(args.device)).eval()
     # Which build this directory holds, as the exporter recorded it.
     revision = (model.config.source_checkpoints or {}).get("revision")
+    # Older exports predate the unconditioned ablation and are all conditioned.
+    conditioned = getattr(model.config, "profile_conditioned", True)
+    if not conditioned and (args.profile is not None or args.sample_profile):
+        parser.error(f"{path} is unconditioned: it reads the document alone and takes no profile")
 
     generator = torch.Generator().manual_seed(args.seed)
     options = {"required_fields": args.required_field} if args.required_field else {}
     result = model.regenerate(
         [args.document],
-        None if args.sample_profile else [args.profile],
+        None if args.sample_profile or not conditioned else [args.profile or PROFILE],
         sample_profiles=args.sample_profile,
         copy_thr=args.copy_thr,
         generator=generator,
         **options,
     )
 
-    profile = args.profile if result.profile_texts is None else result.profile_texts[0]
+    profile = result.profile_texts[0] if conditioned else "(none: the model reads the document alone)"
     print(
         f"model:   {path}"
         + (f" (revision {revision})" if revision else "")

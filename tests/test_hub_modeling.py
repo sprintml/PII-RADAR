@@ -12,11 +12,14 @@ from transformers import AutoModel, PreTrainedTokenizerFast, Qwen3Config
 from src.edit_regen.hub import export as hub_export
 from src.edit_regen.hub import releases
 from src.edit_regen.hub.modeling_regen import (
+    LEFT_TO_RIGHT_OBJECTIVE,
+    REPLACEMENT_OBJECTIVE,
     LoRALinear,
     ReGenConfig,
     ReGenModel,
     collapse_ctc,
     contiguous_spans,
+    read_left_to_right,
 )
 
 MODELING_FILE = Path("src/edit_regen/hub/modeling_regen.py")
@@ -56,16 +59,16 @@ def tiny_llm_config():
     )
 
 
-def tiny_config(pool_root):
+def tiny_config(pool_root, **fields):
     return ReGenConfig(
         llm_config=tiny_llm_config(), upsample_factor=2, slot_token_id=0, pad_token_id=0, eos_token_id=1,
         profile_separator_id=1, profile_pool_path=None if pool_root is None else str(pool_root),
-        profile_pool_splits=("train", "validation"),
+        profile_pool_splits=("train", "validation"), **fields,
     )
 
 
-def save_tiny_document_tokenizer(directory: Path) -> None:
-    document = Tokenizer(models.WordLevel(VOCAB, unk_token="<unk>"))
+def save_tiny_document_tokenizer(directory: Path, vocab: dict[str, int] = VOCAB) -> None:
+    document = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
     document.pre_tokenizer = pre_tokenizers.Whitespace()
     PreTrainedTokenizerFast(
         tokenizer_object=document, pad_token="<pad>", eos_token="<eos>", unk_token="<unk>"
@@ -150,6 +153,9 @@ def _assert_spans_rebuild_outputs(out) -> None:
 def test_span_helpers():
     assert contiguous_spans([False, True, True, False, True]) == [(1, 3), (4, 5)]
     assert collapse_ctc([5, 5, 0, 6, 0], 0) == [5, 6]
+    # Left to right: repeats are tokens, and everything after the first PAD is unread.
+    assert read_left_to_right([5, 5, 6, 0, 7, 0], 0) == [5, 5, 6]
+    assert read_left_to_right([5, 6], 0) == [5, 6] and read_left_to_right([0, 5], 0) == []
 
 
 # --------------------------------------------------------------------------
@@ -175,6 +181,10 @@ def test_config_defaults_and_refusals(tmp_path):
         ReGenConfig(llm_config=tiny_llm_config(), lora_rank=4, lora_targets=())
     with pytest.raises(ValueError, match="rank and targets"):
         ReGenConfig(llm_config=tiny_llm_config(), lora_rank=0, lora_targets=("q_proj",))
+    with pytest.raises(ValueError, match="attention_mode"):
+        ReGenConfig(llm_config=tiny_llm_config(), attention_mode="sliding")
+    with pytest.raises(ValueError, match="replacement_objective"):
+        ReGenConfig(llm_config=tiny_llm_config(), replacement_objective="single-pass-expanded-ce-v0")
 
 
 def test_round_trip_and_auto_model(exported):
@@ -228,6 +238,67 @@ def test_forward_contract(exported):
         model(torch.tensor([[20, 7, 1]]), torch.ones(1, 3, dtype=torch.long))
     with pytest.raises(ValueError):
         model(TEXT_ROWS, TEXT_MASK, copy_thr=1.5)
+
+
+def test_causal_attention_reads_only_what_precedes():
+    torch.manual_seed(0)
+    model = ReGenModel(tiny_config(None, attention_mode="causal")).eval()
+    assert model.config.llm_config.is_causal is True
+    assert {module.is_causal for module in model.model.modules() if hasattr(module, "is_causal")} == {True}
+    assert ReGenConfig.from_dict(model.config.to_dict()).llm_config.is_causal is True
+    hidden = model._backbone(TEXT_ROWS, TEXT_MASK)
+    later = TEXT_ROWS.clone()
+    later[:, -2] = 22
+    changed = model._backbone(later, TEXT_MASK)
+    earlier = TEXT_MASK.bool().clone()
+    earlier[:, -2:] = False
+    torch.testing.assert_close(changed[earlier], hidden[earlier])
+    assert not torch.allclose(changed[:, -2:], hidden[:, -2:])
+    # Left padding stays invisible to the real tokens.
+    shifted = torch.cat([torch.zeros(2, 1, dtype=torch.long), TEXT_ROWS], dim=1)
+    shifted_mask = torch.cat([torch.zeros(2, 1, dtype=torch.long), TEXT_MASK], dim=1)
+    valid = TEXT_MASK.bool()
+    torch.testing.assert_close(model._backbone(shifted, shifted_mask)[:, 1:][valid], hidden[valid])
+
+
+def test_left_to_right_export_reads_each_span_up_to_its_first_pad():
+    """Every document token edited, every frame's argmax forced to the cycle 9, 9, PAD, 7."""
+
+    def cycle(frames):
+        ids = torch.tensor([9, 9, 0, 7]).repeat(frames.shape[0] // 4 + 1)[: frames.shape[0]]
+        return torch.nn.functional.one_hot(ids, len(VOCAB)).float()
+
+    replacements = {}
+    for objective in (REPLACEMENT_OBJECTIVE, LEFT_TO_RIGHT_OBJECTIVE):
+        model = ReGenModel(tiny_config(None, replacement_objective=objective)).eval()
+        model._lm_logits = cycle
+        out = model(TEXT_ROWS, TEXT_MASK, copy_thr=1.0)
+        replacements[objective] = [edits[0][1].tolist() for edits in out.edits]
+    # Row 0's span has 4 tokens (8 frames), row 1's has 5 (10 frames, continuing the cycle).
+    assert replacements[LEFT_TO_RIGHT_OBJECTIVE] == [[9, 9], [9, 9]]
+    assert replacements[REPLACEMENT_OBJECTIVE] == [[9, 7, 9, 7], [9, 7, 9, 7, 9]]
+
+
+def test_unconditioned_export_reads_the_document_alone(tmp_path):
+    torch.manual_seed(0)
+    ReGenModel(tiny_config(None, profile_conditioned=False)).save_pretrained(tmp_path)
+    save_tiny_document_tokenizer(tmp_path)
+    model = ReGenModel.from_pretrained(tmp_path).eval()
+    assert model.config.profile_conditioned is False
+    rows = torch.tensor([[0, 6, 7, 8, 1], [11, 12, 13, 14, 1]])
+    mask = torch.tensor([[0, 1, 1, 1, 1], [1, 1, 1, 1, 1]])
+    assert torch.equal(model.document_mask(rows, mask), mask.bool())
+    out = model(rows, mask, copy_thr=0.5)
+    assert out.input_ids.tolist() == [[6, 7, 8, 1, 0], [11, 12, 13, 14, 1]]
+    assert tuple(out.profile_ids.shape) == (2, 0)
+    _assert_spans_rebuild_outputs(out)
+    docs = ["ann lee is at the meeting", "call john smith on monday"]
+    regenerated = model.regenerate(docs, copy_thr=0.5)
+    assert regenerated.profile_texts == ["", ""] and len(regenerated.texts) == 2
+    assert regenerated.input_ids[1][regenerated.attention_mask[1].bool()].tolist() == model._tokenize_documents(docs)[1]
+    for kwargs in ({"profiles": ["given_name : ann"] * 2}, {"sample_profiles": True}):
+        with pytest.raises(ValueError, match="unconditioned"):
+            model.regenerate(docs, **kwargs)
 
 
 def test_regenerate_with_given_profiles(exported):
@@ -289,16 +360,26 @@ def test_regenerate_with_sampled_profiles(exported):
 
 
 def test_inspect_pool_checks_the_manifests(tmp_path):
-    write_synthetic_pool(tmp_path, splits=("train", "validation"), rows_per_split=10)
-    root = json.loads((tmp_path / "manifest.json").read_text())
+    pool_root = tmp_path / "pool"
+    write_synthetic_pool(pool_root, splits=("train", "validation"), rows_per_split=10)
+    # The pool's tokenizer, a byte-identical copy under another name (Qwen3-4B's
+    # tokenizer is Qwen3-0.6B's), and a different one.
+    pooled, same, other = tmp_path / "pooled", tmp_path / "same", tmp_path / "other"
+    save_tiny_document_tokenizer(pooled)
+    save_tiny_document_tokenizer(same)
+    save_tiny_document_tokenizer(other, {**VOCAB, "extra": len(VOCAB)})
+    root = json.loads((pool_root / "manifest.json").read_text())
     root.update({"algorithm": "test", "profile_serialization": "plain-key-value-v2",
-                 "qwen_repository": "Qwen/Qwen3-0.6B", "qwen_revision": "abc"})
-    (tmp_path / "manifest.json").write_text(json.dumps(root))
-    pool = hub_export.inspect_pool(tmp_path, qwen_repository="Qwen/Qwen3-0.6B", qwen_revision="abc")
-    assert pool["path"] == str(tmp_path.resolve()) and pool["total_rows"] == 40
+                 "qwen_repository": str(pooled), "qwen_revision": None})
+    (pool_root / "manifest.json").write_text(json.dumps(root))
+    pool = hub_export.inspect_pool(pool_root, qwen_repository=str(pooled), qwen_revision=None)
+    assert pool["path"] == str(pool_root.resolve()) and pool["total_rows"] == 40
     assert pool["rows"] == {subset: {"train": 10, "validation": 10} for subset in hub_export.POOL_SUBSETS}
-    with pytest.raises(ValueError, match="tokenized by"):
-        hub_export.inspect_pool(tmp_path, qwen_repository="Qwen/Qwen3-0.6B", qwen_revision="other")
+    shared = hub_export.inspect_pool(pool_root, qwen_repository=str(same), qwen_revision=None)
+    assert shared["qwen"] == {"repository": str(pooled), "revision": None}
+    for decoder in (other, tmp_path / "missing"):
+        with pytest.raises(ValueError, match="tokenized by"):
+            hub_export.inspect_pool(pool_root, qwen_repository=str(decoder), qwen_revision=None)
 
 
 RELEASED = releases.resolve()
@@ -366,3 +447,16 @@ def test_checkpoint_layout_loads_trained_tensors_over_the_base(tmp_path):
         ReGenConfig(**{**layout.to_dict(), "default_checkpoint": "checkpoint-9"})
     with pytest.raises(ValueError, match="base_model"):
         ReGenConfig(**{**config.to_dict(), "checkpoints": ("checkpoint-1",)})
+
+    # A stock decoder sharded behind an index, as Qwen3-4B ships, loads the same.
+    sharded = tmp_path / "sharded"
+    sharded.mkdir()
+    names = sorted(frozen)
+    shards = {"model-00001-of-00002.safetensors": names[::2], "model-00002-of-00002.safetensors": names[1::2]}
+    for shard, keys in shards.items():
+        save_file({key: frozen[key] for key in keys}, str(sharded / shard))
+    weight_map = {key: shard for shard, keys in shards.items() for key in keys}
+    (sharded / "model.safetensors.index.json").write_text(json.dumps({"metadata": {}, "weight_map": weight_map}))
+    ReGenConfig(**{**layout.to_dict(), "base_model": str(sharded)}).save_pretrained(export)
+    from_shards = ReGenModel.from_pretrained(export, checkpoint="checkpoint-1")
+    assert torch.equal(from_shards(TEXT_ROWS, TEXT_MASK).copy_probabilities, runs[0](TEXT_ROWS, TEXT_MASK).copy_probabilities)

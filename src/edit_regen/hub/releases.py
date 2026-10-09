@@ -53,6 +53,12 @@ DEFAULT_POOL = "data/10M_profiles/cache/10M_profiles_rendered_v1_qwen3_0.6B"
 DEFAULT_REVISION = "main"
 
 
+def _training_order(path: Path) -> tuple[int, int]:
+    """A ``checkpoint-<step>`` snapshot sorts by its step; the run's own final checkpoint after them all."""
+    prefix, _, step = path.parent.name.rpartition("-")
+    return (0, int(step)) if prefix == "checkpoint" and step.isdigit() else (1, 0)
+
+
 @dataclass(frozen=True)
 class Release:
     """One named ReGen build: which run it is, and what may be done with it."""
@@ -71,10 +77,11 @@ class Release:
     card: str = "ReGen.md"
     pool: str = DEFAULT_POOL
     export_directory: str | None = None
-    # A glob under the run directory naming several checkpoints of the run
-    # (``checkpoint-*/model.pth``): the export then ships each one's trained
-    # tensors and loads the stock decoder under them, rather than one merged
-    # copy per checkpoint. ``checkpoint_file`` stays the one evaluators score.
+    # A glob under the run directory naming the checkpoints to ship as trained
+    # tensors (``checkpoint-*/model.pth``, or the final ``model.pth`` alone):
+    # the export then ships each one's adapters and heads and loads the stock
+    # decoder under them, rather than one merged copy of the decoder per
+    # checkpoint. ``checkpoint_file`` stays the one evaluators score.
     checkpoints: str | None = None
 
     @property
@@ -83,10 +90,10 @@ class Release:
 
     @property
     def checkpoint_paths(self) -> list[Path]:
-        """Every checkpoint the export ships, in training order (by the step its directory names)."""
+        """Every checkpoint the export ships, in training order."""
         if self.checkpoints is None:
             return [self.checkpoint]
-        return sorted((RUNS / self.run).glob(self.checkpoints), key=lambda path: int(path.parent.name.rsplit("-", 1)[-1]))
+        return sorted((RUNS / self.run).glob(self.checkpoints), key=_training_order)
 
     @property
     def run_config(self) -> Path:
@@ -110,6 +117,23 @@ class Release:
             f"preset={self.preset}",
             f"evaluation.target_ckpt_path={self.checkpoint}",
         ]
+
+
+def _ablation(name: str, change: str, *, steps: int = 20086, **fields) -> Release:
+    """One `regen/ablation/<name>` run: final_regen's recipe with one change.
+
+    Every ablation trained on CISPA's caches and stopped at step 7810 with the
+    full run's cosine schedule, so they compare with one another, not with
+    final_regen's finished run (20127 steps on this cluster's caches). Each
+    ships its final checkpoint as trained tensors over the stock decoder.
+    """
+    return Release(
+        revision=f"abl_{name}",
+        run=f"ip_regen_lora_{name}",
+        description=f"ablation of final_regen's recipe: {change}; stopped at step 7810 of {steps}, LR schedule kept",
+        checkpoints="model.pth",
+        **fields,
+    )
 
 
 RELEASES: dict[str, Release] = {
@@ -181,6 +205,23 @@ RELEASES: dict[str, Release] = {
             " 26 checkpoints of the epoch, the final one (step 20086) scored",
             checkpoints="checkpoint-*/model.pth",
         ),
+        _ablation("causal", "causal attention, not bidirectional"),
+        _ablation("left_to_right_ce", "each span's frames trained by cross-entropy on the replacement then a PAD"
+                  " stop, and read left to right up to the first PAD, not CTC"),
+        _ablation("unconditioned", "no profile: rows are the document alone (non_conditioned_regen)",
+                  preset="regen/ablation/unconditioned"),
+        _ablation("qwen3_4b", "the Qwen3-4B backbone, not Qwen3-0.6B (2 rows per device, the same global batch)"),
+        _ablation("frames3", "3 frames per source token, not 10, on caches rebuilt at that factor", steps=19615),
+        _ablation("frames5", "5 frames per source token, not 10, on caches rebuilt at that factor", steps=20037),
+        _ablation("loss_copy1_edit1", "copy and edit loss weights 1 and 1, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy0p1_edit0p1", "copy and edit loss weights 0.1 and 0.1, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy0p5_edit0p5", "copy and edit loss weights 0.5 and 0.5, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy2_edit2", "copy and edit loss weights 2 and 2, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy5_edit5", "copy and edit loss weights 5 and 5, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy10_edit10", "copy and edit loss weights 10 and 10, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy0p1_edit0p5", "copy and edit loss weights 0.1 and 0.5, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy0p1_edit5", "copy and edit loss weights 0.1 and 5, not 0.1 and 2 (token 1)"),
+        _ablation("loss_copy0p1_edit10", "copy and edit loss weights 0.1 and 10, not 0.1 and 2 (token 1)"),
     )
 }
 

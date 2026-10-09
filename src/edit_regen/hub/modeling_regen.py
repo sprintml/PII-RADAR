@@ -30,6 +30,13 @@ Instead of a profile string the model can *sample* a profile from the 10M
 training pool, whose cached Qwen renderings are exactly such prefixes;
 ``config.profile_pool_path`` points at that cache on the exporting host.
 
+Ablation exports change one of three things, each recorded in the config:
+``attention_mode="causal"`` lets a position attend only to what precedes it;
+``replacement_objective=LEFT_TO_RIGHT_OBJECTIVE`` reads a span's frames left to
+right up to the first PAD, repeats kept, instead of CTC-collapsing them; and
+``profile_conditioned=False`` drops the profile, so a row is ``[document, EOS]``
+and the whole row is the document.
+
 An export holds either every weight in ``model.safetensors`` or, when
 ``config.checkpoints`` names several checkpoints of one run, only each
 checkpoint's trained tensors (LoRA adapters and heads) under
@@ -94,8 +101,13 @@ PROFILE_FIELDS = (
 PROFILE_PAIR_SEPARATOR = ":"
 PROFILE_FIELD_SEPARATOR = "; "
 
-# The training objective this file implements; exported checkpoints record it.
+# The training objectives this file implements, by the name a checkpoint
+# records: CTC over a span's frames (ReGen's own), and the left-to-right
+# cross-entropy ablation, whose frames hold the replacement and then PAD.
 REPLACEMENT_OBJECTIVE = "single-pass-expanded-ctc-v1"
+LEFT_TO_RIGHT_OBJECTIVE = "single-pass-expanded-left-to-right-ce-v1"
+REPLACEMENT_OBJECTIVES = (REPLACEMENT_OBJECTIVE, LEFT_TO_RIGHT_OBJECTIVE)
+ATTENTION_MODES = ("bidirectional", "causal")
 
 # CTC frames per vocabulary projection while decoding, which bounds the
 # transient logit tensor on a document with very many detected spans.
@@ -110,6 +122,7 @@ HUB_KWARGS = ("revision", "token", "cache_dir", "local_files_only", "force_downl
 # the stock decoder's weights file those tensors sit on.
 CHECKPOINT_DIRECTORY = "checkpoints"
 BASE_WEIGHTS_FILE = "model.safetensors"
+BASE_WEIGHTS_INDEX_FILE = "model.safetensors.index.json"
 
 
 # --------------------------------------------------------------------------
@@ -120,9 +133,11 @@ BASE_WEIGHTS_FILE = "model.safetensors"
 class ReGenConfig(PreTrainedConfig):
     """Configuration of :class:`ReGenModel`.
 
-    The decoder side is the bidirectional Qwen3 backbone, its optional LoRA and
-    the copy gate / CTC heads trained on top.  The profile is part of
-    ``input_ids``: ``[profile, profile_separator_id, document, eos_token_id]``.
+    The decoder side is the Qwen3 backbone (bidirectional unless
+    ``attention_mode`` says otherwise), its optional LoRA and the copy gate /
+    frame heads trained on top.  The profile is part of ``input_ids``:
+    ``[profile, profile_separator_id, document, eos_token_id]``, or
+    ``[document, eos_token_id]`` when ``profile_conditioned`` is false.
     ``profile_pool_path`` is the training pool cache the model samples profiles
     from (``<path>/<subset>/<split>.arrow``), an absolute path on the exporting
     host; without it, pass profiles explicitly.
@@ -137,6 +152,7 @@ class ReGenConfig(PreTrainedConfig):
     lora_rank: int = 0
     lora_alpha: float = 0.0
     lora_targets: tuple[str, ...] = ()
+    attention_mode: str = "bidirectional"
     replacement_objective: str = REPLACEMENT_OBJECTIVE
     # CTC frames a source token expands into, which bounds how much longer a
     # replacement may be than the span it replaces.
@@ -145,6 +161,7 @@ class ReGenConfig(PreTrainedConfig):
     pad_token_id: int = 151643
     eos_token_id: int = 151645
     copy_thr: float = 0.5
+    profile_conditioned: bool = True
     profile_fields: tuple[str, ...] = PROFILE_FIELDS
     profile_separator_id: int = 151645
     profile_pool_path: str | None = None
@@ -168,9 +185,11 @@ class ReGenConfig(PreTrainedConfig):
             self.llm_config = Qwen3Config(**self.llm_config)
         elif self.llm_config is None:
             self.llm_config = Qwen3Config()
-        # The decoder attends bidirectionally; sdpa also reads this flag on
-        # every attention module, which the model's __init__ enforces.
-        self.llm_config.is_causal = False
+        if self.attention_mode not in ATTENTION_MODES:
+            raise ValueError(f"attention_mode must be one of {ATTENTION_MODES}")
+        # The decoder builds its mask from this flag; sdpa also reads it on
+        # every attention module, which the model's __init__ sets alike.
+        self.llm_config.is_causal = self.attention_mode == "causal"
         self.lora_targets = tuple(self.lora_targets)
         self.profile_fields = tuple(self.profile_fields)
         self.profile_pool_subsets = tuple(self.profile_pool_subsets)
@@ -189,8 +208,8 @@ class ReGenConfig(PreTrainedConfig):
             raise ValueError("lora_rank must be a non-negative integer (0 = dense decoder)")
         if (int(self.lora_rank) == 0) != (not self.lora_targets):
             raise ValueError("adapters need a rank and targets, or neither")
-        if self.replacement_objective != REPLACEMENT_OBJECTIVE:
-            raise ValueError(f"replacement_objective must be {REPLACEMENT_OBJECTIVE!r}")
+        if self.replacement_objective not in REPLACEMENT_OBJECTIVES:
+            raise ValueError(f"replacement_objective must be one of {REPLACEMENT_OBJECTIVES}")
         if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:
             raise ValueError("upsample_factor must be a positive integer")
         if not 0.0 <= self.copy_thr <= 1.0:
@@ -349,6 +368,17 @@ def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
     return result
 
 
+def read_left_to_right(ids: Sequence[int], stop_token_id: int) -> list[int]:
+    """Every token before the first stop, repeats kept: the left-to-right decoder."""
+    result = []
+    for value in ids:
+        value = int(value)
+        if value == stop_token_id:
+            break
+        result.append(value)
+    return result
+
+
 def _pad_rows(
     rows: Sequence[Sequence[int]], pad_value: int, device: torch.device, *, left: bool = False
 ) -> tuple[Tensor, Tensor]:
@@ -458,7 +488,9 @@ class ReGenModel(PreTrainedModel):
     A bidirectional Qwen3 (dense or with LoRA), the copy gate, ``frame_expand``
     and the single-pass CTC span decode.  Every row is ``[profile tokens, EOS,
     document tokens, EOS]``; the columns after the row's first EOS are the
-    document, and every output is in the document's coordinates.
+    document, and every output is in the document's coordinates.  The config
+    may swap in one ablation: causal attention, the left-to-right reading, or
+    no profile at all (rows ``[document tokens, EOS]``).
     """
 
     config_class = ReGenConfig
@@ -471,7 +503,8 @@ class ReGenModel(PreTrainedModel):
 
     def __init__(self, config: ReGenConfig) -> None:
         super().__init__(config)
-        config.llm_config.is_causal = False
+        causal = config.attention_mode == "causal"
+        config.llm_config.is_causal = causal
         self.model = Qwen3Model(config.llm_config)
         if int(config.lora_rank) > 0:
             for layer in self.model.layers:
@@ -492,7 +525,7 @@ class ReGenModel(PreTrainedModel):
                     )
         for module in self.model.modules():
             if hasattr(module, "is_causal"):
-                module.is_causal = False
+                module.is_causal = causal
         self.copy_gate = nn.Linear(config.llm_config.hidden_size, 1)
         # One token state -> upsample_factor CTC frames. Trained weights carry
         # the expansion; the identity init only matters before they are loaded.
@@ -546,6 +579,7 @@ class ReGenModel(PreTrainedModel):
         """Stock decoder weights plus one checkpoint's trained tensors, never a merged copy on disk."""
         from safetensors.torch import load_file
         from transformers.utils import cached_file
+        from transformers.utils.hub import get_checkpoint_shard_files
 
         name = config.default_checkpoint if checkpoint is None else checkpoint
         if name not in config.checkpoints:
@@ -554,11 +588,14 @@ class ReGenModel(PreTrainedModel):
         with torch.device("meta"):
             model = cls(config)
         base_kwargs = {key: value for key, value in hub_kwargs.items() if key != "revision"}
-        base = load_file(
-            cached_file(config.base_model, BASE_WEIGHTS_FILE, revision=config.base_model_revision, **base_kwargs)
-        )
-        # The stock file's lm_head is tied to embed_tokens, which ReGen decodes with.
-        state = {key: value for key, value in base.items() if key.startswith("model.")}
+        base_kwargs["revision"] = config.base_model_revision
+        # One weights file (Qwen3-0.6B), or the shards its index names (Qwen3-4B).
+        files = [cached_file(config.base_model, BASE_WEIGHTS_FILE, _raise_exceptions_for_missing_entries=False, **base_kwargs)]
+        if files[0] is None:
+            index = cached_file(config.base_model, BASE_WEIGHTS_INDEX_FILE, **base_kwargs)
+            files, _ = get_checkpoint_shard_files(config.base_model, index, **base_kwargs)
+        # The stock files' lm_head is tied to embed_tokens, which ReGen decodes with.
+        state = {key: value for file in files for key, value in load_file(file).items() if key.startswith("model.")}
         trained = model._read_checkpoint(path, name, hub_kwargs)
         overlap = sorted(set(state) & set(trained))
         if overlap:
@@ -621,6 +658,12 @@ class ReGenModel(PreTrainedModel):
         weight = self.model.embed_tokens.weight
         return F.linear(hidden.to(weight.dtype), weight)
 
+    def read_frames(self, ids: Sequence[int]) -> list[int]:
+        """One span's per-frame argmax read back into its replacement, as the objective trained it."""
+        if self.config.replacement_objective == LEFT_TO_RIGHT_OBJECTIVE:
+            return read_left_to_right(ids, int(self.config.slot_token_id))
+        return collapse_ctc(ids, int(self.config.slot_token_id))
+
     def expand_frames(self, states: Tensor) -> Tensor:
         """Expand ``[n, width]`` token states into ``[n * upsample_factor, width]`` CTC frames.
 
@@ -631,7 +674,7 @@ class ReGenModel(PreTrainedModel):
         return self.frame_expand(states).view(-1, self.config.llm_config.hidden_size)
 
     def _backbone(self, input_ids: Tensor, attention_mask: Tensor) -> Tensor:
-        """Run the row through the bidirectional decoder; return its token states.
+        """Run the row through the decoder; return its token states.
 
         Positions count real tokens from the left of each row (``cummask - 1``),
         so left padding is invisible and the profile prefix shifts the document.
@@ -661,7 +704,7 @@ class ReGenModel(PreTrainedModel):
         document: Tensor,
         copy_thr: float,
     ) -> dict[str, Any]:
-        """Gate, span, CTC-decode and splice the ``document`` positions of each row.
+        """Gate, span, decode the frames of and splice the ``document`` positions of each row.
 
         Returns the :class:`ReGenOutput` fields in document coordinates:
         ``document`` selects the columns after each row's profile.
@@ -669,7 +712,6 @@ class ReGenModel(PreTrainedModel):
         batch_size = input_ids.shape[0]
         device = input_ids.device
         pad_id = int(self.config.pad_token_id)
-        slot_id = int(self.config.slot_token_id)
         factor = int(self.config.upsample_factor)
         edit_mask = copy_probabilities.lt(copy_thr) & document
 
@@ -707,7 +749,7 @@ class ReGenModel(PreTrainedModel):
         for source, plan in zip(sources, plans):
             result, cursor, row_edits = [], 0, []
             for start, end, offset, count in plan:
-                replacement = collapse_ctc(predicted[offset : offset + count], slot_id)
+                replacement = self.read_frames(predicted[offset : offset + count])
                 result.extend(source[cursor:start])
                 result.extend(replacement)
                 row_edits.append(
@@ -748,8 +790,13 @@ class ReGenModel(PreTrainedModel):
     # -- rows --------------------------------------------------------------
 
     def document_mask(self, input_ids: Tensor, attention_mask: Tensor) -> Tensor:
-        """True at the columns after each row's first profile separator: the document, its EOS included."""
+        """True at the columns after each row's first profile separator: the document, its EOS included.
+
+        An unconditioned model's row is all document.
+        """
         valid = attention_mask.bool()
+        if not self.config.profile_conditioned:
+            return valid
         separator = input_ids.eq(int(self.config.profile_separator_id)) & valid
         if not separator.any(dim=1).all():
             raise ValueError("every row of a text-conditioned batch must carry a profile closed by EOS before the document")
@@ -823,6 +870,8 @@ class ReGenModel(PreTrainedModel):
 
         ``input_ids`` may be padded on either side (``attention_mask`` marks
         real tokens); outputs are right-padded and cover the document only.
+        An unconditioned model reads ``[document, EOS]`` rows, and its
+        ``profile_ids`` are empty.
         """
         attention_mask, copy_thr = self._check_forward_inputs(input_ids, attention_mask, copy_thr)
         document = self.document_mask(input_ids, attention_mask)
@@ -857,7 +906,8 @@ class ReGenModel(PreTrainedModel):
         Either pass ``profiles`` (one ``key:value; key:value`` string or field
         mapping per document) or set ``sample_profiles=True`` to draw profiles
         from the training pool, optionally requiring fields.  Both at once, or
-        neither, is an error.
+        neither, is an error.  An unconditioned model
+        (``config.profile_conditioned`` false) takes neither.
         """
         if self.tokenizer is None:
             raise RuntimeError("regenerate needs the tokenizer; load the model with from_pretrained")
@@ -866,7 +916,11 @@ class ReGenModel(PreTrainedModel):
         documents = list(documents)
         if not documents:
             raise ValueError("documents must not be empty")
-        if sample_profiles:
+        if not self.config.profile_conditioned:
+            if profiles is not None or sample_profiles or required_fields is not None:
+                raise ValueError("this ReGen is unconditioned: it reads the document alone and takes no profile")
+            prefixes = [[] for _ in documents]
+        elif sample_profiles:
             if profiles is not None:
                 raise ValueError("sample_profiles=True draws profiles from the pool; do not pass profiles")
             prefixes = self.sample_profile_ids(len(documents), required_fields=required_fields, generator=generator)
@@ -897,12 +951,16 @@ class ReGenModel(PreTrainedModel):
 
 
 __all__ = [
+    "ATTENTION_MODES",
+    "LEFT_TO_RIGHT_OBJECTIVE",
     "PROFILE_FIELDS",
     "REPLACEMENT_OBJECTIVE",
+    "REPLACEMENT_OBJECTIVES",
     "ProfilePool",
     "ReGenOutput",
     "ReGenConfig",
     "ReGenModel",
     "collapse_ctc",
     "contiguous_spans",
+    "read_left_to_right",
 ]

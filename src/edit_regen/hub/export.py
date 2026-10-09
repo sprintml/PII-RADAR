@@ -10,11 +10,12 @@ card and the tokenizer, and records the absolute path of the 10M pool cache the
 model samples profiles from.  By default it then verifies the exported model
 against the training-time code.
 
-A revision registering several checkpoints of one run (``Release.checkpoints``)
-exports lighter: ``checkpoints/<name>.safetensors`` holds each checkpoint's
-trained tensors only (LoRA adapters and heads), and the model loads the stock
-Qwen3 decoder under whichever one it is asked for, so no merged copy of the
-decoder is written per checkpoint.  Every checkpoint is verified.
+A revision naming its checkpoints (``Release.checkpoints``: several snapshots
+of one run, or its final ``model.pth`` alone) exports lighter:
+``checkpoints/<name>.safetensors`` holds each checkpoint's trained tensors only
+(LoRA adapters and heads), and the model loads the stock Qwen3 decoder under
+whichever one it is asked for, so no merged copy of the decoder is written per
+checkpoint.  Every checkpoint is verified.
 
 What is exported is a *revision* of `releases.RELEASES`: the checkpoint, the
 pool, the card and the output directory all come from that row, and each
@@ -38,11 +39,13 @@ import torch
 from safetensors.torch import save_file
 from transformers import AutoTokenizer, Qwen3Config, Qwen3ForCausalLM
 
+from src.edit_regen.data.cache_utils import tokenizer_fingerprint
 from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 from src.edit_regen.hub.modeling_regen import (
+    ATTENTION_MODES,
     CHECKPOINT_DIRECTORY,
     PROFILE_FIELDS,
-    REPLACEMENT_OBJECTIVE,
+    REPLACEMENT_OBJECTIVES,
     ReGenConfig,
     ReGenModel,
     _pad_rows,
@@ -53,7 +56,9 @@ POOL_SUBSETS = ("profiles", "mockaroo_profiles")
 POOL_SPLITS = ("train", "validation")
 POOL_SERIALIZATION = "plain-key-value-v2"
 
-CHECKPOINT_TYPE = "text_profile_conditioned_regen"
+# The checkpoint envelopes an export reads, and whether each reads a profile:
+# ReGen's own, and the unconditioned ablation, whose rows are the document alone.
+PROFILE_CONDITIONED = {"text_profile_conditioned_regen": True, "non_conditioned_regen": False}
 
 
 def sha256_file(path: str | Path) -> str:
@@ -79,7 +84,12 @@ def load_metadata(path: str | Path) -> dict[str, Any]:
 
 
 def _expect(metadata: dict[str, Any], **expected: Any) -> None:
-    bad = {key: (metadata.get(key), value) for key, value in expected.items() if metadata.get(key) != value}
+    """Each key must equal its value, or be one of them when the value is a tuple."""
+    bad = {
+        key: (metadata.get(key), value)
+        for key, value in expected.items()
+        if (metadata.get(key) not in value if isinstance(value, tuple) else metadata.get(key) != value)
+    }
     if bad:
         raise ValueError(f"checkpoint metadata mismatch (found, expected): {bad}")
 
@@ -92,24 +102,23 @@ def _expect(metadata: dict[str, Any], **expected: Any) -> None:
 def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
     """Return the ReGen metadata and state dict after structural checks.
 
-    The envelope records the objective the checkpoint was trained under; the
-    exported models implement exactly one, so anything else is refused here.
+    The envelope records how the checkpoint attends, the objective its frames
+    were trained under and whether it reads a profile; the exported model
+    implements each variant ``modeling_regen`` names, and refuses the rest here.
     """
     metadata, state = load_envelope(path)
-    kind = metadata.get("checkpoint_type")
-    if kind != CHECKPOINT_TYPE:
-        raise ValueError(f"unsupported checkpoint_type {kind!r}; expected {CHECKPOINT_TYPE!r}")
     _expect(
         metadata,
+        checkpoint_type=tuple(PROFILE_CONDITIONED),
         format_version=1,
-        qwen_attention_mode="bidirectional",
-        objective=REPLACEMENT_OBJECTIVE,
-        input_layout="text-profile-prefix-v1",
+        qwen_attention_mode=ATTENTION_MODES,
+        objective=REPLACEMENT_OBJECTIVES,
+        decoder_state=("merged_full", "explicit_lora"),
     )
-    if metadata.get("decoder_state") not in ("merged_full", "explicit_lora"):
-        raise ValueError(f"checkpoint metadata mismatch (found, expected): {{'decoder_state': ({metadata.get('decoder_state')!r}, 'merged_full' or 'explicit_lora')}}")
-    if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
-        raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
+    if PROFILE_CONDITIONED[metadata["checkpoint_type"]]:
+        _expect(metadata, input_layout="text-profile-prefix-v1")
+        if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
+            raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
         raise ValueError("the checkpoint does not record a usable CTC frame factor and blank")
     return metadata, state
@@ -145,6 +154,22 @@ def stock_qwen_state(metadata: dict[str, Any]) -> dict[str, torch.Tensor]:
 # --------------------------------------------------------------------------
 
 
+def same_tokenizer(first: tuple[str, str], second: tuple[str, str]) -> bool:
+    """Whether two ``(repository, revision)`` tokenizers tokenize alike.
+
+    Qwen3-4B ships Qwen3-0.6B's tokenizer byte for byte, so a pool tokenized
+    for one is the other's too. Both are loaded and fingerprinted here, the
+    one way the caches fingerprint a tokenizer, rather than trusting
+    fingerprints recorded under other library versions; a tokenizer that
+    cannot be loaded is not shown to be the same.
+    """
+    try:
+        tokenizers = [AutoTokenizer.from_pretrained(repository, revision=revision) for repository, revision in (first, second)]
+    except (OSError, ValueError):
+        return False
+    return tokenizer_fingerprint(tokenizers[0]) == tokenizer_fingerprint(tokenizers[1])
+
+
 def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision: str) -> dict[str, Any]:
     """Check the pool cache ReGen will sample from and describe it for the config.
 
@@ -159,10 +184,11 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
         raise ValueError(f"{root} renders a different field vocabulary than modeling_regen.PROFILE_FIELDS")
     if manifest.get("profile_serialization") != POOL_SERIALIZATION:
         raise ValueError(f"{root} uses profile serialization {manifest.get('profile_serialization')!r}, not {POOL_SERIALIZATION!r}")
-    if (manifest.get("qwen_repository"), manifest.get("qwen_revision")) != (qwen_repository, qwen_revision):
+    pooled = (manifest.get("qwen_repository"), manifest.get("qwen_revision"))
+    if pooled != (qwen_repository, qwen_revision) and not same_tokenizer(pooled, (qwen_repository, qwen_revision)):
         raise ValueError(
-            f"{root} was tokenized by {manifest.get('qwen_repository')}@{manifest.get('qwen_revision')}, "
-            f"the checkpoint's decoder is {qwen_repository}@{qwen_revision}"
+            f"{root} was tokenized by {pooled[0]}@{pooled[1]}, whose tokenizer is not the one of "
+            f"the checkpoint's decoder {qwen_repository}@{qwen_revision}"
         )
     rows: dict[str, dict[str, int]] = {}
     for subset in POOL_SUBSETS:
@@ -182,7 +208,7 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
         "algorithm": manifest["algorithm"],
         "profile_schema": manifest.get("profile_schema"),
         "profile_serialization": manifest["profile_serialization"],
-        "qwen": {"repository": qwen_repository, "revision": qwen_revision},
+        "qwen": {"repository": pooled[0], "revision": pooled[1]},
         "subsets": list(POOL_SUBSETS),
         "splits": list(POOL_SPLITS),
         "rows": rows,
@@ -195,18 +221,34 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
 # --------------------------------------------------------------------------
 
 
+def pool_for(regen_metadata: dict[str, Any], pool_cache: str | Path) -> dict[str, Any] | None:
+    """The checked pool a conditioned checkpoint samples profiles from; an unconditioned one reads none."""
+    if not PROFILE_CONDITIONED[regen_metadata["checkpoint_type"]]:
+        return None
+    return inspect_pool(
+        pool_cache,
+        qwen_repository=regen_metadata["base_model_name_or_path"],
+        qwen_revision=regen_metadata["qwen_revision"],
+    )
+
+
+def describe_pool(pool: dict[str, Any] | None) -> str:
+    return "no profile pool: unconditioned" if pool is None else f"profile pool: {pool['path']}, {pool['total_rows']} rows"
+
+
 def build_config(
     *,
     regen_metadata: dict[str, Any],
     llm_config: Qwen3Config,
     pad_token_id: int,
     eos_token_id: int,
-    pool: dict[str, Any],
+    pool: dict[str, Any] | None,
     provenance: dict[str, Any],
 ) -> ReGenConfig:
+    conditioned = PROFILE_CONDITIONED[regen_metadata["checkpoint_type"]]
     if int(regen_metadata["slot_token_id"]) != pad_token_id:
         raise ValueError("the CTC blank is expected to be PAD")
-    if int(regen_metadata["profile_separator_id"]) != eos_token_id:
+    if conditioned and int(regen_metadata["profile_separator_id"]) != eos_token_id:
         raise ValueError("the profile separator is expected to be EOS, which regenerate() closes profiles with")
     dense = regen_metadata["decoder_state"] == "merged_full"
     lora = regen_metadata.get("lora_topology") or {}
@@ -217,17 +259,20 @@ def build_config(
         lora_rank=0 if dense else int(lora["rank"]),
         lora_alpha=0.0 if dense else float(lora["alpha"]),
         lora_targets=() if dense else tuple(lora["targets"]),
+        attention_mode=str(regen_metadata["qwen_attention_mode"]),
         replacement_objective=str(regen_metadata["objective"]),
         upsample_factor=int(regen_metadata["upsample_factor"]),
         slot_token_id=int(regen_metadata["slot_token_id"]),
         pad_token_id=pad_token_id,
         eos_token_id=eos_token_id,
-        profile_separator_id=int(regen_metadata["profile_separator_id"]),
+        profile_conditioned=conditioned,
+        # An unconditioned row has no profile to close: EOS stands in, unread.
+        profile_separator_id=int(regen_metadata["profile_separator_id"]) if conditioned else eos_token_id,
         copy_thr=0.5,
         profile_fields=tuple(TEN_M_PROFILE_KEYS),
-        profile_pool_path=pool["path"],
-        profile_pool_subsets=tuple(pool["subsets"]),
-        profile_pool_splits=tuple(pool["splits"]),
+        profile_pool_path=None if pool is None else pool["path"],
+        profile_pool_subsets=POOL_SUBSETS,
+        profile_pool_splits=POOL_SPLITS,
         source_checkpoints=provenance,
         dtype="bfloat16",
         attn_implementation="sdpa",
@@ -326,11 +371,7 @@ def export_regen(
     card = release.card_path if card is None else Path(card)
     output = Path(release.directory if output is None else output)
     regen_metadata, regen_state = load_regen(regen_path)
-    pool = inspect_pool(
-        pool_cache,
-        qwen_repository=regen_metadata["base_model_name_or_path"],
-        qwen_revision=regen_metadata["qwen_revision"],
-    )
+    pool = pool_for(regen_metadata, pool_cache)
     tokenizer, llm_config = qwen_tokenizer_and_config(regen_metadata)
     provenance = {
         "revision": release.revision,
@@ -359,7 +400,7 @@ def export_regen(
             parameter.data = parameter.data.float()
     _load_assembled(model, assemble_state_dict(regen_metadata, regen_state))
     write_export(model, output, tokenizer, card)
-    print(f"exported {release.revision} to {output} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
+    print(f"exported {release.revision} to {output} ({describe_pool(pool)})")
     return output
 
 
@@ -397,11 +438,7 @@ def export_checkpoints(
     if first_metadata["decoder_state"] != "explicit_lora":
         raise ValueError("only adapter checkpoints export as trained tensors; a merged_full one is the whole decoder")
     identity = {key: value for key, value in first_metadata.items() if key not in PER_CHECKPOINT_KEYS}
-    pool = inspect_pool(
-        pool_cache,
-        qwen_repository=first_metadata["base_model_name_or_path"],
-        qwen_revision=first_metadata["qwen_revision"],
-    )
+    pool = pool_for(first_metadata, pool_cache)
     tokenizer, llm_config = qwen_tokenizer_and_config(first_metadata)
     # The tensors a model built from this config trains, in the dtypes the full
     # export stores them in: adapters in float32, everything else in bfloat16.
@@ -474,7 +511,7 @@ def export_checkpoints(
     shutil.copyfile(card, output / "README.md")
     widen_to_directory(output)
     print(f"exported {release.revision} to {output}: {len(names)} checkpoints over "
-          f"{config.base_model}@{config.base_model_revision} (profile pool: {pool['path']}, {pool['total_rows']} rows)")
+          f"{config.base_model}@{config.base_model_revision} ({describe_pool(pool)})")
     return output
 
 
@@ -550,9 +587,12 @@ def _compare_gate(probabilities: torch.Tensor, reference_probabilities: torch.Te
 
 
 def _verify_batch(exported: ReGenModel, device: torch.device):
-    """``[profile, EOS, document, EOS]`` rows, left-padded: the contract the model builds itself."""
-    prefixes = exported.tokenize_profiles(list(VERIFY_PROFILES))
+    """``[profile, EOS, document, EOS]`` rows (the document alone, unconditioned), left-padded: the contract the model builds itself."""
     documents = exported._tokenize_documents(list(VERIFY_DOCUMENTS))
+    if exported.config.profile_conditioned:
+        prefixes = exported.tokenize_profiles(list(VERIFY_PROFILES))
+    else:
+        prefixes = [[] for _ in documents]
     rows = [[*prefix, *document] for prefix, document in zip(prefixes, documents)]
     return _pad_rows(rows, exported.config.pad_token_id, device, left=True)
 
@@ -590,7 +630,7 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
     }
     with torch.no_grad():
         document = exported.document_mask(input_ids, attention_mask)
-        if not torch.equal(document, reference.document_mask(input_ids, attention_mask)):
+        if not torch.equal(document, reference.scored_mask(input_ids, attention_mask)):
             raise AssertionError("document masks differ")
         hidden = exported._backbone(input_ids, attention_mask)
         probabilities = exported.copy_gate(hidden).squeeze(-1).sigmoid().float()
@@ -648,7 +688,8 @@ def verify_export(output: str | Path, *, regen_path: str | Path, device: str = "
     device = torch.device(device)
     exported = ReGenModel.from_pretrained(str(output)).to(device).eval()
     report = verify_regen(exported, regen_path, device)
-    report.update(verify_profile_pool(exported))
+    if exported.config.profile_conditioned:
+        report.update(verify_profile_pool(exported))
     return report
 
 
@@ -674,7 +715,8 @@ def verify_checkpoints(output: str | Path, *, device: str = "cpu") -> dict[str, 
         } | {"edits_at_0.5": result["edits_at_0.5"]}
         print(f"  {name}: {json.dumps(report['checkpoints'][name])}", flush=True)
     exported.load_checkpoint(exported.config.default_checkpoint)
-    report.update(verify_profile_pool(exported))
+    if exported.config.profile_conditioned:
+        report.update(verify_profile_pool(exported))
     return report
 
 
@@ -684,7 +726,7 @@ def main(argv: list[str] | None = None) -> int:
         "--revision", default=DEFAULT_REVISION, choices=sorted(RELEASES),
         help="the registered build to export (python -m src.edit_regen.hub.releases lists them)",
     )
-    parser.add_argument("--regen", help=f"ReGen model.pth ({CHECKPOINT_TYPE}); default: the revision's checkpoint")
+    parser.add_argument("--regen", help=f"ReGen model.pth ({' or '.join(PROFILE_CONDITIONED)}); default: the revision's checkpoint")
     parser.add_argument("--pool-cache", help="10M pool cache root the model samples profiles from")
     parser.add_argument("--output", help="output directory; default: the revision's own")
     parser.add_argument("--card", help="model card to ship as README.md; default: the revision's own")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -58,6 +59,11 @@ def test_a_new_row_needs_only_a_revision_and_a_run():
     assert str(trial.checkpoint) == "outputs/regen/regen_experiment/model.pth"
     assert trial.card_path == releases.resolve().card_path
     assert trial.pool == releases.DEFAULT_POOL
+
+
+def test_snapshots_sort_by_step_and_the_final_checkpoint_after_them():
+    final, late, early = (Path("run/model.pth"), Path("run/checkpoint-781/model.pth"), Path("run/checkpoint-78/model.pth"))
+    assert sorted([final, late, early], key=releases._training_order) == [early, late, final]
 
 
 def test_the_registry_imports_without_torch():
