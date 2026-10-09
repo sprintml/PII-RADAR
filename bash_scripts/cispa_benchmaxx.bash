@@ -4,7 +4,8 @@
 # waits on the caches through `--dependency=afterok`, and is laid out like the
 # ablation runs (`cispa_ablation_runs.bash`, `node2`). It trains the full
 # schedule; `STOP_AT_STEP=<n>` ends it early with that schedule kept, as the
-# 7810-step ablations do.
+# 7810-step ablations do. `GPUS=<n>` (default 2) sets the GPUs on its one node;
+# the global batch stays 128 through accumulation.
 #
 # The caches read the v2 corpora, copied from storage1's
 # /storage4/scronion/dataset_{templates,training}_v2 into
@@ -23,6 +24,7 @@ set -euo pipefail
 REPOSITORY_ROOT=/home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train
 cd "$REPOSITORY_ROOT"
 
+GPUS=${GPUS:-2}
 STOP=()
 if [[ -n ${STOP_AT_STEP:-} ]]; then
     STOP=("+trainer.stop_at_step=${STOP_AT_STEP}")
@@ -76,7 +78,7 @@ if [[ $SKIP_CACHES -eq 0 ]]; then
 fi
 
 run=$(submit sbatch --parsable --job-name=benchmaxx "${dependency[@]}" \
-    --partition=xe8545,gpu --nodes=1 --gres=gpu:2 --cpus-per-task=16 --time=2-00:00:00 \
+    --partition=xe8545,gpu --nodes=1 --gres="gpu:${GPUS}" --cpus-per-task=$((8 * GPUS)) --time=2-00:00:00 \
     --output="logs/%x-%j.out" \
     bash_scripts/cispa_run.bash "$REPOSITORY_ROOT/bash_scripts/train.bash" \
     "preset=regen/benchmaxx" ${STOP[@]+"${STOP[@]}"})
