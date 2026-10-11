@@ -13,6 +13,7 @@ from src.edit_regen.hub import export as hub_export
 from src.edit_regen.hub import releases
 from src.edit_regen.hub.modeling_regen import (
     LEFT_TO_RIGHT_OBJECTIVE,
+    PROFILE_FIELDS,
     REPLACEMENT_OBJECTIVE,
     LoRALinear,
     ReGenConfig,
@@ -372,14 +373,36 @@ def test_inspect_pool_checks_the_manifests(tmp_path):
     root.update({"algorithm": "test", "profile_serialization": "plain-key-value-v2",
                  "qwen_repository": str(pooled), "qwen_revision": None})
     (pool_root / "manifest.json").write_text(json.dumps(root))
-    pool = hub_export.inspect_pool(pool_root, qwen_repository=str(pooled), qwen_revision=None)
+    pool = hub_export.inspect_pool(pool_root, profile_fields=PROFILE_FIELDS, qwen_repository=str(pooled), qwen_revision=None)
     assert pool["path"] == str(pool_root.resolve()) and pool["total_rows"] == 40
     assert pool["rows"] == {subset: {"train": 10, "validation": 10} for subset in hub_export.POOL_SUBSETS}
-    shared = hub_export.inspect_pool(pool_root, qwen_repository=str(same), qwen_revision=None)
+    shared = hub_export.inspect_pool(pool_root, profile_fields=PROFILE_FIELDS, qwen_repository=str(same), qwen_revision=None)
     assert shared["qwen"] == {"repository": str(pooled), "revision": None}
     for decoder in (other, tmp_path / "missing"):
         with pytest.raises(ValueError, match="tokenized by"):
-            hub_export.inspect_pool(pool_root, qwen_repository=str(decoder), qwen_revision=None)
+            hub_export.inspect_pool(pool_root, profile_fields=PROFILE_FIELDS, qwen_repository=str(decoder), qwen_revision=None)
+    # A model reading more fields than the pool states (benchmaxx's six) samples from it;
+    # one whose vocabulary the pool's does not open does not.
+    extended = hub_export.inspect_pool(
+        pool_root, profile_fields=(*PROFILE_FIELDS, "username", "url"), qwen_repository=str(pooled), qwen_revision=None
+    )
+    assert extended["profile_keys"] == list(PROFILE_FIELDS)
+    with pytest.raises(ValueError, match="does not open"):
+        hub_export.inspect_pool(
+            pool_root, profile_fields=PROFILE_FIELDS[1:], qwen_repository=str(pooled), qwen_revision=None
+        )
+
+
+def test_profile_fields_follow_the_run_mixture(tmp_path):
+    from src.edit_regen.data.contracts import BENCHMAXX_PROFILE_KEYS, TEN_M_PROFILE_KEYS
+
+    run = tmp_path / "run"
+    run.mkdir()
+    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
+    (run / "resolved_config.yaml").write_text("data:\n  name: x\n")
+    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
+    (run / "resolved_config.yaml").write_text("data:\n  mixture: benchmaxx\n")
+    assert hub_export.profile_fields_of(run / "model.pth") == BENCHMAXX_PROFILE_KEYS
 
 
 RELEASED = releases.resolve()
