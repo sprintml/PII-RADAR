@@ -36,11 +36,12 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from omegaconf import OmegaConf
 from safetensors.torch import save_file
 from transformers import AutoTokenizer, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.cache_utils import tokenizer_fingerprint
-from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
+from src.edit_regen.data.contracts import DEFAULT_MIXTURE, MIXTURES, TEN_M_PROFILE_KEYS
 from src.edit_regen.hub.modeling_regen import (
     ATTENTION_MODES,
     CHECKPOINT_DIRECTORY,
@@ -117,6 +118,12 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
     )
     if PROFILE_CONDITIONED[metadata["checkpoint_type"]]:
         _expect(metadata, input_layout="text-profile-prefix-v1")
+        # The exported model and its tokenize_profiles write one profile.
+        if int(metadata.get("prefix_profiles", 1)) != 1:
+            raise ValueError(
+                f"the checkpoint reads {metadata['prefix_profiles']} prefix profiles; "
+                "the hub export writes one"
+            )
         if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
             raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
@@ -170,18 +177,32 @@ def same_tokenizer(first: tuple[str, str], second: tuple[str, str]) -> bool:
     return tokenizer_fingerprint(tokenizers[0]) == tokenizer_fingerprint(tokenizers[1])
 
 
-def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision: str) -> dict[str, Any]:
+def profile_fields_of(checkpoint: str | Path) -> tuple[str, ...]:
+    """The fields a checkpoint's run reads, in render order: its mixture's schema, v7's for a run before mixtures."""
+    from src.edit_regen.config import run_config_path
+
+    source = run_config_path(checkpoint)
+    data = {} if source is None else OmegaConf.to_container(OmegaConf.load(source)).get("data") or {}
+    return tuple(MIXTURES[data.get("mixture", DEFAULT_MIXTURE)].schema.keys)
+
+
+def inspect_pool(
+    pool_cache: str | Path, *, profile_fields: tuple[str, ...], qwen_repository: str, qwen_revision: str
+) -> dict[str, Any]:
     """Check the pool cache ReGen will sample from and describe it for the config.
 
     The pool's ``input_ids`` are the profile prefixes verbatim, so the cache
-    must have been rendered with the model's field vocabulary and grammar and
+    must have been rendered with the model's grammar, with a field vocabulary
+    that opens the model's -- benchmaxx appends six fields to the 10M pool's,
+    so its 10M profiles are valid prefixes that state none of them -- and
     tokenized by the model's own tokenizer revision; ``ProfilePool`` then reads
     ``<path>/<subset>/<split>.arrow`` by convention, which the manifests confirm.
     """
     root = Path(pool_cache).resolve()
     manifest = json.loads((root / "manifest.json").read_text())
-    if list(manifest["profile_keys"]) != list(PROFILE_FIELDS):
-        raise ValueError(f"{root} renders a different field vocabulary than modeling_regen.PROFILE_FIELDS")
+    pooled_fields = tuple(manifest["profile_keys"])
+    if profile_fields[: len(pooled_fields)] != pooled_fields:
+        raise ValueError(f"{root} renders a field vocabulary that does not open the model's {profile_fields}")
     if manifest.get("profile_serialization") != POOL_SERIALIZATION:
         raise ValueError(f"{root} uses profile serialization {manifest.get('profile_serialization')!r}, not {POOL_SERIALIZATION!r}")
     pooled = (manifest.get("qwen_repository"), manifest.get("qwen_revision"))
@@ -193,7 +214,7 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
     rows: dict[str, dict[str, int]] = {}
     for subset in POOL_SUBSETS:
         subset_manifest = json.loads((root / subset / "manifest.json").read_text())
-        if list(subset_manifest["profile_keys"]) != list(PROFILE_FIELDS):
+        if tuple(subset_manifest["profile_keys"]) != pooled_fields:
             raise ValueError(f"{subset} cache uses a different field vocabulary")
         rows[subset] = {}
         for split in POOL_SPLITS:
@@ -207,6 +228,7 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
         "path": str(root),
         "algorithm": manifest["algorithm"],
         "profile_schema": manifest.get("profile_schema"),
+        "profile_keys": list(pooled_fields),
         "profile_serialization": manifest["profile_serialization"],
         "qwen": {"repository": pooled[0], "revision": pooled[1]},
         "subsets": list(POOL_SUBSETS),
@@ -221,12 +243,15 @@ def inspect_pool(pool_cache: str | Path, *, qwen_repository: str, qwen_revision:
 # --------------------------------------------------------------------------
 
 
-def pool_for(regen_metadata: dict[str, Any], pool_cache: str | Path) -> dict[str, Any] | None:
+def pool_for(
+    regen_metadata: dict[str, Any], pool_cache: str | Path, profile_fields: tuple[str, ...]
+) -> dict[str, Any] | None:
     """The checked pool a conditioned checkpoint samples profiles from; an unconditioned one reads none."""
     if not PROFILE_CONDITIONED[regen_metadata["checkpoint_type"]]:
         return None
     return inspect_pool(
         pool_cache,
+        profile_fields=profile_fields,
         qwen_repository=regen_metadata["base_model_name_or_path"],
         qwen_revision=regen_metadata["qwen_revision"],
     )
@@ -243,6 +268,7 @@ def build_config(
     pad_token_id: int,
     eos_token_id: int,
     pool: dict[str, Any] | None,
+    profile_fields: tuple[str, ...],
     provenance: dict[str, Any],
 ) -> ReGenConfig:
     conditioned = PROFILE_CONDITIONED[regen_metadata["checkpoint_type"]]
@@ -269,7 +295,7 @@ def build_config(
         # An unconditioned row has no profile to close: EOS stands in, unread.
         profile_separator_id=int(regen_metadata["profile_separator_id"]) if conditioned else eos_token_id,
         copy_thr=0.5,
-        profile_fields=tuple(TEN_M_PROFILE_KEYS),
+        profile_fields=profile_fields,
         profile_pool_path=None if pool is None else pool["path"],
         profile_pool_subsets=POOL_SUBSETS,
         profile_pool_splits=POOL_SPLITS,
@@ -371,7 +397,8 @@ def export_regen(
     card = release.card_path if card is None else Path(card)
     output = Path(release.directory if output is None else output)
     regen_metadata, regen_state = load_regen(regen_path)
-    pool = pool_for(regen_metadata, pool_cache)
+    profile_fields = profile_fields_of(regen_path)
+    pool = pool_for(regen_metadata, pool_cache, profile_fields)
     tokenizer, llm_config = qwen_tokenizer_and_config(regen_metadata)
     provenance = {
         "revision": release.revision,
@@ -392,6 +419,7 @@ def export_regen(
         pad_token_id=int(tokenizer.pad_token_id),
         eos_token_id=int(tokenizer.eos_token_id),
         pool=pool,
+        profile_fields=profile_fields,
         provenance=provenance,
     )
     model = ReGenModel(config).to(torch.bfloat16)
@@ -438,13 +466,15 @@ def export_checkpoints(
     if first_metadata["decoder_state"] != "explicit_lora":
         raise ValueError("only adapter checkpoints export as trained tensors; a merged_full one is the whole decoder")
     identity = {key: value for key, value in first_metadata.items() if key not in PER_CHECKPOINT_KEYS}
-    pool = pool_for(first_metadata, pool_cache)
+    profile_fields = profile_fields_of(paths[0])
+    pool = pool_for(first_metadata, pool_cache, profile_fields)
     tokenizer, llm_config = qwen_tokenizer_and_config(first_metadata)
     # The tensors a model built from this config trains, in the dtypes the full
     # export stores them in: adapters in float32, everything else in bfloat16.
     probe_config = build_config(
         regen_metadata=first_metadata, llm_config=llm_config, pad_token_id=int(tokenizer.pad_token_id),
-        eos_token_id=int(tokenizer.eos_token_id), pool=pool, provenance={},
+        eos_token_id=int(tokenizer.eos_token_id), pool=pool,
+        profile_fields=profile_fields, provenance={},
     )
     with torch.device("meta"):
         probe = ReGenModel(probe_config)
@@ -495,7 +525,7 @@ def export_checkpoints(
     }
     config = build_config(
         regen_metadata=first_metadata, llm_config=llm_config, pad_token_id=int(tokenizer.pad_token_id),
-        eos_token_id=int(tokenizer.eos_token_id), pool=pool, provenance=provenance,
+        eos_token_id=int(tokenizer.eos_token_id), pool=pool, profile_fields=profile_fields, provenance=provenance,
     )
     config.checkpoints = tuple(names)
     default = Path(release.checkpoint).parent.name
