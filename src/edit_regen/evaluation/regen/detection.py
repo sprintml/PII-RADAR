@@ -246,6 +246,7 @@ def evaluate_detection_phase(
             data_args, tokenizer, task=task,
             num_samples=num_samples,
             profile_prefix=bool(getattr(model, "profile_prefix", False)),
+            prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
         )
         result = evaluate_gate_model(
             model=model, dataset=dataset, collator=collator, device=device,

@@ -122,6 +122,13 @@ MIN_COUNTRY_SLOTS = 100
 # stopped reaching the rows.
 POSTCODE_ALPHANUMERIC_BAND = (0.18, 0.32)
 MIN_POSTCODE_SLOTS = 100
+# A several-profile cache: within one document, every pii type's rendered
+# source values must map to target values one to one -- one source value one
+# surrogate wherever it stands, two source values two surrogates. The persons
+# draw profiles that differ in every value two of them write, so a breach is
+# a draw that slipped (two derived parts cut alike from different addresses),
+# and it is banded rather than required to be zero.
+MAX_PERSON_MAPPING_BREACH_SHARE = 0.001
 
 
 @dataclass
@@ -177,6 +184,49 @@ def iter_spans(cache: Path, split: str) -> Iterator[tuple[str, str, str, str]]:
                         target_text[span["target_start"]:span["target_end"]],
                         target_text[span["target_end"]:span["target_end"] + 32],
                     )
+
+
+def iter_documents(cache: Path, split: str) -> Iterator[list[tuple[str, str, str]]]:
+    """Every document of a split as its rendered ``(pii_type, source, target)`` spans."""
+    path = cache / f"{split}.arrow"
+    columns = ["char_spans", "source_text", "target_text"]
+    with pa.memory_map(str(path), "rb") as handle:
+        for batch in pa.ipc.open_stream(handle):
+            for row in batch.select(columns).to_pylist():
+                source_text, target_text = row["source_text"], row["target_text"]
+                yield [(span["pii_type"],
+                        source_text[span["source_start"]:span["source_end"]],
+                        target_text[span["target_start"]:span["target_end"]])
+                       for span in row["char_spans"]]
+
+
+def person_checks(cache: Path, split: str, manifest: Mapping[str, Any]) -> list[Check]:
+    """Several profiles: values map one to one, and every person count is present."""
+    breaches = documents = 0
+    for spans in iter_documents(cache, split):
+        documents += 1
+        forward: dict[tuple[str, str], str] = {}
+        backward: dict[tuple[str, str], str] = {}
+        for pii_type, source, target in spans:
+            if (forward.setdefault((pii_type, source), target) != target
+                    or backward.setdefault((pii_type, target), source) != source):
+                breaches += 1
+                break
+    statistics = manifest.get("statistics", {}).get(split, {})
+    persons = {key[len("documents_persons_"):]: int(value)
+               for key, value in statistics.items() if key.startswith("documents_persons_")}
+    unowned = int(manifest.get("skipped", {}).get("unowned_slot", 0))
+    return [
+        between("documents mapping one value to two surrogates or two to one",
+                share(breaches, documents), 0.0, MAX_PERSON_MAPPING_BREACH_SHARE,
+                detail=f" ({breaches:,} of {documents:,})"),
+        Check("documents per person count",
+              ", ".join(f"{key}={value:,}" for key, value in sorted(persons.items())) or "none",
+              "1, 2, 3, 4 and 5plus all present",
+              {"1", "2", "3", "4", "5plus"} <= set(persons)),
+        Check("templates whose profile slot the multiperson set marks persona 0",
+              f"{unowned:,}", "0", unowned == 0),
+    ]
 
 
 def has_digit(value: str) -> bool:
@@ -404,6 +454,8 @@ def main() -> None:
         *address_form_checks(statistics),
         *city_checks(cities),
         *build_checks(manifest, reference),
+        *(person_checks(cache, args.split, manifest)
+          if int(manifest.get("prefix_profiles", 1)) > 1 else []),
     ]
     passed = report(checks)
     print(f"\n{sum(check.ok for check in checks)}/{len(checks)} checks pass")

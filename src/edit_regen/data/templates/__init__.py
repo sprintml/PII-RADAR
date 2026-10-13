@@ -12,6 +12,9 @@ subject's stays.
 Every document is read as one person's (:mod:`~.planning`). The corpora tell
 personas apart; this build does not, so the people a template distinguishes
 share the source profile in the input and the target profile in the target.
+A build given the multiperson templates (``persons_root``) reads them instead:
+each person of a document gets a profile pair of its own, and the prefix holds
+``prefix_profiles`` target profiles in person order (:mod:`~.values`).
 
 Three things are drawn rather than copied, all per document and all applied to
 both sides of the pair so a replacement always fits the span it is decoded from
@@ -44,6 +47,7 @@ wants out of that.
 from .build import (
     DEFAULT_CACHE_ROOT,
     DEFAULT_MAX_DOCUMENT_TOKENS,
+    DEFAULT_PREFIX_PROFILES,
     DEFAULT_UPSAMPLE_FACTOR,
     MIXTURE_GENERATION,
     build_template_profile_cache,
@@ -53,6 +57,7 @@ from .corpus import (
     ALL_LANGUAGES,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_LANGUAGE,
+    DEFAULT_PERSONS_ROOT,
     DEFAULT_RENDERS_PER_DOCUMENT,
     DEFAULT_SEED,
     DEFAULT_TEMPLATES_ROOT,
@@ -72,6 +77,8 @@ __all__ = [
     "DEFAULT_CHUNK_SIZE",
     "DEFAULT_LANGUAGE",
     "DEFAULT_MAX_DOCUMENT_TOKENS",
+    "DEFAULT_PERSONS_ROOT",
+    "DEFAULT_PREFIX_PROFILES",
     "DEFAULT_RENDERS_PER_DOCUMENT",
     "DEFAULT_SEED",
     "DEFAULT_TEMPLATES_ROOT",

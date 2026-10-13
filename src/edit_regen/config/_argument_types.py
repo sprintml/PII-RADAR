@@ -80,6 +80,10 @@ class TextModelArguments:
     # the span's first frame on, PAD in the frame after its last token as the
     # stop, and trains each of those frames with cross entropy.
     replacement_objective: str = "ctc"
+    # Text-conditioned ReGen: target profiles in a row's prefix, one per line,
+    # profile k for the document's k-th person. The caches are built with the
+    # same count, and the evaluation datasets prepend that many.
+    prefix_profiles: int = 1
 
     def validate(self) -> None:
         if not self.model_name_or_path:
@@ -93,6 +97,9 @@ class TextModelArguments:
             raise ValueError("attention_mode must be 'bidirectional' or 'causal'")
         if self.replacement_objective not in {"ctc", "left_to_right_ce"}:
             raise ValueError("replacement_objective must be 'ctc' or 'left_to_right_ce'")
+        if isinstance(self.prefix_profiles, bool) or int(self.prefix_profiles) < 1:
+            raise ValueError("prefix_profiles must be a positive integer")
+        self.prefix_profiles = int(self.prefix_profiles)
 
     def validate_upsample_factor(self) -> None:
         if isinstance(self.upsample_factor, bool) or int(self.upsample_factor) < 1:

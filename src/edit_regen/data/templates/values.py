@@ -1,8 +1,10 @@
-"""Turning a planned template and two profiles into one training pair.
+"""Turning a planned template and its profiles into one training pair.
 
-A document is drawn a source profile and a target profile, and every slot the
-plan left is rendered from both: the source's value is what the input document
-says, the target's is what the model has to write in its place. The two are
+A document is drawn a source profile and a target profile per person -- one
+pair for the one-person documents of the default build, one per order person
+for the multiperson rows -- and every slot the plan left is rendered from its
+person's pair: the source's value is what the input document says, the
+target's is what the model has to write in its place. The two are
 rendered under one *style* -- one address shape per address, one decision each
 about the state and the country, one date layout -- because a replacement is
 decoded from the frames its own source span expands into, so a target laid out
@@ -51,29 +53,76 @@ class DocumentStyle:
     """Everything one document decided before its values were written.
 
     Drawn from a stream of its own, so how a document lays its addresses and
-    dates out cannot shift which profiles it is paired with.
+    dates out cannot shift which profiles it is paired with. The state and the
+    country are decided once per document and resolved per profile pair, so
+    ``shorten_state`` and ``shorten_country`` hold one flag per prefix profile.
     """
 
     language: str | None
     shapes: tuple[str | None, ...]
-    shorten_state: bool
-    shorten_country: bool
+    shorten_state: tuple[bool, ...]
+    shorten_country: tuple[bool, ...]
     date_index: int
     date_layout: str
 
 
 @dataclass(frozen=True)
 class PreparedDocument:
-    """One document's profiles and the replacements they render, ready to tokenize."""
+    """One document's profiles and the replacements they render, ready to tokenize.
+
+    ``target_profiles`` is the prefix in order: profile k is what person k --
+    and person k + n, k + 2n, ... past the prefix's n profiles -- is rewritten
+    towards, and a position no person reaches holds a distractor.
+    ``source_identities`` names the source profiles of the persons that do
+    render a slot, in the same order.
+    """
 
     text: str
     slots: tuple[Slot, ...]
     replacements: tuple[Replacement, ...]
-    source_identity: str
-    target_identity: str
-    target_profile: Mapping[str, Any]
+    source_identities: tuple[str, ...]
+    target_identities: tuple[str, ...]
+    target_profiles: tuple[Mapping[str, Any], ...]
     style: DocumentStyle
     counts: Counter
+
+
+def profile_index(slot: Slot, prefix_profiles: int) -> int:
+    """The prefix profile a slot renders: person k takes profile (k - 1) mod n."""
+    return (slot.persona - 1) % prefix_profiles
+
+
+# What two persons of one document may not share, by slot type: a name is its
+# two halves, a whole address its street line, anything else the value it
+# renders. Two persons with one city would write two different source cities
+# as one target city, which is the a -> b' mapping the persons exist to rule out.
+DISTINCT_KEYS: dict[str, tuple[str, ...]] = {
+    "name": ("given_name", "last_name"),
+    "full_address": ("address",),
+}
+
+
+def distinct_keys(pii_type: str) -> tuple[str, ...]:
+    """The values a slot type compares across persons."""
+    return DISTINCT_KEYS.get(pii_type, (pii_type,))
+
+
+def distinct_value(profile: Mapping[str, Any], key: str) -> str:
+    """One of those values, case-folded; a derived key is cut out of the address."""
+    value = address_part(profile, key) if key in DERIVED_FIELDS else profile.get(key)
+    return " ".join(str(value or "").split()).casefold()
+
+
+class _Unshared:
+    """``ProfilePool.sample``'s ``match``: no value another person already holds."""
+
+    description = "values no other person of the document holds"
+
+    def __init__(self, keys: Sequence[str], taken: Mapping[str, set[str]]):
+        self.keys, self.taken = tuple(keys), taken
+
+    def __call__(self, row: Mapping[str, Any]) -> bool:
+        return all(distinct_value(row, key) not in self.taken[key] for key in self.keys)
 
 
 def _recase(value: str, like: str) -> str:
@@ -139,27 +188,46 @@ def slot_value(profile: Mapping[str, Any], slot: Slot, shape: str | None = None,
 
 
 def draw_style(rng: random.Random, slots: Sequence[Slot], *, language: str | None,
-               source: Mapping[str, Any], target: Mapping[str, Any]) -> DocumentStyle:
+               pairs: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]] | None],
+               prefix_profiles: int = 1) -> DocumentStyle:
     """Draw one document's address shapes, state and country forms and date layout.
 
-    The state is shortened only when *both* profiles have a short form. A
-    document that wrote `BA` for a Brazilian source and `Oslo` for a Norwegian
-    target would be asking the model to expand a code it was never shown the
-    rule for, so the draw is resolved against the pair rather than against the
-    document alone. The country follows the same rule and is drawn from the
-    same stream, one draw after it, so the two move independently.
+    ``pairs`` holds each prefix profile's (source, target) pair, ``None`` where
+    no person renders a slot. A shape is drawn from those its slot's pair can
+    both fill.
+
+    The state is shortened only where *both* profiles of a pair have a short
+    form. A document that wrote `BA` for a Brazilian source and `Oslo` for a
+    Norwegian target would be asking the model to expand a code it was never
+    shown the rule for, so the document's one draw is resolved against each
+    pair rather than against the document alone. The country follows the same
+    rule and is drawn from the same stream, one draw after it, so the two move
+    independently.
     """
-    shapes = tuple(address_shapes(rng, slots, source, target))
-    shorten_state = (rng.random() < STATE_SHORTEN_SHARE
-                     and has_short_state(source) and has_short_state(target))
-    shorten_country = (rng.random() < COUNTRY_SHORTEN_SHARE
-                       and has_short_country(source) and has_short_country(target))
+    def pair_of(slot: Slot):
+        return pairs[profile_index(slot, prefix_profiles)]
+
+    shapes = tuple(address_shapes(rng, slots, profiles_of=pair_of))
+    state_drawn = rng.random() < STATE_SHORTEN_SHARE
+    country_drawn = rng.random() < COUNTRY_SHORTEN_SHARE
+    shorten_state = tuple(
+        state_drawn and pair is not None and all(has_short_state(side) for side in pair)
+        for pair in pairs)
+    shorten_country = tuple(
+        country_drawn and pair is not None and all(has_short_country(side) for side in pair)
+        for pair in pairs)
     date_index, date_layout = draw_date_format(rng, language)
     return DocumentStyle(language, shapes, shorten_state, shorten_country,
                          date_index, date_layout)
 
 
-def style_counts(slots: Sequence[Slot], style: DocumentStyle) -> Counter:
+def _carries(slot: Slot, shape: str | None, field: str) -> int:
+    """Whether a slot writes ``field``, as itself or as part of its address shape."""
+    return int(slot.pii_type == field) + int(shape is not None and f"{{{field}}}" in shape)
+
+
+def style_counts(slots: Sequence[Slot], style: DocumentStyle, *,
+                 prefix_profiles: int = 1) -> Counter:
     """What one document's style actually produced, for the manifest."""
     counts: Counter = Counter()
     groups = address_groups(slots)
@@ -170,81 +238,157 @@ def style_counts(slots: Sequence[Slot], style: DocumentStyle) -> Counter:
         # unstated is never drawn, so only the build knows the mix.
         if shape is not None:
             counts[f"address_shape_{ADDRESS_SHAPE_INDEX[shape]}"] += 1
-    # A layout is drawn for every document but only spent by one that states a
-    # birth date, so only those are tallied: otherwise the inventory's mix
+    # A layout is drawn for every document but only spent by a pair that states
+    # a birth date, so only those are tallied: otherwise the inventory's mix
     # would read as uniform whatever the documents did with it.
-    if any(slot.pii_type == "date_of_birth" for slot in slots):
-        counts["date_slots"] += 1
-        counts[f"date_format_{style.date_index}"] += 1
+    dated = len({profile_index(slot, prefix_profiles) for slot in slots
+                 if slot.pii_type == "date_of_birth"})
+    counts["date_slots"] += dated
+    if dated:
+        counts[f"date_format_{style.date_index}"] += dated
     for field, drawn in (("state", style.shorten_state),
                          ("country", style.shorten_country)):
-        written = sum(slot.pii_type == field for slot in slots)
-        written += sum(shape is not None and f"{{{field}}}" in shape
-                       for shape in style.shapes)
-        counts[f"{field}_slots"] += written
-        if drawn:
-            counts[f"{field}_shortened"] += written
+        for slot, shape in zip(slots, style.shapes, strict=True):
+            written = _carries(slot, shape, field)
+            counts[f"{field}_slots"] += written
+            if drawn[profile_index(slot, prefix_profiles)]:
+                counts[f"{field}_shortened"] += written
     # The postcode's form is the profile's, not the document's, so it is tallied
     # where the profile is: `prepare_document`.
-    counts["postcode_slots"] += (
-        sum(slot.pii_type == "postcode" for slot in slots)
-        + sum(shape is not None and "{postcode}" in shape for shape in style.shapes)
-    )
+    counts["postcode_slots"] += sum(_carries(slot, shape, "postcode")
+                                    for slot, shape in zip(slots, style.shapes, strict=True))
     return counts
+
+
+def persons_label(persons: int) -> str:
+    """How a document's person count is tallied: 1-4 apiece, then together."""
+    return str(persons) if persons < 5 else "5plus"
 
 
 def prepare_document(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
                      rng: random.Random, style_rng: random.Random, split: str,
-                     language: str | None) -> tuple[PreparedDocument | None, Counter]:
-    """Draw one source and one target profile and render every slot from both."""
-    required = sorted({field for slot in slots for field in required_fields(slot.pii_type)})
-    try:
-        source_identity, source = pool.sample(rng, split, required)
-        target_identity, target = pool.sample(rng, split, required, exclude=source_identity)
-    except RuntimeError:
-        return None, Counter({"skipped_no_profile_with_required_fields": 1})
+                     language: str | None,
+                     prefix_profiles: int = 1) -> tuple[PreparedDocument | None, Counter]:
+    """Draw a source and a target profile per person and render every slot from its pair.
 
-    style = draw_style(style_rng, slots, language=language, source=source, target=target)
-    counts = style_counts(slots, style)
-    source_date = target_date = None
-    if any(slot.pii_type == "date_of_birth" for slot in slots):
+    A one-person document draws one pair, as it always has. Persons past the
+    prefix's ``prefix_profiles`` wrap: person k renders pair (k - 1) mod n, so
+    persons 1 and 5 share a source and a target. Every identity is distinct,
+    and two persons whose slots render the same kind of value draw profiles
+    that differ in it on both sides (:data:`DISTINCT_KEYS`). A prefix position
+    no person reaches is filled with a distractor target, so the prefix always
+    holds ``prefix_profiles`` profiles, the persons' in order first.
+    """
+    by_index: dict[int, list[Slot]] = {}
+    for slot in slots:
+        by_index.setdefault(profile_index(slot, prefix_profiles), []).append(slot)
+    persons = max((slot.persona for slot in slots), default=1)
+    keys_by_index = {index: {key for slot in members for key in distinct_keys(slot.pii_type)}
+                     for index, members in by_index.items()}
+    shared = Counter(key for keys in keys_by_index.values() for key in keys)
+    taken: dict[str, dict[str, set[str]]] = {
+        side: {key: set() for key, count in shared.items() if count > 1}
+        for side in ("source", "target")
+    }
+    drawn: set[str] = set()
+    pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]] | None] = [None] * prefix_profiles
+    identities: list[tuple[str, str] | None] = [None] * prefix_profiles
+    try:
+        for index in sorted(by_index):
+            required = sorted({field for slot in by_index[index]
+                               for field in required_fields(slot.pii_type)})
+            contested = sorted(keys_by_index[index] & set(taken["source"]))
+            side_draws = []
+            for side in ("source", "target"):
+                match = _Unshared(contested, taken[side]) if contested else None
+                identity, profile = pool.sample(rng, split, required, exclude=drawn,
+                                                match=match)
+                drawn.add(identity)
+                for key in contested:
+                    taken[side][key].add(distinct_value(profile, key))
+                side_draws.append((identity, profile))
+            (source_identity, source), (target_identity, target) = side_draws
+            pairs[index] = (source, target)
+            identities[index] = (source_identity, target_identity)
+        distractors: dict[int, tuple[str, Mapping[str, Any]]] = {}
+        for index in range(prefix_profiles):
+            if pairs[index] is None:
+                identity, profile = pool.sample(rng, split, (), exclude=drawn)
+                drawn.add(identity)
+                distractors[index] = (identity, profile)
+    except RuntimeError:
+        counts = Counter({"skipped_no_profile_with_required_fields": 1})
+        if prefix_profiles > 1:
+            counts[f"skipped_no_profile_with_required_fields_persons_{persons_label(persons)}"] += 1
+        return None, counts
+
+    style = draw_style(style_rng, slots, language=language, pairs=pairs,
+                       prefix_profiles=prefix_profiles)
+    counts = style_counts(slots, style, prefix_profiles=prefix_profiles)
+    dates: dict[int, tuple[str | None, str | None]] = {}
+    for index in sorted(by_index):
+        if not any(slot.pii_type == "date_of_birth" for slot in by_index[index]):
+            continue
+        (source, target), (source_identity, target_identity) = pairs[index], identities[index]
         source_date = birth_date(source, source_identity, style)
         target_date = birth_date(target, target_identity, style)
         if source_date is None or target_date is None:
             # One side unreadable means the pair would be written in two
-            # different layouts, so neither is reformatted and the document
-            # keeps the pool's own renderings on both sides.
+            # different layouts, so neither is reformatted and this pair keeps
+            # the pool's own renderings on both sides.
             counts["date_format_fallback"] += 1
             source_date = target_date = None
+        dates[index] = (source_date, target_date)
 
-    replacements = tuple(
-        Replacement(
-            slot.start, slot.end, slot.pii_type,
-            slot_value(source, slot, shape, shorten_state=style.shorten_state,
-                       shorten_country=style.shorten_country, date=source_date),
-            slot_value(target, slot, shape, shorten_state=style.shorten_state,
-                       shorten_country=style.shorten_country, date=target_date),
+    replacements = []
+    for slot, shape in zip(slots, style.shapes, strict=True):
+        index = profile_index(slot, prefix_profiles)
+        source_date, target_date = dates.get(index, (None, None))
+        rendered = (
+            slot_value(side, slot, shape, shorten_state=style.shorten_state[index],
+                       shorten_country=style.shorten_country[index], date=date)
+            for side, date in zip(pairs[index], (source_date, target_date), strict=True)
         )
-        for slot, shape in zip(slots, style.shapes, strict=True)
-    )
-    if counts["postcode_slots"] and any(
-        character.isalpha() for character in str(source.get("postcode") or "")
-    ):
-        counts["postcode_alphanumeric"] += counts["postcode_slots"]
-    counts[f"source_profiles_{source_identity.split(':', 1)[0]}"] += 1
-    counts[f"target_profiles_{target_identity.split(':', 1)[0]}"] += 1
+        replacements.append(Replacement(slot.start, slot.end, slot.pii_type, *rendered))
+    for index, members in sorted(by_index.items()):
+        source, target = pairs[index]
+        written = sum(_carries(slot, shape, "postcode")
+                      for slot, shape in zip(slots, style.shapes, strict=True)
+                      if profile_index(slot, prefix_profiles) == index)
+        if written and any(character.isalpha() for character in str(source.get("postcode") or "")):
+            counts["postcode_alphanumeric"] += written
+        source_identity, target_identity = identities[index]
+        counts[f"source_profiles_{source_identity.split(':', 1)[0]}"] += 1
+        counts[f"target_profiles_{target_identity.split(':', 1)[0]}"] += 1
+    if prefix_profiles > 1:
+        counts[f"documents_persons_{persons_label(persons)}"] += 1
+        counts["wrapped_documents"] += persons > prefix_profiles
+        counts["distractor_profiles"] += len(distractors)
+        # A position below the last person's that no slot reaches: the order
+        # persons number every value, so only a slot the plan dropped leaves one.
+        counts["persona_gaps"] += sum(index < max(by_index, default=-1) for index in distractors)
+    prefix = [pairs[index][1] if pairs[index] is not None else distractors[index][1]
+              for index in range(prefix_profiles)]
+    prefix_identities = [identities[index][1] if identities[index] is not None
+                         else distractors[index][0] for index in range(prefix_profiles)]
     return PreparedDocument(
-        text, tuple(slots), replacements, source_identity, target_identity,
-        target, style, counts,
+        text, tuple(slots), tuple(replacements),
+        tuple(identities[index][0] for index in sorted(by_index)),
+        tuple(prefix_identities), tuple(prefix), style, counts,
     ), Counter()
 
 
 __all__ = [
+    "DISTINCT_KEYS",
     "DocumentStyle",
     "PreparedDocument",
     "birth_date",
+    "distinct_keys",
+    "distinct_value",
     "draw_style",
+    "persons_label",
     "prepare_document",
+    "profile_index",
     "slot_value",
     "style_counts",
 ]

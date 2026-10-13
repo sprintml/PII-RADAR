@@ -310,6 +310,38 @@ def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
     assert "profile_id" not in reference
 
 
+def test_a_several_profile_prefix_leads_with_the_one_profile_draw(monkeypatch, tmp_path):
+    """prefix_profiles: the one-profile draw first, distinct distractors after it,
+    one per line and closed by one EOS."""
+    from src.edit_regen.data.profiles.serialization import qwen_profiles_ids
+
+    fixture_path = tmp_path / "validation.jsonl"
+    _write_fixture(fixture_path)
+    monkeypatch.setattr(
+        pii_masking, "hf_hub_download", lambda **kwargs: str(fixture_path)
+    )
+    tokenizer = _regen_tokenizer()
+    shared = dict(
+        args=SimpleNamespace(), tokenizer=tokenizer, profile_prefix=True,
+        dataset_name="fixture/ai4privacy", revision="fixture-revision",
+        split="validation", data_file="validation.jsonl", language="English",
+    )
+    one = pii_masking.AI4PrivacyEvalDataset(**shared)[0]
+    dataset = pii_masking.AI4PrivacyEvalDataset(prefix_profiles=4, **shared)
+    four = dataset[0]
+    identities = four["profile_id"].split("|")
+    assert len(set(identities)) == 4 and identities[0] == one["profile_id"]
+    length = four["labels"].count(-100)
+    assert four["input_ids"].index(tokenizer.eos_token_id) == length - 1
+    cohort = {entry["source_id"]: entry["profile"] for entry in dataset._conditioning_profiles()}
+    assert four["input_ids"][:length] == qwen_profiles_ids(
+        [cohort[identity] for identity in identities], tokenizer,
+        dataset.conditioning_profile_fields)
+    single = one["labels"].count(-100)
+    assert four["input_ids"][length:] == one["input_ids"][single:]
+    assert dataset[0]["profile_id"] == four["profile_id"]
+
+
 def test_the_pinned_conditioning_cohort_states_every_field_and_renders():
     """The cohort replaces a 21 GB pool cache, so its shape is the contract."""
     pinned = json.loads(

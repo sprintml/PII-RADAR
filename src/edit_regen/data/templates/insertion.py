@@ -20,6 +20,10 @@ plan on either side, so the address never splits a postal address or sits
 right against another value; a word is one Qwen token at least, so that many
 tokens separate them too. A template too dense in PII to hold such a word is
 not given an address (``ValueError``), and the build skips it.
+
+In a document whose slots carry order persons the inserted address is person
+1's. That keeps the order: it renders person 1's address, which is either the
+document's only IP address or the value its first one already writes.
 """
 
 from __future__ import annotations

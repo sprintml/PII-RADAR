@@ -125,6 +125,7 @@ def instantiate_task(
     num_samples: int | None = None,
     registry: Mapping[str, Mapping[str, Any]] | None = None,
     profile_prefix: bool = False,
+    prefix_profiles: int = 1,
 ):
     """Instantiate one configured task.
 
@@ -136,7 +137,8 @@ def instantiate_task(
     ``data.eval_num_samples`` and the evaluation entry points, never training.
 
     ``profile_prefix`` asks a conditioned benchmark to prepend the drawn profile
-    to the document in decoder tokens (the text-conditioned ReGen's layout).
+    to the document in decoder tokens (the text-conditioned ReGen's layout);
+    ``prefix_profiles`` asks it for that many profiles, one per line.
     """
     registry = TASKS if registry is None else registry
     if task_name not in registry:
@@ -153,6 +155,8 @@ def instantiate_task(
         config["tokenizer"] = tokenizer
     if profile_prefix:
         config["profile_prefix"] = True
+        if int(prefix_profiles) != 1:
+            config["prefix_profiles"] = int(prefix_profiles)
     return resolve_target(target)(args=args, **config)
 
 TASKS: Mapping[str, dict[str, Any]] = LazyTaskCatalog()

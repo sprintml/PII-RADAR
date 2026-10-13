@@ -1,0 +1,20 @@
+# @package _global_
+
+# `regen/ip_regen_lora` with four target profiles in the prefix instead of one
+# (`data/conditioned=templates_multilingual_persons_ip`). Profile k is what the
+# document's k-th person is rewritten towards -- the k-th distinct value of a
+# field is person k, and person k > 4 takes profile (k - 1) mod 4 -- and
+# positions no person reaches hold distractors, so the prefix always holds
+# four. The in-loop benchmarks prepend the drawn profile and three distractors.
+# Recipe, LoRAs, schedule and loss weights are ip_regen_lora's.
+
+defaults:
+  - /preset/regen/ip_regen_lora
+  - override /data/conditioned: templates_multilingual_persons_ip
+  - _self_
+
+experiment_name: multiperson
+
+model:
+  architecture:
+    prefix_profiles: 4

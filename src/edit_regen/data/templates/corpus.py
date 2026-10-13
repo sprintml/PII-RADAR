@@ -43,6 +43,13 @@ DEFAULT_SEED = 20260918
 DEFAULT_RENDERS_PER_DOCUMENT = 1
 TEMPLATE_COLUMNS = ("source_id", "row_idx", "language", "possible_leak",
                     "template", "spans", "kept_pii")
+# The multiperson templates (Bartek's pii_masker build): the rows of a template
+# set whose order persons need two or more profiles, with `persona` renumbered
+# so the k-th distinct value of a field is person k, plus `persons` = K. The
+# rows, shard names, ids and texts are the set's own, so a build reads the set
+# and takes each row it holds from here instead; every other row has K <= 1.
+DEFAULT_PERSONS_ROOT = "/storage4/scronion/dataset_templates_multiperson/old_pii"
+PERSON_COLUMNS = ("row_idx", "source_id", "template", "spans", "kept_pii", "persons")
 
 
 def template_shards(templates_root: Path, source: str) -> list[Path]:
@@ -81,15 +88,55 @@ def sample_source_indices(shards_by_source: Mapping[str, Sequence[Path]], *, lan
     return frozenset(random.Random(f"{seed}:sample").sample(eligible, count)), len(eligible)
 
 
+def person_rows(persons_root: Path, source: str, shard: Path) -> dict[tuple[int, str], dict]:
+    """The multiperson rows of one template shard, by ``(row_idx, source_id)``.
+
+    The twin shard has the same name under ``persons_root``. Every row it holds
+    must be a row of ``shard``, or the two sets were not built from one another.
+    """
+    twin = persons_root / source / "parquet" / shard.name
+    if not twin.is_file():
+        raise FileNotFoundError(f"{shard} has no multiperson twin at {twin}")
+    rows = {(int(row["row_idx"]), str(row["source_id"])): row
+            for row in pq.read_table(twin, columns=list(PERSON_COLUMNS)).to_pylist()}
+    keys = pq.read_table(shard, columns=["row_idx", "source_id"])
+    missing = set(rows) - set(zip(keys["row_idx"].to_pylist(), keys["source_id"].to_pylist(),
+                                  strict=True))
+    if missing:
+        raise ValueError(f"{twin} holds {len(missing):,} rows {shard} does not, e.g. "
+                         f"{sorted(missing)[:3]}")
+    return rows
+
+
+def with_persons(row: dict, persons: Mapping[tuple[int, str], Mapping]) -> dict:
+    """Take a row's order persons from its multiperson twin, or make it one person's.
+
+    ``persons`` is K. A row the multiperson set does not hold needs at most one
+    profile, so its own ``persona`` column (Privasis subject/other, OpenPII's
+    label counter) is not read at all: :func:`~.planning.plan_template` makes
+    every slot person 1.
+    """
+    twin = persons.get((int(row["row_idx"]), str(row["source_id"])))
+    if twin is None:
+        return {**row, "persons": 1}
+    if twin["template"] != row["template"]:
+        raise ValueError(f"{template_id(row)}: the multiperson row's template differs")
+    return {**row, "spans": twin["spans"], "kept_pii": twin["kept_pii"],
+            "persons": int(twin["persons"])}
+
+
 def iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, language: str,
                          chunk_size: int, limit: int | None,
                          selected: frozenset[int] | None = None,
+                         persons_root: Path | None = None,
                          ) -> Iterator[tuple[int, list[dict]]]:
     """Yield chunks of leak-free templates of one language in stable source order.
 
     ``language`` is the code the shards write (``en``), or :data:`ALL_LANGUAGES`
     to keep every language they carry. ``selected``, from
     :func:`sample_source_indices`, keeps only the rows it names.
+    ``persons_root`` takes each row the multiperson set holds from there
+    (:func:`with_persons`) and gives every row its ``persons``.
 
     ``_source_index`` is the row's ordinal over every source's shards before
     filtering, so it identifies the upstream row whatever the filter.
@@ -99,6 +146,7 @@ def iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, lang
     for source, shards in shards_by_source.items():
         taken = 0
         for path in shards:
+            persons = None if persons_root is None else person_rows(persons_root, source, path)
             batches = pq.ParquetFile(path).iter_batches(batch_size=chunk_size,
                                                         columns=list(TEMPLATE_COLUMNS))
             for batch in batches:
@@ -111,7 +159,7 @@ def iter_template_chunks(shards_by_source: Mapping[str, Sequence[Path]], *, lang
                         continue
                     row["source"] = source
                     row["_source_index"] = source_index + int(offset)
-                    pending.append(row)
+                    pending.append(row if persons is None else with_persons(row, persons))
                     taken += 1
                 source_index += batch.num_rows
                 while len(pending) >= chunk_size:
@@ -154,6 +202,7 @@ __all__ = [
     "ALL_LANGUAGES",
     "DEFAULT_CHUNK_SIZE",
     "DEFAULT_LANGUAGE",
+    "DEFAULT_PERSONS_ROOT",
     "DEFAULT_RENDERS_PER_DOCUMENT",
     "DEFAULT_SEED",
     "DEFAULT_TEMPLATES_ROOT",
@@ -162,8 +211,10 @@ __all__ = [
     "TEMPLATE_COLUMNS",
     "document_split",
     "iter_template_chunks",
+    "person_rows",
     "render_ids",
     "sample_source_indices",
     "template_id",
     "template_shards",
+    "with_persons",
 ]

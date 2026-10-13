@@ -166,6 +166,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         tokenizer: PreTrainedTokenizer,
         *,
         profile_prefix: bool = False,
+        prefix_profiles: int = 1,
         dataset_name: str,
         revision: str | None,
         canonical_dataset_name: str | None = None,
@@ -211,6 +212,11 @@ class ExternalPIIEvalDataset(TaskDataset):
         # the drawn pool row's Qwen ids go before the document, labels ignore
         # them, and pii_positions stay in document coordinates.
         self.profile_prefix = bool(profile_prefix)
+        # A model trained on several prefix profiles reads that many: the drawn
+        # profile first, then distinct distractors from the same cohort.
+        if isinstance(prefix_profiles, bool) or int(prefix_profiles) < 1:
+            raise ValueError("prefix_profiles must be a positive integer")
+        self.prefix_profiles = int(prefix_profiles)
         self.copy_token_id = int(copy_token_id)
         self.dataset_name = str(dataset_name)
         self.revision = revision
@@ -307,6 +313,7 @@ class ExternalPIIEvalDataset(TaskDataset):
                 }
                 if self.profile_prefix:
                     entry["input_ids"] = qwen_profile_ids(profile, self.tokenizer, keys)
+                    entry["profile"] = profile
                 rendered.append(entry)
             if not rendered:
                 raise ValueError(f"{self.conditioning_profiles_path} holds no profiles")
@@ -344,6 +351,32 @@ class ExternalPIIEvalDataset(TaskDataset):
             )
         rng = random.Random(f"{self.profile_seed}:{record_id}")
         return eligible[rng.randrange(len(eligible))]
+
+    def _prefix(self, record_id: str, required: Sequence[str]) -> tuple[str, list[int]]:
+        """The record's profile prefix in decoder tokens, and the identities it names.
+
+        One profile is the drawn one's own pool rendering. Several are the drawn
+        one first and distinct distractors after it, drawn from the cohort by a
+        stream of their own, so the first profile is the one a one-profile
+        prefix of the same record names.
+        """
+        profile = self._draw_profile(record_id, required)
+        if self.prefix_profiles == 1:
+            return profile["source_id"], [int(value) for value in profile["input_ids"]]
+        from .profiles.serialization import qwen_profiles_ids
+
+        others = [entry for entry in self._conditioning_profiles()
+                  if entry["source_id"] != profile["source_id"]]
+        if len(others) < self.prefix_profiles - 1:
+            raise RuntimeError(
+                f"{self.conditioning_profiles_path} holds too few profiles for a "
+                f"{self.prefix_profiles}-profile prefix"
+            )
+        rng = random.Random(f"{self.profile_seed}:{record_id}:distractors")
+        chosen = [profile, *rng.sample(others, self.prefix_profiles - 1)]
+        ids = qwen_profiles_ids([entry["profile"] for entry in chosen], self.tokenizer,
+                                self.conditioning_profile_fields)
+        return "|".join(entry["source_id"] for entry in chosen), ids
 
     def _tokenize(
         self,
@@ -450,14 +483,13 @@ class ExternalPIIEvalDataset(TaskDataset):
         }
         sample.update(record.extra)
         if self.profile_prefix:
-            profile = self._draw_profile(
+            profile_id, prefix = self._prefix(
                 record.record_id, self._required_fields(record.spans_by_type)
             )
-            sample["profile_id"] = profile["source_id"]
-            prefix = [int(value) for value in profile["input_ids"]]
+            sample["profile_id"] = profile_id
             if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
                 raise ValueError(
-                    f"Profile {profile['source_id']!r} does not end in EOS, "
+                    f"Profile {profile_id!r} does not end in EOS, "
                     "which closes the profile before the document"
                 )
             sample["input_ids"] = [*prefix, *input_ids]

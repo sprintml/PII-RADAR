@@ -298,6 +298,7 @@ class ReplacementValidationCallback(TrainerCallback):
                 task=VALIDATION_TASK,
                 num_samples=self.samples,
                 profile_prefix=bool(getattr(model, "profile_prefix", False)),
+                prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
             )
         result = evaluate_gate_model(
             model=model, dataset=self.dataset, collator=self.collator,

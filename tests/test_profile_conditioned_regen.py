@@ -641,6 +641,22 @@ def test_an_ablation_checkpoint_restores_only_into_its_own_ablation(
         load_model_checkpoint(_ablation_model(**setting), recipe)
 
 
+def test_a_several_profile_checkpoint_restores_only_at_its_own_prefix_count(tmp_path):
+    """One profile records nothing new, so every earlier checkpoint keeps its identity."""
+    torch.manual_seed(9)
+    assert "prefix_profiles" not in _ablation_model().checkpoint_metadata()
+    four = _ablation_model(prefix_profiles=4)
+    assert four.prefix_profiles == 4
+    assert four.checkpoint_metadata()["prefix_profiles"] == 4
+    checkpoint = save_model_checkpoint(four, tmp_path / "four")
+    load_model_checkpoint(_ablation_model(prefix_profiles=4), checkpoint)
+    with pytest.raises(ValueError, match="prefix profile"):
+        load_model_checkpoint(_ablation_model(), checkpoint)
+    recipe = save_model_checkpoint(_ablation_model(), tmp_path / "recipe")
+    with pytest.raises(ValueError, match="prefix profile"):
+        load_model_checkpoint(_ablation_model(prefix_profiles=4), recipe)
+
+
 def test_a_causal_text_conditioned_regen_still_scores_the_document_alone():
     torch.manual_seed(10)
     model = _ablation_model(attention_mode="causal")

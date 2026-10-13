@@ -26,6 +26,8 @@ from ..templates import (
     DEFAULT_TEMPLATES_ROOT,
     DEFAULT_UPSAMPLE_FACTOR,
     DEFAULT_VALIDATION_PERCENT,
+    DEFAULT_PERSONS_ROOT,
+    DEFAULT_PREFIX_PROFILES,
     MIXTURE_GENERATION,
     build_template_profile_cache,
     cache_directory_name,
@@ -117,6 +119,18 @@ def main() -> None:
         help="Profile schema and edited placeholder types; `benchmaxx` needs the v2 "
              "templates and the v2 training profiles as roots (default: %(default)s).",
     )
+    parser.add_argument(
+        "--persons-root", nargs="?", const=DEFAULT_PERSONS_ROOT, default=None,
+        help="Read each row the multiperson templates hold from this root, with its order "
+             "persons, and give every person a profile pair of its own; with no value, "
+             f"{DEFAULT_PERSONS_ROOT}.",
+    )
+    parser.add_argument(
+        "--prefix-profiles", type=int, default=DEFAULT_PREFIX_PROFILES,
+        help="Target profiles in every row's prefix, in person order; person k takes "
+             "profile (k-1) mod this, and unreached positions hold distractors "
+             "(default: %(default)s).",
+    )
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -133,7 +147,8 @@ def main() -> None:
         validation_percent=args.validation_percent,
         limit_per_source=args.limit_per_source,
         insert_ip=args.insert_ip, sample_documents=args.sample_documents,
-        mixture=args.mixture,
+        mixture=args.mixture, persons=args.persons_root is not None,
+        prefix_profiles=args.prefix_profiles,
     )
     print(
         f"Building {output}\n  templates={list(sources)} language={args.language} "
@@ -141,6 +156,7 @@ def main() -> None:
         f"validation_percent={args.validation_percent} "
         f"renders_per_document={args.renders_per_document} "
         f"upsample_factor={args.upsample_factor} "
+        f"persons_root={args.persons_root} prefix_profiles={args.prefix_profiles} "
         f"max_document_tokens={args.max_document_tokens or 'unbounded'}",
         flush=True,
     )
@@ -165,6 +181,8 @@ def main() -> None:
         insert_ip=args.insert_ip,
         sample_documents=args.sample_documents,
         mixture=args.mixture,
+        persons_root=args.persons_root,
+        prefix_profiles=args.prefix_profiles,
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
     )

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import random
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from string import Formatter
 from typing import Any
 
@@ -147,6 +147,9 @@ def address_groups(slots: Sequence[Slot]) -> list[int | None]:
     draw its own layout. Every ``full_address`` slot in a document renders the
     same profile's address anyway, so the grouping decides layout, never
     content. The group is the index of its first slot.
+
+    Slots of two persons never share a group: each renders its own person's
+    profile pair, so each draws its own layout.
     """
     indices = [index for index, slot in enumerate(slots)
                if slot.pii_type == "full_address"]
@@ -162,6 +165,8 @@ def address_groups(slots: Sequence[Slot]) -> list[int | None]:
 
     for position, index in enumerate(indices):
         for other in indices[position + 1:]:
+            if slots[index].persona != slots[other].persona:
+                continue
             one, two = keys[index], keys[other]
             if one.strip() and two.strip() and (one in two or two in one):
                 parent[find(other)] = find(index)
@@ -169,7 +174,9 @@ def address_groups(slots: Sequence[Slot]) -> list[int | None]:
 
 
 def address_shapes(rng: random.Random, slots: Sequence[Slot],
-                   *profiles: Mapping[str, Any]) -> list[str | None]:
+                   *profiles: Mapping[str, Any],
+                   profiles_of: Callable[[Slot], Sequence[Mapping[str, Any]]] | None = None,
+                   ) -> list[str | None]:
     """One shape per annotated address per document, ``None`` for every other slot.
 
     A shape is handed to both renderings of a slot. A source written as a bare
@@ -181,6 +188,10 @@ def address_shapes(rng: random.Random, slots: Sequence[Slot],
     It is drawn once per address rather than once per slot
     (:func:`address_groups`), so a record that annotates one address four times
     over does not render it in four different layouts in a row.
+
+    ``profiles_of`` names the profiles one slot is rendered from, for a
+    document whose persons each have a pair of their own; without it every
+    slot is rendered from ``profiles``.
     """
     shapes: list[str | None] = [None] * len(slots)
     drawn: dict[int, str] = {}
@@ -188,7 +199,8 @@ def address_shapes(rng: random.Random, slots: Sequence[Slot],
         if group is None:
             continue
         if group not in drawn:
-            drawn[group] = address_shape(rng, *profiles)
+            drawn[group] = address_shape(
+                rng, *(profiles if profiles_of is None else profiles_of(slots[index])))
         shapes[index] = drawn[group]
     return shapes
 

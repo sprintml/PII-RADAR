@@ -36,6 +36,7 @@ def _get_trainer(
         # back keeps one source of truth for the cache capacity check.
         upsample_factor=getattr(model, "upsample_factor", None),
         profile_prefix=profile_prefix,
+        prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
     )
     trainer = trainer_class(
         model=model,
@@ -88,6 +89,7 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
             mode=DataMode.PROFILE_CONDITIONED_REGEN,
             upsample_factor=model.upsample_factor,
             profile_prefix=bool(getattr(model, "profile_prefix", False)),
+            prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
         ).dataset
 
     ip_tasks = getattr(data_args, "ip_eval_tasks", None)

@@ -61,7 +61,7 @@ from ..profiles.pool import (
     profile_cache_manifests,
     require_profile_cache,
 )
-from ..profiles.serialization import qwen_profile_ids
+from ..profiles.serialization import PROFILE_PREFIX_SEPARATOR, qwen_profiles_ids
 from ..profiles.synthesis import (
     ALPHANUMERIC_POSTCODE_LAYOUTS,
     ALPHANUMERIC_POSTCODE_SHARE,
@@ -100,6 +100,7 @@ from .planning import (
     BIRTH_CUE_UNIVERSAL_STEMS,
     BIRTH_CUE_WINDOW,
     KEPT_FIELDS,
+    UnownedSlot,
     plan_template,
     span_fields,
 )
@@ -133,6 +134,12 @@ MIXTURE_GENERATION = DEFAULT_MIXTURE
 # The template layout version a mixture's placeholder types exist in
 # (`manifest.json`'s `template_version`; v1 shards record none).
 MIXTURE_TEMPLATE_VERSIONS = {"benchmaxx": 2}
+# Target profiles in every row's prefix. One is the recipe; more is the
+# several-person layout: the profiles joined by newlines and closed by the one
+# EOS, profile k being what person k is rewritten towards, a person past the
+# last profile wrapping around, and positions no person reaches holding
+# distractors (`values.prepare_document`).
+DEFAULT_PREFIX_PROFILES = 1
 
 
 def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
@@ -145,6 +152,8 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
                          insert_ip: bool = False,
                          sample_documents: int | None = None,
                          mixture: str = MIXTURE_GENERATION,
+                         persons: bool = False,
+                         prefix_profiles: int = DEFAULT_PREFIX_PROFILES,
                          root: str | Path = DEFAULT_CACHE_ROOT) -> str:
     """Where a build writes, named for how it differs from the defaults.
 
@@ -167,6 +176,10 @@ def cache_directory_name(*, language: str = DEFAULT_LANGUAGE,
         parts.append(f"val{int(validation_percent)}")
     if limit_per_source is not None:
         parts.append(f"limit{int(limit_per_source)}")
+    if persons:
+        parts.append("persons")
+    if int(prefix_profiles) != DEFAULT_PREFIX_PROFILES:
+        parts.append(f"profiles{int(prefix_profiles)}")
     if insert_ip:
         parts.append("ip")
     if sample_documents is not None:
@@ -200,6 +213,7 @@ def _init_worker(config: Mapping[str, Any]) -> None:
         renders_per_document=int(config["renders_per_document"]),
         max_document_tokens=int(config["max_document_tokens"]),
         insert_ip=bool(config["insert_ip"]),
+        prefix_profiles=int(config["prefix_profiles"]),
         fields=span_fields(MIXTURES[config["mixture"]].taxonomy),
     )
 
@@ -219,12 +233,18 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
     for row in rows:
         identifier = template_id(row)
         split = document_split(identifier, _WORKER["validation_percent"])
+        # A multiperson row says which person fills each placeholder; any other
+        # row is one person's (`corpus.with_persons`).
+        persons = int(row.get("persons", 1))
         try:
             text, slots, plan_counts = plan_template(
                 row["template"], row["spans"], row["kept_pii"],
                 language=row["language"], corpus=row["source"],
-                fields=_WORKER["fields"],
+                fields=_WORKER["fields"], personas=persons > 1,
             )
+        except UnownedSlot:
+            counts["skipped_unowned_slot"] += 1
+            continue
         except ValueError:
             counts["skipped_overlapping_annotations"] += 1
             continue
@@ -253,6 +273,7 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
                 rng=random.Random(f"{_WORKER['seed']}:{document_id}"),
                 style_rng=random.Random(f"{_WORKER['seed']}:{document_id}:style"),
                 split=split, language=row["language"],
+                prefix_profiles=_WORKER["prefix_profiles"],
             )
             counts.update(prepare_counts)
             if prepared is None:
@@ -266,7 +287,11 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
                 counts["skipped_token_alignment"] += 1
                 continue
             edits = pair["edit_spans"]
-            profile_ids = qwen_profile_ids(prepared.target_profile, qwen, keys)
+            try:
+                profile_ids = qwen_profiles_ids(prepared.target_profiles, qwen, keys)
+            except ValueError:
+                counts["skipped_profile_holds_separator"] += 1
+                continue
             document_tokens = len(profile_ids) + len(pair["input_ids"])
             if _WORKER["max_document_tokens"] and document_tokens > _WORKER["max_document_tokens"]:
                 counts["skipped_document_too_long"] += 1
@@ -278,8 +303,9 @@ def render_chunk(payload: tuple[int, list[dict[str, Any]]]):
                 continue
             records[split].append({
                 "source_index": int(row["_source_index"]), "document_id": document_id,
-                "input_profile_id": prepared.source_identity,
-                "label_profile_id": prepared.target_identity,
+                # Several profiles are joined in prefix order.
+                "input_profile_id": "|".join(prepared.source_identities),
+                "label_profile_id": "|".join(prepared.target_identities),
                 # -100 is the ignore index: the profile is context, never a gate
                 # target. Spans and positions keep their document coordinates.
                 "input_ids": [*profile_ids, *pair["input_ids"]],
@@ -337,7 +363,8 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
               upsample_factor: int, max_document_tokens: int,
               limit_per_source: int | None, insert_ip: bool,
               sample: Mapping[str, int] | None, build_command: str,
-              mixture: str) -> dict[str, Any]:
+              mixture: str, persons_root: Path | None,
+              prefix_profiles: int) -> dict[str, Any]:
     statistics = {
         split: {
             **{key[len(split) + 1:]: int(value) for key, value in sorted(counts.items())
@@ -369,10 +396,18 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
         "qwen_tokenizer_fingerprint": tokenizer_fingerprint(qwen),
         "profile_tokenizer": "qwen",
         "profile_separator_id": int(qwen.eos_token_id),
+        "prefix_profiles": int(prefix_profiles),
         "input_layout": (
             "the target profile in Qwen tokens, one EOS, then the document and "
             "its EOS; labels -100 over the profile and its EOS; edit_spans and "
             "pii_positions in document coordinates"
+        ) if int(prefix_profiles) == 1 else (
+            f"{int(prefix_profiles)} target profiles in Qwen tokens, joined by "
+            f"{PROFILE_PREFIX_SEPARATOR!r} in person order, one EOS, then the "
+            "document and its EOS; labels -100 over the prefix and its EOS; "
+            "edit_spans and pii_positions in document coordinates; "
+            "input_profile_id and label_profile_id join the source and the "
+            "prefix identities with '|'"
         ),
         "profile_schema": schema.name,
         "profile_keys": list(schema.keys),
@@ -386,7 +421,26 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
                 "an edit whichever persona the corpus attributed it to, so the "
                 "people a template tells apart share the source profile in the "
                 "input and the target profile in the target"
+            ) if persons_root is None else (
+                "order persons: a row the multiperson set holds takes its spans and "
+                "kept values from there, where persona k is the k-th distinct value "
+                "of a field (a person-name cluster for names), and every other row "
+                "is one person's; person k renders source and target profile "
+                f"(k - 1) mod {int(prefix_profiles)}; all identities of a document "
+                "are distinct, and persons whose slots write the same kind of value "
+                "draw profiles that differ in it on both sides "
+                "(values.DISTINCT_KEYS); prefix positions no person reaches hold "
+                "distractor profiles from the document's split; an inserted IP "
+                "address is person 1's (statistics.documents_persons_<k>, "
+                "wrapped_documents, distractor_profiles, persona_gaps; "
+                "skipped.unowned_slot)"
             ),
+            "persons_root": None if persons_root is None else str(persons_root),
+            "persons_shards": None if persons_root is None else {
+                source: [source_identity(persons_root / source / "parquet" / path.name,
+                                         include_hash=True) for path in shards]
+                for source, shards in shards_by_source.items()
+            },
             "span_fields": span_fields(MIXTURES[mixture].taxonomy),
             "kept_fields": KEPT_FIELDS,
             "renders_per_document": int(renders_per_document),
@@ -627,10 +681,17 @@ def build_template_profile_cache(
     insert_ip: bool = False,
     sample_documents: int | None = None,
     mixture: str = MIXTURE_GENERATION,
+    persons_root: str | Path | None = None,
+    prefix_profiles: int = DEFAULT_PREFIX_PROFILES,
     force: bool = False,
     build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
 ) -> dict[str, Any]:
-    """Build the template-profile cache and publish it atomically."""
+    """Build the template-profile cache and publish it atomically.
+
+    ``persons_root`` reads each row the multiperson templates hold from there,
+    with its order persons; ``prefix_profiles`` is how many target profiles
+    every row's prefix carries.
+    """
     from src.edit_regen.models.regen import RegenTokenizer
 
     if not sources or not subsets:
@@ -649,12 +710,15 @@ def build_template_profile_cache(
         raise ValueError("sample_documents must be a positive integer")
     if mixture not in MIXTURES:
         raise ValueError(f"Unknown mixture {mixture!r}; known: {sorted(MIXTURES)}")
+    if isinstance(prefix_profiles, bool) or int(prefix_profiles) < 1:
+        raise ValueError("prefix_profiles must be a positive integer")
     # Before the tokenizer download and the minutes of materializing, so a cache
     # that names a pool cache which is not there refuses in a second.
     require_profile_cache(None if profile_cache is None else Path(profile_cache), subsets)
     templates_root = Path(templates_root).resolve()
     profile_root = Path(profile_root).resolve()
     destination = Path(cache_path).resolve()
+    persons_root = None if persons_root is None else Path(persons_root).resolve()
     schema = MIXTURES[mixture].schema
     workers = max(1, int(workers))
 
@@ -690,6 +754,7 @@ def build_template_profile_cache(
             "max_document_tokens": int(max_document_tokens),
             "insert_ip": bool(insert_ip),
             "mixture": mixture,
+            "prefix_profiles": int(prefix_profiles),
         }
         counts: Counter = Counter()
         maxima: dict[str, dict[str, int]] = {split: {} for split in SPLITS}
@@ -723,7 +788,7 @@ def build_template_profile_cache(
 
         chunks = iter_template_chunks(shards_by_source, language=language,
                                       chunk_size=int(chunk_size), limit=limit_per_source,
-                                      selected=selected)
+                                      selected=selected, persons_root=persons_root)
         try:
             with bar:
                 if workers == 1:
@@ -765,7 +830,7 @@ def build_template_profile_cache(
             renders_per_document=renders_per_document, upsample_factor=upsample_factor,
             max_document_tokens=max_document_tokens, limit_per_source=limit_per_source,
             insert_ip=insert_ip, sample=sample, build_command=build_command,
-            mixture=mixture,
+            mixture=mixture, persons_root=persons_root, prefix_profiles=prefix_profiles,
         )
         refused = {
             subset: entry["unparseable"] / entry["draws"]
@@ -798,6 +863,7 @@ def build_template_profile_cache(
 __all__ = [
     "DEFAULT_CACHE_ROOT",
     "DEFAULT_MAX_DOCUMENT_TOKENS",
+    "DEFAULT_PREFIX_PROFILES",
     "DEFAULT_UPSAMPLE_FACTOR",
     "MIXTURE_GENERATION",
     "build_template_profile_cache",

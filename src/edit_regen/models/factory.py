@@ -149,6 +149,9 @@ def load_model_and_tokenizer(
         # closed by EOS.
         if trainable_components_config is None:
             raise ValueError("A ReGen requires a trainable_components configuration group")
+        if (model_args.prefix_profiles != 1
+                and llm_name not in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES):
+            raise ValueError(f"{llm_name} reads no profile prefix, so prefix_profiles must be 1")
         # ``full_decoder`` trains the dense decoder itself, so the attach
         # creates no adapters and the run has no LoRA group to name; every
         # other trainability selection injects them and needs its rank.
@@ -174,7 +177,8 @@ def load_model_and_tokenizer(
             attention_mode=model_args.attention_mode,
             replacement_objective=model_args.replacement_objective,
             **(
-                {"profile_separator_id": tokenizer.eos_token_id}
+                {"profile_separator_id": tokenizer.eos_token_id,
+                 "prefix_profiles": model_args.prefix_profiles}
                 if llm_name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
                 else {}
             ),

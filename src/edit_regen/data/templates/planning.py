@@ -6,12 +6,19 @@ once per template and before any profile is drawn, which of them the document
 will rewrite from a profile (:class:`Slot`) and which keep the value the
 corpus wrote there.
 
-Every document is read as one person's. The corpora tell personas apart -- a
-therapist's email beside the subject's -- but this build does not: a mapped
-placeholder is an edit whoever it was annotated to, so the personas a template
-distinguishes share the source profile in the input document and the target
-profile in the target. What stays is what the 10M schema has no field for, and
-that is copy supervision: PII the model must leave exactly where it is.
+By default every document is read as one person's. The corpora tell personas
+apart -- a therapist's email beside the subject's -- but this build does not: a
+mapped placeholder is an edit whoever it was annotated to, so the personas a
+template distinguishes share the source profile in the input document and the
+target profile in the target. What stays is what the 10M schema has no field
+for, and that is copy supervision: PII the model must leave exactly where it is.
+
+A row of the multiperson templates (``persons`` > 1) says instead which person
+fills each placeholder: its ``persona`` is the order person, the k-th distinct
+value of a field being person k. Planned with ``personas=True``, each slot
+keeps that number and the document is rendered from one profile pair per
+person (:mod:`~.values`). A mapped placeholder those rows mark 0 (no profile
+field) is a disagreement between the two builds' field maps, and refused.
 """
 
 from __future__ import annotations
@@ -195,6 +202,13 @@ class Slot:
     end: int
     pii_type: str
     original: str
+    # The order person whose profile pair renders this slot, 1-based. Every
+    # slot of a one-person document is person 1.
+    persona: int = 1
+
+
+class UnownedSlot(ValueError):
+    """A placeholder this build renders from a profile that the row says no person owns."""
 
 
 def required_fields(pii_type: str) -> tuple[str, ...]:
@@ -239,7 +253,8 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
                   kept_pii: Sequence[Mapping[str, Any]], *,
                   language: str | None = None,
                   corpus: str | None = None,
-                  fields: Mapping[str, str] = SPAN_FIELDS) -> tuple[str, list[Slot], Counter]:
+                  fields: Mapping[str, str] = SPAN_FIELDS,
+                  personas: bool = False) -> tuple[str, list[Slot], Counter]:
     """Fill every unmapped placeholder and return the slots left to render.
 
     Returns the filled text, the slots a profile will be drawn for, and counts
@@ -259,9 +274,23 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
 
     ``fields`` is the placeholder-type map the build's mixture renders,
     ``span_fields(mixture.taxonomy)``; the default is v7's.
+
+    ``personas`` reads each slot's person off its annotation's ``persona``
+    (the multiperson rows' order person) instead of making it person 1, and
+    raises :class:`UnownedSlot` for a slot annotated 0.
     """
+
+    def owner(item: Mapping[str, Any]) -> int:
+        if not personas:
+            return 1
+        persona = int(item.get("persona") or 0)
+        if persona < 1:
+            raise UnownedSlot(f"{item.get('type') or item.get('label')} at {item['start']} "
+                              "is rendered from a profile but marked persona 0")
+        return persona
+
     counts: Counter = Counter()
-    items: list[tuple[int, int, str, str, str]] = []
+    items: list[tuple[int, int, str, str, str, int]] = []
     tag = "_".join(part for part in (corpus, language or ALL_LANGUAGES) if part)
     for span in sorted((dict(span) for span in spans),
                        key=lambda item: (item["start"], item["end"])):
@@ -275,22 +304,23 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
             if field == "date_of_birth" and span["type"] == "DATE":
                 counts[f"field_date_of_birth_{tag}"] += 1
             items.append((span["start"], span["end"], "slot", field,
-                          str(span.get("value") or "")))
+                          str(span.get("value") or ""), owner(span)))
             continue
-        items.append((span["start"], span["end"], "fill", span["value"], ""))
+        items.append((span["start"], span["end"], "fill", span["value"], "", 0))
         counts[f"unmapped_{span['type']}"] += 1
         if span["type"] == "DATE":
             counts[f"unmapped_DATE_{tag}"] += 1
     for kept in kept_pii:
         field = KEPT_FIELDS.get(kept["label"])
         if field and _kept_eligible(field, kept["value"]):
-            items.append((kept["start"], kept["end"], "slot", field, kept["value"]))
+            items.append((kept["start"], kept["end"], "slot", field, kept["value"],
+                          owner(kept)))
     items.sort(key=lambda item: (item[0], item[1]))
 
     parts: list[str] = []
     slots: list[Slot] = []
     cursor = delta = 0
-    for start, end, kind, payload, original in items:
+    for start, end, kind, payload, original, persona in items:
         if start < cursor or end > len(template):
             raise ValueError("Template annotations overlap or fall outside the text")
         parts.append(template[cursor:start])
@@ -298,7 +328,7 @@ def plan_template(template: str, spans: Sequence[Mapping[str, Any]],
             parts.append(payload)
             delta += len(payload) - (end - start)
         else:
-            slots.append(Slot(start + delta, end + delta, payload, original))
+            slots.append(Slot(start + delta, end + delta, payload, original, persona))
             parts.append(template[start:end])
         cursor = end
     parts.append(template[cursor:])
@@ -319,6 +349,7 @@ __all__ = [
     "KEPT_TYPES",
     "SPAN_FIELDS",
     "Slot",
+    "UnownedSlot",
     "address_subpart_is_city",
     "birth_cue",
     "has_birth_cue",

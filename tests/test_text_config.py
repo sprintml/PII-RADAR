@@ -426,6 +426,30 @@ def test_benchmaxx_is_ip_regen_lora_on_its_own_data_and_nothing_else():
     assert data.ip_eval_tasks == ["template_profile_multilingual_benchmaxx_ip_validation"]
 
 
+def test_multiperson_is_ip_regen_lora_with_four_prefix_profiles_and_nothing_else():
+    """Same recipe as ip_regen_lora; the data group, the prefix count and the name move."""
+    from src.edit_regen.config import config_to_dict
+
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
+    config = compose_config(overrides=["preset=regen/multiperson"])
+    variant = _leaf_values(config_to_dict(config))
+    assert config.experiment_name == "multiperson"
+    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
+    changed = {path for path in set(base) | set(variant)
+               if path not in renamed and base.get(path) != variant.get(path)}
+    assert changed == _DATA_GROUP | {"model.architecture.prefix_profiles"}
+    model, data, _ = args_from_config(config)
+    assert model.prefix_profiles == 4
+    assert data.mixture == "v7"
+    assert data.tasks == ["template_profile_multilingual_persons_train",
+                          "template_profile_multilingual_persons_ip_train"]
+    assert data.eval_tasks == ["template_profile_multilingual_persons_validation"]
+    assert data.ip_eval_tasks == ["template_profile_multilingual_persons_ip_validation"]
+    with pytest.raises(ValueError, match="prefix_profiles"):
+        args_from_config(compose_config(overrides=[
+            "preset=regen/multiperson", "model.architecture.prefix_profiles=0"]))
+
+
 def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
     """A benchmaxx checkpoint's benchmarks call its new types edits, whatever preset."""
     from src.edit_regen.config import with_run_model_config

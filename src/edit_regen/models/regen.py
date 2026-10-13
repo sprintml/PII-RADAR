@@ -719,6 +719,10 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
     # The evaluation datasets prepend the drawn profile in decoder tokens.
     profile_prefix = True
     profile_separator_id: int | None = None
+    # Target profiles in the prefix, one per line, profile k for the document's
+    # k-th person. The model reads the prefix the same way whatever the count;
+    # it is recorded so the caches and the evaluation prefixes match training.
+    prefix_profiles: int = 1
 
     def attach_regen_heads(
         self,
@@ -733,6 +737,7 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
         slot_token_id: int | None = None,
         attention_mode: str = "bidirectional",
         replacement_objective: str = "ctc",
+        prefix_profiles: int = 1,
     ) -> None:
         """Attach the decoder LoRAs and the frame expansion; record the separator."""
         super().attach_regen_heads(
@@ -754,6 +759,19 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
                 "The profile separator must differ from PAD, which also pads the rows"
             )
         self.profile_separator_id = separator
+        if isinstance(prefix_profiles, bool) or int(prefix_profiles) < 1:
+            raise ValueError("prefix_profiles must be a positive integer")
+        self.prefix_profiles = int(prefix_profiles)
+
+    def prepare_checkpoint_load(self, metadata: Mapping) -> None:
+        """Refuse a checkpoint trained on another number of prefix profiles."""
+        super().prepare_checkpoint_load(metadata)
+        trained = int(metadata.get("prefix_profiles", 1))
+        if trained != self.prefix_profiles:
+            raise ValueError(
+                f"The checkpoint was trained on {trained} prefix profile(s); this model "
+                f"reads {self.prefix_profiles} (model.architecture.prefix_profiles)"
+            )
 
     def document_mask(self, input_ids: Tensor, attention_mask: Tensor | None) -> Tensor:
         """Return the columns after each row's first EOS: the document, its EOS included."""
@@ -786,8 +804,13 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
 
     def checkpoint_metadata(self) -> dict[str, object]:
         """Return identity metadata: the shared set plus the row layout."""
-        return {
+        metadata = {
             **super().checkpoint_metadata(),
             "profile_separator_id": self.profile_separator_id,
             "input_layout": "text-profile-prefix-v1",
         }
+        # Recorded only when it differs from one, so every checkpoint written
+        # before the count existed keeps its identity.
+        if self.prefix_profiles != 1:
+            metadata["prefix_profiles"] = self.prefix_profiles
+        return metadata

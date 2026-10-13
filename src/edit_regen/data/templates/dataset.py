@@ -8,6 +8,11 @@ reads these rows correctly and it reads no other cache -- the model and this
 reader both declare ``profile_prefix`` and the data bundle refuses a mismatch.
 A task can ask the reader to cut the prefix off (``profile_prefix: false``),
 which is how the unconditioned ablation trains on the same documents.
+
+A prefix may hold several target profiles, one per line (the manifest's
+``prefix_profiles``; caches written before it carry one). The model reads them
+as one prefix all the same, but a model trained on one count is refused a
+cache built with another, as it is refused a cache without the prefix.
 """
 
 from __future__ import annotations
@@ -94,6 +99,7 @@ class CachedTextProfileTemplateDataset(CachedNaturalProfileDataset):
         wanted = getattr(data_args, "mixture", None)
         if wanted is not None and wanted != built:
             self._fail(f"built for mixture {built!r}, but the run names data.mixture={wanted!r}")
+        self.prefix_profiles = int(self.manifest.get("prefix_profiles", 1))
         if not self.profile_prefix:
             prefixes = self._index.repeat(
                 self._rows.column_values("profile_length", self._index.span))

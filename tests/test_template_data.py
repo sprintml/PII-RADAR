@@ -937,3 +937,175 @@ def test_benchmaxx_caches_name_themselves_and_refuse_v1_templates(tmp_path):
     require_template_version(tmp_path, ("privasis",), "v7")
     with pytest.raises(ValueError, match="template_version 2"):
         require_template_version(tmp_path, ("openpii", "privasis"), "benchmaxx")
+
+
+# --------------------------------------------------------------------------
+# Several persons, several prefix profiles
+# --------------------------------------------------------------------------
+
+
+def test_order_personas_are_read_only_when_asked_and_an_unowned_slot_is_refused():
+    from src.edit_regen.data.templates.planning import UnownedSlot
+
+    template = "<FULL_NAME> wrote to <FULL_NAME> on <DATE>."
+    spans = [_span(0, 11, "FULL_NAME", "Ann Lee", 1), _span(21, 32, "FULL_NAME", "Bob Roy", 2),
+             _span(36, 42, "DATE", "1/2/2020", 0)]
+    _, folded, _ = plan_template(template, spans, [])
+    assert [slot.persona for slot in folded] == [1, 1]
+    _, slots, counts = plan_template(template, spans, [], personas=True)
+    assert [slot.persona for slot in slots] == [1, 2]
+    # An event date is persona 0 and filled, never a slot.
+    assert counts["unmapped_DATE"] == 1
+    with pytest.raises(UnownedSlot):
+        plan_template(template, [_span(0, 11, "FULL_NAME", "Ann Lee", 0)], [], personas=True)
+
+
+def test_two_persons_addresses_never_share_a_layout_group():
+    slots = [Slot(0, 5, "full_address", "12 High St", 1),
+             Slot(6, 11, "full_address", "12 High St, Leeds", 2),
+             Slot(12, 17, "full_address", "12 High St, Leeds", 2)]
+    groups = address_groups(slots)
+    assert groups[0] != groups[1] and groups[1] == groups[2]
+
+
+def _person_twins():
+    """Multiperson twins of the fixture rows: the form as two persons, plus a five-person row."""
+    rows = {row["row_idx"]: dict(row) for row in _template_rows()}
+    form = rows[0]
+    # The referee is the second person; everything else is the first's.
+    form["spans"] = [dict(span, persona=2 if span["value"] == "Bob Roy" else 1)
+                     for span in form["spans"]]
+    form["kept_pii"] = [dict(kept, persona=1) for kept in form["kept_pii"]]
+    form["persons"] = 2
+    template = "; ".join(f"<FULL_NAME> (<PHONE>)" for _ in range(5)) + "."
+    spans, cursor = [], 0
+    for person in range(1, 6):
+        for type_, value in (("FULL_NAME", f"Name {person}"), ("PHONE", f"555-000{person}")):
+            start = template.index(f"<{type_}>", cursor)
+            spans.append(_span(start, start + len(type_) + 2, type_, value, person))
+            cursor = start + len(type_) + 2
+    five = dict(source="openpii", source_id="openpii6", row_idx=6, language="en",
+                script="Latn", template=template, spans=spans, kept_pii=[], unlocated=[],
+                possible_leak=False, n_masked=len(spans), persons=5)
+    return [form, five]
+
+
+def _build_persons(tmp_path, cache, **overrides):
+    pool_root, templates_root = tmp_path / "pool", tmp_path / "templates"
+    persons_root = tmp_path / "persons"
+    if not pool_root.exists():
+        _write_pool(pool_root, "profiles", 40)
+        _write_pool(pool_root, "mockaroo_profiles", 40)
+        twins = _person_twins()
+        _write_templates(templates_root, "openpii",
+                         _template_rows() + [{k: v for k, v in twins[1].items() if k != "persons"}])
+        table = pa.Table.from_pylist(twins)
+        (persons_root / "openpii" / "parquet").mkdir(parents=True)
+        pq.write_table(table, persons_root / "openpii" / "parquet" / "part-00000.parquet")
+    return build_template_profile_cache(
+        cache_path=cache, templates_root=templates_root, sources=("openpii",),
+        profile_root=pool_root, profile_cache=None, validation_size=4, split_seed=1,
+        validation_percent=0, workers=1, chunk_size=2, persons_root=persons_root,
+        prefix_profiles=4, **overrides,
+    )
+
+
+@needs_gazetteer
+def test_each_person_renders_its_own_profile_and_the_prefix_always_holds_four(tmp_path):
+    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.edit_regen.models.regen import RegenTokenizer
+
+    cache = tmp_path / "cache"
+    manifest = _build_persons(tmp_path, cache)
+    assert manifest["prefix_profiles"] == 4
+    assert manifest["split_counts"] == {"train": 4, "validation": 0}
+    statistics = manifest["statistics"]["train"]
+    assert (statistics["documents_persons_1"], statistics["documents_persons_2"],
+            statistics["documents_persons_5plus"]) == (2, 1, 1)
+    assert statistics["wrapped_documents"] == 1
+    # Two one-person documents pad three positions each, the form two.
+    assert statistics["distractor_profiles"] == 3 + 3 + 2
+    assert statistics["persona_gaps"] == 0
+
+    tokenizer = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
+                                               local_files_only=True)
+    dataset = CachedTextProfileTemplateDataset(cache_path=cache, split="train")
+    assert dataset.prefix_profiles == 4
+    rows = {dataset[index]["document_id"]: dataset[index] for index in range(len(dataset))}
+    for row in rows.values():
+        prefix = tokenizer.decode(row["input_ids"][:row["profile_length"] - 1])
+        assert prefix.count("\n") == 3
+        assert row["input_ids"].index(tokenizer.eos_token_id) == row["profile_length"] - 1
+        assert len(row["label_profile_id"].split("|")) == 4
+        assert len(set(row["label_profile_id"].split("|") + row["input_profile_id"].split("|"))) \
+            == 4 + len(row["input_profile_id"].split("|"))
+        # Within a document every rendered value maps one to one.
+        forward, backward = {}, {}
+        for span in row["char_spans"]:
+            source = row["source_text"][span["source_start"]:span["source_end"]]
+            target = row["target_text"][span["target_start"]:span["target_end"]]
+            assert forward.setdefault((span["pii_type"], source), target) == target
+            assert backward.setdefault((span["pii_type"], target), source) == source
+
+    form = rows["openpii:0:openpii0"]
+    lines = tokenizer.decode(form["input_ids"][:form["profile_length"] - 1]).split("\n")
+    names = [span for span in form["char_spans"] if span["pii_type"] == "name"]
+    first, second = (form["target_text"][span["target_start"]:span["target_end"]]
+                     for span in names)
+    # The patient is the first line's person, the referee the second's.
+    given, last = first.split(" ", 1)
+    assert f"given_name:{given}" in lines[0] and f"last_name:{last}" in lines[0]
+    given, last = second.split(" ", 1)
+    assert f"given_name:{given}" in lines[1] and f"last_name:{last}" in lines[1]
+    assert len(form["input_profile_id"].split("|")) == 2
+
+    five = rows["openpii:6:openpii6"]
+    targets = [five["target_text"][span["target_start"]:span["target_end"]]
+               for span in five["char_spans"] if span["pii_type"] == "name"]
+    # Person five wraps onto the first profile pair.
+    assert len(set(targets[:4])) == 4 and targets[4] == targets[0]
+    assert len(five["input_profile_id"].split("|")) == 4
+
+    single = rows["openpii:1:openpii1"]
+    assert len(single["input_profile_id"].split("|")) == 1
+
+
+def test_a_multiperson_twin_must_be_a_row_of_its_template_shard(tmp_path):
+    from src.edit_regen.data.templates.corpus import iter_template_chunks, template_shards
+
+    templates_root, persons_root = tmp_path / "templates", tmp_path / "persons"
+    _write_templates(templates_root, "openpii", _template_rows())
+    (persons_root / "openpii" / "parquet").mkdir(parents=True)
+    twin = _person_twins()[0]
+    path = persons_root / "openpii" / "parquet" / "part-00000.parquet"
+    pq.write_table(pa.Table.from_pylist([twin]), path)
+    shards = {"openpii": template_shards(templates_root, "openpii")}
+    rows = [row for _, chunk in iter_template_chunks(shards, language="en", chunk_size=8,
+                                                      limit=None, persons_root=persons_root)
+            for row in chunk]
+    assert [row["persons"] for row in rows] == [2, 1, 1, 1]
+    assert rows[0]["spans"][-1]["persona"] == 2
+
+    pq.write_table(pa.Table.from_pylist([dict(twin, template=twin["template"] + "!")]), path)
+    with pytest.raises(ValueError, match="template differs"):
+        list(iter_template_chunks(shards, language="en", chunk_size=8, limit=None,
+                                  persons_root=persons_root))
+    pq.write_table(pa.Table.from_pylist([dict(twin, row_idx=99)]), path)
+    with pytest.raises(ValueError, match="does not"):
+        list(iter_template_chunks(shards, language="en", chunk_size=8, limit=None,
+                                  persons_root=persons_root))
+
+
+def test_the_persons_caches_name_themselves_and_their_tasks_agree():
+    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
+    plain = cache_directory_name(language=ALL_LANGUAGES, persons=True, prefix_profiles=4)
+    assert plain.endswith("openpii_privasis_multilingual_v7_persons_profiles4")
+    ip = cache_directory_name(language=ALL_LANGUAGES, persons=True, prefix_profiles=4,
+                              insert_ip=True, sample_documents=100000)
+    assert ip.endswith("openpii_privasis_multilingual_v7_persons_profiles4_ip_n100000")
+    for split in ("train", "validation"):
+        for stem, name in (("persons", plain), ("persons_ip", ip)):
+            entry = tasks[f"template_profile_multilingual_{stem}_{split}"]
+            assert entry["cache_path"] == name and entry["split"] == split
+            assert "--persons-root" in entry["precompute_command"]
+            assert "--prefix-profiles 4" in entry["precompute_command"]

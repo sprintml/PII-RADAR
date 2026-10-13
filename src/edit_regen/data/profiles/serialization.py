@@ -156,17 +156,41 @@ def qwen_profile_ids(profile: Mapping[str, Any], qwen, keys: Sequence[str], *,
     invariant the model splits a row on: ``document_mask`` cuts at the row's
     *first* EOS, so nothing may write one earlier.
     """
+    return qwen_profiles_ids([profile], qwen, keys, grammar=grammar)
+
+
+# What separates the profiles of a several-profile prefix. One token and no
+# special id, so the row's first EOS still closes the whole prefix.
+PROFILE_PREFIX_SEPARATOR = "\n"
+
+
+def qwen_profiles_ids(profiles: Sequence[Mapping[str, Any]], qwen, keys: Sequence[str], *,
+                      grammar: ProfileGrammar | None = None) -> list[int]:
+    """Qwen ids of every profile, one per line in the given order, closed by one EOS.
+
+    The k-th line is the profile the document's k-th person is rewritten
+    towards. The text is tokenized once, so a prefix built here at evaluation
+    is the prefix the build wrote. A profile whose rendering holds a newline
+    would read as two lines, so it is refused.
+    """
     if qwen.eos_token_id is None:
         raise RuntimeError("The Qwen tokenizer must define an EOS token")
-    text, _ = render_profile(profile, keys, grammar=grammar)
+    if not profiles:
+        raise ValueError("a profile prefix needs at least one profile")
+    texts = [render_profile(profile, keys, grammar=grammar)[0] for profile in profiles]
+    if len(texts) > 1 and any(PROFILE_PREFIX_SEPARATOR in text for text in texts):
+        raise ValueError("a rendered profile holds the profile separator (a newline)")
+    text = PROFILE_PREFIX_SEPARATOR.join(texts)
     ids = [int(value) for value in qwen(text, add_special_tokens=False)["input_ids"]]
     return [*ids, int(qwen.eos_token_id)]
 
 
 __all__ = [
+    "PROFILE_PREFIX_SEPARATOR",
     "CharacterSpan",
     "annotate_offsets",
     "profile_mapping",
     "qwen_profile_ids",
+    "qwen_profiles_ids",
     "render_profile",
 ]
