@@ -42,10 +42,12 @@ from transformers import AutoTokenizer, Qwen3Config, Qwen3ForCausalLM
 
 from src.edit_regen.data.cache_utils import tokenizer_fingerprint
 from src.edit_regen.data.contracts import DEFAULT_MIXTURE, MIXTURES, TEN_M_PROFILE_KEYS
+from src.edit_regen.data.profiles.serialization import PROFILE_PREFIX_SEPARATOR as TRAINED_PREFIX_SEPARATOR
 from src.edit_regen.hub.modeling_regen import (
     ATTENTION_MODES,
     CHECKPOINT_DIRECTORY,
     PROFILE_FIELDS,
+    PROFILE_PREFIX_SEPARATOR,
     REPLACEMENT_OBJECTIVES,
     ReGenConfig,
     ReGenModel,
@@ -84,6 +86,14 @@ def load_metadata(path: str | Path) -> dict[str, Any]:
     return dict(payload["metadata"])
 
 
+def _check_modeling_constants() -> None:
+    """The standalone modeling file restates what training renders; refuse it once the two drift apart."""
+    if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
+        raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
+    if PROFILE_PREFIX_SEPARATOR != TRAINED_PREFIX_SEPARATOR:
+        raise ValueError("modeling_regen.PROFILE_PREFIX_SEPARATOR drifted from the one training joins profiles with")
+
+
 def _expect(metadata: dict[str, Any], **expected: Any) -> None:
     """Each key must equal its value, or be one of them when the value is a tuple."""
     bad = {
@@ -118,12 +128,6 @@ def load_regen(path: str | Path) -> tuple[dict[str, Any], dict[str, torch.Tensor
     )
     if PROFILE_CONDITIONED[metadata["checkpoint_type"]]:
         _expect(metadata, input_layout="text-profile-prefix-v1")
-        # The exported model and its tokenize_profiles write one profile.
-        if int(metadata.get("prefix_profiles", 1)) != 1:
-            raise ValueError(
-                f"the checkpoint reads {metadata['prefix_profiles']} prefix profiles; "
-                "the hub export writes one"
-            )
         if metadata.get("profile_separator_id") is None or metadata["profile_separator_id"] == metadata.get("slot_token_id"):
             raise ValueError("the checkpoint does not record a profile separator distinct from PAD")
     if int(metadata["upsample_factor"]) < 1 or metadata.get("slot_token_id") is None:
@@ -296,6 +300,8 @@ def build_config(
         profile_separator_id=int(regen_metadata["profile_separator_id"]) if conditioned else eos_token_id,
         copy_thr=0.5,
         profile_fields=profile_fields,
+        # Absent from every checkpoint trained on one profile per prefix.
+        prefix_profiles=int(regen_metadata.get("prefix_profiles", 1)),
         profile_pool_path=None if pool is None else pool["path"],
         profile_pool_subsets=POOL_SUBSETS,
         profile_pool_splits=POOL_SPLITS,
@@ -390,8 +396,7 @@ def export_regen(
     config points at the pool cache by absolute path: the model samples its
     profile prefixes from that cache's Qwen renderings.
     """
-    if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
-        raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
+    _check_modeling_constants()
     regen_path = release.checkpoint if regen_path is None else regen_path
     pool_cache = release.pool if pool_cache is None else pool_cache
     card = release.card_path if card is None else Path(card)
@@ -450,8 +455,7 @@ def export_checkpoints(
     all. A dense (``merged_full``) checkpoint is the whole decoder, which is
     exactly what this layout exists not to write.
     """
-    if tuple(TEN_M_PROFILE_KEYS) != tuple(PROFILE_FIELDS):
-        raise ValueError("modeling_regen.PROFILE_FIELDS drifted from TEN_M_PROFILE_KEYS")
+    _check_modeling_constants()
     paths = release.checkpoint_paths
     if not paths:
         raise FileNotFoundError(f"no checkpoint matches {release.checkpoints!r} under {release.checkpoint.parent.parent}")
@@ -617,10 +621,18 @@ def _compare_gate(probabilities: torch.Tensor, reference_probabilities: torch.Te
 
 
 def _verify_batch(exported: ReGenModel, device: torch.device):
-    """``[profile, EOS, document, EOS]`` rows (the document alone, unconditioned), left-padded: the contract the model builds itself."""
+    """``[profile, EOS, document, EOS]`` rows (the document alone, unconditioned), left-padded: the contract the model builds itself.
+
+    A several-profile prefix is every verification profile in turn from the
+    row's own, so the parity check never reaches for the pool.
+    """
     documents = exported._tokenize_documents(list(VERIFY_DOCUMENTS))
     if exported.config.profile_conditioned:
-        prefixes = exported.tokenize_profiles(list(VERIFY_PROFILES))
+        lines = int(exported.config.prefix_profiles)
+        prefixes = exported.tokenize_profiles([
+            [VERIFY_PROFILES[(row + line) % len(VERIFY_PROFILES)] for line in range(lines)]
+            for row in range(len(documents))
+        ])
     else:
         prefixes = [[] for _ in documents]
     rows = [[*prefix, *document] for prefix, document in zip(prefixes, documents)]
@@ -703,6 +715,17 @@ def verify_profile_pool(exported: ReGenModel) -> dict[str, Any]:
         if any(f"{name}:" not in text for name in required):
             raise AssertionError(f"a required field is missing from a constrained draw: {text[:60]!r}")
     result = exported.regenerate(list(VERIFY_DOCUMENTS), sample_profiles=True, generator=torch.Generator().manual_seed(3))
+    lines = int(exported.config.prefix_profiles)
+    if any(text.count(PROFILE_PREFIX_SEPARATOR) != lines - 1 for text in result.profile_texts):
+        raise AssertionError(f"a sampled prefix does not hold {lines} profiles")
+    if lines > 1:
+        # One given profile per document: it is the first line, the rest come from the pool.
+        filled = exported.regenerate(
+            list(VERIFY_DOCUMENTS), list(VERIFY_PROFILES), generator=torch.Generator().manual_seed(5)
+        ).profile_texts
+        for given, text in zip(VERIFY_PROFILES, filled):
+            if text.split(PROFILE_PREFIX_SEPARATOR)[0] != given or text.count(PROFILE_PREFIX_SEPARATOR) != lines - 1:
+                raise AssertionError(f"a given profile is not the first of {lines} lines: {text[:80]!r}")
     return {
         "pool_rows": len(exported.profile_pool),
         "pool_draws_checked": len(rows) + len(constrained),

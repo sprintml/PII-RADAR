@@ -355,6 +355,42 @@ def test_regenerate_with_sampled_profiles(exported):
         missing.sample_profile_ids(1)
 
 
+def test_a_several_profile_prefix_is_one_line_per_person(exported, tmp_path):
+    pooled, _ = exported
+    save_tiny_document_tokenizer(tmp_path)
+    model = ReGenModel(tiny_config(pooled.config.profile_pool_path, prefix_profiles=3)).eval()
+    model.tokenizer = PreTrainedTokenizerFast.from_pretrained(tmp_path, padding_side="left")
+    assert ReGenConfig.from_dict(model.config.to_dict()).prefix_profiles == 3
+    hub_export._check_modeling_constants()
+    people = ["given_name : ann", {"given_name": "john"}, "last_name : lee"]
+    joined = model.tokenizer("given_name : ann\ngiven_name:john\nlast_name : lee", add_special_tokens=False)["input_ids"]
+    assert model.tokenize_profiles([people]) == [[*joined, 1]] == [[19, 21, 6, 19, 21, 8, 20, 21, 7, 1]]
+    with pytest.raises(ValueError, match="reads 3"):
+        model.tokenize_profiles(["given_name : ann"])
+    with pytest.raises(ValueError, match="newline"):
+        model.tokenize_profiles([["given_name : ann\nlast_name : lee", "a", "b"]])
+
+    # Given profiles come first, in order; the lines left over are pool profiles.
+    docs = ["ann lee is at the meeting", "call john smith on monday"]
+    given = ["given_name : ann", ["given_name : john", "last_name : lee"]]
+    out = model.regenerate(docs, given, generator=torch.Generator().manual_seed(0))
+    again = model.regenerate(docs, given, generator=torch.Generator().manual_seed(0))
+    assert torch.equal(out.profile_ids, again.profile_ids)
+    prefixes = [row[flags.bool()].tolist() for row, flags in zip(out.profile_ids, out.profile_attention_mask)]
+    for prefix, stated, pooled_lines in zip(prefixes, ([19, 21, 6], [19, 21, 8, 20, 21, 7]), (2, 1)):
+        tail = prefix[len(stated) : -1]
+        assert prefix[: len(stated)] == stated and prefix[-1] == 1 and 1 not in prefix[:-1]
+        assert sum(token in {EVEN_FIRST, ODD_FIRST} for token in tail) == pooled_lines and tail[0] in {EVEN_FIRST, ODD_FIRST}
+    sampled = model.regenerate(docs, sample_profiles=True, generator=torch.Generator().manual_seed(0))
+    for row, flags in zip(sampled.profile_ids, sampled.profile_attention_mask):
+        prefix = row[flags.bool()].tolist()
+        assert sum(token in {EVEN_FIRST, ODD_FIRST} for token in prefix) == 3 and prefix[-1] == 1
+    with pytest.raises(ValueError, match="1 to 3"):
+        model.regenerate(docs[:1], [["a", "b", "c", "a"]])
+    with pytest.raises(ValueError, match="prefix_profiles must be 1"):
+        tiny_config(None, profile_conditioned=False, prefix_profiles=2)
+
+
 # --------------------------------------------------------------------------
 # Exporter pieces that run without the real checkpoints
 # --------------------------------------------------------------------------

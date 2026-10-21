@@ -241,6 +241,17 @@ RELEASES: dict[str, Release] = {
             preset="regen/benchmaxx",
             checkpoints="model.pth",
         ),
+        # Four profiles in every prefix; the export records it as prefix_profiles.
+        Release(
+            revision="multiperson",
+            run="multiperson",
+            description="regen_new_better's recipe with four target profiles in the prefix, one per line: the v7 "
+            "templates carry dataset_templates_multiperson/old_pii's order persons, person k is rewritten towards "
+            "line (k-1) mod 4 + 1 and the lines no person reaches hold distractors; trained on CISPA's caches to "
+            "the end of its schedule, 20086 steps",
+            preset="regen/multiperson",
+            checkpoints="model.pth",
+        ),
     )
 }
 

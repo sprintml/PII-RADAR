@@ -30,6 +30,13 @@ Instead of a profile string the model can *sample* a profile from the 10M
 training pool, whose cached Qwen renderings are exactly such prefixes;
 ``config.profile_pool_path`` points at that cache on the exporting host.
 
+A model trained on several people per document reads ``config.prefix_profiles``
+profiles in every prefix, one per line, still closed by one EOS: the k-th line
+is what the document's k-th person is rewritten towards, persons counted in
+order of first mention, and person k > n takes line (k - 1) mod n + 1.  A
+document with fewer people than lines still gets every line; the unused ones
+are drawn from the pool, as in training.
+
 Ablation exports change one of three things, each recorded in the config:
 ``attention_mode="causal"`` lets a position attend only to what precedes it;
 ``replacement_objective=LEFT_TO_RIGHT_OBJECTIVE`` reads a span's frames left to
@@ -100,6 +107,8 @@ PROFILE_FIELDS = (
 )
 PROFILE_PAIR_SEPARATOR = ":"
 PROFILE_FIELD_SEPARATOR = "; "
+# What separates the profiles of a several-profile prefix.
+PROFILE_PREFIX_SEPARATOR = "\n"
 
 # The training objectives this file implements, by the name a checkpoint
 # records: CTC over a span's frames (ReGen's own), and the left-to-right
@@ -140,7 +149,8 @@ class ReGenConfig(PreTrainedConfig):
     ``[document, eos_token_id]`` when ``profile_conditioned`` is false.
     ``profile_pool_path`` is the training pool cache the model samples profiles
     from (``<path>/<subset>/<split>.arrow``), an absolute path on the exporting
-    host; without it, pass profiles explicitly.
+    host; without it, pass profiles explicitly.  ``prefix_profiles`` is how many
+    profiles the prefix holds, joined by ``PROFILE_PREFIX_SEPARATOR``.
     """
 
     model_type = "regen"
@@ -167,6 +177,8 @@ class ReGenConfig(PreTrainedConfig):
     profile_pool_path: str | None = None
     profile_pool_subsets: tuple[str, ...] = ("profiles", "mockaroo_profiles")
     profile_pool_splits: tuple[str, ...] = ("train", "validation")
+    # Profiles in every prefix, one per person in order of first mention.
+    prefix_profiles: int = 1
 
     # Provenance of the exported weights (paths, sha256, hub revisions).
     source_checkpoints: dict[str, Any] = field(default_factory=dict)
@@ -214,6 +226,10 @@ class ReGenConfig(PreTrainedConfig):
             raise ValueError("upsample_factor must be a positive integer")
         if not 0.0 <= self.copy_thr <= 1.0:
             raise ValueError("copy_thr must lie in [0, 1]")
+        if isinstance(self.prefix_profiles, bool) or int(self.prefix_profiles) < 1:
+            raise ValueError("prefix_profiles must be a positive integer")
+        if not self.profile_conditioned and int(self.prefix_profiles) != 1:
+            raise ValueError("an unconditioned ReGen reads no profile, so prefix_profiles must be 1")
         if int(self.profile_separator_id) == int(self.slot_token_id):
             raise ValueError(
                 "profile_separator_id must differ from PAD, which pads the rows and is the CTC blank"
@@ -808,16 +824,32 @@ class ReGenModel(PreTrainedModel):
             raise ValueError("a row has a profile but no document after its EOS")
         return document
 
-    def tokenize_profiles(self, profiles: Sequence[str | Mapping[str, Any]]) -> list[list[int]]:
-        """Decoder ids of each profile, closed by the separator: the prefix the model was trained on.
+    def _profile_texts(self, entry) -> list[str]:
+        """The rendered profiles of one prefix: a profile, or a list of them, one per person."""
+        people = list(entry) if isinstance(entry, (list, tuple)) else [entry]
+        return [self.format_profile(profile) if isinstance(profile, Mapping) else str(profile) for profile in people]
 
-        Mappings are rendered with :meth:`format_profile`.  A profile whose text
-        tokenizes to the separator itself is refused, because the model splits
-        the row on its first occurrence.
+    def tokenize_profiles(self, profiles: Sequence[Any]) -> list[list[int]]:
+        """Decoder ids of each prefix, closed by the separator: the prefix the model was trained on.
+
+        A prefix is one profile, or a list of ``config.prefix_profiles``
+        profiles, one per person in order of first mention, written one per
+        line and tokenized together.  Mappings are rendered with
+        :meth:`format_profile`.  A profile whose text tokenizes to the separator
+        itself is refused, because the model splits the row on its first
+        occurrence; in a several-profile prefix, so is one holding a newline.
         """
         if self.tokenizer is None:
             raise RuntimeError("tokenize_profiles needs the tokenizer; load the model with from_pretrained")
-        texts = [self.format_profile(profile) if isinstance(profile, Mapping) else str(profile) for profile in profiles]
+        lines = int(self.config.prefix_profiles)
+        texts = []
+        for index, entry in enumerate(profiles):
+            people = self._profile_texts(entry)
+            if len(people) != lines:
+                raise ValueError(f"prefix {index} holds {len(people)} profiles; this ReGen reads {lines}, one per person")
+            if lines > 1 and any(PROFILE_PREFIX_SEPARATOR in text for text in people):
+                raise ValueError(f"a profile of prefix {index} holds a newline, which separates the profiles")
+            texts.append(PROFILE_PREFIX_SEPARATOR.join(people))
         separator = int(self.config.profile_separator_id)
         prefixes = []
         for index, ids in enumerate(self.tokenizer(texts, add_special_tokens=False)["input_ids"]):
@@ -856,6 +888,13 @@ class ReGenModel(PreTrainedModel):
             raise ValueError(f"unknown profile fields: {unknown}")
         required = {fields.index(name) for name in required_fields or ()}
         return self.profile_pool.sample(n, required=required, generator=generator)
+
+    def _sample_profile_texts(
+        self, n: int, *, required_fields: Sequence[str] | None = None, generator: torch.Generator | None = None
+    ) -> list[str]:
+        """``n`` pool profiles as the text they render, to be tokenized inside a several-profile prefix."""
+        rows = self.sample_profile_ids(n, required_fields=required_fields, generator=generator)
+        return self.tokenizer.batch_decode([row[:-1] for row in rows], clean_up_tokenization_spaces=False)
 
     # -- regeneration ------------------------------------------------------
 
@@ -908,6 +947,12 @@ class ReGenModel(PreTrainedModel):
         from the training pool, optionally requiring fields.  Both at once, or
         neither, is an error.  An unconditioned model
         (``config.profile_conditioned`` false) takes neither.
+
+        A model reading ``n = config.prefix_profiles > 1`` profiles takes, per
+        document, one profile or a list of up to ``n`` (one per person, in
+        order of first mention: ``[[first, second]]`` for a single document);
+        the lines left over are drawn from the pool.  ``sample_profiles=True``
+        draws all ``n``, each stating ``required_fields``.
         """
         if self.tokenizer is None:
             raise RuntimeError("regenerate needs the tokenizer; load the model with from_pretrained")
@@ -923,7 +968,12 @@ class ReGenModel(PreTrainedModel):
         elif sample_profiles:
             if profiles is not None:
                 raise ValueError("sample_profiles=True draws profiles from the pool; do not pass profiles")
-            prefixes = self.sample_profile_ids(len(documents), required_fields=required_fields, generator=generator)
+            lines = int(self.config.prefix_profiles)
+            if lines == 1:
+                prefixes = self.sample_profile_ids(len(documents), required_fields=required_fields, generator=generator)
+            else:
+                drawn = self._sample_profile_texts(lines * len(documents), required_fields=required_fields, generator=generator)
+                prefixes = self.tokenize_profiles([drawn[row * lines : (row + 1) * lines] for row in range(len(documents))])
         else:
             if profiles is None:
                 raise ValueError("pass one profile per document, or set sample_profiles=True")
@@ -936,7 +986,7 @@ class ReGenModel(PreTrainedModel):
                 raise ValueError(
                     f"expected one profile per document, got {len(profiles)} profiles for {len(documents)} documents"
                 )
-            prefixes = self.tokenize_profiles(profiles)
+            prefixes = self.tokenize_profiles(self._fill_prefixes(profiles, generator))
 
         device = self.device
         pad_id = int(self.config.pad_token_id)
@@ -949,11 +999,27 @@ class ReGenModel(PreTrainedModel):
             chunks.append(self.forward(input_ids, attention_mask, copy_thr=copy_thr))
         return _merge_chunks(chunks, pad_id, self.tokenizer)
 
+    def _fill_prefixes(self, profiles: Sequence[Any], generator: torch.Generator | None) -> list[Any]:
+        """Each document's profiles, completed to ``config.prefix_profiles`` with pool draws."""
+        lines = int(self.config.prefix_profiles)
+        if lines == 1:
+            return list(profiles)
+        people = [self._profile_texts(entry) for entry in profiles]
+        for index, given in enumerate(people):
+            if not 1 <= len(given) <= lines:
+                raise ValueError(f"document {index} has {len(given)} profiles; this ReGen reads 1 to {lines}, one per person")
+        missing = sum(lines - len(given) for given in people)
+        if not missing:
+            return people
+        drawn = iter(self._sample_profile_texts(missing, generator=generator))
+        return [[*given, *(next(drawn) for _ in range(lines - len(given)))] for given in people]
+
 
 __all__ = [
     "ATTENTION_MODES",
     "LEFT_TO_RIGHT_OBJECTIVE",
     "PROFILE_FIELDS",
+    "PROFILE_PREFIX_SEPARATOR",
     "REPLACEMENT_OBJECTIVE",
     "REPLACEMENT_OBJECTIVES",
     "ProfilePool",
