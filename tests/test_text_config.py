@@ -347,6 +347,12 @@ ABLATIONS = {
         "model.backbone.revision": "1cfa9a7208912126459214e8b04321603b3df60c",
         "trainer.per_device_train_batch_size": 2,
     },
+    "qwen3_4b_full": {
+        "model.backbone.name": "qwen3_4b",
+        "model.backbone.model_name_or_path": "Qwen/Qwen3-4B",
+        "model.backbone.revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+        "trainer.per_device_train_batch_size": 8,
+    },
     **{
         f"loss_copy{str(copy).replace('.', 'p')}_edit{str(edit).replace('.', 'p')}": {
             "trainer.lambda_copy": copy,

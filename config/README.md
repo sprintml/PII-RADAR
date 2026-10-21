@@ -202,6 +202,7 @@ changed, run under `experiment_name=ip_regen_lora_<name>`:
 | `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data/conditioned=templates_multilingual_ip_no_profile`) |
 | `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `ip_regen_lora` itself |
 | `qwen3_4b` | `model/backbone=qwen3_4b`, 2 rows per device rather than 8 at the same global batch |
+| `qwen3_4b_full` | the same backbone at 8 rows per device, for 80 GB GPUs (JURECA's H100s), trained to the end of its schedule |
 
 Only the frame factors need caches of their own. A left-to-right target needs
 no more frames than its CTC target, so every factor-10 row fits it, and
