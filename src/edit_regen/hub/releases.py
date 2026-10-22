@@ -252,6 +252,14 @@ RELEASES: dict[str, Release] = {
             preset="regen/multiperson",
             checkpoints="model.pth",
         ),
+        Release(
+            revision="qwen3_4b_full",
+            run="ip_regen_lora_qwen3_4b_full",
+            description="final_regen's recipe on the Qwen3-4B backbone, not Qwen3-0.6B, trained on CISPA's caches "
+            "to the end of its schedule, 20086 steps (abl_qwen3_4b is the same recipe cut at step 7810); trained "
+            "on JURECA's H100s at 8 rows per device with the same global batch of 128, validating every 2000 steps",
+            checkpoints="model.pth",
+        ),
     )
 }
 
