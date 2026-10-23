@@ -1,0 +1,23 @@
+# @package _global_
+
+# `regen/multiperson` on the Qwen3-4B backbone, sized for 80 GB GPUs (JURECA's
+# H100s) and trained to the end of its schedule, like
+# `regen/ablation/qwen3_4b_full`. The four-profile prefix makes rows about 1.9x
+# as long as ip_regen_lora's, so 4 rows per device hold about the tokens of the
+# 8 that fit there; the global batch stays 128. The 4B ip_regen_lora run took
+# 20 h on one node, so this one needs about 38 h: two nodes keep it inside
+# JURECA's one-day limit (8 GPUs: accumulation 4). Validation runs every 1000
+# steps.
+#
+#   sbatch --nodes=2 bash_scripts/jureca_run.bash bash_scripts/train.bash \
+#       preset=regen/multiperson_qwen3_4b_full
+defaults:
+  - /preset/regen/multiperson
+  - override /model/backbone: qwen3_4b
+  - _self_
+
+experiment_name: multiperson_qwen3_4b_full
+
+trainer:
+  per_device_train_batch_size: 4
+  replacement_eval_steps: 1000

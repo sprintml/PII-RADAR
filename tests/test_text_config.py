@@ -456,6 +456,28 @@ def test_multiperson_is_ip_regen_lora_with_four_prefix_profiles_and_nothing_else
             "preset=regen/multiperson", "model.architecture.prefix_profiles=0"]))
 
 
+def test_multiperson_qwen3_4b_full_is_multiperson_on_the_4b_backbone():
+    """The backbone, the rows per device and the validation cadence move; the data does not."""
+    from src.edit_regen.config import config_to_dict
+
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/multiperson"])))
+    config = compose_config(overrides=["preset=regen/multiperson_qwen3_4b_full"])
+    variant = _leaf_values(config_to_dict(config))
+    assert config.experiment_name == "multiperson_qwen3_4b_full"
+    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
+    changed = {path: variant.get(path) for path in set(base) | set(variant)
+               if path not in renamed and base.get(path) != variant.get(path)}
+    assert changed == {
+        "model.backbone.name": "qwen3_4b",
+        "model.backbone.model_name_or_path": "Qwen/Qwen3-4B",
+        "model.backbone.revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+        "trainer.per_device_train_batch_size": 4,
+        "trainer.replacement_eval_steps": 1000,
+    }
+    model, _, _ = args_from_config(config)
+    assert model.prefix_profiles == 4
+
+
 def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
     """A benchmaxx checkpoint's benchmarks call its new types edits, whatever preset."""
     from src.edit_regen.config import with_run_model_config

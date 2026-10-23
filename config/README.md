@@ -263,6 +263,21 @@ benchmark:
 ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_benchmaxx.bash"
 ```
 
+### `multiperson`: four target profiles in the prefix
+
+`preset=regen/multiperson` is `ip_regen_lora` on
+`data/conditioned=templates_multilingual_persons_ip` with
+`model.architecture.prefix_profiles: 4`: profile k is what the document's k-th
+person is rewritten towards. `preset=regen/multiperson_qwen3_4b_full` is that
+run on Qwen3-4B for JURECA's H100s, at 4 rows per device (its rows are about
+1.9x as long), validating every 1000 steps, on two nodes to fit the one-day
+limit:
+
+```bash
+sbatch --nodes=2 bash_scripts/jureca_run.bash bash_scripts/train.bash \
+    preset=regen/multiperson_qwen3_4b_full
+```
+
 ### Template documents
 
 The corpus is the OpenPII and Privasis-Zero placeholder templates
