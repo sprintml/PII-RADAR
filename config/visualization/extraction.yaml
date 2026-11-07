@@ -1,5 +1,0 @@
-# Live extraction records of pii_masker's attack runs. The x axis is the MIA
-# family's detection-rate file, so both families are read against one measurement.
-version: 1
-data_root: plot_data/extraction
-detection_rates: config/visualization/mia_detection.yaml

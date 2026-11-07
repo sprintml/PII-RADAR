@@ -7,10 +7,10 @@ every treatment's leftover PII. Nothing is re-inferred. **Leakage gain** is the
 attack on a treatment's own models over the attack on the same leftover PII in
 the unscrubbed models: a treatment that removes most PII leaves a small,
 distinctive residue, and the gain is how much more exposed that residue is than
-with no scrubbing at all. ``kind: attack`` draws one half of that ratio itself
-against the detection rate: the unscrubbed models' attack on each scrubber's
-leftover PII, or the scrubbed models' attack on their own. The InforMIA family
-reads the same layout from its own catalog.
+with no scrubbing at all. Both runs bootstrap the same rows, so the attacks
+divide draw for draw; within a draw every reference's score is averaged on both
+halves first, because an N-reference attack is one attack, and the gain is the
+mean of the per-draw ratios. RMIA and InforMIA share the layout.
 """
 
 from __future__ import annotations
@@ -22,27 +22,21 @@ from pathlib import PurePosixPath
 import numpy as np
 import pandas as pd
 
-from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
-from .relation import (
+from . import exposure, panels
+from .data import (
     BASELINE_STRATEGY,
-    EXPOSURE_DRAWING,
     CORPORA,
     HALVES,
     REFERENCE,
-    STRATEGY_ALIASES,
     TREATMENT,
-    agreement,
-    attack_scores,
-    bar_rows,
-    bars,
-    draw,
-    exposure,
-    exposures,
-    parse_detection_rates,
+    DataError,
+    LiveFiles,
     select,
+    strategy,
     with_detection,
 )
-from .style import PII_ORDER, paper_style
+from .paper import Kind, plot_kind
+from .style import PII_ORDER
 
 METRICS = ("AUC", "TPR@1%FPR", "TPR@5%FPR")
 IDENTITY = ["model", "dataset", "pii_type"]
@@ -53,22 +47,15 @@ RAW_SUFFIX = "_raw.csv"
 MODEL_LABEL = re.compile(
     rf"(?:^|_)({'|'.join(sorted(CORPORA, key=len, reverse=True))})_(?:rewritten_)?(?:random_)?(.+)$"
 )
+# The column of the pooled frame that holds each half of the gain.
+HALF_COLUMNS = dict(zip(HALVES, ("baseline", "mia")))
 
 
-def _split(model):
+def model_label(model):
+    """The corpus a model label was trained on (empty when unrecognized) and the scrubber, under the rate file's
+    spelling (verbatim when unrecognized)."""
     match = MODEL_LABEL.search(str(model).strip())
-    return (match[1], match[2]) if match else ("", str(model).strip())
-
-
-def scenario(model):
-    """The scrubber a model label names, under the rate file's spelling; verbatim when unrecognized."""
-    name = _split(model)[1]
-    return STRATEGY_ALIASES.get(name, name)
-
-
-def corpus(model):
-    """The corpus a model label was trained on, empty when unrecognized."""
-    return _split(model)[0]
+    return (match[1], strategy(match[2])) if match else ("", strategy(str(model).strip()))
 
 
 def normalize_results(frame, *, metric):
@@ -93,7 +80,7 @@ def normalize_results(frame, *, metric):
         raise DataError("Duplicate reference/resample identities")
     # The treatment is named by the dataset, not the model: the transfer CSV
     # attacks every treatment's leftover PII with the same baseline models.
-    names = {value: (corpus(value), scenario(value)) for value in frame.dataset.unique()}
+    names = {value: model_label(value) for value in frame.dataset.unique()}
     frame["corpus"] = frame.dataset.map(lambda value: names[value][0])
     frame["strategy"] = frame.dataset.map(lambda value: names[value][1])
     return frame
@@ -123,7 +110,7 @@ def fn_csv(csv, baseline):
     return str(path.with_name(f"{path.name[: -len(RAW_SUFFIX)]}_{baseline}_fn{RAW_SUFFIX}"))
 
 
-class MIAData(LiveFiles):
+class Reader(LiveFiles):
     """Lazy live-file reader of one attack's comparison CSVs and the detection-rate file."""
 
     def results(self, csv, *, metric):
@@ -153,24 +140,18 @@ class MIAData(LiveFiles):
             raise DataError(f"{csv} has no self-attack rows (model == dataset)")
         transfer_csv = self.transfer_csv(csv, metric=metric)
         transfer = self.results(transfer_csv, metric=metric)
-        if not transfer.model.map(scenario).eq(BASELINE_STRATEGY).all():
+        if not transfer.model.map(lambda model: model_label(model)[1]).eq(BASELINE_STRATEGY).all():
             raise DataError(f"{transfer_csv} must attack only the {BASELINE_STRATEGY} models")
         for name, frame in ((csv, own), (transfer_csv, transfer)):
             if frame.groupby("strategy").dataset.nunique().gt(1).any():
                 raise DataError(f"{name} gives one strategy several datasets, so joining by strategy is ambiguous")
         keys = ["strategy", "pii_type", "ref_idx", "bootstrap_idx"]
         merged = own.merge(
-            transfer[[*keys, "mia"]].rename(columns={"mia": "baseline"}),
-            on=keys,
-            how="left",
-            validate="one_to_one",
+            transfer[[*keys, "mia"]].rename(columns={"mia": "baseline"}), on=keys, how="left", validate="one_to_one"
         )
         # The baseline is its own denominator; the producer omits that row.
         merged["baseline"] = merged.baseline.where(merged.strategy.ne(BASELINE_STRATEGY), merged.mia)
         return merged
-
-    def detection(self):
-        return self.read(self.config["detection_rates"], parse_detection_rates)
 
 
 def _cohort(data, csv, *, metric, strategies, pii_types):
@@ -210,22 +191,14 @@ def _layers(csv, strategies, reference_csv, reference_strategies):
     return layers
 
 
-def points(
-    data,
-    *,
-    csv,
-    strategies,
-    reference_csv=None,
-    reference_strategies=None,
-    metric="TPR@5%FPR",
-    pii_types=PII_ORDER,
-    exclude=None,
-):
+def points(data, *, csv, strategies, reference_csv=None, reference_strategies=None, metric="TPR@5%FPR",
+           pii_types=PII_ORDER, exclude=None):  # fmt: skip
     """One row per layer, strategy and PII type: the gain over draws, its SD, both halves, the detection rate.
 
     ``reference_csv`` adds the reference layer, selecting ``reference_strategies``
     or, without them, the same strategies from that run. ``exclude`` maps a
-    strategy to the PII types whose points are left out, in every layer.
+    strategy to the PII types whose points are left out, in every layer, for a
+    cell that measures something other than a miss.
     """
     exclude = exclude or {}
     named = {*strategies, *(reference_strategies or ())}
@@ -235,11 +208,11 @@ def points(
     frame = pd.concat(
         [
             _gains(
-                _cohort(data, csv, metric=metric, strategies=chosen, pii_types=pii_types),
+                _cohort(data, path, metric=metric, strategies=chosen, pii_types=pii_types),
                 ["corpus", "strategy", "pii_type"],
                 metric,
             ).assign(layer=layer)
-            for layer, csv, chosen in _layers(csv, strategies, reference_csv, reference_strategies)
+            for layer, path, chosen in _layers(csv, strategies, reference_csv, reference_strategies)
         ],
         ignore_index=True,
     )
@@ -247,16 +220,8 @@ def points(
     return with_detection(frame[~np.array(left_out, dtype=bool)], data.detection())
 
 
-def totals(
-    data,
-    *,
-    csv,
-    strategies,
-    reference_csv=None,
-    reference_strategies=None,
-    metric="TPR@5%FPR",
-    pii_types=PII_ORDER,
-):
+def totals(data, *, csv, strategies, reference_csv=None, reference_strategies=None, metric="TPR@5%FPR",
+           pii_types=PII_ORDER):  # fmt: skip
     """One row per layer and strategy: the gain of the attack averaged over every PII type.
 
     Within a draw both halves average over the PII types first and divide
@@ -273,10 +238,6 @@ def totals(
         # In the order named: the layers pair by position.
         parts.append(gains if chosen == "all" else gains.set_index("strategy").loc[chosen].reset_index())
     return pd.concat(parts, ignore_index=True)
-
-
-# The column of the pooled frame that holds each half.
-HALF_COLUMNS = dict(zip(HALVES, ("baseline", "mia")))
 
 
 def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_ORDER):
@@ -300,55 +261,40 @@ def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_OR
     return with_detection(scores, data.detection())
 
 
+def exposures(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
+    """One row per method: the share of all its PII its scrubbed models' attack reaches (``exposure.exposures``)."""
+    return exposure.exposures(attacks(data, csv=csv, strategies=strategies, half="scrubbed", metric=metric,
+                                      pii_types=pii_types))  # fmt: skip
+
+
 def method_gains(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
     """One row per method: its detection rate averaged over the PII types, as ``exposures`` gives it, and its
     gain of ``totals``. The unscrubbed arm keeps its row at no detection and gain 1, the level drawn as a line.
     """
     chosen = dict(csv=csv, strategies=strategies, metric=metric, pii_types=pii_types)
     gains = totals(data, **chosen)[["strategy", "gain", "gain_sd", "draws"]]
-    frame = exposures(attacks(data, half="scrubbed", **chosen)).merge(gains, on="strategy", how="left")
+    frame = exposures(data, **chosen).merge(gains, on="strategy", how="left")
     frame.loc[frame.strategy.eq(BASELINE_STRATEGY), "gain"] = 1.0
     return frame
 
 
-# The kinds drawn one point per method by ``relation.exposure``, and the column each puts on y.
-PER_METHOD = {"exposure": "exposure_pct", "method_gain": "gain"}
+KINDS = {
+    "relation": Kind(points, panels.relation, "MIA Leakage Gain"),
+    "bars": Kind(totals, panels.bars, "MIA Leakage Gain", table=True),
+    "attack": Kind(attacks, panels.attack, "MIA on {half} (%)"),
+    "exposure": Kind(exposures, exposure.draw, "PII Exposed to MIA (%)"),
+    "method_gain": Kind(method_gains, exposure.draw, "MIA Leakage Gain", fixed={"value": "gain"}),
+    "agreement": Kind(points, panels.agreement, "MIA Leakage Gain"),
+}
 
 
-def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **options):
-    """Detection rate against leakage gain, with ``kind: bars`` the gain of ``totals`` as bars,
-    with ``kind: attack`` one half of the gain itself, or one point per method (``relation.exposure``):
-    with ``kind: exposure`` the share of all PII its scrubbed models' attack reaches, with
-    ``kind: method_gain`` its gain of ``totals``. ``kind: agreement`` draws the gain of
-    ``csv``'s target model against ``reference_csv``'s, one point per strategy and PII type.
+def plot(data, **options):
+    """One visual of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation.
 
-    Bars pair ``strategies`` with ``reference_strategies`` by position. Error
-    bars are ``error_scale`` SDs over draws, not confidence intervals.
+    ``bars`` pairs ``strategies`` with ``reference_strategies`` by position;
+    ``attack`` draws one ``half`` of the gain itself; ``exposure`` and
+    ``method_gain`` draw one point per method; ``agreement`` draws ``csv``'s
+    target model against ``reference_csv``'s. Error bars are ``error_scale``
+    SDs over draws, not confidence intervals.
     """
-    if not np.isfinite(error_scale) or error_scale < 0:
-        raise ValueError("error_scale must be finite and nonnegative")
-    builders = {
-        "relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores),
-        "exposure": (lambda data, **chosen: exposures(attacks(data, half="scrubbed", **chosen)), exposure),
-        "method_gain": (method_gains, exposure), "agreement": (points, agreement),
-    }  # fmt: skip
-    if kind not in builders:
-        raise ValueError(f"kind must be one of {sorted(builders)}")
-    build, drawer = builders[kind]
-    # What a per-method panel highlights and names is drawing, not data.
-    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind in PER_METHOD else {}
-    frame = build(data, **options)
-    style = style or PaperStyle(legend="inside")
-    if kind == "attack":
-        ylabel = f"MIA on {options['half'].title()} (%)"
-    elif kind == "exposure":
-        ylabel = "PII Exposed to MIA (%)"
-    else:
-        ylabel = "MIA Leakage Gain"
-    with paper_style(style.dpi), rc(style):
-        if ax is None:
-            _, (ax,) = figure(style)
-        extra = {**drawing, "value": PER_METHOD[kind]} if kind in PER_METHOD else {"error_scale": error_scale}
-        entries = drawer(ax, frame, style, ylabel=ylabel, **extra)
-    table = [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))] if kind == "bars" else []
-    return PaperPlot(ax.figure, [ax], frame, entries, style, table)
+    return plot_kind(KINDS, data, **options)

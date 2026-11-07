@@ -6,6 +6,8 @@
 # written by export_raw.py there; each source is its own corpus (nemotron_gpt,
 # nemotron_claude, nemotron_qwen), rated in mia_detection.yaml on that share alone.
 version: 1
+reader: mia
+data_root: plot_data/informia
 shared:
   formats: [png, pdf]
   metric: TPR@5%FPR

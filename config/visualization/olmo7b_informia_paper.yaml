@@ -1,9 +1,11 @@
 # Run: python -m src.edit_regen.visualization --family olmo7b_informia [--watch]
 # The InforMIA leakage-gain visuals on nemotron_short, with OLMo2 7B as the
 # target model (olmo7b_nemotron) instead of the 1B of informia_paper.yaml.
-# Read from the InforMIA catalog, at the nemotron rates of mia_detection.yaml.
+# Read from plot_data/informia, at the nemotron rates of mia_detection.yaml.
 # The run has no random twins; regen_new_better is its only masked one.
 version: 1
+reader: mia
+data_root: plot_data/informia
 shared:
   formats: [png, pdf]
   metric: TPR@5%FPR

@@ -2,6 +2,7 @@
 # Each visual is one row of other families' visuals, each drawn from its own
 # recipe entry with its own y scale, under one legend shared above the row.
 version: 1
+reader: combined
 shared:
   formats: [png, pdf]
   style:

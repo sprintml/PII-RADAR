@@ -6,6 +6,8 @@
 # is every gain's denominator, and is not drawn: its point is 0% detection and
 # gain 1.0 by construction, the dashed line the legend names.
 version: 1
+reader: extraction
+data_root: plot_data/extraction
 shared:
   formats: [png, pdf]
   epoch: 20

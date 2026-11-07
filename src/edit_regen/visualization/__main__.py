@@ -1,4 +1,4 @@
-"""Render the paper visuals: one, one family's or all of them, once or on every recipe and input change."""
+"""Render the paper visuals: one, some, one family's or all of them, once or on every recipe and input change."""
 
 from __future__ import annotations
 
@@ -9,130 +9,75 @@ from pathlib import Path
 
 import yaml
 
-from .paper import (
-    FAMILIES,
-    DataError,
-    LiveFiles,
-    family_of,
-    list_visuals,
-    load_recipe,
-    render_one,
-)
+from .data import DataError, stamp
+from .paper import FORMATS, Family, families
 
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument(
-        "--visual",
-        help="One visual; every visual of every family when omitted (see --list-visuals)",
-    )
-    p.add_argument("--family", help=f"Only this family's visuals: {', '.join(FAMILIES)}")
-    p.add_argument("--config", type=Path, help="A family's input catalog, in place of its own")
-    p.add_argument("--recipe", type=Path, help="A family's recipe, in place of its own")
-    p.add_argument("--data-root", type=Path, help="Override the family's data directory")
+    p.add_argument("--visual", nargs="+", help="Only these visuals (see --list-visuals)")
+    p.add_argument("--family", nargs="+", help="Only these families' visuals")
+    p.add_argument("--recipe", type=Path, help="Render this recipe file in place of the shipped families")
+    p.add_argument("--data-root", type=Path, help="Read the selected family's data from here")
     p.add_argument("--output", type=Path, help="Exact destination directory")
-    p.add_argument("--formats", nargs="+", choices=["pdf", "png", "tex"])
+    p.add_argument("--formats", nargs="+", choices=FORMATS)
     p.add_argument("--dpi", type=int)
-    p.add_argument(
-        "--watch",
-        action="store_true",
-        help="Keep data warm; rerender on recipe or input change",
-    )
+    p.add_argument("--watch", action="store_true", help="Keep data warm; rerender on recipe or input change")
     p.add_argument("--list-visuals", action="store_true")
     return p
 
 
-def _jobs(args, names):
-    """One job per family: its visuals, its warm data cache, its recipe and output directory."""
-    groups = {}
-    for name in names:
-        groups.setdefault(family_of(name).name, []).append(name)
-    if len(groups) > 1 and (args.config or args.recipe):
-        raise ValueError("--config/--recipe belong to one family; select it with --family or --visual")
-    jobs = []
-    for key, group in groups.items():
-        family = FAMILIES[key]
-        data = family.data(args.config, data_root=args.data_root and args.data_root.resolve())
-        jobs.append(
-            (
-                group,
-                data,
-                Path(args.recipe or family.recipe),
-                args.output or family.output,
-            )
-        )
-    return jobs
+def select(args):
+    """The selected visuals by family, in render order."""
+    found = {Family(args.recipe).name: Family(args.recipe)} if args.recipe else families()
+    if unknown := set(args.family or ()) - set(found):
+        raise ValueError(f"Unknown families {sorted(unknown)}; choose from {sorted(found)}")
+    chosen = {name: family for name, family in found.items() if not args.family or name in args.family}
+    groups = {family: [v for v in family.visuals() if not args.visual or v in args.visual] for family in chosen.values()}
+    listed = {name for names in groups.values() for name in names}
+    if unknown := set(args.visual or ()) - listed:
+        raise ValueError(f"Unknown visuals {sorted(unknown)}; see --list-visuals")
+    groups = {family: names for family, names in groups.items() if names}
+    if not groups:
+        raise ValueError("No visual selected")
+    if args.data_root and len(groups) > 1:
+        raise ValueError("--data-root belongs to one family; select it with --family or --visual")
+    return groups
 
 
 def run(args):
+    groups = select(args)
     if args.list_visuals:
-        print("\n".join(list_visuals()))
+        print("\n".join(name for names in groups.values() for name in names))
         return
-    # A recipe names its visuals, so one given on the command line is rendered whole.
-    if args.visual:
-        names = [args.visual]
-    elif args.recipe:
-        names = list(load_recipe(args.recipe)["visuals"])
-    else:
-        names = list_visuals()
-    if args.family:
-        if args.family not in FAMILIES:
-            raise ValueError(f"Unknown family {args.family!r}; choose from {sorted(FAMILIES)}")
-        names = [name for name in names if family_of(name).name == args.family]
-    if not names:
-        raise ValueError("No visual selected")
-    jobs = _jobs(args, names)
+    data_root = args.data_root and args.data_root.resolve()
+    jobs = [(family, names, family.data(data_root)) for family, names in groups.items()]
 
-    def render(group, data, recipe, output):
-        for name in group:
-            print(
-                json.dumps(
-                    render_one(
-                        name,
-                        data,
-                        recipe,
-                        output=output,
-                        formats=args.formats,
-                        dpi=args.dpi,
-                    )
-                ),
-                flush=True,
-            )
+    def render(family, names, data):
+        for name in names:
+            result = family.render(name, data, output=args.output, formats=args.formats, dpi=args.dpi)
+            print(json.dumps(result), flush=True)
 
     if not args.watch:
         for job in jobs:
             render(*job)
         return
-    recipes = ", ".join(str(recipe) for _, _, recipe, _ in jobs)
-    selected = args.visual or f"all {len(names)} visuals"
-    print(f"Watching {recipes}; save to rerender {selected}. Ctrl-C stops.", flush=True)
-
-    def state(data, recipe):
-        try:
-            stamp = LiveFiles.stamp(recipe)
-        except OSError:
-            stamp = None
-        return stamp, data.watch_stamp()
-
+    recipes = ", ".join(str(family.recipe) for family, _, _ in jobs)
+    print(f"Watching {recipes}; save to rerender {sum(len(names) for names in groups.values())} visuals. "
+          "Ctrl-C stops.", flush=True)  # fmt: skip
     previous = [None] * len(jobs)
     try:
         while True:
-            for index, (group, data, recipe, output) in enumerate(jobs):
+            for index, (family, names, data) in enumerate(jobs):
                 # Recorded before rendering, so a save that lands mid-render is
                 # seen on the next tick instead of being swallowed.
-                current = state(data, recipe)
+                current = stamp(family.recipe), data.watch_stamp()
                 if current == previous[index]:
                     continue
                 previous[index] = current
                 try:
-                    render(group, data, recipe, output)
-                except (
-                    OSError,
-                    ValueError,
-                    KeyError,
-                    TypeError,
-                    yaml.YAMLError,
-                ) as exc:
+                    render(family, names, data)
+                except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
                     # Keep the last successful preview; a partial YAML save is not fatal.
                     print(f"Preview unchanged: {exc}", flush=True)
             time.sleep(0.2)

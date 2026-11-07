@@ -6,10 +6,8 @@ text (``pii_in_training``) and whether the continuation reproduced it verbatim
 (``normalized_extraction``). Nothing is re-inferred. **Extractability gain** is the
 share of a treatment's surviving values its model hands back verbatim over the
 share the unscrubbed model hands back of the *same* values, matched value by
-value because the corpus shares values across people. ``kind: attack`` draws
-either share itself against the detection rate: the unscrubbed model's on each
-scrubber's survivors, or the scrubbed model's on its own. Counts come from
-single runs, so the figure carries no error bars.
+value because the corpus shares values across people. Runs are one parquet file
+per model; counts come from single runs, so the figure carries no error bars.
 """
 
 from __future__ import annotations
@@ -19,37 +17,24 @@ import io
 import numpy as np
 import pandas as pd
 
-from .paper import DataError, LiveFiles, PaperPlot, PaperStyle, figure, rc
-from .relation import (
+from . import exposure, panels
+from .data import (
     BASELINE_STRATEGY,
-    EXPOSURE_DRAWING,
     HALVES,
     REFERENCE,
-    STRATEGY_ALIASES,
     TREATMENT,
-    attack_scores,
-    bar_rows,
-    bars,
-    draw,
-    exposure,
-    exposures,
-    parse_detection_rates,
+    DataError,
+    LiveFiles,
     select,
+    strategy,
     with_detection,
 )
-from .style import PII_ORDER, paper_style
+from .paper import Kind, plot_kind
+from .style import PII_ORDER
 
 # Nothing comes back before epoch 15 and almost everything by 20, the attack's result.
 EPOCH = 20
-REQUIRED = (
-    "scrubber",
-    "dataset",
-    "pii_type",
-    "pii",
-    "epoch",
-    "pii_in_training",
-    "normalized_extraction",
-)
+REQUIRED = ("scrubber", "dataset", "pii_type", "pii", "epoch", "pii_in_training", "normalized_extraction")
 # A target is the value itself, not the person.
 TARGET = ["pii_type", "pii"]
 SURVIVOR, VERBATIM = "pii_in_training", "normalized_extraction"
@@ -69,20 +54,17 @@ def _records(raw):
     frame["epoch"] = pd.to_numeric(frame.epoch, errors="raise").astype(int)
     if frame.scrubber.nunique() != 1:
         raise DataError(f"One run per file; {sorted(frame.scrubber.unique())} share this one")
-    # The same fold the MIA family applies, so one treatment keeps one name across both;
+    # The same fold the MIA reader applies, so one treatment keeps one name across both;
     # a random-selection run names the scrubber whose detection rate it removes at.
-    frame["scrubber"] = frame.scrubber.str.removeprefix("random_").map(lambda name: STRATEGY_ALIASES.get(name, name))
+    frame["scrubber"] = frame.scrubber.str.removeprefix("random_").map(strategy)
     return frame
 
 
-class ExtractionData(LiveFiles):
-    """Lazy live-file reader of the attack runs and the detection-rate file the MIA family reads."""
+class Reader(LiveFiles):
+    """Lazy live-file reader of the attack runs and the detection-rate file the MIA reader reads."""
 
     def records(self, parquet):
         return self.read(parquet, _records)
-
-    def detection(self):
-        return self.read(self.config["detection_rates"], parse_detection_rates)
 
 
 def _cell(group, baseline, *, min_targets):
@@ -136,21 +118,22 @@ def _load(data, runs, reference_runs, *, epoch, pii_types):
     return frame, str(frame.dataset.iloc[0]), verbatim
 
 
-def points(
-    data,
-    *,
-    runs,
-    reference_runs=(),
-    strategies="all",
-    epoch=EPOCH,
-    pii_types=PII_ORDER,
-    min_targets=MIN_TARGETS,
-):
+def _matched(records, verbatim):
+    """A run's survivors' own verbatim hits and the unscrubbed run's on the same values, where it was prompted."""
+    survivors = records[records[SURVIVOR]]
+    paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
+    matched = ~np.isnan(paired)
+    return survivors[VERBATIM].to_numpy(dtype=float)[matched], paired[matched]
+
+
+def points(data, *, runs, reference_runs=(), strategies="all", epoch=EPOCH, pii_types=PII_ORDER,
+           min_targets=MIN_TARGETS):  # fmt: skip
     """One row per layer, strategy and PII type: the extractability gain, its counts and the detection rate.
 
     ``runs`` are the treatment layer's parquet files, one model each, among them
     the unscrubbed run every gain divides by; ``reference_runs`` are the
-    reference layer's, over the same denominator.
+    reference layer's, over the same denominator. A cell needs ``min_targets``
+    prompted targets and at least one unscrubbed hit to be drawn.
     """
     if int(min_targets) != min_targets or min_targets < 0:
         raise ValueError("min_targets must be a nonnegative integer")
@@ -159,11 +142,11 @@ def points(
         {
             "corpus": corpus,
             "layer": group.layer.iloc[0],
-            "strategy": strategy,
+            "strategy": name,
             "pii_type": pii_type,
             **_cell(group, verbatim, min_targets=min_targets),
         }
-        for (_, strategy, pii_type), group in frame.groupby(["layer", "scrubber", "pii_type"], sort=False)
+        for (_, name, pii_type), group in frame.groupby(["layer", "scrubber", "pii_type"], sort=False)
     ]
     result = pd.DataFrame(rows)
     # The unscrubbed arm is not drawn: its point is 0% detection and gain 1.0 by
@@ -183,7 +166,8 @@ def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
     Per type, the rate is the share of the survivors the model hands back and the
     unscrubbed rate the share its model hands back of those same values; both
     average over the types before dividing, as the MIA bars do. The unscrubbed
-    run is the denominator and has no row.
+    run is the denominator and has no row; ``runs`` pair with ``reference_runs``
+    by position.
     """
     frame, corpus, verbatim = _load(data, runs, reference_runs, epoch=epoch, pii_types=pii_types)
     rows = []
@@ -193,12 +177,10 @@ def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
             continue
         rates = []
         for pii_type in pii_types:
-            survivors = records[records.pii_type.eq(pii_type) & records[SURVIVOR]]
-            paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
-            matched = ~np.isnan(paired)
-            if not matched.any():
+            own, unscrubbed = _matched(records[records.pii_type.eq(pii_type)], verbatim)
+            if not len(own):
                 raise DataError(f"{run} has no surviving {pii_type} the unscrubbed run was prompted with")
-            rates.append((survivors[VERBATIM].to_numpy()[matched].mean(), paired[matched].mean()))
+            rates.append((own.mean(), unscrubbed.mean()))
         own, unscrubbed = np.mean(rates, axis=0)
         rows.append({
             "corpus": corpus, "layer": records.layer.iloc[0], "strategy": records.scrubber.iloc[0],
@@ -219,40 +201,29 @@ def attacks(data, *, runs, half, epoch=EPOCH, pii_types=PII_ORDER, min_targets=M
         raise ValueError(f"half must be one of {sorted(HALVES)}")
     frame, corpus, verbatim = _load(data, runs, (), epoch=epoch, pii_types=pii_types)
     rows = []
-    for (strategy, pii_type), group in frame.groupby(["scrubber", "pii_type"], sort=False):
-        survivors = group[group[SURVIVOR]]
-        paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
-        matched = ~np.isnan(paired)
-        own = survivors[VERBATIM].to_numpy(dtype=float)[matched]
-        drawable = len(group) >= min_targets and matched.any()
-        score = (own if half == "scrubbed" else paired[matched]).mean() if drawable else np.nan
-        rows.append({"corpus": corpus, "strategy": strategy, "pii_type": pii_type, "layer": TREATMENT,
-                     "survivors": int(matched.sum()), "score": 100 * score, "score_sd": np.nan})  # fmt: skip
+    for (name, pii_type), group in frame.groupby(["scrubber", "pii_type"], sort=False):
+        own, unscrubbed = _matched(group, verbatim)
+        drawable = len(group) >= min_targets and len(own) > 0
+        score = (own if half == "scrubbed" else unscrubbed).mean() if drawable else np.nan
+        rows.append({"corpus": corpus, "strategy": name, "pii_type": pii_type, "layer": TREATMENT,
+                     "survivors": len(own), "score": 100 * score, "score_sd": np.nan})  # fmt: skip
     return with_detection(pd.DataFrame(rows), data.detection())
 
 
+def exposures(data, *, runs, epoch=EPOCH, pii_types=PII_ORDER, min_targets=MIN_TARGETS):
+    """One row per method: the share of all its PII its model hands back verbatim (``exposure.exposures``)."""
+    return exposure.exposures(attacks(data, runs=runs, half="scrubbed", epoch=epoch, pii_types=pii_types,
+                                      min_targets=min_targets))  # fmt: skip
 
-def plot(data, *, style=None, ax=None, kind="relation", **options):
-    """Detection rate against extractability gain, on a log axis by default since the gain is a ratio,
-    with ``kind: bars`` the gain of ``totals`` as bars, ``runs`` paired with ``reference_runs`` by position,
-    with ``kind: attack`` one half of the gain itself, or with ``kind: exposure`` one point per method:
-    the share of all PII its model hands back verbatim (``relation.exposure``)."""
-    builders = {
-        "relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores),
-        "exposure": (lambda data, **chosen: exposures(attacks(data, half="scrubbed", **chosen)), exposure),
-    }  # fmt: skip
-    if kind not in builders:
-        raise ValueError(f"kind must be one of {sorted(builders)}")
-    build, drawer = builders[kind]
-    # What an exposure panel highlights and names is drawing, not data.
-    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind == "exposure" else {}
-    frame = build(data, **options)
-    style = style or PaperStyle(width_pt=260, yscale="log", legend="inside")
-    ylabel = {"attack": f"Extraction on {options.get('half', '').title()} (%)",
-              "exposure": "PII Extracted (%)"}.get(kind, "Extractability Gain")  # fmt: skip
-    with paper_style(style.dpi), rc(style):
-        if ax is None:
-            _, (ax,) = figure(style)
-        entries = drawer(ax, frame, style, ylabel=ylabel, **drawing)
-    table = [(ax.get_ylabel(), bar_rows(frame, style))] if kind == "bars" else []
-    return PaperPlot(ax.figure, [ax], frame, entries, style, table)
+
+KINDS = {
+    "relation": Kind(points, panels.relation, "Extractability Gain"),
+    "bars": Kind(totals, panels.bars, "Extractability Gain", table=True),
+    "attack": Kind(attacks, panels.attack, "Extraction on {half} (%)"),
+    "exposure": Kind(exposures, exposure.draw, "PII Extracted (%)"),
+}
+
+
+def plot(data, **options):
+    """One visual of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation."""
+    return plot_kind(KINDS, data, **options)

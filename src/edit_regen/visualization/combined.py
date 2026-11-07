@@ -2,7 +2,7 @@
 
 Each panel is drawn by its own family's ``plot`` from its own recipe entry into
 one panel of a shared figure, so a panel is exactly its stand-alone figure with
-the legend lifted out and merged with its neighbours' above the row.
+the legend lifted out and merged with its neighbours' beside or above the row.
 """
 
 from __future__ import annotations
@@ -11,24 +11,28 @@ from dataclasses import replace
 
 import pandas as pd
 
-from .paper import PaperPlot, PaperStyle, family_of, figure, rc, read_recipe
-from .relation import _legend, figure_legend
-from .style import paper_style
+from .data import stamp
+from .paper import PaperPlot, PaperStyle, visual_index
+from .panels import figure_legend, legend
 
 
-class CombinedData:
-    """One warm data cache per family a panel comes from, created on first use."""
+class Reader:
+    """The panels' families, whose own readers hold the data; it is shared with their stand-alone renders."""
 
-    def __init__(self, catalog=None, *, data_root=None):
-        self.parts = {}
+    def __init__(self):
+        self.families = {}
 
     def part(self, family):
-        if family.name not in self.parts:
-            self.parts[family.name] = family.data()
-        return self.parts[family.name]
+        self.families[family.name] = family
+        return family.data()
 
     def watch_stamp(self):
-        return tuple(stamp for part in self.parts.values() for stamp in part.watch_stamp())
+        """The panels' recipes and inputs: a row is redrawn when either changes."""
+        return tuple(
+            item
+            for family in self.families.values()
+            for item in ((str(family.recipe), stamp(family.recipe)), *family.data().watch_stamp())
+        )
 
 
 def plot(data, *, style=None, panels, titles=None, sharey=False):
@@ -42,13 +46,16 @@ def plot(data, *, style=None, panels, titles=None, sharey=False):
     style = style or PaperStyle(width_pt=760, height_in=2.5, label_size=12)
     if titles is not None and len(titles) != len(panels):
         raise ValueError("titles must name every panel")
+    index = visual_index()
+    if unknown := [name for name in panels if name not in index]:
+        raise ValueError(f"Unknown panels {unknown}; see --list-visuals")
     entries, frames, table = {}, [], []
-    with paper_style(style.dpi), rc(style):
-        fig, axes = figure(style, len(panels))
+    with style.rc():
+        fig, axes = style.figure(len(panels))
         for ax, name, title in zip(axes, panels, titles or [None] * len(panels)):
-            family = family_of(name)
-            options, own, _ = read_recipe(family.recipe, name)
-            part = family.load().plot(data.part(family), style=replace(own, legend=False), ax=ax, **options)
+            family = index[name]
+            options, own, _ = family.options(name)
+            part = family.module().plot(data.part(family), style=replace(own, legend=False), ax=ax, **options)
             if title:
                 # At the panel's own axis-label size, which its recipe sets: a title is read with them.
                 ax.set_title(title, fontsize=ax.xaxis.label.get_fontsize())
@@ -61,14 +68,11 @@ def plot(data, *, style=None, panels, titles=None, sharey=False):
             for ax in axes:
                 ax.set_ylim(min(lows), max(highs))
         if style.legend == "right":
-            _legend(axes[-1], entries, style, None)
+            legend(axes[-1], entries, style)
         else:
             # At the axis labels' size: the row's legend is read at the distance they are.
-            figure_legend(
-                fig, list(entries.values()), list(entries), columns=style.legend_columns,
-                fontsize=style.label_size or style.font_size - 1, handlelength=1.2, handletextpad=0.3,
-                columnspacing=0.9,
-            )  # fmt: skip
+            figure_legend(fig, entries, columns=style.legend_columns, fontsize=style.label_size or style.font_size - 1,
+                          handlelength=1.2, handletextpad=0.3, columnspacing=0.9)  # fmt: skip
     # A table only when every panel has one: a row of bar panels is also a table of their values.
     table = table if len(table) == len(panels) else []
     return PaperPlot(fig, axes, pd.concat(frames, ignore_index=True), entries, style, table)

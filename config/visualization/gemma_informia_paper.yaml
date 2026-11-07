@@ -1,8 +1,10 @@
 # Run: python -m src.edit_regen.visualization --family gemma_informia [--watch]
 # The InforMIA leakage gain on nemotron_short with Gemma3 1B as the target
 # model (gemma_nemotron) instead of the OLMo2 1B of informia_paper.yaml.
-# Read from the InforMIA catalog, at the nemotron rates of mia_detection.yaml.
+# Read from plot_data/informia, at the nemotron rates of mia_detection.yaml.
 version: 1
+reader: mia
+data_root: plot_data/informia
 shared:
   formats: [png, pdf]
   metric: TPR@5%FPR
