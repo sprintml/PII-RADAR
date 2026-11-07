@@ -32,6 +32,15 @@ visuals:
     titles: [GPT stories, Claude stories, Qwen stories]
     sharey: true
 
+  # The extraction twin of combined_informia_joint_story_sources: OLMo2 1B's
+  # extraction joint visual on the stories GPT, Claude and Qwen wrote, side by side.
+  combined_extraction_joint_story_sources:
+    panels: [story_source_extraction_gpt_joint_gain_relation,
+             story_source_extraction_claude_joint_gain_relation,
+             story_source_extraction_qwen_joint_gain_relation]
+    titles: [GPT stories, Claude stories, Qwen stories]
+    sharey: true
+
   # ReGen in colour against the default treatments in grey: InforMIA left, extraction right.
   combined_informia_extraction_regen:
     panels: [informia_regen_detection_relation, extraction_regen_gain_relation]

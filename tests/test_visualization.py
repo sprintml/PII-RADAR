@@ -613,6 +613,26 @@ def test_a_combined_row_draws_both_families_under_one_legend(mia_inputs, extract
     plot.close()
 
 
+def test_a_shared_log_axis_labels_the_levels_of_the_shared_span(extraction_inputs, monkeypatch):
+    recipe = yaml.safe_load(extraction_inputs["recipe"].read_text())
+    recipe["visuals"]["extraction_openpipe_gain_relation"] = {"runs": extraction_inputs["runs"][:2]}
+    extraction_inputs["recipe"].write_text(yaml.safe_dump(recipe))
+    monkeypatch.setattr(paper, "CONFIG_DIR", extraction_inputs["recipe"].parent)
+    panels = ["extraction_joint_gain_relation", "extraction_openpipe_gain_relation"]
+    own = [combined.plot(combined.Reader(), style=PaperStyle(width_pt=350, dpi=72), panels=[name])
+           for name in panels]  # fmt: skip
+    # The panels span different gains, so each alone labels other levels.
+    assert list(own[0].axes[0].get_yticks()) != list(own[1].axes[0].get_yticks())
+    for plot in own:
+        plot.close()
+    plot = combined.plot(combined.Reader(), style=PaperStyle(width_pt=700, dpi=72), panels=panels, sharey=True)
+    first, second = plot.axes
+    assert first.get_ylim() == second.get_ylim()
+    assert list(first.get_yticks()) == list(second.get_yticks())
+    assert all(low <= tick <= high for tick in first.get_yticks() for low, high in [first.get_ylim()])
+    plot.close()
+
+
 def test_an_attack_panel_draws_either_half_of_the_gain_itself(mia_inputs, monkeypatch):
     data = _data(mia, mia_inputs)
     options = dict(csv="live/scrub_raw.csv", strategies=["openpipe", "privasis"], pii_types=PII)

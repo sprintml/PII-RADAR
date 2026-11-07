@@ -44,7 +44,7 @@ visuals:
 | --- | --- | --- |
 | `mia` | `mia` | RMIA CSVs under `plot_data/mia` |
 | `informia`, `benchmark_informia`, `gemma_informia`, `olmo7b_informia`, `olmo_privasis_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`, one run (target model, corpus or split) per family |
-| `extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction` |
+| `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`; `story_source_extraction` reads its `nemotron_by_source` split, one corpus per LLM that wrote the story template |
 | `combined` | `combined` | a row of other families' visuals, each from its own recipe entry |
 
 Every visual's options are its entry over `shared`. `kind` picks what is drawn

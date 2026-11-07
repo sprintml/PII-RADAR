@@ -13,7 +13,7 @@ import pandas as pd
 
 from .data import stamp
 from .paper import PaperPlot, PaperStyle, visual_index
-from .panels import figure_legend, legend
+from .panels import figure_legend, legend, log_yaxis
 
 
 class Reader:
@@ -66,7 +66,11 @@ def plot(data, *, style=None, panels, titles=None, sharey=False):
         if sharey:
             lows, highs = zip(*(ax.get_ylim() for ax in axes))
             for ax in axes:
-                ax.set_ylim(min(lows), max(highs))
+                # A log panel labels the levels of its own span, so it is relabelled over the shared one.
+                if ax.get_yscale() == "log":
+                    log_yaxis(ax, min(lows), max(highs))
+                else:
+                    ax.set_ylim(min(lows), max(highs))
         if style.legend == "right":
             legend(axes[-1], entries, style)
         else:
