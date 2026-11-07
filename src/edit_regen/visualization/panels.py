@@ -1,16 +1,12 @@
 """The panels a reader's frame is drawn as, and the legends they share.
 
 ``relation`` is the paper's figure: PII detection rate (x) against a gain over
-the unscrubbed models (y), 1.0 drawn dashed as the level of no scrubbing. A
-visual has a treatment layer and may have a reference layer read against it.
-With ``color_by: series`` the PII types are the colours and the reference sits
-behind in open grey; with ``color_by: layer`` the two layers are the colours and
-the PII types are told apart by marker shape. ``attack`` draws an attack score
-itself on a log-FNR axis labelled as the detection rate, one marker per
-scrubber. ``agreement`` draws one target model's gain against another's around
-the diagonal. ``bars`` draws a gain over every PII type per strategy and layer,
-and ``tex_table`` writes the same values as a table. The per-method panel is
-``exposure.draw``.
+the unscrubbed models (y), 1.0 drawn dashed as the level of no scrubbing, one
+colour and marker per PII type. A panel has a treatment layer and may have a
+reference layer read against it, drawn behind in open grey. ``attack`` draws an
+attack score itself on a log-FNR axis labelled as the detection rate, one marker
+per scrubber. ``agreement`` draws one target model's gain against another's
+around the diagonal. The per-method panel is ``methods.draw``.
 
 Every drawer takes ``(ax, frame, style, *, ylabel, ...)`` and returns its legend
 entries, text -> artist.
@@ -18,16 +14,12 @@ entries, text -> artist.
 
 from __future__ import annotations
 
-import textwrap
-
-import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
-from matplotlib.patches import Patch
 from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator, NullFormatter
 
 from .data import BASELINE_STRATEGY, REFERENCE, TREATMENT, DataError
-from .style import BASELINE_LINE, COLORS, INK, LAYER_COLORS, MARKERS, REFERENCE_COLOR, label, pii_order
+from .style import BASELINE_LINE, COLORS, INK, MARKERS, REFERENCE_COLOR, label, pii_order
 
 # Error bars are this many SDs over resampling draws unless a recipe says otherwise; not a confidence interval.
 ERROR_SCALE = 1.96
@@ -46,49 +38,30 @@ def relation(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
     """Draw ``points``, one row per layer, strategy and PII type with ``detection_pct`` and ``gain``.
 
     A row missing either coordinate is not drawn. With ``gain_sd`` the
-    treatment carries bars of ``error_scale`` SDs (both layers with
-    ``color_by: layer``).
+    treatment carries bars of ``error_scale`` SDs; the grey reference carries none.
     """
     shown = points.dropna(subset=["detection_pct", "gain"])
     if not shown.layer.eq(TREATMENT).any():
         raise DataError("No drawable point: every selected cell lacks a gain or a detection rate")
-    piis = pii_order(shown.pii_type)
-    by_layer = style.color_by == "layer"
-    bars = error_scale * shown.gain_sd.fillna(0) if "gain_sd" in shown else None
-    if bars is not None and not by_layer:
-        # Bars where they are drawn: the grey reference carries none.
-        bars = bars.where(shown.layer.eq(TREATMENT), 0)
+    bars = error_scale * shown.gain_sd.fillna(0).where(shown.layer.eq(TREATMENT), 0) if "gain_sd" in shown else None
     ax.axhline(1.0, zorder=0, **BASELINE_LINE)
     entries, title = {}, None
-    if by_layer:
-        colors = {layer: style.colors.get(layer, LAYER_COLORS[layer]) for layer in (TREATMENT, REFERENCE)}
-        for i, pii in enumerate(piis):
-            for layer, color in colors.items():
-                _marks(ax, shown[shown.pii_type.eq(pii) & shown.layer.eq(layer)], bars, MARKERS[i], color, style)
-        for layer, color in colors.items():
-            if shown.layer.eq(layer).any():
-                entries[label(layer, style)] = Patch(color=color)
-        for i, pii in enumerate(piis):
-            entries[label(pii, style)] = Line2D(
-                [], [], linestyle="none", marker=MARKERS[i], color=INK, markersize=style.marker_size
-            )
+    back = shown[shown.layer.eq(REFERENCE)]
+    for i, pii in enumerate(pii_order(shown.pii_type)):
+        marks = back[back.pii_type.eq(pii)]
+        # Open and a size larger, behind: a treatment that moved nothing sits inside its own reference ring.
+        ax.plot(marks.detection_pct, marks.gain, MARKERS[i], linestyle="none", markersize=style.marker_size + 1.5,
+                markerfacecolor="none", markeredgecolor=REFERENCE_COLOR, markeredgewidth=0.9, zorder=1)  # fmt: skip
+        front = shown[shown.pii_type.eq(pii) & shown.layer.eq(TREATMENT)]
+        if not front.empty:
+            entries[label(pii, style)] = _marks(ax, front, bars, MARKERS[i], style.colors.get(pii, COLORS[i]), style)
+    if back.empty:
+        title = "PII Type:"
     else:
-        back = shown[shown.layer.eq(REFERENCE)]
-        for i, pii in enumerate(piis):
-            marks = back[back.pii_type.eq(pii)]
-            # Open and a size larger, behind: a treatment that moved nothing sits inside its own reference ring.
-            ax.plot(marks.detection_pct, marks.gain, MARKERS[i], linestyle="none", markersize=style.marker_size + 1.5,
-                    markerfacecolor="none", markeredgecolor=REFERENCE_COLOR, markeredgewidth=0.9, zorder=1)  # fmt: skip
-            front = shown[shown.pii_type.eq(pii) & shown.layer.eq(TREATMENT)]
-            if not front.empty:
-                entries[label(pii, style)] = _marks(ax, front, bars, MARKERS[i], style.colors.get(pii, COLORS[i]), style)
-        if back.empty:
-            title = "PII Type:"
-        else:
-            entries[label(REFERENCE, style)] = Line2D(
-                [], [], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor=REFERENCE_COLOR,
-                markeredgewidth=0.9, markersize=style.marker_size + 1.5,
-            )  # fmt: skip
+        entries[label(REFERENCE, style)] = Line2D(
+            [], [], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor=REFERENCE_COLOR,
+            markeredgewidth=0.9, markersize=style.marker_size + 1.5,
+        )  # fmt: skip
     # Last, after the series: the level they are read against.
     entries[label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
     ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=_detection_limits(shown.detection_pct))
@@ -195,124 +168,6 @@ def attack(ax, scores, style, *, ylabel, error_scale=ERROR_SCALE):
     if style.legend:
         legend(ax, entries, style)
     return entries
-
-
-def bar_rows(totals, style, *, error_scale=ERROR_SCALE):
-    """The bars ``totals`` draws: one row per pair and layer with its pair's name, its layer's name and the value.
-
-    ``totals`` has one row per layer and strategy with ``gain`` (and ``gain_sd``
-    when it has a spread over draws); the two layers pair by their order, and a
-    pair is named by its treatment. The reference comes first: it is the arm
-    the treatment is read against. ``spread`` is ``error_scale`` SDs, or N/A.
-    """
-    treatment = totals[totals.layer.eq(TREATMENT)].reset_index(drop=True)
-    reference = totals[totals.layer.eq(REFERENCE)].reset_index(drop=True)
-    if not reference.empty and len(reference) != len(treatment):
-        raise DataError("Bars pair the reference strategies with the treatment's, so their counts must match")
-    pairs = [label(name, style) for name in treatment.strategy]
-    return pd.concat(
-        [
-            pd.DataFrame({
-                "pair": pairs, "layer": layer, "column": label(layer, style), "gain": rows.gain.to_numpy(),
-                "spread": error_scale * rows.gain_sd.to_numpy() if "gain_sd" in rows and error_scale else np.nan,
-            })  # fmt: skip
-            for layer, rows in ((REFERENCE, reference), (TREATMENT, treatment))
-            if not rows.empty
-        ],
-        ignore_index=True,
-    )
-
-
-def bars(ax, totals, style, *, ylabel, error_scale=ERROR_SCALE):
-    """Draw the bars of ``bar_rows`` side by side per pair."""
-    rows = bar_rows(totals, style, error_scale=error_scale)
-    pairs = list(dict.fromkeys(rows.pair))
-    columns = list(dict.fromkeys(rows.layer))
-    width = 0.8 / len(columns)
-    x = np.arange(len(pairs))
-    entries = {}
-    for i, layer in enumerate(columns):
-        bar = rows[rows.layer.eq(layer)]
-        spread = None if bar.spread.isna().all() else bar.spread
-        entries[bar.column.iloc[0]] = ax.bar(
-            x + (i - (len(columns) - 1) / 2) * width, bar.gain, width, yerr=spread,
-            color=style.colors.get(layer, LAYER_COLORS[layer]), capsize=2, error_kw={"linewidth": 0.8}, zorder=2,
-        )  # fmt: skip
-    ax.axhline(1.0, zorder=3, **BASELINE_LINE)
-    entries[label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
-    # A long name breaks onto a second line rather than into its neighbour's.
-    ax.set_xticks(x, [textwrap.fill(pair, 10) if len(pair) > 13 else pair for pair in pairs])
-    ax.set(ylabel=ylabel, ylim=(0, None))
-    ax.grid(axis="y")
-    ax.set_axisbelow(True)
-    if style.legend == "inside":
-        ax.legend(list(entries.values()), list(entries), loc="upper right", frameon=False,
-                  ncol=style.legend_columns or 1)  # fmt: skip
-    elif style.legend:
-        figure_legend(ax.figure, entries, columns=style.legend_columns)
-    return entries
-
-
-# A gain moving less than this against its reference is drawn level.
-LEVEL = 0.06
-# Up and down are a vertical arrow tilted 25 degrees to the right, steeper than 45 and narrower.
-ARROWS = {
-    "up": r"\textcolor{red!80!black}{\rotatebox[origin=c]{-25}{$\uparrow$}}",
-    "down": r"\textcolor{green!50!black}{\rotatebox[origin=c]{25}{$\downarrow$}}",
-    "level": r"\textcolor{gray}{$\rightarrow$}",
-}
-
-
-def tex_table(panels, *, label):
-    """A booktabs wrap table (``wrapfig``) of bar panels: a row per pair, a column group per panel, a column per layer.
-
-    ``panels`` is (title, rows) per panel, rows as ``bar_rows`` gives them; the
-    spread is not printed. Every column after a group's first (the reference)
-    carries an arrow against the reference: grey and level within ``LEVEL``,
-    red up or green down otherwise. The caption is left to the paper; the
-    preamble needs ``wrapfig``, ``booktabs``, ``graphicx`` and ``xcolor``.
-    """
-    groups = [(title, list(dict.fromkeys(rows.column))) for title, rows in panels]
-    pairs = list(dict.fromkeys(panels[0][1].pair))
-    header = " & ".join(rf"\multicolumn{{{len(columns)}}}{{c}}{{{title}}}" for title, columns in groups)
-    rules, start = [], 2
-    for _, columns in groups:
-        rules.append(rf"\cmidrule(lr){{{start}-{start + len(columns) - 1}}}")
-        start += len(columns)
-    lines = [
-        r"\begin{wraptable}{r}{0.5\textwidth}",
-        r"\centering",
-        r"\small",
-        r"\setlength{\tabcolsep}{4pt}",
-        r"\caption{}",
-        rf"\label{{tab:{label}}}",
-        # Scaled to the wrap width: the header and scrubber names run slightly past half a text width.
-        r"\resizebox{\linewidth}{!}{%",
-        r"\begin{tabular}{l" + "".join("c" * len(columns) for _, columns in groups) + "}",
-        r"\toprule",
-        rf" & {header} \\",
-        "".join(rules),
-        "Scrubber & " + " & ".join(column for _, columns in groups for column in columns) + r" \\",
-        r"\midrule",
-    ]
-    for pair in pairs:
-        cells = []
-        for (_, rows), (_, columns) in zip(panels, groups):
-            reference = None
-            for column in columns:
-                (row,) = rows[rows.pair.eq(pair) & rows.column.eq(column)].itertuples()
-                arrow = "" if reference is None else rf"\,{_arrow(reference, row)}"
-                cells.append(f"${row.gain:.2f}${arrow}")
-                reference = reference or row
-        lines.append(f"{pair} & " + " & ".join(cells) + r" \\")
-    lines += [r"\bottomrule", r"\end{tabular}}", r"\end{wraptable}", ""]
-    return "\n".join(lines)
-
-
-def _arrow(reference, row):
-    """The direction of ``row`` against ``reference``: level within ``LEVEL``, tilted otherwise."""
-    gap = row.gain - reference.gain
-    return ARROWS["level" if abs(gap) <= LEVEL else "up" if gap > 0 else "down"]
 
 
 def legend(ax, entries, style, title=None):

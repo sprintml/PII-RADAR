@@ -1,12 +1,9 @@
-# Run: python -m src.edit_regen.visualization --family gemma_informia [--watch]
-# The InforMIA leakage gain on nemotron_short with Gemma3 1B as the target
-# model (gemma_nemotron) instead of the OLMo2 1B of informia_paper.yaml.
-# Read from plot_data/informia, at the nemotron rates of mia_detection.yaml.
+# The InforMIA panels with Gemma3 1B as the target model (gemma_nemotron) instead of
+# informia.yaml's OLMo2 1B, on the same nemotron_short documents and detection rates.
 version: 1
 reader: mia
 data_root: plot_data/informia
 shared:
-  formats: [png, pdf]
   metric: TPR@5%FPR
   error_scale: 1.96
   csv: gemma_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
@@ -20,9 +17,7 @@ visuals:
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {width_pt: 220, height_in: 2.0, label_size: 12, legend: inside, legend_columns: 1}
 
-  # One point per method, its leakage gain averaged over every PII type, PII-RADAR
-  # the red star, an arrow down to it from its masked twin, the others in a legend
-  # on the right; the left panel of combined_gemma_olmo7b_informia_ours_gain.
+  # informia_ours_gain on Gemma3 1B; the left panel of combined_gemma_olmo7b_informia_ours_gain.
   gemma_informia_ours_gain:
     kind: method_gain
     strategies: [regen_new_better, regen_new_better_masked, openpipe, piiranha, presidio,
@@ -49,7 +44,7 @@ visuals:
   # Every scrubber's leakage gain per PII type on OLMo2 1B (x, nemotron_short) against
   # Gemma3 1B (y, gemma_nemotron), around y = x, with both correlations: how far the
   # gain belongs to the scrubber rather than to the target model. The nine methods
-  # every agreement panel shares; regen_lora_2x, an earlier ReGen, is left out.
+  # every agreement panel shares; a panel of combined_informia_gain_agreement.
   gemma_informia_olmo1b_gain_agreement:
     kind: agreement
     csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv

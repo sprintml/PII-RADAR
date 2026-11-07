@@ -6,9 +6,9 @@
 # rate here says. The measurements themselves stay as recorded.
 #
 # The corpus comes first because a scrubber removes a different share of each
-# corpus, and the same scrubber runs on both. An attack joins its rate by the
+# corpus, and the same scrubber runs on each. An attack joins its rate by the
 # corpus its models were trained on, which is the prefix the producer puts on
-# every model name, so the two tables below cannot cross.
+# every model name, so the tables below cannot cross.
 version: 1
 sources:
   nemotron: per-type FNRs over the nemotron corpus, supplied 2026-09-22, recorded here as 1 - FNR
@@ -22,13 +22,6 @@ sources:
   nemotron regen_ip_gurom, regen_final, regen_new_better: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
     of scenario0's member values still in the scrubbed training text (pii_in_training of its
     extraction dump; regen_final and regen_new_better have none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
-  privasis tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
-  privasis rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
-  privasis name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
-  benchmark_stories: 1 - FNR of the `all` rows of fnr_tpr_by_kind.csv in pii_masker's MIA set
-    /storage4/scronion/data/mia/benchmarks (built 2026-10-13), the 28,222 documents of all three
-    benchmarks; a partly kept value counts as missed. presidio is presidio_t07, privasis and
-    privasis_cleaner_4b are the cleaners' _replace arms
   nemotron_gpt, nemotron_claude, nemotron_qwen: the nemotron documents whose story template GPT,
     Claude or Qwen wrote (lines 1-10233, 10234-20709, 20710-22771 of
     /storage4/multimodal_memorization/ReGen/all_stories.txt), counted 2026-11-07 from the
@@ -121,125 +114,6 @@ rates:
       regen_ip_gurom: 1.0
       regen_final: 1.0
       regen_new_better: 1.0
-  # Kept for the random-replacement visual, whose run is the privasis corpus:
-  # replacement masks the same share the scrubber selected, so it reads the
-  # scrubber's rate.
-  privasis:
-    credit_card|number:
-      scenario0: 0.0
-      openpipe: 0.33
-      piiranha: 0.88
-      presidio: 0.87
-      privacy_filter: 0.66
-      privasis: 0.95
-      openpipe_regen: 0.3327739998233684
-      anonymizer_4b: 0.8893402808442992
-      regen: 1.0
-      regen_text: 1.0
-    email:
-      scenario0: 0.0
-      openpipe: 0.96
-      piiranha: 0.99
-      presidio: 1.0
-      privacy_filter: 0.99
-      privasis: 0.98
-      openpipe_regen: 0.9644087256027555
-      anonymizer_4b: 0.9770820453943301
-      regen: 0.9999558420913186
-      regen_text: 0.9732844652477258
-    public_ipv4:
-      scenario0: 0.0
-      openpipe: 0.86
-      piiranha: 0.91
-      presidio: 1.0
-      privacy_filter: 0.49
-      privasis: 0.49
-      openpipe_regen: 0.8619623774618034
-      anonymizer_4b: 0.8450057405281286
-      regen: 0.9066060231387442
-      regen_text: 0.994436103506138
-    phone_number:
-      scenario0: 0.0
-      openpipe: 0.69
-      piiranha: 0.9
-      presidio: 0.71
-      privacy_filter: 0.7
-      privasis: 0.86
-      openpipe_regen: 0.6931025346639583
-      anonymizer_4b: 0.9102711295593041
-      regen: 0.9906826812682151
-      regen_text: 0.994038682328005
-    # Supplied as FNRs and recorded as 1 - FNR. privasis takes the
-    # privasis_cleaner measurement, which is the same cleaner under the
-    # producer's second spelling. The presidio name rate is the presidio_t07
-    # measurement (FNR 0.07419), a different threshold from this corpus's other
-    # presidio rates.
-    name:
-      scenario0: 0.0
-      openpipe: 0.98834
-      piiranha: 0.9694
-      presidio: 0.92581
-      privacy_filter: 0.7196
-      privasis: 0.90471
-      openpipe_regen: 0.98847
-      anonymizer_4b: 0.99837
-      regen: 0.9898878389119491
-      regen_text: 0.99934
-  # The PII benchmark documents (pii-masking-300k validation, nemotron_test,
-  # redact_full) as released by each system, the corpus of the benchmark_short
-  # models. Unlike the two above it is not floored: regen_new_better leaves less
-  # than 1% of public_ipv4, so the reader's 1% FNR floor caps that one rate.
-  benchmark_stories:
-    credit_card|number:
-      scenario0: 0.0
-      presidio: 0.2814
-      piiranha: 0.975
-      privacy_filter: 0.8735
-      openpipe_regen: 0.6369
-      privasis: 0.6662
-      privasis_cleaner_4b: 0.8867
-      anonymizer_4b: 0.9575
-      regen_new_better: 0.9816
-    email:
-      scenario0: 0.0
-      presidio: 0.9925
-      piiranha: 0.7055
-      privacy_filter: 0.9739
-      openpipe_regen: 0.9726
-      privasis: 0.9505
-      privasis_cleaner_4b: 0.931
-      anonymizer_4b: 0.9035
-      regen_new_better: 0.9565
-    public_ipv4:
-      scenario0: 0.0
-      presidio: 0.6665
-      piiranha: 0.5227
-      privacy_filter: 0.9693
-      openpipe_regen: 0.9839
-      privasis: 0.685
-      privasis_cleaner_4b: 0.4942
-      anonymizer_4b: 0.9313
-      regen_new_better: 0.9974
-    phone_number:
-      scenario0: 0.0
-      presidio: 0.4323
-      piiranha: 0.803
-      privacy_filter: 0.8966
-      openpipe_regen: 0.9172
-      privasis: 0.8005
-      privasis_cleaner_4b: 0.8531
-      anonymizer_4b: 0.9426
-      regen_new_better: 0.9868
-    name:
-      scenario0: 0.0
-      presidio: 0.726
-      piiranha: 0.8594
-      privacy_filter: 0.9516
-      openpipe_regen: 0.9688
-      privasis: 0.8978
-      privasis_cleaner_4b: 0.8982
-      anonymizer_4b: 0.952
-      regen_new_better: 0.9782
   # The nemotron corpus split by the LLM that wrote each story template; see `sources`.
   nemotron_gpt:
     credit_card|number:

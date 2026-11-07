@@ -1,68 +1,69 @@
-# Visualization: paper figures
+# Visualization: the paper's figures
 
 CPU-only figures from evaluation outputs. Nothing here loads a checkpoint,
-tokenizer, training cache, GPU or W&B session. A visual is a PNG and a PDF, and a
-figure of bars can also write its values as a LaTeX table (`formats: [tex]`).
+tokenizer, training cache, GPU or W&B session. Every figure the paper includes
+is rendered, under the file name the paper includes it by, as a PNG and a PDF.
 
 ```bash
 uv sync --frozen --extra plots
-python -m src.edit_regen.visualization --list-visuals
-python -m src.edit_regen.visualization                                   # every visual of every family
-python -m src.edit_regen.visualization --family informia --watch         # one family, rerendered on save
-python -m src.edit_regen.visualization --visual combined_informia_extraction_joint --formats pdf
+python -m src.edit_regen.visualization                                  # every figure -> plots_out/paper/<name>.{png,pdf}
+python -m src.edit_regen.visualization --visual missed_tpr --watch      # one figure, rerendered on save
+python -m src.edit_regen.visualization --visual informia_ours_gain      # one panel on its own -> plots_out/paper/panels/
+python -m src.edit_regen.visualization --list-visuals                   # the figures, then every panel
 python -m pytest -q tests/test_visualization.py
 ```
 
-`--visual` and `--family` take several names. `--watch` keeps the data warm and
-rerenders the selection whenever its recipe or one of its input files changes
-(checked every 0.2 s); an invalid YAML save keeps the last preview. `--recipe`
-renders a recipe file outside `config/visualization`, `--data-root` reads one
-family's data from another directory, `--output` writes everything to one
-directory, and `--formats` and `--dpi` override the recipes. Restart after
-editing Python code.
+`--visual` takes several names, figures or panels. `--watch` keeps the data warm
+and rerenders the selection whenever a recipe or one of its input files changes
+(checked every 0.2 s); an invalid YAML save keeps the last preview. `--output`
+writes everything to one directory, `--dpi` sets the PNGs' resolution, and
+`--config` reads the recipes from another directory. Restart after editing
+Python code.
 
-## Families and recipes
+## Figures and panels
 
-A family is a recipe file, `config/visualization/<family>_paper.yaml`, written
-to `plots_out/paper/<family>`. There is no registry besides those files:
-adding a figure is adding an entry, adding a family is adding a file.
+`config/visualization/figures.yaml` lists the paper's figures. A figure is one
+panel drawn as it stands (`panel`), or a row of panels under one legend
+(`panels`), each drawn from its own entry with its own y scale; `titles` names
+the panels, `sharey` puts them on one y scale, and `style` sizes the row, with
+the legend above it or, with `legend: right`, beside it.
+
+The panels are entries of `config/visualization/panels/<family>.yaml`, one file
+per data source and target model:
 
 ```yaml
 version: 1
-reader: mia                   # mia (RMIA and InforMIA CSVs), extraction (parquet dumps) or combined
-data_root: plot_data/informia # paths in the visuals are relative to it; a live symlink into the producer
-shared:                       # every visual's defaults; one only another kind takes is ignored
+reader: mia                   # the module that reads and draws it: mia, extraction or benchmark
+data_root: plot_data/informia # paths below are relative to it; a live symlink into the producer
+shared:                       # every panel's defaults; one only another kind takes is ignored
   metric: TPR@5%FPR
   style: {width_pt: 220, legend: inside}
 visuals:
-  informia_joint_detection_relation:   # named <family>_...
+  informia_joint_detection_relation:
     csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
     strategies: [openpipe, piiranha, presidio]
 ```
 
-| Families | Reader | Data |
+| Panels | Reader | Data |
 | --- | --- | --- |
-| `mia` | `mia` | RMIA CSVs under `plot_data/mia` |
-| `informia`, `benchmark_informia`, `gemma_informia`, `olmo7b_informia`, `olmo_privasis_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`, one run (target model, corpus or split) per family |
-| `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`; `story_source_extraction` reads its `nemotron_by_source` split, one corpus per LLM that wrote the story template |
-| `combined` | `combined` | a row of other families' visuals, each from its own recipe entry |
+| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, and OLMo2 1B split by the LLM that wrote the story template |
+| `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`, whole and split by story source |
+| `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 
-Every visual's options are its entry over `shared`. `kind` picks what is drawn
+Every panel's options are its entry over `shared`. `kind` picks what is drawn
 (`relation` by default); every other option goes to whichever of the kind's
 data and drawing functions names it, and an option no kind takes is an error.
-`formats`, `style` and (for bars) `tex_label` are recognized everywhere.
-`--list-visuals` lists every visual; the comment above each recipe entry says
-what it shows.
+`style` and `ylabel` are recognized everywhere.
 
 | `kind` | Readers | Draws |
 | --- | --- | --- |
-| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer read against it |
-| `bars` | mia, extraction | the gain over every PII type, one bar per strategy and layer, pairs by position; also a table |
+| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer behind it in open grey |
 | `attack` | mia, extraction | one `half` of the gain itself (`unscrubbed` or `scrubbed`) on a log-FNR axis labelled as detection |
-| `exposure` | mia, extraction | one point per method: the share of all PII the attack reaches, `highlight` a red star |
-| `method_gain` | mia | one point per method: its gain over every PII type |
 | `agreement` | mia | `csv`'s gain against `reference_csv`'s, one point per scrubber and PII type, around y = x |
-| (row) | combined | `panels` side by side under one legend; `titles`, `sharey` |
+| `method_gain` | mia, extraction | one point per method: its gain over every PII type, `highlight` a red star, `arrow_from` an arrow to it |
+| `method_score` | mia | one point per method: its scrubbed models' attack on the PII it missed, against the unscrubbed level |
+| `cost_frontier` | benchmark | throughput against a detection score, the prior methods' Pareto frontier shaded |
+| `replacement_shape` | benchmark | per rewriter, its replacements' outcomes beside the share its ten commonest values take (a figure of its own) |
 
 ## Module map
 
@@ -70,38 +71,30 @@ what it shows.
 | --- | --- |
 | `data.py` | `DataError`, the strategy/corpus/layer vocabulary, detection rates, `LiveFiles` (every reader's base) |
 | `style.py` | palette, markers, names (`label`), `PaperStyle` with its `rc()` and `figure()` |
-| `panels.py` | the drawers `relation`, `agreement`, `attack`, `bars` (+ `tex_table`), and the legends |
-| `exposure.py` | the per-method panel (`exposure`, `method_gain`): its data and its broken axis |
+| `panels.py` | the drawers `relation`, `agreement`, `attack`, and the legends |
+| `methods.py` | the per-method panel (`method_gain`, `method_score`) and the method legend the cost frontier shares |
 | `paper.py` | `Family` (a recipe), `families`, `visual_index`, `Kind` and `plot_kind`, `PaperPlot` |
-| `mia.py`, `extraction.py` | a `Reader`, its data functions, `KINDS` and `plot` |
-| `combined.py` | a `Reader` over the panels' families and `plot` |
+| `mia.py`, `extraction.py`, `benchmark.py` | a `Reader`, its data functions, `KINDS` and `plot` |
+| `combined.py` | the figures: a panel as it stands, or a row of panels |
 | `__main__.py` | the CLI and the watch loop |
 
 A data function (`mia.points`, `extraction.totals`, ...) returns the exact
-frame a visual draws, with the counts behind each value. `plot(data, **options)`
+frame a panel draws, with the counts behind each value. `plot(data, **options)`
 returns a `PaperPlot` holding the figure, that frame and the legend entries,
 and writes nothing until `.save`; `plot(..., ax=...)` draws into a given panel,
-which is how `combined` builds a row. Readers that share a data directory share
-one warm cache.
+which is how a row is built. Readers that share a data directory share one warm
+cache.
 
-## The figure
+## The quantities
 
 Every relation relates the **PII detection rate** (x) to a **gain** over the
 unscrubbed models (y). Rates are the recorded TPRs of `mia_detection.yaml`,
 keyed by corpus, PII type and scrubber; the corpus is the prefix of the
 producer's model name (MIA) or the dump's `dataset` (extraction). Every rate is
 floored at a 1% FNR. A masked twin (`*_masked`) reads its rewriter's rate, and
-`privasis_cleaner` is folded onto `privasis`. The x axis spans the drawn rates
-with a margin rather than starting at zero.
-
-Gain 1.0 is the unscrubbed level, drawn dashed and named "No scrubbing"; the
-unscrubbed `scenario0` arm is every gain's denominator and is not drawn.
-`exclude` (MIA) maps a strategy to the PII types whose points are left out, for
-a cell that measures something other than a miss. `style.color_by: series`
-(default) colours the PII types and draws the reference behind in open grey,
-one legend entry under `style.labels.reference`; `color_by: layer` colours the
-two layers (`style.colors`/`labels` keyed `treatment` and `reference`) and
-tells the PII types apart by marker shape.
+`privasis_cleaner` is folded onto `privasis`. Gain 1.0 is the unscrubbed level,
+drawn dashed and named "No scrubbing"; the unscrubbed `scenario0` arm is every
+gain's denominator and is not drawn.
 
 **MIA leakage gain** is the attack on a treatment's own models over the attack
 on the same leftover PII in the unscrubbed models, from the
@@ -116,23 +109,17 @@ model hands back verbatim over the share the unscrubbed model hands back of the
 same values, matched value by value, at one `epoch`; a cell needs `min_targets`
 prompted targets and one unscrubbed hit. Single runs, so no error bars.
 
-Bars (`kind: bars`) average both halves over the PII types before dividing.
-
-**Exposure** is per PII type the FNR times the scrubbed half of the attack
-panel, averaged over the types. The `highlight` is a red star, the others
-filled circles (masking) or diamonds (rewriting) in `exposure.METHOD_COLORS`.
-`names: all | highlight | [methods]` names methods beside their points, the
-rest in the legend under Masking and Rewriting; `places` sets a name's offset
-`[dx, dy, align(, leader)]`. x starts at `detection_from` (70); y is linear to
-1% and log above, with the unscrubbed level past a break in the axis.
-`frontier_without` draws the prior-work Pareto frontier without the listed
-methods; `arrow_from` an arrow from that method to the star, labelled by their
-ratio, `arrow_label_at` of the way up.
+A **method's gain** (`method_gain`) averages both halves over the PII types
+before dividing; its detection rate is the mean over the same types. x starts at
+70%; the other methods are filled circles (masking) or diamonds (rewriting) in
+`methods.METHOD_COLORS`, named in the legend under Masking and Rewriting unless
+`names` lists them (`all`, `highlight` or a list); `places` sets a name's offset
+`[dx, dy, align(, leader)]`.
 
 `PaperStyle`: `width_pt` (230 one column, 480 two), `height_in`, `font_size`
 (labels and legend one point smaller, ticks two), `label_size`, `legend_size`,
 `marker_size`, `linewidth`, `dpi`, `legend` (`true` above, `inside`, `right`,
-`false`), `legend_columns`, `yscale`, `color_by`, `colors`, `labels` (over the
-defaults, which name every `regen_*` revision "PII-RADAR"). Native widths are
-kept on export and PDF fonts are embedded; use `\columnwidth` for one-column
-and `\textwidth` for two-column figures.
+`false`), `legend_columns`, `yscale`, `colors`, `labels` (over the defaults,
+which name every `regen_*` revision "PII-RADAR"). Native widths are kept on
+export and PDF fonts are embedded; use `\columnwidth` for one-column and
+`\textwidth` for two-column figures.

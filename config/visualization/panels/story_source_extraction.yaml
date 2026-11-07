@@ -1,4 +1,4 @@
-# Run: python -m src.edit_regen.visualization --family story_source_extraction [--watch]
+# Preview: python -m src.edit_regen.visualization --visual story_source_extraction_gpt_joint_gain_relation --watch
 # extraction_joint_gain_relation (OLMo2 1B, nemotron) split by the LLM that wrote
 # each document's story template: the same runs, restricted to the users whose
 # story GPT, Claude or Qwen wrote, as story_source_informia does for InforMIA.
@@ -9,7 +9,6 @@ version: 1
 reader: extraction
 data_root: plot_data/extraction
 shared:
-  formats: [png, pdf]
   epoch: 20
   style:
     width_pt: 240

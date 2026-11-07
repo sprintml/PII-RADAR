@@ -1,0 +1,39 @@
+# The scrubbers' own benchmark, from the frames pii_masker's notebooks export
+# (notebooks/benchmark_eval.ipynb and benchmark_shape_eval.ipynb in Bartek's repo).
+# Paths are relative to plot_data/benchmark, a symlink to pii_masker's out/.
+version: 1
+reader: benchmark
+data_root: plot_data/benchmark
+shared:
+  highlight: regen_new_better
+
+visuals:
+  # Throughput against token recall, one point per method, PII-RADAR the red star;
+  # the staircase is the prior methods' Pareto frontier, the grey region under it
+  # everything they dominate. The figure cost_frontier_token_recall.
+  benchmark_cost_frontier:
+    kind: cost_frontier
+    csv: cost_frontier_own_evidence_0.95/cost_frontier_points.csv
+    metric: token_recall
+    ylabel: Token Recall
+    style:
+      width_pt: 340
+      height_in: 2.3
+      font_size: 8
+      label_size: 11
+      legend_size: 8
+      legend: right
+      marker_size: 7
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B}
+
+  # What each rewriter puts in place of a span: valid, invalid or placeholder PII
+  # (left), and the share of its replacements its ten most common values take
+  # (right); the PII-RADAR row shaded across both. The figure alt_merged.
+  benchmark_replacement_shape:
+    kind: replacement_shape
+    outcomes: surrogate_outcomes/replacement_outcomes_pooled.csv
+    ranks: value_ranks_verifiable/value_ranks.csv
+    style:
+      width_pt: 480
+      height_in: 2.065
+      font_size: 9

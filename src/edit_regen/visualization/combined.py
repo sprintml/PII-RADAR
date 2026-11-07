@@ -1,8 +1,9 @@
-"""Figures whose panels are other families' visuals, drawn side by side under one legend.
+"""The paper's figures: one panel as it stands, or a row of panels under one legend.
 
-Each panel is drawn by its own family's ``plot`` from its own recipe entry into
-one panel of a shared figure, so a panel is exactly its stand-alone figure with
-the legend lifted out and merged with its neighbours' beside or above the row.
+Each panel is drawn by its own family's ``plot`` from its own recipe entry; in
+a row, into one panel of a shared figure, so a panel is exactly its stand-alone
+figure with the legend lifted out and merged with its neighbours' beside or
+above the row.
 """
 
 from __future__ import annotations
@@ -35,26 +36,34 @@ class Reader:
         )
 
 
-def plot(data, *, style=None, panels, titles=None, sharey=False):
-    """``panels`` side by side, each from its own recipe entry, under one shared legend.
+def plot(data, *, style=None, panel=None, panels=None, titles=None, sharey=False):
+    """``panel`` drawn as it stands, or ``panels`` side by side, each from its own recipe entry, under one legend.
 
     ``titles`` names each panel above it, for panels that read one quantity on
     different runs. ``sharey`` puts every panel on the union of their y limits,
     for panels that read one quantity; by default each keeps its own. The legend
     sits above the row, or in a column beside it with ``style.legend: right``.
+    A single ``panel`` keeps its own style and legend, at the figure's resolution.
     """
+    if (panel is None) == (panels is None):
+        raise ValueError("A figure is one panel or a row of panels")
+    index = visual_index()
+    if unknown := [name for name in panels or [panel] if name not in index]:
+        raise ValueError(f"Unknown panels {unknown}; see --list-visuals")
+    if panel is not None:
+        family = index[panel]
+        options, own = family.options(panel)
+        own = replace(own, dpi=style.dpi) if style else own
+        return family.module().plot(data.part(family), style=own, **options)
     style = style or PaperStyle(width_pt=760, height_in=2.5, label_size=12)
     if titles is not None and len(titles) != len(panels):
         raise ValueError("titles must name every panel")
-    index = visual_index()
-    if unknown := [name for name in panels if name not in index]:
-        raise ValueError(f"Unknown panels {unknown}; see --list-visuals")
-    entries, frames, table = {}, [], []
+    entries, frames = {}, []
     with style.rc():
         fig, axes = style.figure(len(panels))
         for ax, name, title in zip(axes, panels, titles or [None] * len(panels)):
             family = index[name]
-            options, own, _ = family.options(name)
+            options, own = family.options(name)
             part = family.module().plot(data.part(family), style=replace(own, legend=False), ax=ax, **options)
             if title:
                 # At the panel's own axis-label size, which its recipe sets: a title is read with them.
@@ -62,7 +71,6 @@ def plot(data, *, style=None, panels, titles=None, sharey=False):
             for text, handle in part.legend.items():
                 entries.setdefault(text, handle)
             frames.append(part.data.assign(panel=name))
-            table.extend(part.table)
         if sharey:
             lows, highs = zip(*(ax.get_ylim() for ax in axes))
             for ax in axes:
@@ -77,6 +85,4 @@ def plot(data, *, style=None, panels, titles=None, sharey=False):
             # At the axis labels' size: the row's legend is read at the distance they are.
             figure_legend(fig, entries, columns=style.legend_columns, fontsize=style.label_size or style.font_size - 1,
                           handlelength=1.2, handletextpad=0.3, columnspacing=0.9)  # fmt: skip
-    # A table only when every panel has one: a row of bar panels is also a table of their values.
-    table = table if len(table) == len(panels) else []
-    return PaperPlot(fig, axes, pd.concat(frames, ignore_index=True), entries, style, table)
+    return PaperPlot(fig, axes, pd.concat(frames, ignore_index=True), entries, style)

@@ -17,7 +17,7 @@ import io
 import numpy as np
 import pandas as pd
 
-from . import exposure, panels
+from . import methods, panels
 from .data import (
     BASELINE_STRATEGY,
     HALVES,
@@ -160,18 +160,17 @@ def points(data, *, runs, reference_runs=(), strategies="all", epoch=EPOCH, pii_
     return with_detection(pd.concat([treatment, reference], ignore_index=True), data.detection())
 
 
-def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
-    """One row per layer and run, in run order: the gain of the extraction rate averaged over every PII type.
+def totals(data, *, runs, epoch=EPOCH, pii_types=PII_ORDER):
+    """One row per run, in run order: the gain of the extraction rate averaged over every PII type.
 
     Per type, the rate is the share of the survivors the model hands back and the
     unscrubbed rate the share its model hands back of those same values; both
-    average over the types before dividing, as the MIA bars do. The unscrubbed
-    run is the denominator and has no row; ``runs`` pair with ``reference_runs``
-    by position.
+    average over the types before dividing, as the MIA totals do. The unscrubbed
+    run is the denominator and has no row.
     """
-    frame, corpus, verbatim = _load(data, runs, reference_runs, epoch=epoch, pii_types=pii_types)
+    frame, corpus, verbatim = _load(data, runs, (), epoch=epoch, pii_types=pii_types)
     rows = []
-    for run in [*runs, *reference_runs]:
+    for run in runs:
         records = frame[frame.run.eq(run)]
         if records.scrubber.iloc[0] == BASELINE_STRATEGY:
             continue
@@ -183,7 +182,7 @@ def totals(data, *, runs, reference_runs=(), epoch=EPOCH, pii_types=PII_ORDER):
             rates.append((own.mean(), unscrubbed.mean()))
         own, unscrubbed = np.mean(rates, axis=0)
         rows.append({
-            "corpus": corpus, "layer": records.layer.iloc[0], "strategy": records.scrubber.iloc[0],
+            "corpus": corpus, "strategy": records.scrubber.iloc[0],
             "rate_pct": 100 * own, "baseline_pct": 100 * unscrubbed,
             "gain": own / unscrubbed if unscrubbed > 0 else np.nan,
         })  # fmt: skip
@@ -210,20 +209,23 @@ def attacks(data, *, runs, half, epoch=EPOCH, pii_types=PII_ORDER, min_targets=M
     return with_detection(pd.DataFrame(rows), data.detection())
 
 
-def exposures(data, *, runs, epoch=EPOCH, pii_types=PII_ORDER, min_targets=MIN_TARGETS):
-    """One row per method: the share of all its PII its model hands back verbatim (``exposure.exposures``)."""
-    return exposure.exposures(attacks(data, runs=runs, half="scrubbed", epoch=epoch, pii_types=pii_types,
-                                      min_targets=min_targets))  # fmt: skip
+def method_gains(data, *, runs, epoch=EPOCH, pii_types=PII_ORDER):
+    """One row per method: its detection rate averaged over the PII types and its gain of ``totals``.
+
+    Every survivor counts towards the detection rate's types, however few were prompted.
+    """
+    scores = attacks(data, runs=runs, half="scrubbed", epoch=epoch, pii_types=pii_types, min_targets=0)
+    gains = totals(data, runs=runs, epoch=epoch, pii_types=pii_types)[["strategy", "gain"]]
+    return methods.with_gains(methods.averages(scores), gains)
 
 
 KINDS = {
     "relation": Kind(points, panels.relation, "Extractability Gain"),
-    "bars": Kind(totals, panels.bars, "Extractability Gain", table=True),
     "attack": Kind(attacks, panels.attack, "Extraction on {half} (%)"),
-    "exposure": Kind(exposures, exposure.draw, "PII Extracted (%)"),
+    "method_gain": Kind(method_gains, methods.draw, "Extractability Gain", fixed={"value": "gain"}),
 }
 
 
 def plot(data, **options):
-    """One visual of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation."""
+    """One panel of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation."""
     return plot_kind(KINDS, data, **options)

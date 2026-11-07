@@ -27,7 +27,6 @@ PII_LABELS = {
     "name": "Name",
 }
 PII_ORDER = tuple(PII_LABELS)
-LAYER_COLORS = {TREATMENT: "#0072B2", REFERENCE: "#D55E00"}
 REFERENCE_COLOR = "0.6"
 # The unscrubbed level, drawn dashed wherever a figure has one.
 BASELINE_LINE = dict(color="0.55", linewidth=0.8, linestyle=(0, (4, 3)))
@@ -106,10 +105,7 @@ class PaperStyle:
     legend: bool | str = True  # True above the figure, "inside" in the panel's empty corner, "right" beside it
     legend_columns: int | None = None  # None: as many as fit on one row above, one column inside
     yscale: str = "linear"  # "log" for a ratio whose distances are multiplicative
-    # "series": one colour per PII type, a reference layer in open grey behind;
-    # "layer": one colour per layer, the PII types told apart by marker shape.
-    color_by: str = "series"
-    colors: dict = field(default_factory=dict)  # PII type, layer or method -> colour
+    colors: dict = field(default_factory=dict)  # PII type or method -> colour
     labels: dict = field(default_factory=dict)  # PII type, layer or strategy -> legend text
 
     def __post_init__(self):
@@ -122,8 +118,6 @@ class PaperStyle:
             raise ValueError("legend_columns must be a positive integer")
         if self.legend not in (True, False, "inside", "right"):
             raise ValueError('legend must be true, false, "inside" or "right"')
-        if self.color_by not in ("series", "layer"):
-            raise ValueError("color_by must be series or layer")
         if self.yscale not in ("linear", "log"):
             raise ValueError("yscale must be linear or log")
 

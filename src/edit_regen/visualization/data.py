@@ -31,7 +31,7 @@ MIN_FNR_PCT = 1.0
 # corpus a model trained on, which the producer puts first in every model name.
 # nemotron_{gpt,claude,qwen} are the nemotron corpus's documents whose story template
 # GPT, Claude or Qwen wrote: the same models, attacked and rated on that share alone.
-CORPORA = ("privasis", "nemotron", "benchmark_stories", "nemotron_gpt", "nemotron_claude", "nemotron_qwen")
+CORPORA = ("nemotron", "nemotron_gpt", "nemotron_claude", "nemotron_qwen")
 # A visual's two layers: the treatment drawn, and an optional reference read against it.
 TREATMENT, REFERENCE = "treatment", "reference"
 # The two halves of a gain: the unscrubbed models attacked on a scrubber's

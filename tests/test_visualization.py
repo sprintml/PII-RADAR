@@ -1,4 +1,4 @@
-"""The paper visuals: gain calculations, detection-rate joins, drawing, rendering and the watch loop."""
+"""The paper figures: gain calculations, detection-rate joins, drawing, rendering and the watch loop."""
 
 import json
 import signal
@@ -15,17 +15,16 @@ pd = pytest.importorskip("pandas")
 plt = pytest.importorskip("matplotlib.pyplot")
 pytest.importorskip("pyarrow")
 
-from src.edit_regen.visualization import combined, extraction, mia, panels, paper
+from src.edit_regen.visualization import benchmark, combined, extraction, mia, panels, paper
 from src.edit_regen.visualization.__main__ import main, parser, run
 from src.edit_regen.visualization.data import DataError, LiveFiles, parse_detection_rates
-from src.edit_regen.visualization.paper import Family, families, family_of
+from src.edit_regen.visualization.paper import Family, families
 from src.edit_regen.visualization.style import REFERENCE_COLOR, PaperStyle
 
 PII = ["email", "phone_number"]
 RATES = {
     "nemotron": {pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95, "anonymizer_4b": 1.0, "presidio": 0.5}
                  for pii, rate in zip(PII, (0.96, 0.69))},
-    "privasis": {pii: {"scenario0": 0.0, "openpipe": 0.33, "presidio": 0.8} for pii in PII},
 }  # fmt: skip
 
 
@@ -67,17 +66,27 @@ def _write_run(directory, name, frame, *, baseline, spelling):
 
 
 def _recipe(tmp_path, source, name, reader, recipe):
-    """A family ``name`` read by ``reader`` from ``source``, linked as ``live``, in the test's recipe directory."""
+    """A panel family ``name`` read by ``reader`` from ``source``, linked as ``live``, in the test's recipe directory,
+    beside a figures recipe of no figures."""
     root = tmp_path / f"{name}_data"
     root.mkdir()
     (root / "live").symlink_to(source, target_is_directory=True)
     detection = tmp_path / "detection.yaml"
     detection.write_text(yaml.safe_dump({"version": 1, "rates": RATES}))
-    path = tmp_path / "recipes" / f"{name}_paper.yaml"
-    path.parent.mkdir(exist_ok=True)
+    path = tmp_path / "recipes" / "panels" / f"{name}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
     header = dict(version=1, reader=reader, data_root=str(root), detection_rates=str(detection))
     path.write_text(yaml.safe_dump({**header, **recipe}))
-    return dict(root=root, detection=detection, recipe=path)
+    if not (tmp_path / "recipes" / paper.FIGURES).exists():
+        _figures(tmp_path / "recipes", {})
+    return dict(root=root, detection=detection, recipe=path, config=tmp_path / "recipes")
+
+
+def _figures(directory, figures):
+    path = directory / paper.FIGURES
+    path.write_text(yaml.safe_dump({"version": 1, "reader": "combined", "shared": {"style": {"dpi": 72}},
+                                    "visuals": figures}, sort_keys=False))  # fmt: skip
+    return path
 
 
 def _data(module, inputs):
@@ -108,21 +117,17 @@ def mia_inputs(tmp_path):
         baseline="nemotron_scenario0",
         spelling="nemotron_scenario0",
     )
-    # The older corpus spells the transfer CSV with the bare strategy.
-    _write_run(source, "privasis", _mia_rows(["privasis_scenario0", "privasis_openpipe"]),
-               baseline="privasis_scenario0", spelling="scenario0")  # fmt: skip
+    # An older run spells the transfer CSV with the bare strategy.
+    _write_run(source, "older", _mia_rows(["nemotron_scenario0", "nemotron_openpipe"]),
+               baseline="nemotron_scenario0", spelling="scenario0")  # fmt: skip
     drawn = ["openpipe", "privasis", "anonymizer_4b"]
     family = _recipe(tmp_path, source, "mia", "mia", {
-        "shared": {"formats": ["png"], "pii_types": PII, "style": {"width_pt": 300, "dpi": 72}},
+        "shared": {"pii_types": PII, "style": {"width_pt": 300, "dpi": 72}},
         "visuals": {
             "mia_joint_detection_relation": {"csv": "live/scrub_raw.csv", "strategies": drawn},
             "mia_joint_random_detection_relation": {
                 "csv": "live/scrub_raw.csv", "reference_csv": "live/random_raw.csv", "strategies": drawn,
                 "style": {"labels": {"reference": "Random Selection"}}},
-            "mia_masked_rewrite_detection_relation": {
-                "csv": "live/scrub_raw.csv", "reference_csv": "live/scrub_raw.csv",
-                "strategies": ["anonymizer_4b"], "reference_strategies": ["anonymizer_4b_masked"],
-                "style": {"color_by": "layer", "labels": {"treatment": "Rewrite", "reference": "Mask"}}},
         },
     })  # fmt: skip
     return dict(**family, source=source, output=tmp_path / "out", strategies=drawn)
@@ -136,7 +141,7 @@ def _mia_points(inputs, **options):
     ("nemotron_scenario0", ("nemotron", "scenario0")),
     ("olmo_nemotron_privacy_filter", ("nemotron", "privacy_filter")),
     ("nemotron_random_openpipe", ("nemotron", "openpipe")),
-    ("privasis_rewritten_random_anonymizer_4b", ("privasis", "anonymizer_4b")),
+    ("nemotron_rewritten_random_anonymizer_4b", ("nemotron", "anonymizer_4b")),
     ("nemotron_privasis_cleaner_masked", ("nemotron", "privasis_masked")),
     ("nemotron_gpt_privasis_cleaner_4b", ("nemotron_gpt", "privasis_cleaner_4b")),
     ("nemotron_qwen_scenario0", ("nemotron_qwen", "scenario0")),
@@ -184,22 +189,11 @@ def test_gain_is_the_mean_of_per_draw_ratios_at_the_recipes_metric(mia_inputs):
         _mia_points(mia_inputs, csv="live/scrub_raw.csv", strategies=["piiranha"])
 
 
-def test_excluded_cells_leave_only_their_own_points(mia_inputs):
-    options = dict(csv="live/scrub_raw.csv", strategies=mia_inputs["strategies"])
-    every = _mia_points(mia_inputs, **options).set_index(["strategy", "pii_type"]).index
-    kept = _mia_points(mia_inputs, **options, exclude={"anonymizer_4b": ["email"]})
-    assert set(every) - set(kept.set_index(["strategy", "pii_type"]).index) == {("anonymizer_4b", "email")}
-    # A typo would silently draw everything, so a cell that is never drawn is refused.
-    for typo in ({"piiranha": ["email"]}, {"anonymizer_4b": ["iban"]}):
-        with pytest.raises(ValueError, match="exclude names no drawn point"):
-            _mia_points(mia_inputs, **options, exclude=typo)
-
-
 def test_an_option_goes_to_the_function_that_takes_it_and_a_typo_is_refused(mia_inputs):
     data = _data(mia, mia_inputs)
     options = dict(csv="live/scrub_raw.csv", strategies=["anonymizer_4b", "privasis"], pii_types=PII)
     # A shared option only another kind takes is left out: a per-method panel has no error bars.
-    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", error_scale=1.96,
+    plot = mia.plot(data, kind="method_score", highlight="anonymizer_4b", error_scale=1.96,
                     style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
     assert set(plot.data.strategy) == {"scenario0", "anonymizer_4b", "privasis"}
     plot.close()
@@ -210,46 +204,17 @@ def test_an_option_goes_to_the_function_that_takes_it_and_a_typo_is_refused(mia_
         mia.plot(data, kind="pie", **options)
 
 
-def test_bars_divide_the_attack_averaged_over_pii_types_and_pair_the_layers(mia_inputs):
+def test_a_transfer_csv_is_found_by_either_spelling_and_rates_are_keyed_by_corpus(mia_inputs):
     data = _data(mia, mia_inputs)
-    options = dict(csv="live/scrub_raw.csv", reference_csv="live/scrub_raw.csv", strategies=["anonymizer_4b"],
-                   reference_strategies=["anonymizer_4b_masked"], pii_types=PII)  # fmt: skip
-    frame = mia.totals(data, **options).set_index("strategy")
-    # Each draw averages both halves over the PII types, then divides.
-    assert np.isclose(frame.loc["anonymizer_4b", "gain"], np.mean([(13 + d) / (6.5 + d) for d in range(3)]))
-    assert frame.loc["anonymizer_4b_masked", "layer"] == "reference"
-    plot = mia.plot(data, kind="bars", style=PaperStyle(labels={"treatment": "Rewrite", "reference": "Mask"}),
-                    **options)  # fmt: skip
-    assert list(plot.legend) == ["Mask", "Rewrite", "No scrubbing"]
-    assert [tick.get_text() for tick in plot.axes[0].get_xticklabels()] == ["Anonymizer 4B"]
-    # The bars are also a table: the reference column first, the spread left out.
-    (path,) = plot.save(mia_inputs["output"] / "bars", formats=["tex"])
-    tex = path.read_text()
-    assert r"\multicolumn{2}{c}{MIA Leakage Gain}" in tex and "Scrubber & Mask & Rewrite" in tex
-    assert f"Anonymizer 4B & ${plot.data.gain.iloc[1]:.2f}$" in tex and r"\pm" not in tex
-    # Only the Rewrite column carries a direction against Mask.
-    assert sum(tex.count(arrow) for arrow in panels.ARROWS.values()) == 1
-    plot.close()
-    relation = mia.plot(data, csv="live/scrub_raw.csv", strategies=["anonymizer_4b"], pii_types=PII)
-    with pytest.raises(ValueError, match="Only bar figures"):
-        relation.save(mia_inputs["output"] / "relation", formats=["tex"])
-    relation.close()
-    # An average over fewer types is another quantity: openpipe was never attacked on e-mail.
-    with pytest.raises(DataError, match="lack a selected PII type"):
-        mia.totals(data, csv="live/scrub_raw.csv", strategies=["openpipe"], pii_types=PII)
-
-
-def test_a_rate_belongs_to_the_corpus_the_models_trained_on(mia_inputs):
-    data = _data(mia, mia_inputs)
-    assert data.transfer_csv("live/privasis_raw.csv", metric="AUC") == "live/privasis_scenario0_fn_raw.csv"
+    assert data.transfer_csv("live/older_raw.csv", metric="AUC") == "live/older_scenario0_fn_raw.csv"
     assert data.transfer_csv("live/scrub_raw.csv", metric="AUC") == "live/scrub_nemotron_scenario0_fn_raw.csv"
-    older = mia.points(data, csv="live/privasis_raw.csv", strategies=["openpipe"], pii_types=PII)
-    assert older.detection_pct.eq(33).all() and older.corpus.eq("privasis").all()
+    older = mia.points(data, csv="live/older_raw.csv", strategies=["openpipe"], pii_types=PII)
+    assert older.detection_pct.tolist() == [96, 69] and older.corpus.eq("nemotron").all()
     with pytest.raises(DataError, match="keyed by corpus"):
         parse_detection_rates(yaml.safe_dump({"version": 1, "rates": {"elsewhere": {}}}).encode())
 
 
-def test_a_reference_layer_is_drawn_behind_in_grey_or_coloured_by_layer(mia_inputs):
+def test_a_reference_layer_is_drawn_behind_in_grey(mia_inputs):
     data = _data(mia, mia_inputs)
     options = dict(csv="live/scrub_raw.csv", reference_csv="live/random_raw.csv", pii_types=PII,
                    strategies=mia_inputs["strategies"])  # fmt: skip
@@ -274,30 +239,6 @@ def test_a_reference_layer_is_drawn_behind_in_grey_or_coloured_by_layer(mia_inpu
     front = plot.data[plot.data.layer.eq("treatment")].set_index(["strategy", "pii_type"])
     assert front.detection_pct.eq(back.detection_pct.reindex(front.index)).all()
     plot.close()
-    style = PaperStyle(
-        width_pt=300,
-        dpi=72,
-        color_by="layer",
-        labels={"treatment": "Rewrite", "reference": "Mask"},
-    )
-    plot = mia.plot(data, style=style, **options)
-    assert list(plot.legend) == [
-        "Rewrite",
-        "Mask",
-        "Email",
-        "Phone Number",
-        "No scrubbing",
-    ]
-    assert plot.legend["Rewrite"].get_facecolor() != plot.legend["Mask"].get_facecolor()
-    assert not any(line.get_markeredgecolor() == REFERENCE_COLOR for line in plot.axes[0].lines)
-    plot.close()
-    with pytest.raises(ValueError, match="reference_strategies"):
-        mia.points(
-            data,
-            csv="live/scrub_raw.csv",
-            strategies=["openpipe"],
-            reference_strategies=["openpipe"],
-        )
 
 
 def test_the_panel_spans_the_drawn_rates_and_holds_the_legend_in_its_corner(mia_inputs):
@@ -341,33 +282,38 @@ def test_render_writes_png_and_pdf_and_nothing_else(mia_inputs):
     data = _data(mia, mia_inputs)
     name = "mia_joint_random_detection_relation"
     family = Family(mia_inputs["recipe"])
-    result = family.render(name, data, output=mia_inputs["output"], formats=["png", "pdf"])
+    assert family.output == paper.OUTPUT_ROOT / "panels"
+    result = family.render(name, data, output=mia_inputs["output"])
     assert [Path(path).suffix for path in result["paths"]] == [".png", ".pdf"]
     assert all(Path(path).stat().st_size > 100 for path in result["paths"])
     assert sorted(p.name for p in mia_inputs["output"].iterdir()) == [
         f"{name}.pdf",
         f"{name}.png",
     ]
-    with pytest.raises(ValueError, match="formats must select png, pdf and/or tex"):
-        family.render(name, data, output=mia_inputs["output"], formats=["svg"])
-    with pytest.raises(ValueError, match="Unknown visual"):
-        family_of("mystery_plot")
 
 
-def test_the_cli_renders_a_family_whole_and_lists_every_visual(mia_inputs, capsys):
-    args = parser().parse_args(["--recipe", str(mia_inputs["recipe"]), "--output", str(mia_inputs["output"]),
-                                "--formats", "png"])  # fmt: skip
-    run(args)
+def test_the_cli_renders_every_figure_previews_a_panel_and_lists_figures_first(mia_inputs, capsys, monkeypatch):
+    monkeypatch.setattr(paper, "CONFIG_DIR", paper.CONFIG_DIR)  # --config moves it for the process
+    _figures(mia_inputs["config"], {
+        "teaser": {"panel": "mia_joint_detection_relation"},
+        "row": {"panels": ["mia_joint_detection_relation", "mia_joint_random_detection_relation"]},
+    })  # fmt: skip
+    config, output = str(mia_inputs["config"]), mia_inputs["output"]
+    run(parser().parse_args(["--config", config, "--output", str(output)]))
     rendered = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    expected = list(yaml.safe_load(mia_inputs["recipe"].read_text())["visuals"])
-    assert [result["visual"] for result in rendered] == expected
-    assert all(Path(result["paths"][0]).stat().st_size > 100 for result in rendered)
-    run(parser().parse_args(["--list-visuals"]))
-    assert capsys.readouterr().out.split() == list(paper.visual_index())
-    # A data directory belongs to one family, so it cannot stand in for every family's inputs.
+    # Only the figures, under their own names, each as PNG and PDF.
+    assert [result["visual"] for result in rendered] == ["teaser", "row"]
+    assert sorted(p.name for p in output.iterdir()) == ["row.pdf", "row.png", "teaser.pdf", "teaser.png"]
+    run(parser().parse_args(["--config", config, "--output", str(output / "preview"),
+                             "--visual", "mia_joint_random_detection_relation"]))  # fmt: skip
+    assert [json.loads(line)["visual"] for line in capsys.readouterr().out.splitlines()] == [
+        "mia_joint_random_detection_relation"]
+    run(parser().parse_args(["--config", config, "--list-visuals"]))
+    assert capsys.readouterr().out.split() == [
+        "teaser", "row", "mia_joint_detection_relation", "mia_joint_random_detection_relation"]
     with pytest.raises(SystemExit):
-        main(["--data-root", str(mia_inputs["root"])])
-    assert "one family" in capsys.readouterr().err
+        main(["--config", config, "--visual", "mystery_plot"])
+    assert "Unknown visuals" in capsys.readouterr().err
 
 
 def test_watch_rerenders_on_recipe_and_input_changes_and_survives_invalid_yaml(
@@ -375,7 +321,7 @@ def test_watch_rerenders_on_recipe_and_input_changes_and_survives_invalid_yaml(
 ):
     log = mia_inputs["output"].parent / "watch.log"
     command = [sys.executable, "-m", "src.edit_regen.visualization", "--visual", "mia_joint_detection_relation",
-               "--recipe", str(mia_inputs["recipe"]), "--output", str(mia_inputs["output"]), "--watch"]  # fmt: skip
+               "--config", str(mia_inputs["config"]), "--output", str(mia_inputs["output"]), "--watch"]  # fmt: skip
     image = mia_inputs["output"] / "mia_joint_detection_relation.png"
     with log.open("w") as stdout:
         process = subprocess.Popen(command, stdout=stdout, stderr=subprocess.STDOUT, cwd=paper.REPO)
@@ -466,13 +412,12 @@ def extraction_inputs(tmp_path):
         "live/privasis_cleaner.parquet",
     ]
     family = _recipe(tmp_path, source, "extraction", "extraction", {
-        "shared": {"formats": ["png"], "pii_types": PII, "min_targets": 1,
+        "shared": {"pii_types": PII, "min_targets": 1,
                    "style": {"width_pt": 300, "dpi": 72, "yscale": "log", "legend": "inside"}},
         "visuals": {
             "extraction_joint_gain_relation": {"runs": runs},
-            "extraction_masked_rewrite_gain_relation": {
-                "runs": runs[:2], "reference_runs": ["live/anonymizer_4b_masked.parquet"],
-                "style": {"color_by": "layer", "labels": {"treatment": "Rewrite", "reference": "Mask"}}},
+            "extraction_methods_gain": {"kind": "method_gain", "runs": runs, "highlight": "presidio",
+                                        "style": {"yscale": "linear", "legend": "right"}},
         },
     })  # fmt: skip
     return dict(**family, source=source, output=tmp_path / "out", runs=runs)
@@ -565,38 +510,38 @@ def test_an_extraction_attack_panel_draws_either_share_on_the_treatments_survivo
     plot.close()
 
 
-def test_extraction_bars_average_the_rates_over_pii_types_before_dividing(extraction_inputs):
+def test_an_extraction_method_gain_averages_the_rates_over_pii_types_before_dividing(extraction_inputs):
     data = _data(extraction, extraction_inputs)
     runs = extraction_inputs["runs"]
-    frame = extraction.totals(data, runs=runs[:2], reference_runs=["live/anonymizer_4b_masked.parquet"], pii_types=PII)
-    points = _extraction_points(extraction_inputs, runs=runs[:2], reference_runs=["live/anonymizer_4b_masked.parquet"])
-    assert list(frame.layer) == ["treatment", "reference"] and "scenario0" not in set(frame.strategy)
+    frame = extraction.totals(data, runs=runs, pii_types=PII)
+    points = _extraction_points(extraction_inputs, min_targets=0)
+    assert "scenario0" not in set(frame.strategy)
     for strategy, row in frame.set_index("strategy").iterrows():
         cells = points[points.strategy.eq(strategy)]
         own = (cells.hits / cells.matched).mean()
         assert np.isclose(row.gain, own / (cells.baseline_hits / cells.matched).mean())
-    plot = extraction.plot(data, kind="bars", style=PaperStyle(), runs=runs[:2],
-                           reference_runs=["live/anonymizer_4b_masked.parquet"], pii_types=PII)  # fmt: skip
-    assert len(plot.axes[0].patches) == 2
-    plot.close()
+    methods = extraction.method_gains(data, runs=runs, pii_types=PII).set_index("strategy")
+    # Each method's gain is its totals' gain, at its rate averaged over the types; the unscrubbed arm is the level.
+    assert methods.gain.drop("scenario0").to_dict() == pytest.approx(frame.set_index("strategy").gain.to_dict())
+    assert methods.loc["openpipe", "detection_pct"] == pytest.approx((96 + 69) / 2)
+    assert methods.loc["scenario0", ["detection_pct", "gain"]].tolist() == [0, 1]
 
 
 def test_extraction_renders_every_recipe_visual_as_png_and_pdf(extraction_inputs):
     data = _data(extraction, extraction_inputs)
     for name in yaml.safe_load(extraction_inputs["recipe"].read_text())["visuals"]:
-        result = Family(extraction_inputs["recipe"]).render(name, data, output=extraction_inputs["output"],
-                                                            formats=["png", "pdf"])  # fmt: skip
+        result = Family(extraction_inputs["recipe"]).render(name, data, output=extraction_inputs["output"])
         assert all(Path(path).stat().st_size > 100 for path in result["paths"])
     names = sorted(p.name for p in extraction_inputs["output"].iterdir())
-    assert names == sorted(f"{n}.{ext}" for n in ("extraction_joint_gain_relation",
-                                                  "extraction_masked_rewrite_gain_relation") for ext in ("pdf", "png"))  # fmt: skip
+    assert names == sorted(f"{n}.{ext}" for n in ("extraction_joint_gain_relation", "extraction_methods_gain")
+                           for ext in ("pdf", "png"))  # fmt: skip
 
 
-# --- combined and the shipped recipes -------------------------------------------------------
+# --- figures and the shipped recipes --------------------------------------------------------
 
 
 def test_a_combined_row_draws_both_families_under_one_legend(mia_inputs, extraction_inputs, monkeypatch):
-    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["recipe"].parent)
+    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["config"])
     panels = ["mia_joint_random_detection_relation", "extraction_joint_gain_relation"]
     plot = combined.plot(
         combined.Reader(),
@@ -611,13 +556,22 @@ def test_a_combined_row_draws_both_families_under_one_legend(mia_inputs, extract
     assert [ax.get_yscale() for ax in plot.axes] == ["linear", "log"]
     assert list(dict.fromkeys(plot.data.panel)) == panels
     plot.close()
+    # One panel is drawn as it stands: its own size and its own legend, whatever the row style.
+    alone = combined.plot(combined.Reader(), style=PaperStyle(width_pt=700, dpi=72), panel=panels[0])
+    assert alone.figure.get_figwidth() == pytest.approx(300 / 72.27) and len(alone.figure.legends) == 1
+    alone.close()
+    for wrong in ({}, {"panel": panels[0], "panels": panels}):
+        with pytest.raises(ValueError, match="one panel or a row"):
+            combined.plot(combined.Reader(), **wrong)
+    with pytest.raises(ValueError, match="Unknown panels"):
+        combined.plot(combined.Reader(), panel="mystery_plot")
 
 
 def test_a_shared_log_axis_labels_the_levels_of_the_shared_span(extraction_inputs, monkeypatch):
     recipe = yaml.safe_load(extraction_inputs["recipe"].read_text())
     recipe["visuals"]["extraction_openpipe_gain_relation"] = {"runs": extraction_inputs["runs"][:2]}
     extraction_inputs["recipe"].write_text(yaml.safe_dump(recipe))
-    monkeypatch.setattr(paper, "CONFIG_DIR", extraction_inputs["recipe"].parent)
+    monkeypatch.setattr(paper, "CONFIG_DIR", extraction_inputs["config"])
     panels = ["extraction_joint_gain_relation", "extraction_openpipe_gain_relation"]
     own = [combined.plot(combined.Reader(), style=PaperStyle(width_pt=350, dpi=72), panels=[name])
            for name in panels]  # fmt: skip
@@ -651,7 +605,7 @@ def test_an_attack_panel_draws_either_half_of_the_gain_itself(mia_inputs, monkey
     recipe["visuals"].update({f"mia_{half}_fn_attack": {"kind": "attack", "half": half, **options}
                               for half in ("unscrubbed", "scrubbed")})  # fmt: skip
     mia_inputs["recipe"].write_text(yaml.safe_dump(recipe))
-    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["recipe"].parent)
+    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["config"])
     plot = combined.plot(combined.Reader(), style=PaperStyle(width_pt=700, dpi=72),
                          panels=["mia_unscrubbed_fn_attack", "mia_scrubbed_fn_attack"], sharey=True)  # fmt: skip
     # One y scale for the two halves, the detection rate on x, and a shape per scrubber in the legend.
@@ -664,66 +618,13 @@ def test_an_attack_panel_draws_either_half_of_the_gain_itself(mia_inputs, monkey
     plot.close()
 
 
-def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_method(mia_inputs):
-    data = _data(mia, mia_inputs)
-    options = dict(csv="live/scrub_raw.csv", pii_types=PII,
-                   strategies=["anonymizer_4b", "anonymizer_4b_masked", "openpipe", "privasis"])  # fmt: skip
-    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", detection_from=60,
-                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
-    frame = plot.data.set_index("strategy")
-    # Every scrubbed attack pools to 14%; a type's exposure is the share of its values missed, then hit.
-    # openpipe was never attacked on e-mail, so its phones alone (69% detected) are its exposure.
-    # The unscrubbed arm misses everything, so its exposure is its whole attack: the level drawn as a line.
-    assert frame.exposure_pct.to_dict() == pytest.approx(
-        {"scenario0": 14, "anonymizer_4b": 0.14, "anonymizer_4b_masked": 0.14, "openpipe": 4.34, "privasis": 0.7})
-    assert frame.pii_types.to_dict() == {"scenario0": 2, "anonymizer_4b": 2, "anonymizer_4b_masked": 2,
-                                         "openpipe": 1, "privasis": 2}  # fmt: skip
-    (ax,) = plot.axes
-    assert ax.get_yscale() == "function" and ax.get_xlim() == (60, 100.5)
-    assert ax.get_ylabel() == "PII Exposed to MIA (%)"
-    # The highlight is a star; the masked twin masks, as openpipe does; privasis rewrites.
-    markers = [line.get_marker() for line in ax.lines if line.get_marker() not in ("None", None, "")]
-    assert sorted(markers) == ["*", "D", "o", "o"]
-    assert plot.legend == {}  # every method is named beside its point
-    assert len(ax.texts) == 5 and ax.texts[-1].get_text() == "No scrubbing"
-    # 14% is above the methods' 11%, so it sits past a break: 1 to 11 keeps its decade, 11 to 14 is squeezed.
-    scale = ax.yaxis.get_transform()
-    heights = scale.transform([1.0, 11.0, 14.0])
-    assert heights[1] - heights[0] == pytest.approx(np.log10(11)) and 0 < heights[2] - heights[1] < 0.35
-    assert 14 in ax.get_yticks() and ax.get_ylim()[1] > 14
-    plot.close()
-    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names="highlight",
-                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
-    assert [text.get_text() for text in plot.axes[0].texts] == ["Anonymizer 4B", "No scrubbing"]
-    # The methods named nowhere else are in the legend under their kind, each in its tool's colour.
-    assert list(plot.legend) == ["Masking", "anonymizer_4b_masked", "OpenPipe Mask", " ", "  ", "Rewriting", "Privasis Cleaner"]
-    assert plot.legend["OpenPipe Mask"].get_markerfacecolor() == "#0072B2"
-    plot.close()
-    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", names=["openpipe"],
-                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
-    assert sorted(text.get_text() for text in plot.axes[0].texts) == ["Anonymizer 4B", "No scrubbing", "OpenPipe Mask"]
-    assert "OpenPipe Mask" not in plot.legend
-    plot.close()
-    # Without the highlight and the twin, privasis (95% detected, 0.7%) beats openpipe on both axes, so the
-    # frontier is one corner at privasis, from the left edge out and up to the unscrubbed 14%.
-    plot = mia.plot(data, kind="exposure", highlight="anonymizer_4b", frontier_without=["anonymizer_4b_masked"],
-                    style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
-    ax = plot.axes[0]
-    (line,) = [line for line in ax.lines if line.get_linestyle() == "--" and len(line.get_xdata()) > 2]
-    assert list(line.get_xdata()) == [70, 95, 95] and list(line.get_ydata()) == pytest.approx([0.7, 0.7, 14])
-    assert "Prior-work frontier" in [text.get_text() for text in ax.texts]
-    plot.close()
-    with pytest.raises(DataError, match="presidio"):
-        mia.plot(data, kind="exposure", highlight="presidio", style=PaperStyle(dpi=72), **options)
-
-
 def test_a_method_gain_panel_draws_each_methods_gain_over_every_pii_type(mia_inputs, monkeypatch):
     data = _data(mia, mia_inputs)
     options = dict(csv="live/scrub_raw.csv", pii_types=PII, strategies=["anonymizer_4b", "anonymizer_4b_masked", "privasis"])
     plot = mia.plot(data, kind="method_gain", highlight="anonymizer_4b", names="highlight",
                     arrow_from="anonymizer_4b_masked", style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
     frame = plot.data.set_index("strategy")
-    # A method's gain is that of totals; its rate the mean over the types, as on the exposure panel.
+    # A method's gain is that of totals; its rate the mean over the types it was attacked on.
     gains = mia.totals(data, **options).set_index("strategy").gain
     assert frame.gain.drop("scenario0").to_dict() == pytest.approx(gains.to_dict())
     assert frame.loc["scenario0", ["detection_pct", "gain"]].tolist() == [0, 1]
@@ -740,7 +641,7 @@ def test_a_method_gain_panel_draws_each_methods_gain_over_every_pii_type(mia_inp
     recipe["visuals"]["mia_methods_gain"] = {"kind": "method_gain", "highlight": "anonymizer_4b",
                                              "names": "highlight", **options}  # fmt: skip
     mia_inputs["recipe"].write_text(yaml.safe_dump(recipe))
-    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["recipe"].parent)
+    monkeypatch.setattr(paper, "CONFIG_DIR", mia_inputs["config"])
     plot = combined.plot(combined.Reader(), style=PaperStyle(width_pt=700, dpi=72, legend="right"),
                          panels=["mia_methods_gain"] * 2, titles=["One", "Two"])  # fmt: skip
     assert [ax.get_title() for ax in plot.axes] == ["One", "Two"]
@@ -752,6 +653,72 @@ def test_a_method_gain_panel_draws_each_methods_gain_over_every_pii_type(mia_inp
     plot.close()
     with pytest.raises(ValueError, match="titles"):
         combined.plot(combined.Reader(), panels=["mia_methods_gain"], titles=["One", "Two"])
+    with pytest.raises(DataError, match="presidio"):
+        mia.plot(data, kind="method_gain", highlight="presidio", style=PaperStyle(dpi=72), **options)
+
+
+def test_a_method_score_panel_draws_the_attack_on_the_missed_pii_against_the_unscrubbed_level(mia_inputs):
+    data = _data(mia, mia_inputs)
+    options = dict(csv="live/scrub_raw.csv", pii_types=PII, strategies=["anonymizer_4b", "openpipe", "privasis"])
+    plot = mia.plot(data, kind="method_score", highlight="anonymizer_4b", names="highlight", ylabel="Missed (%)",
+                    style=PaperStyle(dpi=72, label_size=12, legend="right"), **options)  # fmt: skip
+    frame = plot.data.set_index("strategy")
+    # Every scrubbed attack pools to 14%, the unscrubbed models' on all of their PII too: the level.
+    assert frame.score.to_dict() == pytest.approx({"scenario0": 14, "anonymizer_4b": 14, "openpipe": 14, "privasis": 14})
+    # openpipe was never attacked on e-mail, so its phones alone (69% detected) are its rate.
+    assert frame.detection_pct.to_dict() == {"scenario0": 0, "anonymizer_4b": 99, "openpipe": 69, "privasis": 95}
+    (ax,) = plot.axes
+    assert ax.get_xlim() == (70, 100.5) and ax.get_ylim() == pytest.approx((11, 1.06 * 14))
+    # The recipe's label, a touch smaller than the axis labels, along the figure's height.
+    assert ax.get_ylabel() == "Missed (%)" and ax.yaxis.label.get_fontsize() == 10
+    assert [text.get_text() for text in ax.texts] == ["Anonymizer 4B", "No scrubbing"]
+    assert list(plot.legend) == ["Masking", "OpenPipe Mask", " ", "  ", "Rewriting", "Privasis Cleaner"]
+    plot.close()
+
+
+def test_the_cost_frontier_shades_what_the_prior_methods_dominate(tmp_path):
+    pd.DataFrame({
+        "scrubber": ["presidio_t07", "piiranha", "anonymizer_4b", "privacy_filter", "regen_new_better"],
+        "kchars_per_second": [100.0, 50.0, 5.0, 3.0, 30.0],
+        "token_recall": [0.6, 0.75, 0.89, 0.87, 0.92],
+    }).to_csv(tmp_path / "points.csv", index=False)  # fmt: skip
+    plot = benchmark.plot(benchmark.Reader(tmp_path), kind="cost_frontier", csv="points.csv", metric="token_recall",
+                          highlight="regen_new_better", ylabel="Token Recall",
+                          style=PaperStyle(width_pt=340, dpi=72, font_size=8, legend="right"))  # fmt: skip
+    (ax,) = plot.axes
+    # The notebook's names are folded onto the methods'; privacy_filter is beaten on both axes by anonymizer_4b.
+    assert set(plot.data.strategy) == {"presidio", "piiranha", "anonymizer_4b", "privacy_filter", "regen_new_better"}
+    (staircase,) = [line for line in ax.lines if len(line.get_xdata()) > 2]
+    left, bottom = ax.get_xlim()[0], ax.get_ylim()[0]
+    assert list(staircase.get_xdata()) == pytest.approx([left, 5, 5, 50, 50, 100, 100])
+    assert list(staircase.get_ydata()) == pytest.approx([0.89, 0.89, 0.75, 0.75, 0.6, 0.6, bottom])
+    assert ax.get_xscale() == "log" and ax.get_ylabel() == "Token Recall"
+    assert [text.get_text() for text in ax.texts] == ["PII-RADAR", "Prior-work frontier"]
+    assert list(plot.legend) == ["Masking", "PIIRanha", "Presidio", "Privacy filter", " ", "  ", "Rewriting",
+                                 "Anonymizer 4B"]  # fmt: skip
+    plot.close()
+
+
+def test_the_replacement_shape_puts_the_outcomes_beside_the_top_values_share(tmp_path):
+    pd.DataFrame({"scrubber": ["openpipe_regen", "regen_new_better", "gold"], "placeholder": [0.38, 0.0, None],
+                  "invalid": [0.09, 0.08, 0.06], "valid": [0.53, 0.92, 0.94]}).to_csv(tmp_path / "outcomes.csv",
+                                                                                         index=False)  # fmt: skip
+    pd.DataFrame([{"scrubber": s, "label": label, "n": n, "rank": 10, "cumulative": share}
+                  for s, share in (("openpipe_regen", 0.0006), ("regen_new_better", 0.0007), ("gold", 0.0066))
+                  for label, n in (("all", 100), ("email", 10))]).to_csv(tmp_path / "ranks.csv", index=False)  # fmt: skip
+    plot = benchmark.plot(benchmark.Reader(tmp_path), kind="replacement_shape", outcomes="outcomes.csv",
+                          ranks="ranks.csv", highlight="regen_new_better", style=PaperStyle(width_pt=480, dpi=72))  # fmt: skip
+    left, right = plot.axes
+    # The original values last, at the bottom; a missing outcome share is none.
+    assert [text.get_text() for text in left.get_yticklabels()] == ["Ground Truth", "PII-RADAR", "OpenPipe"]
+    weights = {text.get_text(): text.get_fontweight() for text in left.get_yticklabels()}
+    assert weights["PII-RADAR"] == "bold" and weights["OpenPipe"] == "normal"
+    frame = plot.data.set_index("scrubber")
+    assert frame.loc["gold", "placeholder"] == 0 and frame.top_share.to_dict() == pytest.approx(
+        {"gold": 0.66, "regen_new_better": 0.07, "openpipe_regen": 0.06})
+    assert [text.get_text() for text in plot.figure.legends[0].texts] == ["Placeholder", "Invalid", "Valid"]
+    assert right.get_xscale() == "log"
+    plot.close()
 
 
 def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_inputs):
@@ -780,34 +747,38 @@ def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_
                  strategies=["anonymizer_4b"], pii_types=PII)  # fmt: skip
 
 
-def test_shipped_recipes_name_their_family_and_only_rated_strategies():
+def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
     rates = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]["nemotron"]
     index = paper.visual_index()  # every visual belongs to one family
     shipped = families()
-    assert list(shipped)[-1] == "combined" and {family.reader for family in shipped.values()} == {
-        "mia", "extraction", "combined"}  # fmt: skip
+    figures = shipped.pop("figures")
+    assert figures.output == paper.OUTPUT_ROOT and figures.reader == "combined"
+    used = []
+    for name in figures.visuals():
+        options, _ = figures.options(name)
+        used += options.get("panels") or [options["panel"]]
+    # Every panel is part of a figure: nothing is drawn that the paper does not include.
+    assert set(used) == set(index) - set(figures.visuals())
     for family in shipped.values():
         recipe = yaml.safe_load(family.recipe.read_text())
-        assert family.output == paper.OUTPUT_ROOT / family.name and family.module().plot
-        assert family.reader == "combined" or recipe["data_root"].startswith("plot_data/")
-        for name, visual in recipe["visuals"].items():
-            assert name.startswith(family.name + "_") and family_of(name) == family
-            for key in ("strategies", "reference_strategies"):
-                for strategy in visual.get(key, []) if family.reader == "mia" else []:
-                    rated = strategy.removesuffix("_masked")
-                    assert all(rated in rates[pii] for pii in rates), f"{name}: {strategy} has no rate"
-            for panel in visual.get("panels", []):
-                assert panel in index
-            assert not set(visual.get("runs", [])) & set(visual.get("reference_runs", []))
+        assert family.output == paper.OUTPUT_ROOT / "panels" and family.module().plot
+        assert recipe["data_root"].startswith("plot_data/")
+        for name in family.visuals():
+            options, _ = family.options(name)
+            for strategy in options.get("strategies", []) if family.reader == "mia" else []:
+                rated = strategy.removesuffix("_masked")
+                assert all(rated in rates[pii] for pii in rates), f"{name}: {strategy} has no rate"
+            assert not set(options.get("runs", [])) & set(options.get("reference_runs", []))
 
 
 @pytest.mark.skipif(
-    not (paper.REPO / "plot_data/informia/nemotron_short_random").exists()
-    or not (paper.REPO / "plot_data/extraction/nemotron").exists(),
+    not all((paper.REPO / "plot_data" / data).exists() for data in ("informia/nemotron_short_random",
+                                                                    "extraction/nemotron", "benchmark")),
     reason="the live inputs are not linked on this machine",
 )
-def test_shipped_visuals_render_from_the_live_inputs(tmp_path, capsys):
-    run(parser().parse_args(["--output", str(tmp_path), "--formats", "png", "--dpi", "72"]))
+def test_shipped_figures_render_from_the_live_inputs(tmp_path, capsys):
+    run(parser().parse_args(["--output", str(tmp_path), "--dpi", "72"]))
     rendered = [json.loads(line)["visual"] for line in capsys.readouterr().out.splitlines()]
-    assert rendered == list(paper.visual_index())
-    assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(rendered)
+    assert rendered == families()["figures"].visuals()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(f"{name}.{ext}" for name in rendered
+                                                                for ext in ("pdf", "png"))  # fmt: skip

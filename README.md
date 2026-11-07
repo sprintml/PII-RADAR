@@ -120,13 +120,13 @@ registered build, which is the quickest way to see two of them on the same docum
 
 ```bash
 uv sync --frozen --extra plots
-python -m src.edit_regen.visualization --list-visuals
-python -m src.edit_regen.visualization --family informia --watch
+python -m src.edit_regen.visualization                              # every figure the paper includes
+python -m src.edit_regen.visualization --visual missed_tpr --watch  # one, rerendered on save
 ```
 
-The MIA, InforMIA and extraction figures read live data symlinks under
-`plot_data/` and are tuned in the recipes under
-[`config/visualization/`](config/visualization/); exports go to
-`plots_out/paper/<family>`. See the
-[visualization guide](src/edit_regen/visualization/README.md) for the families,
-the recipes and how the gains are read.
+The figures read live data symlinks under `plot_data/` and are listed and tuned
+in [`config/visualization/figures.yaml`](config/visualization/figures.yaml) and
+the panel recipes beside it; each is written to `plots_out/paper/<name>.png` and
+`.pdf` under the file name the paper includes it by. See the
+[visualization guide](src/edit_regen/visualization/README.md) for the recipes
+and how the gains are read.

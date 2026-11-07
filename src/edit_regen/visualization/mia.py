@@ -10,7 +10,7 @@ distinctive residue, and the gain is how much more exposed that residue is than
 with no scrubbing at all. Both runs bootstrap the same rows, so the attacks
 divide draw for draw; within a draw every reference's score is averaged on both
 halves first, because an N-reference attack is one attack, and the gain is the
-mean of the per-draw ratios. RMIA and InforMIA share the layout.
+mean of the per-draw ratios. RMIA and InforMIA share the layout; the paper reads InforMIA's.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 import numpy as np
 import pandas as pd
 
-from . import exposure, panels
+from . import methods, panels
 from .data import (
     BASELINE_STRATEGY,
     CORPORA,
@@ -182,62 +182,38 @@ def _gains(frame, keys, metric):
     )
 
 
-def _layers(csv, strategies, reference_csv, reference_strategies):
-    if reference_strategies and not reference_csv:
-        raise ValueError("reference_strategies selects from reference_csv, and none is named")
-    layers = [(TREATMENT, csv, strategies)]
-    if reference_csv:
-        layers.append((REFERENCE, reference_csv, reference_strategies or strategies))
-    return layers
-
-
-def points(data, *, csv, strategies, reference_csv=None, reference_strategies=None, metric="TPR@5%FPR",
-           pii_types=PII_ORDER, exclude=None):  # fmt: skip
+def points(data, *, csv, strategies, reference_csv=None, metric="TPR@5%FPR", pii_types=PII_ORDER):
     """One row per layer, strategy and PII type: the gain over draws, its SD, both halves, the detection rate.
 
-    ``reference_csv`` adds the reference layer, selecting ``reference_strategies``
-    or, without them, the same strategies from that run. ``exclude`` maps a
-    strategy to the PII types whose points are left out, in every layer, for a
-    cell that measures something other than a miss.
+    ``reference_csv`` adds the reference layer: the same strategies from that run.
     """
-    exclude = exclude or {}
-    named = {*strategies, *(reference_strategies or ())}
-    if unknown := [f"{s}: {pii}" for s, types in exclude.items() for pii in types
-                   if s not in named or pii not in pii_types]:  # fmt: skip
-        raise ValueError(f"exclude names no drawn point: {unknown}")
+    layers = [(TREATMENT, csv)] + ([(REFERENCE, reference_csv)] if reference_csv else [])
     frame = pd.concat(
         [
             _gains(
-                _cohort(data, path, metric=metric, strategies=chosen, pii_types=pii_types),
+                _cohort(data, path, metric=metric, strategies=strategies, pii_types=pii_types),
                 ["corpus", "strategy", "pii_type"],
                 metric,
             ).assign(layer=layer)
-            for layer, path, chosen in _layers(csv, strategies, reference_csv, reference_strategies)
+            for layer, path in layers
         ],
         ignore_index=True,
     )
-    left_out = [pii in exclude.get(s, ()) for s, pii in zip(frame.strategy, frame.pii_type)]
-    return with_detection(frame[~np.array(left_out, dtype=bool)], data.detection())
+    return with_detection(frame, data.detection())
 
 
-def totals(data, *, csv, strategies, reference_csv=None, reference_strategies=None, metric="TPR@5%FPR",
-           pii_types=PII_ORDER):  # fmt: skip
-    """One row per layer and strategy: the gain of the attack averaged over every PII type.
+def totals(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
+    """One row per strategy: the gain of the attack averaged over every PII type.
 
     Within a draw both halves average over the PII types first and divide
     afterwards, so a type counts by its score, not by its ratio. A strategy
     must carry every selected type: an average over fewer is another quantity.
     """
-    parts = []
-    for layer, path, chosen in _layers(csv, strategies, reference_csv, reference_strategies):
-        frame = _cohort(data, path, metric=metric, strategies=chosen, pii_types=pii_types)
-        if (missing := frame.groupby("strategy").pii_type.nunique().ne(len(pii_types))).any():
-            raise DataError(f"{path}: {sorted(missing[missing].index)} lack a selected PII type")
-        pooled = frame.groupby(["corpus", "strategy", "bootstrap_idx"], sort=False)[["mia", "baseline"]].mean()
-        gains = _gains(pooled.reset_index(), ["corpus", "strategy"], metric).assign(layer=layer)
-        # In the order named: the layers pair by position.
-        parts.append(gains if chosen == "all" else gains.set_index("strategy").loc[chosen].reset_index())
-    return pd.concat(parts, ignore_index=True)
+    frame = _cohort(data, csv, metric=metric, strategies=strategies, pii_types=pii_types)
+    if (missing := frame.groupby("strategy").pii_type.nunique().ne(len(pii_types))).any():
+        raise DataError(f"{csv}: {sorted(missing[missing].index)} lack a selected PII type")
+    pooled = frame.groupby(["corpus", "strategy", "bootstrap_idx"], sort=False)[["mia", "baseline"]].mean()
+    return _gains(pooled.reset_index(), ["corpus", "strategy"], metric)
 
 
 def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_ORDER):
@@ -261,40 +237,35 @@ def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_OR
     return with_detection(scores, data.detection())
 
 
-def exposures(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
-    """One row per method: the share of all its PII its scrubbed models' attack reaches (``exposure.exposures``)."""
-    return exposure.exposures(attacks(data, csv=csv, strategies=strategies, half="scrubbed", metric=metric,
-                                      pii_types=pii_types))  # fmt: skip
+def method_scores(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
+    """One row per method: its scrubbed models' attack on their leftover PII and its detection rate, both
+    averaged over the PII types (``methods.averages``)."""
+    return methods.averages(attacks(data, csv=csv, strategies=strategies, half="scrubbed", metric=metric,
+                                    pii_types=pii_types))  # fmt: skip
 
 
 def method_gains(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
-    """One row per method: its detection rate averaged over the PII types, as ``exposures`` gives it, and its
-    gain of ``totals``. The unscrubbed arm keeps its row at no detection and gain 1, the level drawn as a line.
-    """
+    """One row per method: its detection rate averaged over the PII types and its gain of ``totals``."""
     chosen = dict(csv=csv, strategies=strategies, metric=metric, pii_types=pii_types)
     gains = totals(data, **chosen)[["strategy", "gain", "gain_sd", "draws"]]
-    frame = exposures(data, **chosen).merge(gains, on="strategy", how="left")
-    frame.loc[frame.strategy.eq(BASELINE_STRATEGY), "gain"] = 1.0
-    return frame
+    return methods.with_gains(method_scores(data, **chosen), gains)
 
 
 KINDS = {
     "relation": Kind(points, panels.relation, "MIA Leakage Gain"),
-    "bars": Kind(totals, panels.bars, "MIA Leakage Gain", table=True),
     "attack": Kind(attacks, panels.attack, "MIA on {half} (%)"),
-    "exposure": Kind(exposures, exposure.draw, "PII Exposed to MIA (%)"),
-    "method_gain": Kind(method_gains, exposure.draw, "MIA Leakage Gain", fixed={"value": "gain"}),
     "agreement": Kind(points, panels.agreement, "MIA Leakage Gain"),
+    "method_gain": Kind(method_gains, methods.draw, "MIA Leakage Gain", fixed={"value": "gain"}),
+    "method_score": Kind(method_scores, methods.draw, "MIA on Missed PII (%)", fixed={"value": "score"}),
 }
 
 
 def plot(data, **options):
-    """One visual of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation.
+    """One panel of ``KINDS`` (``paper.plot_kind``); ``kind`` defaults to the detection-gain relation.
 
-    ``bars`` pairs ``strategies`` with ``reference_strategies`` by position;
-    ``attack`` draws one ``half`` of the gain itself; ``exposure`` and
-    ``method_gain`` draw one point per method; ``agreement`` draws ``csv``'s
-    target model against ``reference_csv``'s. Error bars are ``error_scale``
+    ``attack`` draws one ``half`` of the gain itself; ``agreement`` draws
+    ``csv``'s target model against ``reference_csv``'s; ``method_gain`` and
+    ``method_score`` draw one point per method. Error bars are ``error_scale``
     SDs over draws, not confidence intervals.
     """
     return plot_kind(KINDS, data, **options)
