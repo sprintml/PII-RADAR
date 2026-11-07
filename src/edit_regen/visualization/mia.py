@@ -31,6 +31,7 @@ from .relation import (
     REFERENCE,
     STRATEGY_ALIASES,
     TREATMENT,
+    agreement,
     attack_scores,
     bar_rows,
     bars,
@@ -215,12 +216,19 @@ def points(
     reference_strategies=None,
     metric="TPR@5%FPR",
     pii_types=PII_ORDER,
+    exclude=None,
 ):
     """One row per layer, strategy and PII type: the gain over draws, its SD, both halves, the detection rate.
 
     ``reference_csv`` adds the reference layer, selecting ``reference_strategies``
-    or, without them, the same strategies from that run.
+    or, without them, the same strategies from that run. ``exclude`` maps a
+    strategy to the PII types whose points are left out, in every layer.
     """
+    exclude = exclude or {}
+    named = {*strategies, *(reference_strategies or ())}
+    if unknown := [f"{s}: {pii}" for s, types in exclude.items() for pii in types
+                   if s not in named or pii not in pii_types]:  # fmt: skip
+        raise ValueError(f"exclude names no drawn point: {unknown}")
     frame = pd.concat(
         [
             _gains(
@@ -232,7 +240,8 @@ def points(
         ],
         ignore_index=True,
     )
-    return with_detection(frame, data.detection())
+    left_out = [pii in exclude.get(s, ()) for s, pii in zip(frame.strategy, frame.pii_type)]
+    return with_detection(frame[~np.array(left_out, dtype=bool)], data.detection())
 
 
 def totals(
@@ -288,11 +297,27 @@ def attacks(data, *, csv, strategies, half, metric="TPR@5%FPR", pii_types=PII_OR
     return with_detection(scores, data.detection())
 
 
+def method_gains(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):
+    """One row per method: its detection rate averaged over the PII types, as ``exposures`` gives it, and its
+    gain of ``totals``. The unscrubbed arm keeps its row at no detection and gain 1, the level drawn as a line.
+    """
+    chosen = dict(csv=csv, strategies=strategies, metric=metric, pii_types=pii_types)
+    gains = totals(data, **chosen)[["strategy", "gain", "gain_sd", "draws"]]
+    frame = exposures(attacks(data, half="scrubbed", **chosen)).merge(gains, on="strategy", how="left")
+    frame.loc[frame.strategy.eq(BASELINE_STRATEGY), "gain"] = 1.0
+    return frame
+
+
+# The kinds drawn one point per method by ``relation.exposure``, and the column each puts on y.
+PER_METHOD = {"exposure": "exposure_pct", "method_gain": "gain"}
+
 
 def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **options):
     """Detection rate against leakage gain, with ``kind: bars`` the gain of ``totals`` as bars,
-    with ``kind: attack`` one half of the gain itself, or with ``kind: exposure`` one point per method:
-    the share of all PII its scrubbed models' attack reaches (``relation.exposure``).
+    with ``kind: attack`` one half of the gain itself, or one point per method (``relation.exposure``):
+    with ``kind: exposure`` the share of all PII its scrubbed models' attack reaches, with
+    ``kind: method_gain`` its gain of ``totals``. ``kind: agreement`` draws the gain of
+    ``csv``'s target model against ``reference_csv``'s, one point per strategy and PII type.
 
     Bars pair ``strategies`` with ``reference_strategies`` by position. Error
     bars are ``error_scale`` SDs over draws, not confidence intervals.
@@ -302,12 +327,13 @@ def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **opti
     builders = {
         "relation": (points, draw), "bars": (totals, bars), "attack": (attacks, attack_scores),
         "exposure": (lambda data, **chosen: exposures(attacks(data, half="scrubbed", **chosen)), exposure),
+        "method_gain": (method_gains, exposure), "agreement": (points, agreement),
     }  # fmt: skip
     if kind not in builders:
         raise ValueError(f"kind must be one of {sorted(builders)}")
     build, drawer = builders[kind]
-    # What an exposure panel highlights and names is drawing, not data.
-    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind == "exposure" else {}
+    # What a per-method panel highlights and names is drawing, not data.
+    drawing = {key: options.pop(key) for key in EXPOSURE_DRAWING if key in options} if kind in PER_METHOD else {}
     frame = build(data, **options)
     style = style or PaperStyle(legend="inside")
     if kind == "attack":
@@ -319,7 +345,7 @@ def plot(data, *, style=None, ax=None, error_scale=1.96, kind="relation", **opti
     with paper_style(style.dpi), rc(style):
         if ax is None:
             _, (ax,) = figure(style)
-        extra = drawing if kind == "exposure" else {"error_scale": error_scale}
+        extra = {**drawing, "value": PER_METHOD[kind]} if kind in PER_METHOD else {"error_scale": error_scale}
         entries = drawer(ax, frame, style, ylabel=ylabel, **extra)
     table = [(ax.get_ylabel(), bar_rows(frame, style, error_scale=error_scale))] if kind == "bars" else []
     return PaperPlot(ax.figure, [ax], frame, entries, style, table)

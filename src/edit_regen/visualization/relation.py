@@ -10,7 +10,9 @@ PII types are the colours and the reference sits behind in open grey; with
 apart by marker shape. ``attack_scores`` draws an attack score itself instead,
 on a log-FNR axis labelled as the detection rate, one marker per scrubber.
 ``exposure`` draws one point per method instead: its detection rate against the
-share of all PII the attack reaches, the highlighted method a star.
+share of all PII the attack reaches, or against its gain over every PII type,
+the highlighted method a star. ``agreement`` draws the gain of one target model
+against another's, one point per scrubber and PII type, around the diagonal.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ MASKED_SUFFIX = "_masked"
 MIN_FNR_PCT = 1.0
 # A scrubber removes a different share of each corpus, so a rate is keyed by the
 # corpus a model trained on, which the producer puts first in every model name.
-CORPORA = ("privasis", "nemotron")
+CORPORA = ("privasis", "nemotron", "benchmark_stories")
 TREATMENT, REFERENCE = "treatment", "reference"
 LAYER_COLORS = {TREATMENT: "#0072B2", REFERENCE: "#D55E00"}
 REFERENCE_COLOR = "0.6"
@@ -64,7 +66,11 @@ EXPOSURE_TICKS = (0, 0.5, 1, 2, 5, 10)
 EXPOSURE_TOP = 11
 EXPOSURE_GAP, EXPOSURE_HEADROOM = 0.3, 0.2
 # The options of an exposure panel that its drawer takes rather than its data.
-EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from", "frontier_without", "arrow_from")
+EXPOSURE_DRAWING = ("highlight", "names", "places", "detection_from", "frontier_without", "arrow_from", "arrow_label_at")
+# The headings an exposure legend lists the methods under, set in bold.
+METHOD_KINDS = ("Masking", "Rewriting")
+# A per-method gain panel's y starts at most here, below the unscrubbed 1.0 and the name under its line.
+GAIN_FLOOR = 0.75
 # An exposure panel's colour per method, a tool's masking and rewriting alike; `style.colors` overrides
 # it, a method in neither is grey. Drawn at EXPOSURE_ALPHA, so the solid star stays in front.
 EXPOSURE_COLORS = {
@@ -263,6 +269,48 @@ def draw(ax, points, style, *, ylabel, error_scale=0.0):
     return entries
 
 
+def agreement(ax, points, style, *, ylabel, error_scale=0.0):
+    """The treatment layer's gain (x) against the reference layer's (y), each run's own target model.
+
+    One point per strategy and PII type measured in both, coloured and shaped by
+    PII type, around y = x; Pearson's and Spearman's correlation over the points
+    sit in the lower right. Bars are ``error_scale`` SDs on both axes.
+    """
+    gains = points.set_index(["strategy", "pii_type", "layer"])[["gain", "gain_sd"]].unstack("layer")
+    if REFERENCE not in gains.columns.get_level_values("layer"):
+        raise ValueError("an agreement panel reads its y from reference_csv, and none is named")
+    paired = gains.dropna(subset=[("gain", TREATMENT), ("gain", REFERENCE)]).reset_index()
+    if len(paired) < 3:
+        raise DataError(f"An agreement panel needs 3 cells measured in both runs; {len(paired)} are")
+    x, y = paired[("gain", TREATMENT)], paired[("gain", REFERENCE)]
+    xerr, yerr = (error_scale * paired[("gain_sd", layer)].fillna(0) for layer in (TREATMENT, REFERENCE))
+    low, high = _gain_limits(pd.concat([x - xerr, y - yerr]), pd.concat([x + xerr, y + yerr]), log=False)
+    ax.plot([low, high], [low, high], zorder=1, **BASELINE_LINE)
+    # Named just under the line near its top end, along it: the axes are equal, so it climbs at 45 degrees.
+    near_top = low + 0.92 * (high - low)
+    ax.annotate("$y = x$", (near_top, near_top), xytext=(2, -2), textcoords="offset points", ha="center",
+                va="top", rotation=45, rotation_mode="anchor", color="0.35", fontsize=style.font_size - 2)
+    known = [pii for pii in PII_ORDER if pii in set(paired.pii_type)]
+    entries = {}
+    for i, pii in enumerate(known + sorted(set(paired.pii_type) - set(known))):
+        cell = paired.pii_type.eq(pii)
+        entries[label(pii, style)] = ax.errorbar(
+            x[cell], y[cell], xerr=xerr[cell], yerr=yerr[cell], fmt=MARKERS[i], linestyle="none", capsize=2,
+            markersize=style.marker_size, color=style.colors.get(pii, COLORS[i]), zorder=3,
+        )  # fmt: skip
+    # Spearman's is Pearson's over the ranks, ties averaged.
+    pearson, spearman = x.corr(y), x.rank().corr(y.rank())
+    ax.annotate(f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = {spearman:.2f}\n$n$ = {len(paired)}",
+                (1, 0), xycoords="axes fraction", xytext=(-4, 4), textcoords="offset points", ha="right",
+                va="bottom", fontsize=style.font_size - 2, linespacing=1.3)  # fmt: skip
+    ax.set(xlim=(low, high), ylim=(low, high), aspect="equal", xlabel=f"{ylabel}, {label(TREATMENT, style)}",
+           ylabel=f"{ylabel}, {label(REFERENCE, style)}")  # fmt: skip
+    ax.grid()
+    if style.legend:
+        _legend(ax, entries, style, "PII Type:")
+    return entries
+
+
 def bar_rows(totals, style, *, error_scale=0.0):
     """The bars ``totals`` draws: one row per pair and layer with its pair's name, its layer's name and the value.
 
@@ -395,9 +443,13 @@ def exposures(scores):
     )  # fmt: skip
 
 
-def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, detection_from=70,
-             frontier_without=None, arrow_from=None):
+def exposure(ax, points, style, *, ylabel, highlight, value="exposure_pct", names="all", places=None,
+             detection_from=70, frontier_without=None, arrow_from=None, arrow_label_at=0.5):
     """Draw each method's detection rate against its exposure, ``highlight`` a red star named in red.
+
+    ``value`` is the column drawn on y: ``exposure_pct``, or ``gain`` for a
+    method's gain over every PII type (``kind: method_gain``), on a linear axis
+    from below the unscrubbed 1.0, whose name then sits under its line at the left.
 
     The others are filled circles (masking) or diamonds (rewriting) in their
     ``EXPOSURE_COLORS``. A method is named in its colour beside its point when
@@ -411,9 +463,9 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
     ``frontier_without`` the prior methods (all but the highlight and those
     listed) get their Pareto frontier, the region it dominates shaded. With
     ``arrow_from`` an arrow runs from that method to the star, labelled with how
-    many times lower the star's exposure is.
+    many times lower the star's exposure is, ``arrow_label_at`` of the way up it.
     """
-    base = points[points.strategy.eq(BASELINE_STRATEGY)].exposure_pct
+    base = points[points.strategy.eq(BASELINE_STRATEGY)][value]
     points = points[points.strategy.ne(BASELINE_STRATEGY)]
     if highlight not in set(points.strategy):
         raise DataError(f"{highlight} is not among the drawn methods")
@@ -426,49 +478,39 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
         ours = row.strategy == highlight
         color = COLORS[2] if ours else colors.get(row.strategy, REFERENCE_COLOR)
         if ours:
-            ax.plot(row.detection_pct, row.exposure_pct, "*", markersize=2.3 * style.marker_size, color=color,
+            ax.plot(row.detection_pct, row[value], "*", markersize=2.3 * style.marker_size, color=color,
                     markeredgecolor="white", markeredgewidth=0.5, zorder=5)  # fmt: skip
         else:
-            ax.plot(row.detection_pct, row.exposure_pct, **_exposure_marker(row.strategy, color, style))
+            ax.plot(row.detection_pct, row[value], **_exposure_marker(row.strategy, color, style))
         if ours or row.strategy in named:
             dx, dy, align, *leader = places.get(row.strategy, (-8, 0, "right"))
             line = {"arrowprops": dict(arrowstyle="-", color="0.7", lw=0.5, shrinkA=1, shrinkB=4)} if leader else {}
             ax.annotate(
-                label(row.strategy, style), (row.detection_pct, row.exposure_pct), xytext=(dx, dy),
+                label(row.strategy, style), (row.detection_pct, row[value]), xytext=(dx, dy),
                 textcoords="offset points", ha=align, va="center", color=color, fontweight="bold",
                 fontsize=style.font_size + (2.5 if ours else -2.5), **line,
             )  # fmt: skip
-    top = max(EXPOSURE_TOP, 1.4 * float(points.exposure_pct.max()))
     level = float(base.iloc[0]) if not base.empty else None
-    ticks = [tick for tick in EXPOSURE_TICKS if tick <= top]
     ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=(detection_from, 100.5))
-    if level is None or level <= top:
-        ax.set_yscale("function", functions=(_exposure_scale, _exposure_unscale))
-        ax.set_ylim(0, top if level is None else max(top, 1.2 * level))
-    else:
-        forward, inverse = _broken_scale(top, level)
-        ax.set_yscale("function", functions=(forward, inverse))
-        ax.set_ylim(0, float(inverse(forward(level) + EXPOSURE_HEADROOM)))
-        _axis_break(ax, inverse, _exposure_scale(top))
+    gain = value == "gain"
+    top = _gain_yaxis(ax, points.gain) if gain else _exposure_yaxis(ax, points.exposure_pct, level)
     if arrow_from is not None:
-        _ratio_arrow(ax, points.set_index("strategy"), arrow_from, highlight, style)
+        _ratio_arrow(ax, points.set_index("strategy"), arrow_from, highlight, value, style, arrow_label_at)
     if frontier_without is not None:
         prior = points[~points.strategy.isin([highlight, *frontier_without])]
-        _frontier(ax, prior, level if level is not None else top, detection_from, style)
+        _frontier(ax, prior, value, level if level is not None else top, detection_from, style)
     if level is not None:
-        ticks.append(level)
         ax.axhline(level, zorder=1, **BASELINE_LINE)
-        ax.annotate(label(BASELINE_STRATEGY, style), (1, level), xycoords=("axes fraction", "data"),
-                    xytext=(-2, 1.5), textcoords="offset points", ha="right", va="bottom", color="0.35",
+        # A gain's star sits just above the line at the right, so there the name goes under it at the left.
+        ax.annotate(label(BASELINE_STRATEGY, style), (0 if gain else 1, level), xycoords=("axes fraction", "data"),
+                    xytext=(2, -1.5) if gain else (-2, 1.5), textcoords="offset points",
+                    ha="left" if gain else "right", va="top" if gain else "bottom", color="0.35",
                     fontsize=style.font_size - 2.5)  # fmt: skip
-    ax.yaxis.set_major_locator(FixedLocator(ticks))
-    ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" if tick != level else f"{tick:.0f}" for tick in ticks]))
-    ax.yaxis.set_minor_locator(NullLocator())
     ax.grid()
     # The methods named beside no point, each kind under its heading, by name.
     entries, heading = {}, Line2D([], [], linestyle="none")
     unnamed = {label(name, style): name for name in points.strategy if name != highlight and name not in named}
-    for kind, masks in (("Masking", True), ("Rewriting", False)):
+    for kind, masks in zip(METHOD_KINDS, (True, False)):
         methods = {text: name for text, name in sorted(unnamed.items(), key=lambda item: item[0].casefold())
                    if _masks(name) == masks}
         if methods:
@@ -479,20 +521,45 @@ def exposure(ax, points, style, *, ylabel, highlight, names="all", places=None, 
             entries.update({text: Line2D([], [], **_exposure_marker(name, colors.get(name, REFERENCE_COLOR), style))
                             for text, name in methods.items()})  # fmt: skip
     if style.legend and entries:
-        legend = _legend(ax, entries, style, None)
-        for text in legend.get_texts():
-            if text.get_text() in ("Masking", "Rewriting"):
-                text.set_fontweight("bold")
+        _legend(ax, entries, style, None)
     return entries
 
 
-def _frontier(ax, prior, top, left, style):
+def _exposure_yaxis(ax, values, level):
+    """Linear to 1%, log above, to EXPOSURE_TOP at least; an unscrubbed ``level`` above that sits past a break.
+
+    Returns the top of the methods' stretch.
+    """
+    top = max(EXPOSURE_TOP, 1.4 * float(values.max()))
+    if level is None or level <= top:
+        ax.set_yscale("function", functions=(_exposure_scale, _exposure_unscale))
+        ax.set_ylim(0, top if level is None else max(top, 1.2 * level))
+    else:
+        forward, inverse = _broken_scale(top, level)
+        ax.set_yscale("function", functions=(forward, inverse))
+        ax.set_ylim(0, float(inverse(forward(level) + EXPOSURE_HEADROOM)))
+        _axis_break(ax, inverse, _exposure_scale(top))
+    ticks = [tick for tick in EXPOSURE_TICKS if tick <= top] + ([level] if level is not None else [])
+    ax.yaxis.set_major_locator(FixedLocator(ticks))
+    ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" if tick != level else f"{tick:.0f}" for tick in ticks]))
+    ax.yaxis.set_minor_locator(NullLocator())
+    return top
+
+
+def _gain_yaxis(ax, values):
+    """Linear, from below the unscrubbed 1.0 (GAIN_FLOOR at most) to just above the highest gain; returns the top."""
+    top = 1.08 * float(values.max())
+    ax.set_ylim(min(GAIN_FLOOR, 0.95 * float(values.min())), top)
+    return top
+
+
+def _frontier(ax, prior, value, top, left, style):
     """The staircase no prior method gets past on both axes, from the left edge up to ``top``, shaded above."""
     front, best = [], np.inf
     for _, row in prior.sort_values("detection_pct", ascending=False).iterrows():
-        if row.exposure_pct < best:
-            best = row.exposure_pct
-            front.append((row.detection_pct, row.exposure_pct))
+        if row[value] < best:
+            best = row[value]
+            front.append((row.detection_pct, row[value]))
     front.sort()
     xs, ys = [left], [front[0][1]]
     for i, (x, _) in enumerate(front):
@@ -504,14 +571,16 @@ def _frontier(ax, prior, top, left, style):
                 va="top", color="0.4", fontsize=style.font_size - 2.5, style="italic")  # fmt: skip
 
 
-def _ratio_arrow(ax, points, source, target, style):
-    """An arrow from ``source``'s point to ``target``'s, named at its middle on the y scale by the exposure ratio."""
-    (x0, y0), (x1, y1) = (points.loc[name, ["detection_pct", "exposure_pct"]] for name in (source, target))
+def _ratio_arrow(ax, points, source, target, value, style, at=0.5):
+    """An arrow from ``source``'s point to ``target``'s, named by the ratio of ``value`` on its left,
+    ``at`` of its way from ``target`` (0) to ``source`` (1) on the y scale."""
+    (x0, y0), (x1, y1) = (points.loc[name, ["detection_pct", value]] for name in (source, target))
     ax.annotate("", (x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", color="0.3", lw=0.9, shrinkA=7,
                                                                shrinkB=10), zorder=4)  # fmt: skip
     scale = ax.yaxis.get_transform()
-    middle = float(scale.inverted().transform(scale.transform(np.array([y0, y1])).mean(keepdims=True))[0])
-    ax.annotate(f"{y0 / y1:.1f}$\\times$ lower leakage", ((x0 + x1) / 2, middle), xytext=(-5, 0),
+    low, high = scale.transform(np.array([y1, y0]))
+    height = float(scale.inverted().transform(np.array([low + at * (high - low)]))[0])
+    ax.annotate(f"{y0 / y1:.1f}$\\times$ lower leakage", (x1 + at * (x0 - x1), height), xytext=(-5, 0),
                 textcoords="offset points", ha="right", va="center", color="0.25", fontsize=style.font_size - 1.5)
 
 
@@ -620,6 +689,9 @@ def _legend(ax, entries, style, heading):
         legend = figure_legend(ax.figure, handles, labels, columns=style.legend_columns, title=heading)
     if heading:
         legend.get_title().set_fontsize(style.font_size - 1)
+    for text in legend.get_texts():
+        if text.get_text() in METHOD_KINDS:
+            text.set_fontweight("bold")
     return legend
 
 

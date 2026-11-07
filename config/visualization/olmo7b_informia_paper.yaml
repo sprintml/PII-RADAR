@@ -1,0 +1,73 @@
+# Run: python -m src.edit_regen.visualization --family olmo7b_informia [--watch]
+# The InforMIA leakage-gain visuals on nemotron_short, with OLMo2 7B as the
+# target model (olmo7b_nemotron) instead of the 1B of informia_paper.yaml.
+# Read from the InforMIA catalog, at the nemotron rates of mia_detection.yaml.
+# The run has no random twins; regen_new_better is its only masked one.
+version: 1
+shared:
+  formats: [png, pdf]
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  csv: olmo7b_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+  style:
+    width_pt: 220
+    height_in: 2.0
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+
+visuals:
+  # Scrubbers and rewriters in one panel, one series per PII type.
+  olmo7b_informia_joint_detection_relation:
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+
+  # regen_new_better in colour, one series per PII type, with the eight
+  # default scrubbers and rewriters behind it in open grey.
+  olmo7b_informia_regen_new_better_detection_relation:
+    reference_csv: olmo7b_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [regen_new_better]
+    reference_strategies: [openpipe, piiranha, presidio, privacy_filter,
+                           openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    style: {labels: {reference: Other Methods}}
+
+  # One point per method, its leakage gain averaged over every PII type, PII-RADAR
+  # the red star, an arrow down to it from its masked twin, the others in a legend
+  # on the right; the right panel of combined_gemma_olmo7b_informia_ours_gain.
+  olmo7b_informia_ours_gain:
+    kind: method_gain
+    strategies: [regen_new_better, regen_new_better_masked, openpipe, piiranha, presidio,
+                 privacy_filter, openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    highlight: regen_new_better
+    names: highlight
+    arrow_from: regen_new_better_masked
+    # The label high up the arrow, clear of Anonymizer 4B beside its middle.
+    arrow_label_at: 0.8
+    places:
+      regen_new_better: [-11, 0, right]
+    style:
+      width_pt: 400
+      height_in: 2.4
+      legend_size: 8
+      legend: right
+      marker_size: 7
+      font_size: 11
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B,
+               regen_new_better_masked: PII-RADAR Mask}
+      colors: {regen_new_better_masked: "#E8710A"}
+
+  # The leakage-gain agreement of the two OLMo2 sizes: OLMo2 1B (x, nemotron_short)
+  # against OLMo2 7B (y), as gemma_informia's agreement visuals, on their nine
+  # methods. The axis labels at the Gemma panels' size.
+  olmo7b_informia_olmo1b_gain_agreement:
+    kind: agreement
+    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: olmo7b_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+    strategies: [openpipe, openpipe_regen, piiranha, presidio, privacy_filter, privasis,
+                 privasis_cleaner_4b, anonymizer_4b, regen_new_better]
+    style:
+      width_pt: 230
+      height_in: 3.2
+      label_size: null
+      legend: inside
+      labels: {treatment: OLMo2 1B, reference: OLMo2 7B}

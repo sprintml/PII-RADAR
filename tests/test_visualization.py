@@ -13,10 +13,10 @@ import pytest
 import yaml
 
 pd = pytest.importorskip("pandas")
-pytest.importorskip("matplotlib")
+plt = pytest.importorskip("matplotlib.pyplot")
 pytest.importorskip("pyarrow")
 
-from src.edit_regen.visualization import combined, extraction, mia, paper
+from src.edit_regen.visualization import combined, extraction, mia, paper, relation
 from src.edit_regen.visualization.__main__ import main, parser, run
 from src.edit_regen.visualization.paper import (
     FAMILIES,
@@ -190,6 +190,17 @@ def test_gain_is_the_mean_of_per_draw_ratios_at_the_recipes_metric(mia_inputs):
     assert set(frame.layer) == {"treatment"}
     with pytest.raises(DataError, match="Unavailable strategy"):
         _mia_points(mia_inputs, csv="live/scrub_raw.csv", strategies=["piiranha"])
+
+
+def test_excluded_cells_leave_only_their_own_points(mia_inputs):
+    options = dict(csv="live/scrub_raw.csv", strategies=mia_inputs["strategies"])
+    every = _mia_points(mia_inputs, **options).set_index(["strategy", "pii_type"]).index
+    kept = _mia_points(mia_inputs, **options, exclude={"anonymizer_4b": ["email"]})
+    assert set(every) - set(kept.set_index(["strategy", "pii_type"]).index) == {("anonymizer_4b", "email")}
+    # A typo would silently draw everything, so a cell that is never drawn is refused.
+    for typo in ({"piiranha": ["email"]}, {"anonymizer_4b": ["iban"]}):
+        with pytest.raises(ValueError, match="exclude names no drawn point"):
+            _mia_points(mia_inputs, **options, exclude=typo)
 
 
 def test_bars_divide_the_attack_averaged_over_pii_types_and_pair_the_layers(mia_inputs):
@@ -702,6 +713,70 @@ def test_an_exposure_panel_reaches_the_survivors_the_attack_hits_one_point_per_m
     plot.close()
     with pytest.raises(DataError, match="presidio"):
         mia.plot(data, kind="exposure", highlight="presidio", style=PaperStyle(dpi=72), **options)
+
+
+def test_a_method_gain_panel_draws_each_methods_gain_over_every_pii_type(mia_inputs, monkeypatch):
+    data = mia.MIAData(mia_inputs["catalog"])
+    options = dict(csv="live/scrub_raw.csv", pii_types=PII, strategies=["anonymizer_4b", "anonymizer_4b_masked", "privasis"])
+    plot = mia.plot(data, kind="method_gain", highlight="anonymizer_4b", names="highlight",
+                    arrow_from="anonymizer_4b_masked", style=PaperStyle(dpi=72, legend=False), **options)  # fmt: skip
+    frame = plot.data.set_index("strategy")
+    # A method's gain is that of totals; its rate the mean over the types, as on the exposure panel.
+    gains = mia.totals(data, **options).set_index("strategy").gain
+    assert frame.gain.drop("scenario0").to_dict() == pytest.approx(gains.to_dict())
+    assert frame.loc["scenario0", ["detection_pct", "gain"]].tolist() == [0, 1]
+    (ax,) = plot.axes
+    assert ax.get_yscale() == "linear" and ax.get_ylabel() == "MIA Leakage Gain"
+    assert ax.get_ylim() == pytest.approx((min(0.75, 0.95 * gains.min()), 1.08 * gains.max()))
+    ratio = frame.gain["anonymizer_4b_masked"] / frame.gain["anonymizer_4b"]
+    assert [text.get_text() for text in ax.texts] == [
+        "Anonymizer 4B", "", f"{ratio:.1f}$\\times$ lower leakage", "No scrubbing"]
+    assert list(plot.legend) == ["Masking", "anonymizer_4b_masked", " ", "  ", "Rewriting", "Privasis Cleaner"]
+    plot.close()
+    # In a row, the panels keep their titles and the methods sit in one legend beside it, the kinds in bold.
+    recipe = yaml.safe_load(mia_inputs["recipe"].read_text())
+    recipe["visuals"]["mia_methods_gain"] = {"kind": "method_gain", "highlight": "anonymizer_4b",
+                                             "names": "highlight", **options}  # fmt: skip
+    mia_inputs["recipe"].write_text(yaml.safe_dump(recipe))
+    monkeypatch.setitem(FAMILIES, "mia", replace(FAMILIES["mia"], recipe=mia_inputs["recipe"],
+                                                  catalog=mia_inputs["catalog"]))  # fmt: skip
+    plot = combined.plot(combined.CombinedData(), style=PaperStyle(width_pt=700, dpi=72, legend="right"),
+                         panels=["mia_methods_gain"] * 2, titles=["One", "Two"])  # fmt: skip
+    assert [ax.get_title() for ax in plot.axes] == ["One", "Two"]
+    assert all(ax.title.get_fontsize() == ax.xaxis.label.get_fontsize() for ax in plot.axes)
+    (legend,) = plot.figure.legends
+    assert legend._loc == "right" or legend.get_texts()[0].get_text() == "Masking"
+    weights = {text.get_text(): text.get_fontweight() for text in legend.get_texts()}
+    assert weights["Masking"] == weights["Rewriting"] == "bold" and weights["Privasis Cleaner"] == "normal"
+    plot.close()
+    with pytest.raises(ValueError, match="titles"):
+        combined.plot(combined.CombinedData(), panels=["mia_methods_gain"], titles=["One", "Two"])
+
+
+def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_inputs):
+    # Four cells in both runs, ranked alike but not in proportion, and one in the first run only.
+    x, y = [1.0, 1.5, 2.0, 2.5], [1.0, 1.2, 1.4, 3.0]
+    cells = [("openpipe", "email"), ("openpipe", "phone_number"), ("privasis", "email"), ("privasis", "phone_number")]
+    frame = pd.DataFrame(
+        [dict(strategy=s, pii_type=pii, layer=layer, gain=gain, gain_sd=0.1)
+         for layer, gains in (("treatment", x), ("reference", y)) for (s, pii), gain in zip(cells, gains)]
+        + [dict(strategy="anonymizer_4b", pii_type="email", layer="treatment", gain=9.0, gain_sd=0.1)]
+    )  # fmt: skip
+    style = PaperStyle(dpi=72, legend="inside", labels={"treatment": "One", "reference": "Two"})
+    with paper.rc(style):
+        fig, (ax,) = paper.figure(style)
+        entries = relation.agreement(ax, frame, style, ylabel="MIA Leakage Gain", error_scale=1.96)
+    assert ax.get_xlim() == ax.get_ylim() and ax.get_xlim()[1] < 9
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("MIA Leakage Gain, One", "MIA Leakage Gain, Two")
+    pearson = np.corrcoef(x, y)[0, 1]
+    assert [text.get_text() for text in ax.texts] == [
+        "$y = x$", f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = 1.00\n$n$ = 4"]
+    assert f"{pearson:.2f}" != "1.00" and list(entries) == ["Email", "Phone Number"]
+    plt.close(fig)
+    # Its y is the reference run's, so a visual without one is refused.
+    with pytest.raises(ValueError, match="reference_csv"):
+        mia.plot(mia.MIAData(mia_inputs["catalog"]), kind="agreement", csv="live/scrub_raw.csv",
+                 strategies=["anonymizer_4b"], pii_types=PII)  # fmt: skip
 
 
 def test_shipped_recipes_name_their_family_and_only_rated_strategies():

@@ -1,0 +1,29 @@
+# Run: python -m src.edit_regen.visualization --family olmo_privasis_informia [--watch]
+# The InforMIA visuals of the olmo_privasis run: OLMo trained on the privasis
+# corpus rather than nemotron_short. Read from the InforMIA catalog, at the
+# privasis rates of mia_detection.yaml. The run scrubbed with neither privasis
+# cleaner, so six of the eight default methods.
+version: 1
+shared:
+  formats: [png, pdf]
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  csv: olmo_privasis/reference_pii_losses/privasis_informia_4refs_raw.csv
+  style:
+    width_pt: 220
+    height_in: 2.0
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+
+visuals:
+  # Scrubbers and rewriters in one panel, one series per PII type.
+  olmo_privasis_informia_joint_detection_relation:
+    strategies: [openpipe, piiranha, presidio, privacy_filter, openpipe_regen, anonymizer_4b]
+    # Left out: these scrubbers removed (nearly) every value of the type, so the
+    # attack only reaches the 100 + 100 values put back one type at a time into
+    # scrubbed documents, which the unscrubbed model saw in their originals; the
+    # gain measures that context, not a miss. Presidio's IP attack is at chance besides.
+    exclude:
+      presidio: [email, public_ipv4]
+      anonymizer_4b: [name]

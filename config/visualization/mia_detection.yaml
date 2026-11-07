@@ -25,6 +25,10 @@ sources:
   privasis tag: notebooks/scrub.ipynb (cell 5) in multimodal_memorization
   privasis rewrite: full-leak counts over 22,646 documents, supplied 2026-09-14
   privasis name: per-scrubber name FNRs supplied 2026-09-20, recorded here as 1 - FNR
+  benchmark_stories: 1 - FNR of the `all` rows of fnr_tpr_by_kind.csv in pii_masker's MIA set
+    /storage4/scronion/data/mia/benchmarks (built 2026-10-13), the 28,222 documents of all three
+    benchmarks; a partly kept value counts as missed. presidio is presidio_t07, privasis and
+    privasis_cleaner_4b are the cleaners' _replace arms
 rates:
   # The paper's corpus. Every rate here is 1 - FNR from the one per-type
   # measurement of 2026-09-22, so the whole table is one threshold and one
@@ -175,3 +179,58 @@ rates:
       anonymizer_4b: 0.99837
       regen: 0.9898878389119491
       regen_text: 0.99934
+  # The PII benchmark documents (pii-masking-300k validation, nemotron_test,
+  # redact_full) as released by each system, the corpus of the benchmark_short
+  # models. Unlike the two above it is not floored: regen_new_better leaves less
+  # than 1% of public_ipv4, so the reader's 1% FNR floor caps that one rate.
+  benchmark_stories:
+    credit_card|number:
+      scenario0: 0.0
+      presidio: 0.2814
+      piiranha: 0.975
+      privacy_filter: 0.8735
+      openpipe_regen: 0.6369
+      privasis: 0.6662
+      privasis_cleaner_4b: 0.8867
+      anonymizer_4b: 0.9575
+      regen_new_better: 0.9816
+    email:
+      scenario0: 0.0
+      presidio: 0.9925
+      piiranha: 0.7055
+      privacy_filter: 0.9739
+      openpipe_regen: 0.9726
+      privasis: 0.9505
+      privasis_cleaner_4b: 0.931
+      anonymizer_4b: 0.9035
+      regen_new_better: 0.9565
+    public_ipv4:
+      scenario0: 0.0
+      presidio: 0.6665
+      piiranha: 0.5227
+      privacy_filter: 0.9693
+      openpipe_regen: 0.9839
+      privasis: 0.685
+      privasis_cleaner_4b: 0.4942
+      anonymizer_4b: 0.9313
+      regen_new_better: 0.9974
+    phone_number:
+      scenario0: 0.0
+      presidio: 0.4323
+      piiranha: 0.803
+      privacy_filter: 0.8966
+      openpipe_regen: 0.9172
+      privasis: 0.8005
+      privasis_cleaner_4b: 0.8531
+      anonymizer_4b: 0.9426
+      regen_new_better: 0.9868
+    name:
+      scenario0: 0.0
+      presidio: 0.726
+      piiranha: 0.8594
+      privacy_filter: 0.9516
+      openpipe_regen: 0.9688
+      privasis: 0.8978
+      privasis_cleaner_4b: 0.8982
+      anonymizer_4b: 0.952
+      regen_new_better: 0.9782

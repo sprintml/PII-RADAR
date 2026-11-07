@@ -14,6 +14,14 @@ visuals:
   combined_informia_extraction_joint:
     panels: [informia_joint_random_detection_relation, extraction_joint_gain_relation]
 
+  # InforMIA's joint figure on each target model, on one y scale: OLMo2 1B,
+  # Gemma3 1B, OLMo2 7B.
+  combined_informia_joint_target_models:
+    panels: [informia_joint_detection_relation, gemma_informia_joint_detection_relation,
+             olmo7b_informia_joint_detection_relation]
+    titles: [OLMo2 1B, Gemma3 1B, OLMo2 7B]
+    sharey: true
+
   # ReGen in colour against the default treatments in grey: InforMIA left, extraction right.
   combined_informia_extraction_regen:
     panels: [informia_regen_detection_relation, extraction_regen_gain_relation]
@@ -46,6 +54,21 @@ visuals:
   # Every rewriter against its masked twin: InforMIA left, extraction right.
   combined_informia_extraction_masked_rewrite:
     panels: [informia_masked_rewrite_detection_relation, extraction_masked_rewrite_gain_relation]
+
+  # PII-RADAR's leakage gain against every other method's, one point per method
+  # averaged over every PII type, with the arrow from its masked twin: Gemma3 1B
+  # left, OLMo2 7B right, the methods in one legend beside the row.
+  combined_gemma_olmo7b_informia_ours_gain:
+    panels: [gemma_informia_ours_gain, olmo7b_informia_ours_gain]
+    titles: [Gemma3 1B, OLMo2 7B]
+    style: {width_pt: 680, height_in: 2.3, legend: right, font_size: 11, legend_size: 9}
+
+  # Every pair of target models' leakage gains, one point per scrubber and PII type
+  # around y = x: OLMo2 1B against 7B, then each against Gemma3 1B.
+  combined_informia_gain_agreement:
+    panels: [olmo7b_informia_olmo1b_gain_agreement, gemma_informia_olmo1b_gain_agreement,
+             gemma_informia_olmo7b_gain_agreement]
+    style: {width_pt: 690, height_in: 3.2, label_size: 10}
 
   # Mask beside Rewrite per scrubber, each gain averaged over every PII type:
   # MIA leakage gain left, extractability gain right.
