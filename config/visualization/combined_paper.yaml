@@ -22,6 +22,15 @@ visuals:
     titles: [OLMo2 1B, Gemma3 1B, OLMo2 7B]
     sharey: true
 
+  # The same on OLMo2 1B alone, split by the LLM that wrote each story template:
+  # GPT, Claude, Qwen.
+  combined_informia_joint_story_sources:
+    panels: [story_source_informia_gpt_joint_detection_relation,
+             story_source_informia_claude_joint_detection_relation,
+             story_source_informia_qwen_joint_detection_relation]
+    titles: [GPT stories, Claude stories, Qwen stories]
+    sharey: true
+
   # ReGen in colour against the default treatments in grey: InforMIA left, extraction right.
   combined_informia_extraction_regen:
     panels: [informia_regen_detection_relation, extraction_regen_gain_relation]

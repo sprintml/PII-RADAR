@@ -30,6 +30,7 @@ Python code. `--formats` and `--dpi` override the recipe.
 | `olmo7b_informia` | the InforMIA catalog's `olmo7b_nemotron` run (OLMo2 7B target) | `olmo7b_informia_paper.yaml` | `plots_out/paper/olmo7b_informia` |
 | `gemma_informia` | the InforMIA catalog's `gemma_nemotron` run (Gemma3 1B target) | `gemma_informia_paper.yaml` | `plots_out/paper/gemma_informia` |
 | `olmo_privasis_informia` | the InforMIA catalog's `olmo_privasis` run (OLMo on the privasis corpus) | `olmo_privasis_informia_paper.yaml` | `plots_out/paper/olmo_privasis_informia` |
+| `story_source_informia` | the InforMIA catalog's `nemotron_short_by_source`: `nemotron_short` split by the LLM that wrote each story template | `story_source_informia_paper.yaml` | `plots_out/paper/story_source_informia` |
 | `extraction` | pii_masker's parquet dump under `plot_data/extraction` | `extraction_paper.yaml` | `plots_out/paper/extraction` |
 | `combined` | the panels' own families | `combined_paper.yaml` | `plots_out/paper/combined` |
 
@@ -51,6 +52,7 @@ producing repositories, so new files appear without a collection step.
 | `extraction_masked_rewrite_gain_relation` | the extraction twin of the masked-vs-rewrite visual |
 | `benchmark_informia_{olmo,gemma}_joint_detection_relation`, `benchmark_informia_{olmo,gemma}_scrubbed_fn_attack`, each also at TPR@1%FPR (`_tpr1fpr`) | the joint visual and the scrubbed attack half on the PII benchmark documents (`benchmark_short`), one per target model; no ReGen row, since under 20 attacked documents per PII type survive it |
 | `gemma_informia_joint_detection_relation`, `olmo7b_informia_joint_detection_relation`, `combined_informia_joint_target_models` | the joint visual on Gemma3 1B and on OLMo2 7B; the combined row puts OLMo2 1B, Gemma3 1B and OLMo2 7B side by side, titled, on one y scale |
+| `story_source_informia_{gpt,claude,qwen}_joint_detection_relation`, `combined_informia_joint_story_sources` | the OLMo2 1B joint visual on the stories GPT, Claude or Qwen wrote, each source its own corpus (`nemotron_gpt`, ...) with its own detection rates; the combined row puts the three side by side as the target-model row does |
 | `combined_informia_extraction_joint` | InforMIA joint-with-random beside extraction joint-with-random, one legend above both |
 | `informia_regen_detection_relation`, `extraction_regen_gain_relation` | ReGen (`regen_lora_2x`) coloured by PII type, the eight default treatments behind it in open grey |
 | `informia_regen_ip_gurom_detection_relation`, `extraction_regen_ip_gurom_gain_relation`, `combined_informia_extraction_regen_ip_gurom` | the same panels for the `regen_ip_gurom` revision, at the rates inferred in `mia_detection.yaml` |

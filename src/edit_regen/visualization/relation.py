@@ -43,7 +43,9 @@ MASKED_SUFFIX = "_masked"
 MIN_FNR_PCT = 1.0
 # A scrubber removes a different share of each corpus, so a rate is keyed by the
 # corpus a model trained on, which the producer puts first in every model name.
-CORPORA = ("privasis", "nemotron", "benchmark_stories")
+# nemotron_{gpt,claude,qwen} are the nemotron corpus's documents whose story template
+# GPT, Claude or Qwen wrote: the same models, attacked and rated on that share alone.
+CORPORA = ("privasis", "nemotron", "benchmark_stories", "nemotron_gpt", "nemotron_claude", "nemotron_qwen")
 TREATMENT, REFERENCE = "treatment", "reference"
 LAYER_COLORS = {TREATMENT: "#0072B2", REFERENCE: "#D55E00"}
 REFERENCE_COLOR = "0.6"

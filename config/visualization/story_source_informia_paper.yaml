@@ -1,0 +1,34 @@
+# Run: python -m src.edit_regen.visualization --family story_source_informia [--watch]
+# The InforMIA leakage gain of informia_joint_detection_relation (OLMo2 1B,
+# nemotron_short) split by the LLM that wrote each document's story template:
+# the same models and bootstraps, restricted to the GPT, Claude or Qwen stories.
+# nemotron_short_by_source is /storage4/antoni/informia/gain_by_source/plot_data,
+# written by export_raw.py there; each source is its own corpus (nemotron_gpt,
+# nemotron_claude, nemotron_qwen), rated in mia_detection.yaml on that share alone.
+version: 1
+shared:
+  formats: [png, pdf]
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  strategies: [openpipe, piiranha, presidio, privacy_filter,
+               openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+  style:
+    width_pt: 220
+    height_in: 2.0
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+
+visuals:
+  # Scrubbers and rewriters in one panel, one series per PII type, on the stories
+  # GPT wrote; the left panel of combined_informia_joint_story_sources.
+  story_source_informia_gpt_joint_detection_relation:
+    csv: nemotron_short_by_source/gpt/privasis_informia_4refs_raw.csv
+
+  # The same on the stories Claude wrote; the middle panel.
+  story_source_informia_claude_joint_detection_relation:
+    csv: nemotron_short_by_source/claude/privasis_informia_4refs_raw.csv
+
+  # The same on the stories Qwen wrote; the right panel.
+  story_source_informia_qwen_joint_detection_relation:
+    csv: nemotron_short_by_source/qwen/privasis_informia_4refs_raw.csv

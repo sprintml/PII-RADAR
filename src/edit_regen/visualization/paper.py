@@ -102,6 +102,13 @@ FAMILIES = {
         CONFIG_DIR / "olmo_privasis_informia_paper.yaml",
         CONFIG_DIR / "informia.yaml",
     ),
+    "story_source_informia": Family(
+        "story_source_informia",
+        "mia",
+        "MIAData",
+        CONFIG_DIR / "story_source_informia_paper.yaml",
+        CONFIG_DIR / "informia.yaml",
+    ),
     "extraction": Family(
         "extraction",
         "extraction",

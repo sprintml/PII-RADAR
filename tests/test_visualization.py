@@ -148,6 +148,8 @@ def _mia_points(inputs, **options):
     ("nemotron_random_openpipe", ("nemotron", "openpipe")),
     ("privasis_rewritten_random_anonymizer_4b", ("privasis", "anonymizer_4b")),
     ("nemotron_privasis_cleaner_masked", ("nemotron", "privasis_masked")),
+    ("nemotron_gpt_privasis_cleaner_4b", ("nemotron_gpt", "privasis_cleaner_4b")),
+    ("nemotron_qwen_scenario0", ("nemotron_qwen", "scenario0")),
     ("mystery", ("", "mystery")),
 ])  # fmt: skip
 def test_model_labels_name_the_corpus_and_the_scrubber(model, expected):

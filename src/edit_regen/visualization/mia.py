@@ -49,7 +49,10 @@ IDENTITY = ["model", "dataset", "pii_type"]
 RAW_SUFFIX = "_raw.csv"
 # The producer prefixes a model with the corpus it trained on and its treatment
 # (rewritten documents, random replacement, both); what is left names the scrubber.
-MODEL_LABEL = re.compile(rf"(?:^|_)({'|'.join(CORPORA)})_(?:rewritten_)?(?:random_)?(.+)$")
+# The longest corpus is tried first, so nemotron_gpt is not read as nemotron's gpt_ scrubber.
+MODEL_LABEL = re.compile(
+    rf"(?:^|_)({'|'.join(sorted(CORPORA, key=len, reverse=True))})_(?:rewritten_)?(?:random_)?(.+)$"
+)
 
 
 def _split(model):
