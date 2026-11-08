@@ -21,6 +21,10 @@ visuals:
   combined_informia_extraction_joint:
     panels: [informia_joint_random_detection_relation, extraction_joint_gain_relation]
 
+  # extraction_joint_gain_relation on OLMo2 7B at epoch 10, without random selection.
+  extraction_joint_olmo7b:
+    panel: olmo7b_extraction_joint_gain_relation
+
   cost_frontier_token_recall:
     panel: benchmark_cost_frontier
 
@@ -31,6 +35,11 @@ visuals:
   # every PII type, with the arrow from its masked twin: MIA left, extraction right.
   leakage_gain_ours_results_mask:
     panels: [informia_ours_gain, extraction_ours_gain]
+    style: {width_pt: 680, height_in: 2.1, legend: right, font_size: 11, legend_size: 8}
+
+  # The same on OLMo2 7B (extraction at epoch 10, no mask twin there, so no arrow on the right).
+  leakage_gain_ours_results_mask_olmo7b:
+    panels: [olmo7b_informia_ours_gain, olmo7b_extraction_ours_gain]
     style: {width_pt: 680, height_in: 2.1, legend: right, font_size: 11, legend_size: 8}
 
   # The leftover PII of each scrubber attacked in the unscrubbed models (left)

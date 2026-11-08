@@ -1,0 +1,65 @@
+# The extraction panels with OLMo2 7B as the target model instead of extraction.yaml's
+# OLMo2 1B, on the same nemotron stories and detection rates. The 7B runs trained to
+# epoch 10 (checkpoints 5 and 10) and were prompted on 5,649 of the 11,323 members.
+# nemotron_olmo7b links /storage4/antoni/informia/extraction_olmo7b/nemotron: the
+# cluster's olmo7b_nemotron_only_<scrubber>_ref_0_ep10 dumps, scored by pii_masker's own
+# runs.load_run / score_run under its nemotron dataset's training-evidence rule (their
+# pii_in_training agrees with the 1B parquets' on every shared target). The 7B runs have
+# no OpenPipe replace-mode, Privasis 0.6B or random-selection models.
+version: 1
+reader: extraction
+data_root: plot_data/extraction
+shared:
+  epoch: 10
+  style:
+    width_pt: 240
+    height_in: 2.4
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+    yscale: log
+
+visuals:
+  # extraction_joint_gain_relation on OLMo2 7B, without the random-selection layer: every
+  # treatment it has in one panel, one series per PII type. The figure extraction_joint_olmo7b.
+  olmo7b_extraction_joint_gain_relation:
+    runs:
+      - nemotron_olmo7b/olmo7b_nemotron_only_scenario0_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_openpipe_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_piiranha_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_presidio_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_privacy_filter_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_privasis_cleaner_4b_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_anonymizer_4b_ref_0_ep10.parquet
+
+  # extraction_ours_gain on OLMo2 7B: each method's extractability gain averaged over every
+  # PII type; the right panel of leakage_gain_ours_results_mask_olmo7b. No arrow: the 7B
+  # runs have no PII-RADAR mask twin (regen_new_better_masked).
+  olmo7b_extraction_ours_gain:
+    kind: method_gain
+    runs:
+      - nemotron_olmo7b/olmo7b_nemotron_only_scenario0_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_regen_new_better_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_openpipe_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_piiranha_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_presidio_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_privacy_filter_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_privasis_cleaner_4b_ref_0_ep10.parquet
+      - nemotron_olmo7b/olmo7b_nemotron_only_anonymizer_4b_ref_0_ep10.parquet
+    highlight: regen_new_better
+    names: highlight
+    # Below the star: Anonymizer 4B sits just left of it at the same height.
+    places:
+      regen_new_better: [-6, -15, right]
+    style:
+      width_pt: 400
+      height_in: 2.4
+      legend_size: 8
+      label_size: 12
+      legend: right
+      marker_size: 7
+      font_size: 11
+      yscale: linear
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B,
+               regen_new_better_masked: PII-RADAR Mask}
+      colors: {regen_new_better_masked: "#E8710A"}

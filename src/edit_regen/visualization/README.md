@@ -47,7 +47,7 @@ visuals:
 | Panels | Reader | Data |
 | --- | --- | --- |
 | `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, and OLMo2 1B split by the LLM that wrote the story template |
-| `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`, whole and split by story source |
+| `extraction`, `olmo7b_extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`: OLMo2 1B whole, OLMo2 7B (epoch 10), and OLMo2 1B split by story source |
 | `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 
 Every panel's options are its entry over `shared`. `kind` picks what is drawn
