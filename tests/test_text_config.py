@@ -335,6 +335,9 @@ ABLATIONS = {
     "causal": {"model.architecture.attention_mode": "causal"},
     "frames3": {"model.architecture.upsample_factor": 3, **dict.fromkeys(_DATA_GROUP)},
     "frames5": {"model.architecture.upsample_factor": 5, **dict.fromkeys(_DATA_GROUP)},
+    # Above 10 the factor-10 mixture fits as it is, so the data group stays.
+    "frames30": {"model.architecture.upsample_factor": 30},
+    "frames100": {"model.architecture.upsample_factor": 100},
     "left_to_right_ce": {"model.architecture.replacement_objective": "left_to_right_ce"},
     "unconditioned": {
         "model.architecture.name": "non_conditioned_regen",

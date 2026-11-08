@@ -4,7 +4,10 @@
 # schedule and the data order are the full run's, only the run ends early.
 # frames3/frames5 read the caches `bash_scripts/cispa_ablation_caches.bash`
 # builds; submit them on their own, after those jobs:
-# `DEPENDENCY=afterok:<job>:<job> bash $0 frames3`.
+# `DEPENDENCY=afterok:<job>:<job> bash $0 frames3`. frames30/frames100 read
+# ip_regen_lora's factor-10 caches as they are and need no build; their time
+# limits are longer, since the vocabulary projection runs over 3 and 10 times
+# the factor-10 run's frames.
 #
 # Every run trains on 2 A100s and keeps the recipe's global batch of 128
 # through accumulation: one 2-GPU slot on xe8545 or gpu (`node2`), or two
@@ -37,6 +40,8 @@ RUNS=(
     "unconditioned          node2 2-00:00:00"
     "frames3                node2 2-00:00:00"
     "frames5                node2 2-00:00:00"
+    "frames30               node2 3-00:00:00"
+    "frames100              node2 4-00:00:00"
     "qwen3_4b               node2 6-23:00:00"
     "loss_copy1_edit1       node2 2-00:00:00"
     "loss_copy0p1_edit0p1   node2 2-00:00:00"

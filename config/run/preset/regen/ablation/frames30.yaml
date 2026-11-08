@@ -1,0 +1,18 @@
+# @package _global_
+
+# Ablation of `regen/ip_regen_lora`: 30 CTC frames per source token instead
+# of 10, so a replacement may run up to 30 times the span it replaces.
+# Trained on ip_regen_lora's own factor-10 mixture, unchanged: every document
+# that fits 10 frames per source token fits 30, so no cache is rebuilt and the
+# rows and their order are exactly final_regen's. Only the capacity, and
+# `frame_expand` with it, grows; the CTC loss chunks its projection in frames,
+# so the transient it holds does not grow with the factor.
+defaults:
+  - /preset/regen/ip_regen_lora
+  - _self_
+
+experiment_name: ip_regen_lora_frames30
+
+model:
+  architecture:
+    upsample_factor: 30

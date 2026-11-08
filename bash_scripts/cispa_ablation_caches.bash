@@ -5,7 +5,8 @@
 # frames per source token (`preset=regen/ablation/frames3` and `frames5`).
 # Nothing else needs a build: the left-to-right CE target needs no more frames
 # than its CTC one, the unconditioned run reads the factor-10 rows with their
-# profile prefix cut off, and Qwen3-4B shares Qwen3-0.6B's tokenizer.
+# profile prefix cut off, Qwen3-4B shares Qwen3-0.6B's tokenizer, and frames30
+# and frames100 train on the factor-10 rows, which fit any larger factor.
 #
 # It only submits -- four CPU jobs through `cispa_template_cache.bash`, each
 # naming its own directory under data/profile_conditioned_templates
