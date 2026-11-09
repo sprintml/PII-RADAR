@@ -215,6 +215,8 @@ RELEASES: dict[str, Release] = {
         _ablation("frames5", "5 frames per source token, not 10, on caches rebuilt at that factor", steps=20037),
         _ablation("frames30", "30 frames per source token, not 10, on final_regen's factor-10 caches unchanged"
                   " (every document that fits 10 frames fits 30, so the rows are final_regen's)"),
+        _ablation("frames100", "100 frames per source token, not 10, on final_regen's factor-10 caches unchanged"
+                  " (every document that fits 10 frames fits 100, so the rows are final_regen's)"),
         _ablation("loss_copy1_edit1", "copy and edit loss weights 1 and 1, not 0.1 and 2 (token 1)"),
         _ablation("loss_copy0p1_edit0p1", "copy and edit loss weights 0.1 and 0.1, not 0.1 and 2 (token 1)"),
         _ablation("loss_copy0p5_edit0p5", "copy and edit loss weights 0.5 and 0.5, not 0.1 and 2 (token 1)"),
