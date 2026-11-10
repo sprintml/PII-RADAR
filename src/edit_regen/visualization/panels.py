@@ -104,7 +104,7 @@ def agreement(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
         )  # fmt: skip
     # Spearman's is Pearson's over the ranks, ties averaged.
     pearson, spearman = x.corr(y), x.rank().corr(y.rank())
-    ax.annotate(f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = {spearman:.2f}\n$n$ = {len(paired)}",
+    ax.annotate(f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = {spearman:.2f}",
                 (1, 0), xycoords="axes fraction", xytext=(-4, 4), textcoords="offset points", ha="right",
                 va="bottom", fontsize=style.font_size - 2, linespacing=1.3)  # fmt: skip
     ax.set(xlim=(low, high), ylim=(low, high), aspect="equal", xlabel=f"{ylabel}, {label(TREATMENT, style)}",

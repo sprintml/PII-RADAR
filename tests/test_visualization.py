@@ -738,7 +738,7 @@ def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("MIA Leakage Gain, One", "MIA Leakage Gain, Two")
     pearson = np.corrcoef(x, y)[0, 1]
     assert [text.get_text() for text in ax.texts] == [
-        "$y = x$", f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = 1.00\n$n$ = 4"]
+        "$y = x$", f"Pearson $r$ = {pearson:.2f}\nSpearman $\\rho$ = 1.00"]
     assert f"{pearson:.2f}" != "1.00" and list(entries) == ["Email", "Phone Number"]
     plt.close(fig)
     # Its y is the reference run's, so a visual without one is refused.
