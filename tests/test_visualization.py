@@ -145,6 +145,9 @@ def _mia_points(inputs, **options):
     ("nemotron_privasis_cleaner_masked", ("nemotron", "privasis_masked")),
     ("nemotron_gpt_privasis_cleaner_4b", ("nemotron_gpt", "privasis_cleaner_4b")),
     ("nemotron_qwen_scenario0", ("nemotron_qwen", "scenario0")),
+    ("privasis_privasis", ("privasis", "privasis")),
+    ("privasis_random_privasis_cleaner", ("privasis", "privasis")),
+    ("olmo_privasis_rewritten_regen_text", ("privasis", "regen_text")),
     ("mystery", ("", "mystery")),
 ])  # fmt: skip
 def test_model_labels_name_the_corpus_and_the_scrubber(model, expected):
@@ -187,6 +190,29 @@ def test_gain_is_the_mean_of_per_draw_ratios_at_the_recipes_metric(mia_inputs):
     assert set(frame.layer) == {"treatment"}
     with pytest.raises(DataError, match="Unavailable strategy"):
         _mia_points(mia_inputs, csv="live/scrub_raw.csv", strategies=["piiranha"])
+
+
+def test_excluded_cells_leave_only_their_own_points(mia_inputs):
+    options = dict(csv="live/scrub_raw.csv", strategies=mia_inputs["strategies"])
+    every = _mia_points(mia_inputs, **options).set_index(["strategy", "pii_type"]).index
+    kept = _mia_points(mia_inputs, **options, exclude={"anonymizer_4b": ["email"]})
+    assert set(every) - set(kept.set_index(["strategy", "pii_type"]).index) == {("anonymizer_4b", "email")}
+    # A typo would silently draw everything, so a cell that is never drawn is refused.
+    for typo in ({"piiranha": ["email"]}, {"anonymizer_4b": ["iban"]}):
+        with pytest.raises(ValueError, match="exclude names no drawn point"):
+            _mia_points(mia_inputs, **options, exclude=typo)
+
+
+def test_a_list_of_csvs_gathers_treatments_run_apart_each_over_its_own_baseline(mia_inputs):
+    _write_run(mia_inputs["source"], "rewrite", _mia_rows(["nemotron_scenario0", "nemotron_rewritten_presidio"], base=20),
+               baseline="nemotron_scenario0", spelling="nemotron_scenario0")  # fmt: skip
+    both = _mia_points(mia_inputs, csv=["live/rewrite_raw.csv", "live/scrub_raw.csv"], strategies=["presidio", "privasis"])
+    for path, name in (("live/rewrite_raw.csv", "presidio"), ("live/scrub_raw.csv", "privasis")):
+        alone = _mia_points(mia_inputs, csv=path, strategies=[name])
+        pd.testing.assert_frame_equal(both[both.strategy.eq(name)].reset_index(drop=True), alone)
+    # A treatment two of the runs carry has no one baseline to divide by.
+    with pytest.raises(DataError, match="several"):
+        _mia_points(mia_inputs, csv=["live/scrub_raw.csv", "live/random_raw.csv"], strategies=["openpipe"])
 
 
 def test_an_option_goes_to_the_function_that_takes_it_and_a_typo_is_refused(mia_inputs):
@@ -748,7 +774,7 @@ def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_
 
 
 def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
-    rates = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]["nemotron"]
+    corpora = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]
     index = paper.visual_index()  # every visual belongs to one family
     shipped = families()
     figures = shipped.pop("figures")
@@ -757,7 +783,7 @@ def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
     for name in figures.visuals():
         options, _ = figures.options(name)
         used += options.get("panels") or [options["panel"]]
-    # Every panel is part of a figure: nothing is drawn that the paper does not include.
+    # Every panel is part of a figure: nothing is drawn that no figure includes.
     assert set(used) == set(index) - set(figures.visuals())
     for family in shipped.values():
         recipe = yaml.safe_load(family.recipe.read_text())
@@ -767,12 +793,14 @@ def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
             options, _ = family.options(name)
             for strategy in options.get("strategies", []) if family.reader == "mia" else []:
                 rated = strategy.removesuffix("_masked")
-                assert all(rated in rates[pii] for pii in rates), f"{name}: {strategy} has no rate"
+                assert any(all(rated in rates[pii] for pii in rates) for rates in corpora.values()), \
+                    f"{name}: {strategy} has no rate"  # fmt: skip
             assert not set(options.get("runs", [])) & set(options.get("reference_runs", []))
 
 
 @pytest.mark.skipif(
     not all((paper.REPO / "plot_data" / data).exists() for data in ("informia/nemotron_short_random",
+                                                                    "informia/olmo_privasis", "mia/privasis_random",
                                                                     "extraction/nemotron", "benchmark")),
     reason="the live inputs are not linked on this machine",
 )

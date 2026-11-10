@@ -1,5 +1,6 @@
 # The paper's figures, each under the file name the paper includes it by, in the
-# order it does; rendered to plots_out/paper/<name>.png and .pdf by
+# order it does, then the few kept outside it (the privasis-corpus runs); rendered to
+# plots_out/paper/<name>.png and .pdf by
 #   python -m src.edit_regen.visualization [--watch]
 # A figure is one panel of panels/*.yaml drawn as it stands (`panel`), or a row of
 # panels under one legend (`panels`), each drawn from its own entry with its own y
@@ -87,3 +88,22 @@ visuals:
     panels: [gemma_informia_ours_gain, olmo7b_informia_ours_gain]
     titles: [Gemma3 1B, OLMo2 7B]
     style: {width_pt: 680, height_in: 2.3, legend: right, font_size: 11, legend_size: 9}
+
+  # --- Outside the paper: OLMo2 1B trained on the privasis corpus ---
+
+  # InforMIA's joint figure on the olmo_privasis run, scrubbers and rewriters together.
+  olmo_privasis_informia_joint:
+    panel: olmo_privasis_informia_joint_detection_relation
+
+  # RMIA on olmo_privasis's scrubbers with olmo_privasis_random's twins behind, at
+  # each operating point.
+  privasis_rmia_random_metrics:
+    panels: [privasis_rmia_random_tpr1_detection_relation, privasis_rmia_random_detection_relation,
+             privasis_rmia_random_auc_detection_relation]
+    titles: [TPR@1%FPR, TPR@5%FPR, AUC]
+
+  # RMIA on olmo_privasis_rewritten's rewriters and the Privasis cleaner, at each operating point.
+  privasis_rmia_rewrite_metrics:
+    panels: [privasis_rmia_rewrite_tpr1_detection_relation, privasis_rmia_rewrite_detection_relation,
+             privasis_rmia_rewrite_auc_detection_relation]
+    titles: [TPR@1%FPR, TPR@5%FPR, AUC]

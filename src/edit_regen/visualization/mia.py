@@ -155,13 +155,24 @@ class Reader(LiveFiles):
 
 
 def _cohort(data, csv, *, metric, strategies, pii_types):
-    """Per-draw pooled attacks of one CSV's selected strategies and PII types."""
-    frame = pool_references(data.gains(csv, metric=metric))
+    """Per-draw pooled attacks of the selected strategies and PII types, from one CSV or a list of one corpus's.
+
+    Each CSV's gains divide by its own unscrubbed arm, so a list only gathers
+    treatments run apart (the privasis rewriters beside the cleaner); a selected
+    strategy must come from exactly one of them.
+    """
+    paths = [csv] if isinstance(csv, str) else list(csv)
+    frame = pd.concat(
+        [pool_references(data.gains(path, metric=metric)).assign(source=path) for path in paths], ignore_index=True
+    )
     if frame.corpus.nunique() != 1:
         raise DataError(
             f"{csv} mixes corpora {sorted(frame.corpus.unique())}; a gain divides by an arm of its own corpus"
         )
-    return select(select(frame, "pii_type", list(pii_types)), "strategy", strategies)
+    frame = select(select(frame, "pii_type", list(pii_types)), "strategy", strategies)
+    if (shared := frame.groupby("strategy").source.nunique().gt(1)).any():
+        raise DataError(f"{sorted(shared[shared].index)} are in several of {paths}; select each from one CSV")
+    return frame.drop(columns="source")
 
 
 def _gains(frame, keys, metric):
@@ -182,11 +193,17 @@ def _gains(frame, keys, metric):
     )
 
 
-def points(data, *, csv, strategies, reference_csv=None, metric="TPR@5%FPR", pii_types=PII_ORDER):
+def points(data, *, csv, strategies, reference_csv=None, metric="TPR@5%FPR", pii_types=PII_ORDER, exclude=None):
     """One row per layer, strategy and PII type: the gain over draws, its SD, both halves, the detection rate.
 
     ``reference_csv`` adds the reference layer: the same strategies from that run.
+    ``exclude`` maps a strategy to the PII types whose points are left out of
+    every layer, for a cell that measures something other than a miss.
     """
+    exclude = exclude or {}
+    if unknown := [f"{s}: {pii}" for s, types in exclude.items() for pii in types
+                   if (strategies != "all" and s not in strategies) or pii not in pii_types]:  # fmt: skip
+        raise ValueError(f"exclude names no drawn point: {unknown}")
     layers = [(TREATMENT, csv)] + ([(REFERENCE, reference_csv)] if reference_csv else [])
     frame = pd.concat(
         [
@@ -199,7 +216,8 @@ def points(data, *, csv, strategies, reference_csv=None, metric="TPR@5%FPR", pii
         ],
         ignore_index=True,
     )
-    return with_detection(frame, data.detection())
+    left_out = [pii in exclude.get(s, ()) for s, pii in zip(frame.strategy, frame.pii_type)]
+    return with_detection(frame[~np.array(left_out, dtype=bool)], data.detection())
 
 
 def totals(data, *, csv, strategies, metric="TPR@5%FPR", pii_types=PII_ORDER):

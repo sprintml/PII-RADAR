@@ -1,0 +1,56 @@
+# The RMIA panels of OLMo2 1B on the privasis corpus, from before the attack became
+# InforMIA: olmo_privasis_* (scrubbed), olmo_privasis_random_* (random replacement at
+# each scrubber's own rate) and olmo_privasis_rewritten_* (rewritten), each run read
+# against its own unscrubbed arm. Paths are relative to plot_data/mia; the rates are
+# mia_detection.yaml's privasis table. These runs attacked no names.
+version: 1
+reader: mia
+data_root: plot_data/mia
+shared:
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  pii_types: [credit_card|number, email, phone_number, public_ipv4]
+  style:
+    width_pt: 220
+    height_in: 2.0
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+
+visuals:
+  # The scrubbers with their random-replacement twins behind in open grey, at the same
+  # detection rate: the distance between a pair is what the choice of which PII to mask
+  # bought. The Privasis cleaner rewrites as well, so it is drawn with the rewriters;
+  # scrubadub was attacked but never rated. The middle panel of privasis_rmia_random_metrics.
+  privasis_rmia_random_detection_relation: &random
+    csv: privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    reference_csv: privasis_random/reference_pii_losses/privasis_rmia_4refs_raw.csv
+    strategies: [openpipe, piiranha, presidio, privacy_filter]
+    style: {labels: {reference: Random Replacement}}
+
+  # The same at TPR@1%FPR and AUC: the outer panels of privasis_rmia_random_metrics.
+  privasis_rmia_random_tpr1_detection_relation:
+    <<: *random
+    metric: TPR@1%FPR
+
+  privasis_rmia_random_auc_detection_relation:
+    <<: *random
+    metric: AUC
+
+  # The rewriters, with the Privasis cleaner taken from the scrubbers' run; each divides
+  # by its own run's unscrubbed arm. ReGen (privasis_rewritten_regen) is left out, as it
+  # always was here: its run left no credit card or e-mail to attack, only phone numbers
+  # and IP addresses.
+  # The middle panel of privasis_rmia_rewrite_metrics.
+  privasis_rmia_rewrite_detection_relation: &rewrite
+    csv: [privasis_rewritten/reference_pii_losses/privasis_rmia_4refs_raw.csv,
+          privasis/reference_pii_losses/privasis_rmia_4refs_raw.csv]
+    strategies: [privasis, openpipe_regen, anonymizer_4b, regen_text]
+
+  privasis_rmia_rewrite_tpr1_detection_relation:
+    <<: *rewrite
+    metric: TPR@1%FPR
+
+  privasis_rmia_rewrite_auc_detection_relation:
+    <<: *rewrite
+    metric: AUC

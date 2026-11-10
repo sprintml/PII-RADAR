@@ -22,7 +22,8 @@ Python code.
 
 ## Figures and panels
 
-`config/visualization/figures.yaml` lists the paper's figures. A figure is one
+`config/visualization/figures.yaml` lists the paper's figures, then the few kept
+outside it (OLMo2 1B on the privasis corpus). A figure is one
 panel drawn as it stands (`panel`), or a row of panels under one legend
 (`panels`), each drawn from its own entry with its own y scale; `titles` names
 the panels, `sharey` puts them on one y scale, and `style` sizes the row, with
@@ -47,6 +48,7 @@ visuals:
 | Panels | Reader | Data |
 | --- | --- | --- |
 | `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, and OLMo2 1B split by the LLM that wrote the story template |
+| `olmo_privasis_informia`, `privasis_rmia` | `mia` | OLMo2 1B on the privasis corpus: InforMIA under `plot_data/informia/olmo_privasis`, and the earlier RMIA runs (scrubbed, random replacement, rewritten) under `plot_data/mia` |
 | `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`, whole and split by story source |
 | `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 
@@ -57,7 +59,7 @@ data and drawing functions names it, and an option no kind takes is an error.
 
 | `kind` | Readers | Draws |
 | --- | --- | --- |
-| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer behind it in open grey |
+| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer behind it in open grey; mia's `exclude` leaves named strategy/PII cells out, and its `csv` may list one corpus's runs, each strategy divided by its own run's baseline |
 | `attack` | mia, extraction | one `half` of the gain itself (`unscrubbed` or `scrubbed`) on a log-FNR axis labelled as detection |
 | `agreement` | mia | `csv`'s gain against `reference_csv`'s, one point per scrubber and PII type, around y = x |
 | `method_gain` | mia, extraction | one point per method: its gain over every PII type, `highlight` a red star, `arrow_from` an arrow to it |
