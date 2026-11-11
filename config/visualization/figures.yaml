@@ -87,3 +87,9 @@ visuals:
     panels: [gemma_informia_ours_gain, olmo7b_informia_ours_gain]
     titles: [Gemma3 1B, OLMo2 7B]
     style: {width_pt: 680, height_in: 2.3, legend: right, font_size: 11, legend_size: 9}
+
+  # --- Outside the paper: OLMo2 1B trained with 100k DCLM documents mixed in ---
+
+  # InforMIA's joint figure on the olmo_nemotron_dclm run, as informia_joint_detection_relation.
+  olmo_nemotron_dclm_informia_joint:
+    panel: olmo_nemotron_dclm_informia_joint_detection_relation

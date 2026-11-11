@@ -22,7 +22,8 @@ Python code.
 
 ## Figures and panels
 
-`config/visualization/figures.yaml` lists the paper's figures. A figure is one
+`config/visualization/figures.yaml` lists the paper's figures, then a section of
+figures outside the paper. A figure is one
 panel drawn as it stands (`panel`), or a row of panels under one legend
 (`panels`), each drawn from its own entry with its own y scale; `titles` names
 the panels, `sharey` puts them on one y scale, and `style` sizes the row, with
@@ -46,7 +47,7 @@ visuals:
 
 | Panels | Reader | Data |
 | --- | --- | --- |
-| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, and OLMo2 1B split by the LLM that wrote the story template |
+| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_nemotron_dclm_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper) |
 | `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`, whole and split by story source |
 | `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 

@@ -1,0 +1,24 @@
+# The InforMIA panels of OLMo2 1B trained on nemotron_short with 100k DCLM documents
+# added to every training set (olmo_nemotron_dclm), instead of informia.yaml's
+# nemotron_short alone. Same documents, leftover PII and membership splits, so the
+# nemotron detection rates; paths are relative to plot_data/informia. Outside the paper.
+version: 1
+reader: mia
+data_root: plot_data/informia
+shared:
+  metric: TPR@5%FPR
+  error_scale: 1.96
+  csv: olmo_nemotron_dclm/reference_pii_losses/privasis_informia_4refs_raw.csv
+  style:
+    width_pt: 220
+    height_in: 2.0
+    label_size: 12
+    legend: inside
+    legend_columns: 1
+
+visuals:
+  # Scrubbers and rewriters in one panel, one series per PII type, as
+  # informia_joint_detection_relation on nemotron_short.
+  olmo_nemotron_dclm_informia_joint_detection_relation:
+    strategies: [openpipe, piiranha, presidio, privacy_filter,
+                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
