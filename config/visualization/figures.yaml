@@ -93,3 +93,9 @@ visuals:
   # InforMIA's joint figure on the olmo_nemotron_dclm run, as informia_joint_detection_relation.
   olmo_nemotron_dclm_informia_joint:
     panel: olmo_nemotron_dclm_informia_joint_detection_relation
+
+  # The DCLM run's leakage gain per scrubber and PII type (left) beside each method's
+  # gain over every PII type, PII-RADAR with the arrow from its masked twin (right).
+  combined_olmo_nemotron_dclm_informia:
+    panels: [olmo_nemotron_dclm_informia_joint_detection_relation, olmo_nemotron_dclm_informia_ours_gain]
+    style: {width_pt: 760, height_in: 3.4, legend: right, font_size: 11, legend_size: 8}

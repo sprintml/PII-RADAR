@@ -22,3 +22,27 @@ visuals:
   olmo_nemotron_dclm_informia_joint_detection_relation:
     strategies: [openpipe, piiranha, presidio, privacy_filter,
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+
+  # informia_ours_gain on the DCLM run: one point per method, its gain over every PII
+  # type, PII-RADAR the red star with the arrow from its masked twin.
+  olmo_nemotron_dclm_informia_ours_gain:
+    kind: method_gain
+    strategies: [regen_new_better, regen_new_better_masked, openpipe, piiranha, presidio,
+                 privacy_filter, openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+    highlight: regen_new_better
+    names: highlight
+    arrow_from: regen_new_better_masked
+    arrow_label_at: 0.8
+    places:
+      regen_new_better: [-11, 0, right]
+    style:
+      width_pt: 400
+      height_in: 2.4
+      legend_size: 8
+      label_size: 12
+      legend: right
+      marker_size: 7
+      font_size: 11
+      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B,
+               regen_new_better_masked: PII-RADAR Mask}
+      colors: {regen_new_better_masked: "#E8710A"}
