@@ -1,119 +1,167 @@
-# Standalone Edit ReGen
+<h1 align="center">PII-RADAR: Rapid Detection and Replacement for PII Scrubbing</h1>
 
-## Environment
+<p align="center">
+  Antoni Kowalczuk<sup>1*</sup> ·
+  Bartłomiej Marek<sup>1*</sup> ·
+  Om Thakkar<sup>2</sup> ·
+  Adam Dziedzic<sup>1</sup> ·
+  Franziska Boenisch<sup>3,4,5†</sup>
+</p>
+
+<p align="center">
+  <sup>1</sup>CISPA Helmholtz Center for Information Security ·
+  <sup>2</sup>OpenAI ·
+  <sup>3</sup>TU Munich ·
+  <sup>4</sup>Fraunhofer AISEC ·
+  <sup>5</sup>Munich Center for Machine Learning<br>
+  <sup>*</sup>Equal contribution · <sup>†</sup>Work done at CISPA
+</p>
+
+<p align="center"><b>Under review at ICLR 2027</b></p>
+
+<p align="center">
+  <a href="https://huggingface.co/SprintML/ReGen">Model card</a> ·
+  <a href="website/index.html">Project page source</a> ·
+  <a href="src/README.md">Developer guide</a> ·
+  <a href="#citation">BibTeX</a>
+</p>
+
+<p align="center">
+  <img src="assets/teaser.png" alt="Leakage of missed PII against PII detection rate for PII-RADAR and eight scrubber baselines" width="560">
+</p>
+
+<p align="center">
+  <em>PII-RADAR has the highest detection rate and the lowest leakage of the PII it misses.</em><br>
+  Each point is a scrubber. The horizontal axis is the share of PII it detects. The vertical axis is the
+  success of a membership inference attack (TPR at 1% FPR) on the PII it missed, against an LLM trained on
+  the scrubbed data. The dashed line is the same attack on an LLM trained without scrubbing.
+</p>
+
+## Abstract
+
+Large language models have been shown to leak their training data, which becomes a privacy risk when this
+data contains personal information. In practice, vulnerable data is commonly removed using scrubbers, i.e.,
+tools that detect personally identifiable information (PII) in a document and remove it before training.
+However, scrubbers are imperfect and miss some PII in the training data. In this work, we first show that,
+while scrubbing leaves less information exposed, the PII it misses becomes significantly more vulnerable. The
+leakage we observe increases with the detection rate, so scrubbers with stronger detectors increase the risk
+for missed PII. We identify PII removal as the primary cause of this leakage, because it leaves only a small
+amount of real PII in the dataset, which the model then memorizes. While synthetic rewriting of the detected
+PII should, in theory, resolve this issue, current rewriting tools generate highly repetitive or malformed
+text, increasing the risk similarly to removal. To address this issue, we propose PII-RADAR, a novel scrubber
+that replaces each detected PII with a realistic one of the same type, drawn from a pool of validated
+synthetic identities and formatted to match the original document. Contrary to other rewriting scrubbers,
+PII-RADAR's replacements are diverse, well-formed, and non-repetitive, lowering the privacy risk of any PII it
+misses by up to 3× compared to baselines. Moreover, PII-RADAR outperforms all evaluated scrubbers on five of
+seven benchmarks, establishing a new state of the art in PII detection, while being up to 10× faster than
+other scrubbers that replace rather than redact.
+
+## Key results
+
+- **Scrubbing makes missed PII leak more.** After scrubbing, some PII types become up to 14× more extractable
+  from the trained LLM. The effect appears for every scrubber we test, and also when PII is masked at random
+  at a matching detection rate.
+- **Realistic replacements remove most of that increase.** Under PII-RADAR, the attack's TPR at 1% FPR on
+  missed PII rises from 7.3% without scrubbing to 11.6%. The best baseline, Anonymizer 4B, reaches 27.1%.
+- **The replacements are valid and diverse.** 92.3% of PII-RADAR's replacements are well-formed and none is a
+  placeholder. Its ten most frequent values account for 0.07% of all replacements.
+- **Detection is state of the art and fast.** PII-RADAR has the highest detection rate on five of seven
+  public benchmarks and runs 3–10× faster than other scrubbers that replace PII.
+
+## Method
+
+<p align="center">
+  <img src="assets/method.png" alt="Overview of PII-RADAR: a synthetic profile and the document pass through an LLM once, a copy gate marks PII tokens, and CTC decoding writes the replacements" width="860">
+</p>
+
+PII-RADAR draws a synthetic profile from a pool of 10.7M validated identities and places it, as text, before
+the document. An LLM reads the profile and the document together in a single forward pass. A copy gate then
+decides for every document token whether it is PII, as a binary decision with no PII type classifier. Tokens
+above the copy threshold are copied unchanged. Each detected PII span is expanded ten-fold and decoded with
+CTC into a value from the profile, written in the format of the PII it replaces, so a replacement can be
+shorter or longer than the original.
+
+## This repository
+
+This is the code for the paper: the PII-RADAR model with its training and evaluation, the pipelines that
+build its training data, the experiments that measure the leakage of missed PII, and the scripts that render
+the paper's figures. In the code, the model is called **ReGen** (package `edit_regen`, Hub repository
+`SprintML/ReGen`).
+
+| Path | Contents |
+|---|---|
+| `src/edit_regen/models`, `trainer`, `data`, `runtime` | The model (Qwen3-0.6B run bidirectionally, copy gate, CTC replacement), its trainer and its data loading |
+| `src/edit_regen/finetune.py`, `evaluate.py`, `evaluation/` | Training and PII detection evaluation entry points |
+| `src/datagen` | Builds the synthetic profile pool, the template datasets and the Long Stories (Short) corpus |
+| `src/leakage` | Leakage of missed PII: data splits, LLM training on scrubbed data, membership inference and extraction attacks, analysis |
+| `src/edit_regen/hub` | Standalone inference code and export for the Hugging Face release |
+| `src/edit_regen/visualization` | The paper's figures |
+| `config/` | Hydra configuration: `pii-radar/` for training and evaluation, `leakage/`, `visualization/`, `tasks/` |
+| `bash_scripts/` | Launchers for Slurm and local runs |
+| `docs/` | Training behavior and data rebuild guides |
+| `website/` | The project page |
+
+## Getting started
 
 ```bash
 uv sync --frozen
 source .venv/bin/activate
 ```
 
-Python 3.12, PyTorch 2.13.0 from the CUDA 12.6 wheel index, and Transformers
-5.15.1 are locked in `uv.lock`.
+Python 3.12, PyTorch 2.13.0 and Transformers 5.15.1 are pinned in `uv.lock`.
 
-## Commands
+### Scrub documents
 
-The package has two main entry points:
+The Hub repository holds the inference code, configuration and tokenizer, but not the weights. Train a model
+or obtain a checkpoint, write an export directory with `python -m src.edit_regen.hub.export`, and load it:
+
+```python
+from transformers import AutoModel
+
+model = AutoModel.from_pretrained("/path/to/ReGen", trust_remote_code=True).to("cuda").eval()
+
+docs = ["Contact Ann Lee at ann.lee@example.org or +1 415 555 0134."]
+out = model.regenerate(docs, profiles=["given_name:Mark; last_name:Twain; email:mark.twain@example.com"])
+
+out.texts      # the documents with their PII replaced
+out.edits      # per document: (original span ids, replacement ids) pairs
+out.copy_mask  # True where a source token was copied
+```
+
+Pass `sample_profiles=True` instead of `profiles=` to draw each profile from the training pool, which needs
+the pool cache on disk. The [model card](src/edit_regen/hub/cards/ReGen.md) documents the full interface.
+
+### Train and evaluate
 
 ```bash
-# Fine-tune a configured model; train.yaml has no default preset.
-torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=regen_new_better
-
-# The same under Slurm (one torchrun launcher per node, one worker per visible
-# GPU), with Hydra overrides after the training script.
-sbatch --gres=gpu:4 bash_scripts/slurm_run.bash bash_scripts/train.bash \
-  preset=regen_new_better \
-  +trainer.max_steps=1000 experiment_name=regen_new_better_1k
-
-# Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
-# replacement, the target profile as text before the document, so a replacement
-# may be up to 10x its span's token length. The default mixture is the
-# 30-language templates plus 100k with an inserted IP address each; the template
-# caches draw their profiles from the 10M pool, whose cache is built once.
+# Build the profile and template caches once, then train.
 bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
   --insert-ip --sample-documents 100000
 bash bash_scripts/train.bash preset=regen_new_better
 
-# The same recipe with four target profiles in the prefix, one per person.
-bash bash_scripts/train.bash preset=multiperson
-
-# Score a ReGen checkpoint's PII detection: the fixed-threshold sweep over the
-# transfer benchmarks (one task per allocated GPU under Slurm), and the
-# threshold grid on AI4Privacy English validation.
-sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash \
-  experiment_name=<run>
-python -m src.edit_regen.evaluate preset=regen_new_better \
-  evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
-  'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
+# Score PII detection on the benchmarks.
+sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash experiment_name=<run>
 ```
 
-Training uses one root config that selects a complete `preset`. Every setting
-lives under `model`, `trainer`, or `data`, and each group stays independently
-overridable on top of a preset. To find the exact path for a setting:
+## Documentation
 
-```bash
-python -m src.edit_regen.config.list_params preset=regen_new_better
-python -m src.edit_regen.config.list_params --groups
+- [Developer guide](src/README.md): every command for training, evaluation, Hub export and figures.
+- [Configuration](config/README.md): the config layout, the settings most often tuned, and adding a variant.
+- [Training behavior](docs/training_behavior.md): how the model, datasets and evaluators behave at runtime.
+- Data rebuild guides: [profiles](docs/datagen/profiles.md), [templates](docs/datagen/templates.md),
+  [stories](docs/datagen/stories.md).
+- [Leakage experiments](src/leakage/README.md) and
+  [paper figures](src/edit_regen/visualization/README.md).
+
+## Citation
+
+```bibtex
+@inproceedings{kowalczuk2027piiradar,
+  title     = {{PII-RADAR}: Rapid Detection and Replacement for {PII} Scrubbing},
+  author    = {Kowalczuk, Antoni and Marek, Bart{\l}omiej and Thakkar, Om and Dziedzic, Adam and Boenisch, Franziska},
+  booktitle = {Under review at the International Conference on Learning Representations (ICLR)},
+  year      = {2027}
+}
 ```
-
-See [`config/README.md`](config/README.md) for the layout, the knobs most often
-tuned, and adding new components, and
-[`docs/training_behavior.md`](docs/training_behavior.md) for runtime
-behavior.
-
-Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
-`runtime`, and `trainer`; the root command modules only orchestrate those APIs.
-
-Saved masking, replacement and extraction outputs are scored on CPU, without
-models, by `python -m src.edit_regen.iclr_eval.cli` (`uv sync --extra iclr-eval`);
-see [`docs/iclr_eval.md`](docs/iclr_eval.md).
-
-## Hub release
-
-`src/edit_regen/hub/modeling_regen.py` is the standalone inference code behind
-[`SprintML/ReGen`](https://huggingface.co/SprintML/ReGen): the profile as text before the
-document, sampled from the 10M pool cache. It depends only on `torch` and `transformers` (`pyarrow`
-when sampling pool profiles) and is copied into the export together with the weights, the model card
-from `src/edit_regen/hub/cards/` and the tokenizer.
-
-```bash
-# The ReGen builds this repository keeps, one row per revision.
-python -m src.edit_regen.hub.releases
-
-# Re-serialize a revision into its own directory (the pool cache path is recorded
-# absolutely) and verify parity with the training code on a GPU.
-python -m src.edit_regen.hub.export --device cuda:0                          # main -> outputs/hub/ReGen
-python -m src.edit_regen.hub.export --revision <name> --device cuda:0        # -> outputs/hub/ReGen-<name>
-python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output outputs/hub/ReGen-<run>-staging
-
-# Then publish code, config, card and tokenizer (the weights stay local: org storage quota).
-hf upload SprintML/ReGen outputs/hub/ReGen . --exclude 'model.safetensors' --exclude '__pycache__/*'
-```
-
-`src/edit_regen/hub/releases.py` is that list: each revision names the training run, the pool cache
-it samples from and the model card it ships. Registering a run is how it becomes exportable *and*
-benchmarkable -- `bash_scripts/eval/regen_detection.bash revision=<name>` expands the row into
-the evaluator's `experiment_name=`, `preset=` and `evaluation.target_ckpt_path=`, so two ReGen
-versions are compared by name rather than by retyped paths. A row ships ReGen's model card unless it
-names its own, since an export is a build under evaluation until it is published.
-`python -m src.edit_regen.hub.export --help` lists the defaults. `python -m src.edit_regen.hub.demo
---sample-profile` runs one document through the export, and `--revision <name>` runs it through any
-registered build, which is the quickest way to see two of them on the same document.
-
-## Paper figures
-
-```bash
-uv sync --frozen --extra plots
-python -m src.edit_regen.visualization                              # every figure the paper includes
-python -m src.edit_regen.visualization --visual missed_tpr --watch  # one, rerendered on save
-```
-
-The figures read live data symlinks under `outputs/plot_data/` and are listed and tuned
-in [`config/visualization/figures.yaml`](config/visualization/figures.yaml) and
-the panel recipes beside it; each is written to `outputs/plots/paper/<name>.png` and
-`.pdf` under the file name the paper includes it by. See the
-[visualization guide](src/edit_regen/visualization/README.md) for the recipes
-and how the gains are read.
