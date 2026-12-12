@@ -32,7 +32,8 @@ def scope(system, mode):
 
 
 def masking(rows, *, kind_scope='claimed', threshold=.95):
-    from src.edit_regen.iclr_eval.benchmarks import selection, mask_coverage
+    from src.edit_regen.iclr_eval.benchmarks import selection, mask_coverage, mask_coverage_sweep
+    from src.edit_regen.iclr_eval.benchmarks.registry import SINGLE_PERSON_BENCHMARKS
     if not 0 <= threshold <= 1:
         raise ValueError('Copy threshold must be in [0, 1]')
     counts, coverage = defaultdict(list), {}
@@ -62,30 +63,44 @@ def masking(rows, *, kind_scope='claimed', threshold=.95):
     for (benchmark, system), diagnostics in coverage.items():
         output.append(dict(benchmark=benchmark, scrubber=system, copy_threshold=threshold,
                            kind_scope=kind_scope, **diagnostics,
-                           **mask_coverage.aggregate(counts[(benchmark, system)])))
-    return {'metrics': pd.DataFrame(output)}
+                           **mask_coverage.aggregate(counts[(benchmark, system)]),
+                           incomplete_gold=benchmark in SINGLE_PERSON_BENCHMARKS))
+    # The complete-gold micro average (the masking tables' `Micro avg` column) as benchmark `complete_gold`.
+    return {'metrics': pd.DataFrame(output + mask_coverage_sweep.pooled_rows(pd.DataFrame(output)))}
 
 
 def shape(rows, *, kind_scope='claimed'):
     from src.edit_regen.iclr_eval.benchmarks import structural_checks as sc, surrogate_outcomes as so
     from src.edit_regen.iclr_eval.benchmarks import regen_conditioning as rc, value_ranks
-    graded, conditioning = [], []
+    graded, conditioning, matches = [], [], []
     for row in rows:
-        require(row, ['scrubber', 'label', 'surrogate'])
-        system, label, value = row['scrubber'], row['label'], row['surrogate']
-        allowed = scope(system, kind_scope)
+        # Rows with the reserved scrubber `gold` are the benchmarks' own gold values (pii_masker's
+        # `replaced_spans.gold_frame`: every gold span of the documents, its value in `value`); they give the
+        # Ground Truth reference row and are graded by the same rules.
+        gold = row.get('scrubber') == so.GOLD
+        field = 'value' if gold else 'surrogate'
+        require(row, ['scrubber', 'label', field])
+        system, label, value = row['scrubber'], row['label'], row[field]
+        # Ground Truth keeps the shared scope under every setting (pii_masker notebooks/benchmark_shape_eval.ipynb
+        # cells 2 and 4: the gold frame is restricted to `KINDS`, not to a system's claimed kinds).
+        allowed = scope(system, 'all' if kind_scope == 'all' else 'pii') if gold else scope(system, kind_scope)
         if allowed is not None and label not in allowed:
             continue
         if not isinstance(value, str):
-            raise ValueError('surrogate must be a string')
+            raise ValueError(f'{field} must be a string')
         # Conditioning includes non-verifiable kinds, as in the notebook.
-        if row.get('profiles') and label in rc.PROFILE_KINDS:
+        if not gold and row.get('profiles') and label in rc.PROFILE_KINDS:
             match = rc.match_profile(value, label, row['profiles'], language=row.get('language'))
             conditioning.append(dict(scrubber=system, label=label, **asdict(match),
                                      merged_category=rc.merge_category(match.category)))
+            # pii_masker regen_conditioning._match_batch: the own-profile category and whether the document's
+            # profiles state none of the kind's fields.
+            matches.append({'scrubber': system, 'label': label, rc.OWN: match.category,
+                            rc.NO_FIELD: not rc.EXPECTED_SEPARATOR.join(rc.profile_values(label, row['profiles']))})
         if label not in sc.VERIFIABLE_KINDS:
             continue
-        identity = row.get('identity') or ()
+        # The gold frame has no identity column (pii_masker surrogate_outcomes.classify reads it as empty).
+        identity = () if gold else row.get('identity') or ()
         if isinstance(identity, str):
             identity = identity.split('|')
         countries = sc.countries_for(label, identity=identity, region=row.get('region'),
@@ -99,9 +114,37 @@ def shape(rows, *, kind_scope='claimed'):
     ranks = []
     for (system, label), group in details.groupby(['scrubber', 'label']):
         ranks.extend(dict(scrubber=system, label=label, **r) for r in value_ranks.rank_rows(Counter(group.surrogate)))
+    # pii_masker surrogate_outcomes.build: one pooled row per system over the verifiable kinds, Ground Truth last,
+    # and the kind x system valid share (cells under MIN_CELL_SPANS spans NaN). Systems keep their input order.
+    order = list(dict.fromkeys(details.scrubber))
+    if len(details):
+        frame = so.outcome_frame(details)
+        pooled = so.ordered(so.share_table(frame), order).rename_axis(so.SCRUBBER).reset_index()
+        by_kind = so.ordered(so.valid_pivot(frame, kinds=sc.VERIFIABLE_KINDS), order, axis=1)
+        by_kind = by_kind.rename_axis(so.LABEL).reset_index()
+    else:
+        pooled = pd.DataFrame(columns=[so.SCRUBBER, *so.CATEGORIES, so.SPANS])
+        by_kind = pd.DataFrame(columns=[so.LABEL])
+    # pii_masker regen_conditioning.build(..., merge_near_copies=True), as notebooks/benchmark_shape_eval.ipynb
+    # cell 8 calls it: per scrubber, over PROFILE_KINDS inside its kind scope.
+    own, summary = {}, {}
+    matched = pd.DataFrame(matches, columns=['scrubber', 'label', rc.OWN, rc.NO_FIELD])
+    for system, group in matched.groupby('scrubber', sort=False):
+        allowed = scope(system, kind_scope)
+        kinds = tuple(k for k in rc.PROFILE_KINDS if allowed is None or k in allowed)
+        reported = rc.merge_near_copy_labels(group)
+        own[system] = rc.share_table(reported, reading=rc.OWN, kinds=kinds, categories=rc.MERGED_CATEGORIES)
+        summary[system] = rc.summary_table(reported, kinds=kinds, categories=rc.MERGED_CATEGORIES)
+    summary_columns = [f'{rc.FROM_PROFILE_SHARE}_{rc.OWN}', rc.EXACT, rc.NO_FIELD, rc.SPANS]
+    conditioning_own = (pd.concat(own, names=['scrubber']).reset_index() if own else
+                        pd.DataFrame(columns=['scrubber', 'label', *rc.MERGED_CATEGORIES, rc.SPANS]))
+    conditioning_summary = (pd.concat(summary, names=['scrubber']).reset_index() if summary else
+                            pd.DataFrame(columns=['scrubber', 'label', *summary_columns]))
     return {'outcomes': outcomes, 'details': details, 'value_ranks': pd.DataFrame(ranks),
             'conditioning': pd.DataFrame(conditioning, columns=['scrubber', 'label', 'category', 'own_distance',
-                'other_distance', 'other_kind', 'other_value', 'merged_category'])}
+                'other_distance', 'other_kind', 'other_value', 'merged_category']),
+            'pooled': pooled, 'by_kind': by_kind,
+            'conditioning_own': conditioning_own, 'conditioning_summary': conditioning_summary}
 
 
 def extraction(rows, *, decoding=None):
@@ -199,7 +242,10 @@ def main(argv=None):
         frames = masking(rows, kind_scope=args.kind_scope, threshold=args.copy_threshold)
         if args.sweep:
             grid = sorted({.5, .6, .7, .8, .9, .95, args.copy_threshold})
-            frames['sweep'] = pd.concat([masking(rows, kind_scope=args.kind_scope, threshold=t)['metrics'] for t in grid], ignore_index=True)
+            from src.edit_regen.iclr_eval.benchmarks.mask_coverage_sweep import blank_incomplete_gold
+            # As the original sweep tables: precision and F1 of incomplete-gold benchmarks are blank.
+            frames['sweep'] = blank_incomplete_gold(pd.concat(
+                [masking(rows, kind_scope=args.kind_scope, threshold=t)['metrics'] for t in grid], ignore_index=True))
     elif args.evaluation == 'shape':
         frames = shape(rows, kind_scope=args.kind_scope)
     else:

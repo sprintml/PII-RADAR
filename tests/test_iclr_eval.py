@@ -167,3 +167,113 @@ def test_parquet_boolean_and_nested_input(tmp_path):
     frame.to_parquet(path, index=False)
     got = read_records(path)
     assert len(extraction(got)['fnr']) > 0
+
+
+def complete_gold_rows():
+    # Selected on Nemotron and SPY (P(copy) below the threshold), copied on REDACT.
+    return [document(benchmark='nemotron_test', regen_copy_probabilities=[[0, 10, .1]]),
+            document(benchmark='redact_full', regen_copy_probabilities=[[0, 10, .99]]),
+            document(benchmark='spy_legal', regen_copy_probabilities=[[0, 10, .1]])]
+
+
+def test_masking_complete_gold_pool_and_incomplete_flag():
+    from src.edit_regen.iclr_eval.benchmarks import mask_coverage
+    from src.edit_regen.iclr_eval.benchmarks.mask_coverage_sweep import POOLED_BENCHMARK
+    metrics = masking(complete_gold_rows())['metrics']
+    flags = dict(zip(metrics.benchmark, metrics.incomplete_gold))
+    assert flags == {'nemotron_test': False, 'redact_full': False, 'spy_legal': True, POOLED_BENCHMARK: False}
+    per_benchmark = metrics[metrics.benchmark.ne(POOLED_BENCHMARK)].set_index('benchmark')
+    pooled = metrics[metrics.benchmark.eq(POOLED_BENCHMARK)]
+    assert len(pooled) == 1
+    pooled = pooled.iloc[0]
+    complete = per_benchmark.loc[['nemotron_test', 'redact_full']]
+    for column in (*mask_coverage.POOLED_COUNTS, 'documents', 'scored_documents'):
+        assert pooled[column] == complete[column].sum()
+    # SPY is left out of the pool: with it, two of three gold spans would be covered.
+    assert pooled.span_tp == 1 and per_benchmark.at['spy_legal', 'span_tp'] == 1
+    assert pooled.span_strict_recall_micro == .5
+    assert pooled.token_precision_micro == 1
+    # The metrics table keeps incomplete-gold precision and relies on the flag.
+    assert per_benchmark.at['spy_legal', 'token_precision_micro'] == 1
+    assert pd.isna(pooled.token_precision_macro)
+
+
+def test_masking_pool_needs_every_complete_gold_benchmark():
+    from src.edit_regen.iclr_eval.benchmarks.mask_coverage_sweep import POOLED_BENCHMARK
+    rows = complete_gold_rows()
+    rows.append({**rows[0], 'scrubber': 'regen_lora_2x'})
+    pooled = masking(rows)['metrics'].query('benchmark == @POOLED_BENCHMARK').set_index('scrubber')
+    assert pooled.at['regen_final', 'span_strict_recall_micro'] == .5
+    assert pd.isna(pooled.at['regen_lora_2x', 'span_strict_recall_micro'])
+    assert pd.isna(pooled.at['regen_lora_2x', 'span_tp'])
+
+
+def test_masking_only_incomplete_gold_has_no_pool():
+    metrics = masking([document(regen_copy_probabilities=[[0, 10, .1]])])['metrics']
+    assert list(metrics.benchmark) == ['privasis_zero_hard']
+    assert metrics.incomplete_gold.all()
+
+
+def test_sweep_blanks_incomplete_gold_precision_and_f1():
+    from src.edit_regen.iclr_eval.benchmarks.mask_coverage_sweep import blank_incomplete_gold
+    metrics = masking(complete_gold_rows())['metrics']
+    blank = blank_incomplete_gold(metrics).set_index('benchmark')
+    spy, nemotron = blank.loc['spy_legal'], blank.loc['nemotron_test']
+    for column in ('token_precision_micro', 'span_precision_micro', 'token_precision_macro', 'span_strict_f1_macro'):
+        assert pd.isna(spy[column]) and nemotron[column] == 1
+    assert spy.span_strict_recall_micro == 1 and spy.span_tp == 1
+
+
+def test_cli_masking_sweep_pools_and_blanks(tmp_path):
+    from src.edit_regen.iclr_eval.cli import main
+    path = tmp_path / 'masking.jsonl'
+    path.write_text(''.join(json.dumps(row) + '\n' for row in complete_gold_rows()))
+    main(['masking', '--input', str(path), '--output', str(tmp_path / 'out'), '--sweep'])
+    metrics = pd.read_csv(tmp_path / 'out' / 'metrics.csv')
+    sweep = pd.read_csv(tmp_path / 'out' / 'sweep.csv')
+    assert 'complete_gold' in set(metrics.benchmark) and 'complete_gold' in set(sweep.benchmark)
+    assert metrics.loc[metrics.benchmark.eq('spy_legal'), 'token_precision_micro'].notna().all()
+    spy = sweep[sweep.benchmark.eq('spy_legal')]
+    assert spy.token_precision_micro.isna().all() and spy.span_strict_recall_micro.notna().all()
+
+
+def test_shape_pooled_ground_truth_and_conditioning_summary():
+    profile = {'email': 'anna@northwind.org', 'given_name': 'Anna', 'last_name': 'Berg', 'city': 'Springfield'}
+    replaced = [dict(scrubber='regen_final', label='EMAIL', surrogate='anna@northwind.org', profiles=[profile]),
+                dict(scrubber='regen_final', label='EMAIL', surrogate='[EMAIL]'),
+                dict(scrubber='regen_final', label='IPV4', surrogate='192.168.1.1'),
+                # Not verifiable: conditioning only. Exact (derived full name), near copy, no postcode field.
+                dict(scrubber='regen_final', label='PERSON_NAME', surrogate='Anna Berg', profiles=[profile]),
+                dict(scrubber='regen_final', label='CITY', surrogate='Springfeld', profiles=[profile]),
+                dict(scrubber='regen_final', label='ZIPCODE', surrogate='90210', profiles=[profile])]
+    # Ground Truth rows: reserved scrubber `gold`, the gold value in `value`, no surrogate.
+    gold = [dict(scrubber='gold', label='EMAIL', value='ben@northwind.org'),
+            dict(scrubber='gold', label='EMAIL', value='carl@northwind.org'),
+            dict(scrubber='gold', label='PERSON_NAME', value='Ben Carter')]
+    result = shape(gold + replaced)
+
+    pooled = result['pooled'].set_index('scrubber')
+    assert list(pooled.index) == ['regen_final', 'gold']  # Ground Truth last, whatever the input order
+    assert list(pooled.columns) == ['placeholder', 'invalid', 'valid', 'n']
+    assert pooled.loc['regen_final', ['placeholder', 'invalid', 'valid']].tolist() == pytest.approx([1 / 3] * 3)
+    assert pooled.loc['regen_final', 'n'] == 3
+    assert pooled.loc['gold', 'valid'] == 1 and pooled.loc['gold', 'n'] == 2
+    by_kind = result['by_kind'].set_index('label')
+    assert list(by_kind.index) == ['EMAIL', 'IPV4', 'all']
+    assert list(by_kind.columns) == ['regen_final', 'gold']
+    assert by_kind.isna().all().all()  # every cell is under MIN_CELL_SPANS replaced spans
+    assert 'gold' not in set(result['conditioning'].scrubber)
+    assert 'gold' not in set(shape(replaced)['pooled'].scrubber)
+
+    spans = result['conditioning'].set_index('label')
+    assert spans.loc['CITY', 'category'] == 'near_copy' and spans.loc['CITY', 'merged_category'] == 'reformatted'
+    own = result['conditioning_own'].set_index(['scrubber', 'label'])
+    assert list(own.columns) == ['exact', 'reformatted', 'other_field', 'unrelated', 'n']
+    assert list(own.loc['regen_final'].index) == ['PERSON_NAME', 'EMAIL', 'CITY', 'ZIPCODE', 'all']
+    assert own.loc[('regen_final', 'all'), ['exact', 'reformatted', 'other_field', 'unrelated']].tolist() == \
+        pytest.approx([.5, .25, 0, .25])
+    summary = result['conditioning_summary'].set_index(['scrubber', 'label'])
+    assert list(summary.columns) == ['from_profile_own', 'exact', 'no_field', 'n']
+    assert summary.loc[('regen_final', 'all')].tolist() == pytest.approx([.75, .5, .25, 4])
+    assert summary.loc[('regen_final', 'ZIPCODE'), 'no_field'] == 1
+    assert summary.loc[('regen_final', 'CITY'), 'from_profile_own'] == 1

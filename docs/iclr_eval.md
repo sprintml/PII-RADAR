@@ -62,6 +62,26 @@ identical source populations, including duplicate multiplicity. Missing evidence
 and input-gold coverage are retained in `metrics.csv`. Token/span strict and
 relaxed micro/macro scores use the original ICU/annotation-cleanup rules.
 
+**Incomplete gold.** SPY (`spy_legal`, `spy_medical`) and Privasis-Zero
+(`privasis_zero_hard`, `privasis_zero_vanilla`) annotate one person per document, so
+other people's PII is scored as false positives: their precision and F1 measure
+the annotation, not the system (recall is unaffected). Every `metrics.csv` row
+carries an `incomplete_gold` flag. `metrics.csv` keeps their values (the original
+tables print them in grey); `sweep.csv` blanks every precision and F1 column of
+those rows, as the original threshold-sweep tables and plots do. Counts and recall
+are always kept.
+
+**Micro average.** Each scrubber also gets a row with `benchmark = complete_gold`,
+shown in the original tables as **Micro avg**. It sums the counts of every
+benchmark in the input except SPY and Privasis, then computes micro precision and
+strict/relaxed recall from those sums, so large benchmarks dominate. The pool has
+no macro scores. If a scrubber lacks one of those benchmarks, its row has no
+counts or rates. If the input has only SPY/Privasis benchmarks, no pooled row is
+written. Micro F1 for any row (pooled included) is `mask_coverage.f1(precision,
+recall)`, where undefined precision counts as 0. Benchmark names outside the
+built-in registry count as complete gold. `sweep.csv` has pooled rows at each
+threshold.
+
 ### Shape
 
 One row **per replaced gold span**, not per full document. Required fields:
@@ -74,10 +94,41 @@ or a `|`-separated string). Context affects phone and identifier rules. Optional
 `profiles` is the list of parsed conditioning-profile dictionaries for that span's
 own document, using original field names such as `email`, `first_name`, etc.
 
+Optional **Ground Truth rows** give the reference row of the pooled tables: one row per
+gold span of the benchmark documents (all of them, replaced or not, once — not per
+system), with the reserved `scrubber: "gold"`, the `label`, and the gold value in
+`value` (no `surrogate`). They mirror pii_masker's `replaced_spans.gold_frame`, which
+the notebook loads with `replaced_spans.load_gold`. `language`, `region` and `locale`
+are read as for replaced spans; `identity` and `profiles` are ignored (the gold frame
+has neither). Gold rows keep the shared kind scope (`pii`, or everything under `all`)
+rather than a claimed scope. Without gold rows the reference row is omitted.
+
 Outputs: validity categories/reasons, category shares, value-frequency ranks and
 concentration, and per-span profile matching when `profiles` are supplied.
 Validity and ranks include only the verifiable kinds. Profile matching
 also includes other supported kinds. Kind scope defaults to `claimed`.
+Gold rows appear in `details`, `outcomes` and `value_ranks` under scrubber `gold`
+(their value in the `surrogate` column) and never in the conditioning reports.
+
+The headline tables of pii_masker's `surrogate_outcomes.build` (ported verbatim):
+
+- `pooled.csv`: one row per system, its replaced spans of every verifiable kind
+  pooled (kinds weighted by the system's own span counts): `placeholder`,
+  `invalid`, `valid` shares and `n`. Systems in input order, the Ground Truth row
+  (`gold`, shown as "Ground Truth" upstream) last.
+- `by_kind.csv`: kind x system valid share plus a pooled `all` row; cells under
+  50 spans (`MIN_CELL_SPANS`) are empty.
+
+The conditioning tables of pii_masker's `regen_conditioning.build` with
+`merge_near_copies=True` (as both shape notebooks call it), per system over its
+profile kinds inside the kind scope, from the rows with `profiles`:
+
+- `conditioning_own.csv`: per kind and pooled `all`, the share of spans in
+  `exact`, `reformatted` (normalized matches and own-kind near copies),
+  `other_field` (other-field matches and near copies), `unrelated`, and `n`.
+- `conditioning_summary.csv`: per kind and `all`, `from_profile_own` (exact +
+  reformatted), `exact`, `no_field` (the share whose profiles state no field of the
+  kind), and `n`.
 
 ### Extraction
 
@@ -118,8 +169,7 @@ where used by the original metrics.
 
 This reproduces the core numerical metrics on supplied evaluation inputs. It omits
 dataset discovery, automatic replacement-slot extraction, shared-evidence masking
-mode, cross-benchmark complete-gold pooling, cost frontier/type-recall analyses,
-LaTeX tables and plots. Shape reports are pooled over the supplied rows; run
+mode, cost frontier/type-recall analyses, LaTeX tables and plots. Shape reports are pooled over the supplied rows; run
 separate inputs for separate benchmarks. It does not run the full pipeline from
 arbitrary raw corpora.
 
@@ -130,6 +180,17 @@ The code was copied from the standalone package `regen-iclr-eval` v0.2.0 at
 `src.edit_regen.iclr_eval.`. The module headers say "Metric subset extracted from
 pii_masker; see PROVENANCE.json", but no `PROVENANCE.json` was present in the
 upstream package, and its `examples/` directory was empty.
+
+The complete-gold micro average and the incomplete-gold flag in masking were
+added after the port. They were taken from pii_masker `refactor-common` (commit
+`0cecc09`, 2026-11-06): `SINGLE_PERSON_BENCHMARKS` from `src/benchmarks/registry.py`,
+`POOLED_COUNTS`/`POOLED_HEAD` and `_pooled_scores` from
+`src/benchmarks/mask_coverage.py`, and `POOLED_BENCHMARK`/`blank_incomplete_gold` and
+the pooled rows of `sweep_frame` from `src/benchmarks/mask_coverage_sweep.py`. They
+live in `benchmarks/registry.py`, `benchmarks/mask_coverage.py` and
+`benchmarks/mask_coverage_sweep.py`. Per-document scoring is unchanged: later
+upstream changes to `record_counts`, such as the generic-token rule, were not
+ported. These additions are not covered by the verification below.
 
 The results below are upstream's own `VERIFICATION.md` (dated 2026-09-25),
 obtained on that standalone v0.2.0 package. **They have not been re-run after the

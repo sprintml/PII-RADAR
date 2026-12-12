@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Final
+import pandas as pd
 import phonenumbers
 from rapidfuzz.distance import Levenshtein
 from ..blind_mia.regen_slots import trim_candidate
 from . import replaced_spans as rs
 from . import structural_checks as sc
+from . import surrogate_outcomes as so
 from .shapes import DIGIT_RE, email_underneath
 FIELDS_BY_KIND: Mapping[str, tuple[str, ...]] = MappingProxyType({'PERSON_NAME': ('given_name', 'last_name'), 'USERNAME': ('email',), 'EMAIL': ('email',), 'PHONE': ('phone_number',), 'ADDRESS': ('address',), 'STREET': ('address',), 'CITY': ('city',), 'ZIPCODE': ('postcode',), 'COUNTRY': ('country',), 'DOB': ('date_of_birth',), 'AGE': ('age',), 'SEX': ('sex',), 'GENDER': ('sex',), 'CREDIT_CARD': ('credit_card_number',), 'CVV': ('cvv',), 'SSN': ('national_id', 'tax_id'), 'NATIONAL_ID': ('national_id',), 'TAX_ID': ('tax_id',), 'PASSPORT': ('passport',), 'DRIVER_LICENSE': ('driver_license',), 'IPV4': ('ip_address',), 'IPV6': ('ip_address',)})
 EXCLUDED_KINDS: Final = frozenset({'ADDRESS'})
@@ -267,3 +269,151 @@ def match_profile(surrogate: str, kind: str, profiles: Sequence[Mapping[str, str
     above the threshold; missing distances mean that no candidate was available or the sweep was skipped.
     """
     return _match_profile(trim_candidate(surrogate), kind, _profile_key(profiles), language)
+
+
+# --- Conditioning share and summary tables -------------------------------------------------------------
+# Copied verbatim from pii_masker refactor-common (working tree read 2026-12-12),
+# src/benchmarks/regen_conditioning.py: constants at lines 127-128, 138-147, 152, 189, 192-193, 196, 203;
+# `from_profile_categories` 211, `merge_near_copy_labels` 224, `profile_values` / `has_field` 684-696,
+# `_share_table` / `share_table` 932-972, `_summary_table` / `summary_table` 993-1037 (`NEAR_COPY_MERGE` and
+# `merge_category` were already ported above). `build` (line 1371) applies them to one scrubber's span
+# matches: with `merge_near_copies=True`, as both shape notebooks call it, the rows are folded by
+# `merge_near_copy_labels` and tabulated over `MERGED_CATEGORIES`. The per-benchmark tables, figures and LaTeX
+# are not ported.
+ALL_KINDS: Final = so.ALL_KINDS
+ALL_KINDS_NAME: Final = "All kinds"
+# Precedence order, and the order of the segments from the baseline up. Unrelated is last.
+CATEGORIES: Final = (
+    EXACT,
+    REFORMATTED,
+    NEAR_COPY,
+    OTHER_FIELD,
+    OTHER_FIELD_NEAR_COPY,
+    UNRELATED,
+)
+FROM_PROFILE: Final = frozenset({EXACT, REFORMATTED})
+MERGED_CATEGORIES: Final = (EXACT, REFORMATTED, OTHER_FIELD, UNRELATED)
+
+OWN: Final = "own"
+SPANS: Final = "n"
+NO_FIELD: Final = "no_field"
+EXPECTED_SEPARATOR: Final = " | "
+FROM_PROFILE_SHARE: Final = "from_profile"
+
+
+def from_profile_categories(from_profile: Set[str]) -> tuple[str, ...]:
+    """`CATEGORIES` that count as from the profile, in bar order."""
+    unknown = set(from_profile) - set(CATEGORIES)
+    if unknown:
+        raise ValueError(f"Unknown from-profile categories: {sorted(unknown)}")
+    return tuple(category for category in CATEGORIES if category in from_profile)
+
+
+def merge_near_copy_labels(frame: pd.DataFrame, *, reading: str = OWN) -> pd.DataFrame:
+    """The frame with near-copy labels folded: own-type into reformatted, other-field into another field."""
+    return frame.assign(**{reading: frame[reading].map(merge_category)})
+
+
+def profile_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> list[str]:
+    """The values of the fields the kind is rewritten to, in the document's profiles (the derived forms left out)."""
+    return [
+        value
+        for profile in profiles
+        for field in FIELDS_BY_KIND[kind]
+        if (value := profile.get(field))
+    ]
+
+
+def has_field(kind: str, profiles: Sequence[Mapping[str, str]]) -> bool:
+    """Whether any of the document's profiles states a field the kind is rewritten to."""
+    return bool(profile_values(kind, profiles))
+
+
+def _share_table(
+    frame: pd.DataFrame,
+    *,
+    by: str,
+    pooled: str,
+    reading: str,
+    order: Sequence[str],
+    categories: Sequence[str] = CATEGORIES,
+) -> pd.DataFrame:
+    """Per `by` key (and the pooled key last): the share of replaced spans in each category of `reading`, and `n`."""
+    data = frame[[by, reading]].dropna(subset=[reading])
+    counts = (
+        pd.concat([data, data.assign(**{by: pooled})])
+        .groupby([by, reading])
+        .size()
+        .unstack(reading, fill_value=0)
+    )
+    counts = counts.reindex(columns=list(categories), fill_value=0)
+    n = counts.sum(axis=1)
+    table = counts.div(n.where(n > 0), axis=0).assign(**{SPANS: n.astype(int)})
+    table.columns.name = None
+    table.index.name = by
+    return table.reindex(index=[*[key for key in order if key in table.index], pooled])
+
+
+def share_table(
+    frame: pd.DataFrame,
+    *,
+    reading: str = OWN,
+    kinds: Sequence[str],
+    categories: Sequence[str] = CATEGORIES,
+) -> pd.DataFrame:
+    """Per kind (and `ALL_KINDS` pooled): the share of replaced spans in each category of `reading`, and `n`."""
+    return _share_table(
+        frame,
+        by=rs.LABEL,
+        pooled=ALL_KINDS,
+        reading=reading,
+        order=kinds,
+        categories=categories,
+    )
+
+
+def _summary_table(
+    frame: pd.DataFrame,
+    *,
+    by: str,
+    pooled: str,
+    order: Sequence[str],
+    from_profile: Set[str] = FROM_PROFILE,
+    categories: Sequence[str] = CATEGORIES,
+) -> pd.DataFrame:
+    own = _share_table(
+        frame, by=by, pooled=pooled, reading=OWN, order=order, categories=categories
+    )
+    fields = frame[[by, NO_FIELD]]
+    no_field = (
+        pd.concat([fields, fields.assign(**{by: pooled})]).groupby(by)[NO_FIELD].mean()
+    )
+    return pd.DataFrame(
+        {
+            f"{FROM_PROFILE_SHARE}_{OWN}": own[
+                list(from_profile_categories(from_profile))
+            ].sum(axis=1),
+            EXACT: own[EXACT],
+            NO_FIELD: no_field.reindex(own.index),
+            SPANS: own[SPANS],
+        }
+    )
+
+
+def summary_table(
+    frame: pd.DataFrame,
+    *,
+    kinds: Sequence[str],
+    from_profile: Set[str] = FROM_PROFILE,
+    categories: Sequence[str] = CATEGORIES,
+) -> pd.DataFrame:
+    """Per kind: the share of surrogates that are the profile's value against their own profile, the exact share, the share whose profile lacks the field, and `n`."""
+    return _summary_table(
+        frame,
+        by=rs.LABEL,
+        pooled=ALL_KINDS,
+        order=kinds,
+        from_profile=from_profile,
+        categories=categories,
+    )
+

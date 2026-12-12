@@ -8,6 +8,11 @@ from .gold_anchor import anchor_record
 METRICS = ('span_precision', 'token_precision', 'token_strict_recall', 'token_relaxed_recall', 'span_strict_recall', 'span_relaxed_recall')
 F1_METRICS = tuple((f'{level}_{strictness}_f1' for level in ('token', 'span') for strictness in ('strict', 'relaxed')))
 LEVELS = ('token', 'span')
+# Counts whose sums across benchmarks reproduce the pooled (micro) rates.
+POOLED_COUNTS = ('span_tp', 'span_fp', 'token_tp', 'token_fp', 'gold_token', 'gold_span', 'token_full', 'token_overlap', 'span_full', 'span_overlap')
+# Head of the trailing column group: the counts of the complete-gold benchmarks pooled into one rate. SPY and
+# Privasis stay out of it, so its precision -- and with it its F1 -- is read like the rest of the table.
+POOLED_HEAD = 'Micro avg'
 
 def record_counts(record, benchmark, kinds, evidence):
     from .selection import _positions
