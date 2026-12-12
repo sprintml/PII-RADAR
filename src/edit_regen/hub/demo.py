@@ -1,12 +1,12 @@
 """Regenerate one document with a ReGen model.
 
-    python scripts/regen_demo.py
-    python scripts/regen_demo.py --revision lora_rank64
-    python scripts/regen_demo.py --revision regen_ckpts --checkpoint checkpoint-7029
-    python scripts/regen_demo.py --document "Call Ann Lee on +1 415 555 0134."
-    python scripts/regen_demo.py --sample-profile --seed 7
-    python scripts/regen_demo.py --sample-profile --required-field email
-    python scripts/regen_demo.py --revision abl_unconditioned   # reads no profile at all
+    python -m src.edit_regen.hub.demo
+    python -m src.edit_regen.hub.demo --revision lora_rank64
+    python -m src.edit_regen.hub.demo --revision regen_ckpts --checkpoint checkpoint-7029
+    python -m src.edit_regen.hub.demo --document "Call Ann Lee on +1 415 555 0134."
+    python -m src.edit_regen.hub.demo --sample-profile --seed 7
+    python -m src.edit_regen.hub.demo --sample-profile --required-field email
+    python -m src.edit_regen.hub.demo --revision abl_unconditioned   # reads no profile at all
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
 directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
@@ -16,19 +16,19 @@ instead and loads the directory that revision exports to, which is how the
 dense release and an alternative are run against the same document.  An export
 of several checkpoints (``config.checkpoints``) loads its last one unless
 ``--checkpoint <name>`` picks another.  The model
-brings its own modeling code (``trust_remote_code=True``), so apart from that
-one registry lookup this script imports nothing from this repository and needs
-only ``torch`` and ``transformers``.
+brings its own modeling code (``trust_remote_code=True``), so apart from the
+stdlib-only registry in :mod:`src.edit_regen.hub.releases` this imports nothing
+from this repository and needs only ``torch`` and ``transformers``.
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
-from pathlib import Path
 
 import torch
 from transformers import AutoModel
+
+from src.edit_regen.hub.releases import resolve
 
 # The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
 MODEL = "hub/ReGen"
@@ -87,12 +87,7 @@ def main(argv: list[str] | None = None) -> int:
 
     path = args.model
     if args.revision is not None:
-        # The one import from this repository, on this flag only: the registry
-        # is what knows where a build was exported to. The script runs from
-        # `scripts/`, so the repository root goes on the path first.
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-        from src.edit_regen.hub.releases import resolve
-
+        # The registry is what knows where a build was exported to.
         try:
             path = str(resolve(args.revision).directory)
         except KeyError as error:

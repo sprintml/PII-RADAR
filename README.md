@@ -113,7 +113,7 @@ benchmarkable -- `bash_scripts/eval/regen_detection.bash revision=<name>` expand
 the evaluator's `experiment_name=`, `preset=` and `evaluation.target_ckpt_path=`, so two ReGen
 versions are compared by name rather than by retyped paths. A row ships ReGen's model card unless it
 names its own, since an export is a build under evaluation until it is published.
-`python -m src.edit_regen.hub.export --help` lists the defaults. `scripts/regen_demo.py
+`python -m src.edit_regen.hub.export --help` lists the defaults. `python -m src.edit_regen.hub.demo
 --sample-profile` runs one document through the export, and `--revision <name>` runs it through any
 registered build, which is the quickest way to see two of them on the same document.
 
