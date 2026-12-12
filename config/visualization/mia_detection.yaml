@@ -26,7 +26,7 @@ sources:
     Claude or Qwen wrote (lines 1-10233, 10234-20709, 20710-22771 of
     /storage4/multimodal_memorization/ReGen/all_stories.txt), counted 2026-11-07 from the
     long_stories_short pickles as 1 - share of scenario0's PII a scrubber's models still hold, the
-    floor-injected documents left out. The same count over every source reproduces the long_stories
+    floor-injected documents left out. The same count over every source reproduces the corpus's
     rates above within 0.2pp. /storage4/antoni/informia/gain_by_source/export_raw.py
 rates:
   # The paper's corpus. Every rate here is 1 - FNR from the one per-type

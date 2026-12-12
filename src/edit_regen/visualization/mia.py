@@ -47,9 +47,8 @@ RAW_SUFFIX = "_raw.csv"
 # (rewritten documents, random replacement, both); what is left names the scrubber.
 # The longest corpus is tried first, so long_stories_gpt is not read as long_stories' gpt_ scrubber.
 # Legacy corpus names (data.LEGACY_CORPORA) match too and are read as their current names.
-MODEL_LABEL = re.compile(
-    rf"(?:^|_)({'|'.join(sorted({*CORPORA, *LEGACY_CORPORA}, key=len, reverse=True))})_(?:rewritten_)?(?:random_)?(.+)$"
-)
+_LABEL_CORPORA = "|".join(sorted({*CORPORA, *LEGACY_CORPORA}, key=len, reverse=True))
+MODEL_LABEL = re.compile(rf"(?:^|_)({_LABEL_CORPORA})_(?:rewritten_)?(?:random_)?(.+)$")
 # The column of the pooled frame that holds each half of the gain.
 HALF_COLUMNS = dict(zip(HALVES, ("baseline", "mia")))
 
