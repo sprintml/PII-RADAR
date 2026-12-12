@@ -688,4 +688,4 @@ bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
 
 For what the models, datasets, and evaluators actually do at runtime — cache
 schemas, metric names, reporting cadences, AI4Privacy task semantics — see
-[`docs/training_behaviour.md`](../docs/training_behaviour.md).
+[`docs/training_behavior.md`](../docs/training_behavior.md).

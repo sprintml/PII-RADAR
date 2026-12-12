@@ -75,7 +75,7 @@ python -m src.edit_regen.config.list_params --groups
 
 See [`config/README.md`](config/README.md) for the layout, the knobs most often
 tuned, and adding new components, and
-[`docs/training_behaviour.md`](docs/training_behaviour.md) for runtime
+[`docs/training_behavior.md`](docs/training_behavior.md) for runtime
 behavior.
 
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
