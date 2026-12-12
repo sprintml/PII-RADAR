@@ -69,8 +69,10 @@ PROMOTED_TYPES = (USERNAME, URL, OCCUPATION, EMPLOYER, ORGANIZATION, GENERIC_ID,
 # Appended, so every v1 type keeps its position.
 TEMPLATE_TYPES = (*TEMPLATE_TYPES_V1, *PROMOTED_TYPES)
 TEMPLATE_TYPE_SET = frozenset(TEMPLATE_TYPES)
-# v2 (2026-10-06) added the promoted types; v3 (2026-10-07) masks every spelling of a located number and gives
-# every span a `value_id`, with the same 27 types. A v2 build stays reproducible with `version=TEMPLATE_VERSION_V2`.
+# v1 (2026-09-10) is the 19 types; v2 (2026-10-06) added the promoted types; v3 (2026-10-07) masks every spelling
+# of a located number and gives every span a `value_id`, with the same 27 types. v1 and v2 builds stay reproducible
+# with `version=TEMPLATE_VERSION_V1` / `TEMPLATE_VERSION_V2`.
+TEMPLATE_VERSION_V1 = 1
 TEMPLATE_VERSION_V2 = 2
 TEMPLATE_VERSION_V3 = 3
 TEMPLATE_VERSION = TEMPLATE_VERSION_V3
@@ -158,8 +160,9 @@ RESPELLED_TYPES = frozenset({PHONE, CREDIT_CARD, NATIONAL_ID, TAX_ID, PASSPORT, 
 RESPELLED_KEPT_LABELS = frozenset({KEPT_GENERIC_ID, KEPT_LICENSE_NUMBER, KEPT_ACCOUNT_NUMBER, KEPT_IBAN})
 RESPELLED_PLACEHOLDER_TYPES = RESPELLED_TYPES | {GENERIC_ID, ACCOUNT_NUMBER, IBAN}
 
-# OpenPII labels -> template types; labels absent here are exported verbatim under their own label.
-TYPE_BY_OPENPII_LABEL: Mapping[str, str] = MappingProxyType(
+# OpenPII labels -> template types; labels absent here are exported verbatim under their own label. v1 maps only
+# onto the 19 v1 types.
+TYPE_BY_OPENPII_LABEL_V1: Mapping[str, str] = MappingProxyType(
     {
         "GIVENNAME": GIVEN_NAME,
         "MIDDLENAME": GIVEN_NAME,
@@ -184,6 +187,11 @@ TYPE_BY_OPENPII_LABEL: Mapping[str, str] = MappingProxyType(
         "SOCIALNUM": NATIONAL_ID,
         "IDCARDNUM": NATIONAL_ID,
         "PASSPORTNUM": PASSPORT,
+    }
+)
+TYPE_BY_OPENPII_LABEL: Mapping[str, str] = MappingProxyType(
+    {
+        **TYPE_BY_OPENPII_LABEL_V1,
         # v2: the OpenPII spellings of the promoted kinds. An OpenPII organization names no relation to the
         # subject, so it is never read as the employer.
         "USERNAME": USERNAME,

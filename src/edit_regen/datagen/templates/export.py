@@ -36,7 +36,9 @@ from .types import (
     RESPELLED_KEPT_LABELS,
     RESPELLED_TYPES,
     TEMPLATE_TYPES,
+    TEMPLATE_TYPES_V1,
     TEMPLATE_VERSION,
+    TEMPLATE_VERSION_V1,
     TEMPLATE_VERSION_V2,
     TEMPLATE_VERSION_V3,
 )
@@ -49,7 +51,9 @@ DATASET_NAME = "dataset_templates"
 MANIFEST_NAME = "manifest.json"
 BUILD_ARGS_NAME = "build_args.json"
 # A v1 manifest predates the `template_version` key.
-UNVERSIONED_MANIFEST_VERSION = 1
+UNVERSIONED_MANIFEST_VERSION = TEMPLATE_VERSION_V1
+# v1 was only ever built from OpenPII and Privasis; the later sources have no v1 build.
+V1_SOURCES = (SOURCE_OPENPII, SOURCE_PRIVASIS)
 VALUE_ID_SEMANTICS = (
     "value_id (v3): spans and kept values with equal ids in one row hold the same underlying value, whatever its "
     "spelling; ids count from 1 by first appearance and are unique across kinds within the row."
@@ -338,7 +342,11 @@ def _templatize(
 ) -> TemplateRow | None:
     templatize = REJECTING_TEMPLATIZERS.get(source)
     if templatize is not None:
-        result = templatize(row, row_idx)
+        # Only OpenPII's label map depends on the version; Gretel and Privy have no v1 or v2 build.
+        if source == SOURCE_OPENPII:
+            result = templatize_openpii(row, row_idx, version=version)
+        else:
+            result = templatize(row, row_idx)
         if isinstance(result, str):
             stats.reject_by_reason[result] += 1
             return None
@@ -416,6 +424,8 @@ def build(
     """
     path = Path(input_path) if input_path is not None else input_path_for(source)
     out_dir = source_dir(out_root, source)
+    if version == TEMPLATE_VERSION_V1 and source not in V1_SOURCES:
+        raise ValueError(f"{source} has no v1 build; v1 covers only {V1_SOURCES}")
     existing = built_version(out_dir)
     if existing is not None and existing != version:
         raise ValueError(f"{out_dir} holds a v{existing} build; refusing to write v{version} into it")
@@ -498,9 +508,11 @@ def finalize(source: str, out_root: Path) -> dict[str, object]:
         "columns": arrow_schema(version).names,
         "placeholder_format": PLACEHOLDER_FORMAT,
         "template_version": version,
-        "template_types": list(TEMPLATE_TYPES),
-        "promoted_kept_labels": dict(PROMOTED_TYPE_BY_KEPT_LABEL),
-        "employer_stems": sorted(EMPLOYER_STEMS),
+        "template_types": list(TEMPLATE_TYPES_V1 if version == TEMPLATE_VERSION_V1 else TEMPLATE_TYPES),
+        **({} if version == TEMPLATE_VERSION_V1 else {
+            "promoted_kept_labels": dict(PROMOTED_TYPE_BY_KEPT_LABEL),
+            "employer_stems": sorted(EMPLOYER_STEMS),
+        }),
         "count_by_type": dict(sorted(total.count_by_type.items())),
         "kept_label_counts": dict(sorted(total.kept_label_counts.items())),
         "unlocated_by_type": dict(sorted(total.unlocated_by_type.items())),

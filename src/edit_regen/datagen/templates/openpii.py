@@ -13,7 +13,10 @@ from .types import (
     MERGED_NAME_LABEL,
     OPENPII_GIVEN_LABELS,
     OPENPII_SURNAME_LABEL,
+    TEMPLATE_VERSION,
+    TEMPLATE_VERSION_V1,
     TYPE_BY_OPENPII_LABEL,
+    TYPE_BY_OPENPII_LABEL_V1,
 )
 
 SOURCE_OPENPII = "openpii"
@@ -74,18 +77,24 @@ def merge_name_parts(
     return merged
 
 
-def _slot_for(span: RawSpan) -> Slot:
+def _slot_for(span: RawSpan, type_by_label: Mapping[str, str]) -> Slot:
     if span.label == MERGED_NAME_LABEL:
         return Slot(start=span.start, end=span.end, type=FULL_NAME, source_label=span.label, persona=span.persona)
-    type_name = TYPE_BY_OPENPII_LABEL.get(span.label)
+    type_name = type_by_label.get(span.label)
     if type_name is None:
         return Slot(start=span.start, end=span.end, type=span.label, source_label=span.label, persona=span.persona,
                     kept=True)
     return Slot(start=span.start, end=span.end, type=type_name, source_label=span.label, persona=span.persona)
 
 
-def templatize_openpii(row: Mapping[str, object], row_idx: int) -> TemplateRow | str:
-    """One upstream row to a template row, or a rejection code when its offsets are unusable."""
+def templatize_openpii(
+    row: Mapping[str, object], row_idx: int, *, version: int = TEMPLATE_VERSION
+) -> TemplateRow | str:
+    """One upstream row to a template row, or a rejection code when its offsets are unusable.
+
+    v1 keeps the labels behind the v2 types (USERNAME, URL, JOBTITLE, ...) verbatim in `kept_pii`.
+    """
+    type_by_label = TYPE_BY_OPENPII_LABEL_V1 if version == TEMPLATE_VERSION_V1 else TYPE_BY_OPENPII_LABEL
     text = str(row["source_text"])
     mask = _validated_mask(text, row.get("privacy_mask"))
     if isinstance(mask, str):
@@ -95,7 +104,7 @@ def templatize_openpii(row: Mapping[str, object], row_idx: int) -> TemplateRow |
                 persona=int(entry.get("label_index") or 0))
         for entry in mask
     ]
-    slots = [_slot_for(span) for span in merge_name_parts(text, raw_spans)]
+    slots = [_slot_for(span, type_by_label) for span in merge_name_parts(text, raw_spans)]
     rendered = render(text, slots)
     return TemplateRow(
         source=SOURCE_OPENPII,

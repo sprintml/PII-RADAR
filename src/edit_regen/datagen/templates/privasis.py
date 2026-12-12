@@ -51,6 +51,7 @@ from .types import (
     SURNAME,
     TAX_ID,
     TEMPLATE_VERSION,
+    TEMPLATE_VERSION_V2,
     TEMPLATE_VERSION_V3,
     THING_STEMS,
     KeyClass,
@@ -835,9 +836,11 @@ def templatize_privasis(
 ) -> tuple[TemplateRow, Diagnostics]:
     """One corpus row to a template row; never rejects, a JSON failure yields an unmasked flagged row.
 
-    From v3 on, every spelling of a located number is masked and phone notes are cut before searching.
+    From v2 on, the kept labels in `PROMOTED_TYPE_BY_KEPT_LABEL` are rendered as placeholders (v1 keeps them
+    verbatim); from v3 on, every spelling of a located number is masked and phone notes are cut before searching.
     """
     respell = version >= TEMPLATE_VERSION_V3
+    promotes = version >= TEMPLATE_VERSION_V2
     diagnostics = Diagnostics()
     text = normalize_text(str(row.get("record") or ""))
     diagnostics.artifact = has_artifacts(text, ARTIFACT_PATTERNS)
@@ -851,7 +854,7 @@ def templatize_privasis(
     for key, hits in located.hits_by_key.items():
         if hits > MANY_HITS:
             diagnostics.many_hit_keys[key] += 1
-    rendered = render(text, [promote(slot) for slot in located.slots])
+    rendered = render(text, [promote(slot) for slot in located.slots] if promotes else located.slots)
     ordered = sorted(located.unlocated, key=lambda c: (c.key, c.value))
     view = text.translate(MATCH_FOLD)
     template_row = TemplateRow(

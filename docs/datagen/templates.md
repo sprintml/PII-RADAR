@@ -31,7 +31,7 @@ overview is in `/storage4/scronion/README.md` ("Template datasets: which directo
 
 | input | used by |
 |---|---|
-| Hugging Face cache: `ai4privacy/pii-masking-openpii-1.5m` (`train.jsonl`), `nvidia/Privasis-Zero` (`corpus.parquet`) | `build_templates --source openpii / privasis` |
+| Hugging Face cache: `ai4privacy/pii-masking-openpii-1.5m` (`train.jsonl`), `nvidia/Privasis-Zero` (`corpus.parquet`) | `build_templates --source openpii / privasis` (`build_templates_radar.bash`) |
 | `/storage4/bartekmarek/hf_datasets/hub` (`gretelai/synthetic_pii_finance_multilingual`, `beki/privy`) | `build_templates --source gretel_finance / privy` |
 | `/storage4/bartekmarek/hf_datasets/privy/train-small.jsonl` (written by `build_templates prepare-privy`) | `build_templates --source privy` |
 | `/storage4/multimodal_memorization/regen_model/ReGen/tokenizer.json` | `build_multi_person_templates` (token budget) |
@@ -42,86 +42,90 @@ The paths come from `datagen/common/paths.py` and `datagen/common/hf_data.py`.
 
 ## Directory by directory
 
+Two scripts cover the datasets training reads: `build_templates_radar.bash` (v1, the single-person templates of
+`regen_new_better`) and `build_templates_multipersonal.bash` (`multiperson/old_pii`, the templates of
+`regen/multiperson`). Every other directory below is rebuilt with its `python -m` commands.
+
 ### `dataset_templates/` (v1, 19 types), 2026-09-10
 
-v1 cannot be rebuilt from this code. The current code always promotes the eight v2 types out of `kept_pii`, and
-`--template-version` only switches between the v2 and v3 behavior: no v1 code path is left. v1 stays as built. Its
-check still runs:
+The templates `regen_new_better` trains on (`TEMPLATES_ROOT`, the default of `precompute_template_profiles`).
+`--template-version 1` rebuilds them: OpenPII keeps the labels behind the eight v2 types verbatim in `kept_pii`, and
+Privasis renders its kept values as found instead of promoting them. Only OpenPII and Privasis have a v1 build. The
+script builds both sources into a new root (it refuses the shipped one), then finalizes and checks each:
 
 ```bash
+sbatch --export=ALL,OUT_ROOT=/storage4/scronion/dataset_templates_v1_rebuild \
+    bash_scripts/datagen/templates/build_templates_radar.bash
 python -m src.edit_regen.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates
-python -m src.edit_regen.datagen.commands.check_templates --source privasis --out-root /storage4/scronion/dataset_templates
 ```
+
+The shipped build ran from uncommitted pii_masker code at `aa311e2`; the first commit holding it is `aa103ed`
+(2026-09-13), which the v1 mode follows. A smoke rebuild of shards 0 and 17 (3,000 rows each, both sources) matched
+the shipped shards row for row, schema included, 2026-12-12.
 
 ### `dataset_templates/multi_person/` (pilot), 2026-10-06
 
-Built from v1. The steps are census, plan, build, the template checker, the contract checks and the report:
+Built from v1; nothing trains on it. The steps are census, plan, build, the template checker, the contract checks and
+the report, each a subcommand of `build_multi_person_templates` (`--per-k 1=10000,2=15000,3=15000,4=40000` changes
+the quotas of `plan` and `build`; `eval-set` writes the validation set):
 
 ```bash
-sbatch bash_scripts/datagen/templates/build_multi_person_templates.bash
-sbatch --export=ALL,STEPS="plan build check report" bash_scripts/datagen/templates/build_multi_person_templates.bash
-sbatch --export=ALL,STEPS=eval-set bash_scripts/datagen/templates/build_multi_person_templates.bash  # validation set
+M=src.edit_regen.datagen.commands.build_multi_person_templates
+python -m $M census --workers 32 && python -m $M plan
+python -m $M build --workers 32 --out-root /storage4/scronion/dataset_templates --overwrite
+python -m src.edit_regen.datagen.commands.check_templates --source multi_person --out-root /storage4/scronion/dataset_templates
+python -m $M check --workers 8 --out-root /storage4/scronion/dataset_templates
+python -m $M report --out-root /storage4/scronion/dataset_templates
 ```
-
-`EXTRA="--per-k 1=10000,2=15000,3=15000,4=40000"` changes the quotas of `plan` and `build`.
 
 ### `dataset_templates_v2/` (27 types), 2026-10-06
 
 Has the same rows as v1, plus USERNAME, URL, OCCUPATION, EMPLOYER, ORGANIZATION, GENERIC_ID, ACCOUNT_NUMBER and
-IBAN as placeholders:
+IBAN as placeholders. `compare_template_versions` checks that every v1 -> v2 difference is an allowed promotion:
 
 ```bash
-for SOURCE in openpii privasis; do
-  sbatch --export=ALL,SOURCE=$SOURCE,TEMPLATE_VERSION=2,OUT_ROOT=<new root> bash_scripts/datagen/templates/build_templates.bash
-done
-# v1 -> v2 differences, which must all be allowed promotions:
-sbatch --export=ALL,SOURCE=privasis,OLD_ROOT=/storage4/scronion/dataset_templates,NEW_ROOT=<new root> \
-    bash_scripts/datagen/templates/compare_template_versions.bash
+python -m src.edit_regen.datagen.commands.build_templates build --source openpii --template-version 2 \
+    --out-root <new root> --num-shards 32 --workers 32
+python -m src.edit_regen.datagen.commands.build_templates finalize --source openpii --out-root <new root>
+python -m src.edit_regen.datagen.commands.compare_template_versions --source openpii \
+    --old-root /storage4/scronion/dataset_templates --new-root <new root>
 ```
 
 ### `dataset_templates_v3/` (27 types, `value_id`), 2026-10-07
 
 This is the default of `build_templates`. Every spelling of a masked number is masked, and every span has a
-`value_id`:
-
-```bash
-sbatch --export=ALL,SOURCE=openpii  bash_scripts/datagen/templates/build_templates.bash   # build, finalize, check
-sbatch --export=ALL,SOURCE=privasis bash_scripts/datagen/templates/build_templates.bash
-sbatch --export=ALL,SOURCE=privasis bash_scripts/datagen/templates/compare_template_versions.bash  # v2 -> v3
-python -m src.edit_regen.datagen.commands.report_template_value_ids --source privasis   # rows with 2+ values
-```
-
-Without SLURM, the same steps are:
+`value_id`. `new_pii` reads it:
 
 ```bash
 python -m src.edit_regen.datagen.commands.build_templates build --source openpii --num-shards 32 --workers 32
 python -m src.edit_regen.datagen.commands.build_templates finalize --source openpii
 python -m src.edit_regen.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates_v3
+python -m src.edit_regen.datagen.commands.compare_template_versions --source privasis   # v2 -> v3
+python -m src.edit_regen.datagen.commands.report_template_value_ids --source privasis   # rows with 2+ values
 ```
 
 ### `dataset_templates_multiperson/{old_pii,new_pii}/`, 2026-10-10
 
-This is the training variant. `multiperson` keeps the rows that need 2+ profiles and adds order personas. `old_pii` reads v1 and `new_pii` reads v3; `IN_ROOT=`
-overrides the input. Each job builds, finalizes and checks every row against its input row:
+The training variant: `multiperson` keeps the rows that need 2+ profiles and adds order personas. `old_pii` reads
+v1 and is what `regen/multiperson` trains on; the script builds, finalizes and checks every row against its input row
+for both sources (`SOURCES=` narrows it, `IN_ROOT=` reads another v1 build such as the radar rebuild):
 
 ```bash
-for VARIANT in multiperson; do for PII in old_pii new_pii; do for SOURCE in openpii privasis; do
-  sbatch --export=ALL,VARIANT=$VARIANT,PII=$PII,SOURCE=$SOURCE bash_scripts/datagen/templates/build_template_variants.bash
-done; done; done
+sbatch bash_scripts/datagen/templates/build_templates_multipersonal.bash
 ```
 
-For a smoke run, set `LIMIT=<rows per shard>`, `SHARDS=<file names>` and `OUT_ROOT=<scratch root>`.
+For a smoke run, set `LIMIT=<rows per shard>`, `SHARDS=<file names>` and `OUT_ROOT=<scratch root>`. `new_pii` reads
+v3 and has no script: run `build_template_variants {build,finalize,check} --variant multiperson --pii new_pii
+--source <source>`.
 
 ### `dataset_templates_v3_extra/`, `dataset_templates_multiperson_extra/`: Gretel finance and Privy, 2026-10-10
 
-One job per source runs everything: `prepare-privy` (Privy only), the v3 build, the checks, and the multiperson variant in
-both PII sets. Gretel and Privy have no v1 build, so their `old_pii` sets are made from v3 with the eight newer types
-written back. The job sets `HF_HUB_OFFLINE=1`:
-
-```bash
-sbatch --export=ALL,SOURCE=gretel_finance bash_scripts/datagen/templates/build_templates_extra.bash
-sbatch --export=ALL,SOURCE=privy          bash_scripts/datagen/templates/build_templates_extra.bash
-```
+Nothing trains on these. Per source: `build_templates prepare-privy` (Privy only), then `build_templates
+build/finalize` and `check_templates` with `--out-root /storage4/scronion/dataset_templates_v3_extra`, then
+`build_template_variants build/finalize/check --variant multiperson` in both PII sets with `--in-root` at that root
+and `--out-root /storage4/scronion/dataset_templates_multiperson_extra`. Gretel and Privy have no v1 build, so their
+`old_pii` sets are made from v3 with the eight newer types written back. Set `HF_HUB_OFFLINE=1`; both snapshots sit in
+their own cache.
 
 ### CTC length-check templates (not under `/storage4/scronion`)
 

@@ -3,7 +3,8 @@
 Sources: OpenPII, Privasis-Zero, and (2026-10-10) Gretel's synthetic financial documents (`gretel_finance`) and Privy
 protocol traces (`privy`), the last two written to TEMPLATES_V3_EXTRA_ROOT so that nothing reading the v3 root changes.
 Writes the v3 dataset (27 placeholder types, every spelling of a number masked, `value_id` on every span) under
-TEMPLATES_V3_ROOT by default; `--template-version 2` reproduces v2. The v1 and v2 roots are never a default, and a
+TEMPLATES_V3_ROOT by default; `--template-version 2` reproduces v2 and `--template-version 1` the v1 build that
+`regen_new_better` trains on (19 types, OpenPII and Privasis only). The v1 and v2 roots are never a default, and a
 directory built as another version is refused.
 
     python -m src.edit_regen.datagen.commands.build_templates build --source openpii --num-shards 32 --workers 32
@@ -45,7 +46,7 @@ def build_command(
     limit_per_shard: int | None = typer.Option(None, "--limit-per-shard", help="Rows per shard, for smoke runs."),
     jsonl: bool = typer.Option(True, "--jsonl/--no-jsonl", help="Also write the gzipped JSONL mirror."),
     overwrite: bool = typer.Option(False, "--overwrite", help="Rebuild shards whose stats file already exists."),
-    template_version: int = typer.Option(TEMPLATE_VERSION, "--template-version", help="2 reproduces the v2 build."),
+    template_version: int = typer.Option(TEMPLATE_VERSION, "--template-version", help="1 or 2 reproduces that build."),
 ) -> None:
     """Write the shards of one source; existing shards are skipped so reruns resume."""
     _check_source(source)
