@@ -10,7 +10,7 @@
 # maps through data.LEGACY_CORPORA.
 version: 1
 reader: extraction
-data_root: plot_data/extraction
+data_root: outputs/plot_data/extraction
 shared:
   epoch: 20
   style:

@@ -5,7 +5,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
-#SBATCH --output=logs/datagen_build_templates-%j.out
+#SBATCH --output=outputs/logs/datagen_build_templates-%j.out
 
 # CPU only. Builds every shard of one source of the <TYPE>-placeholder template dataset, then its manifest, then
 # check_templates. Submit from the repository root:

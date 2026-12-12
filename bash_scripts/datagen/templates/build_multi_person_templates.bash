@@ -6,7 +6,7 @@
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
 #SBATCH --time=02:00:00
-#SBATCH --output=logs/datagen_multi_person_templates-%j.out
+#SBATCH --output=outputs/logs/datagen_multi_person_templates-%j.out
 
 # CPU only. The 2026-10-06 multi-person pilot (/storage4/scronion/dataset_templates/multi_person,
 # datagen/templates/multi_person.py): census of every OpenPII and Privasis v1 template, quotas, build, the template

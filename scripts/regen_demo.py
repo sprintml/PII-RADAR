@@ -9,7 +9,7 @@
     python scripts/regen_demo.py --revision abl_unconditioned   # reads no profile at all
 
 The weights are not on the Hub, so ``--model`` defaults to the local export
-directory ``hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
+directory ``outputs/hub/ReGen`` written by ``python -m src.edit_regen.hub.export``;
 pass any other export directory, or a Hub id once one carries weights.
 ``--revision <name>`` names a build of ``src/edit_regen/hub/releases.py``
 instead and loads the directory that revision exports to, which is how the
@@ -31,7 +31,7 @@ import torch
 from transformers import AutoModel
 
 # The Hub repo (SprintML/ReGen) carries the code and tokenizers only.
-MODEL = "hub/ReGen"
+MODEL = "outputs/hub/ReGen"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."
 )

@@ -37,7 +37,7 @@ from pathlib import Path
 # evaluator to find both the checkpoint and the config it was trained under.
 RUNS = Path("outputs/regen")
 CARDS = Path(__file__).with_name("cards")
-EXPORTS = Path("hub")
+EXPORTS = Path("outputs/hub")
 
 # The 10M pool cache an exported model samples profiles from.
 #

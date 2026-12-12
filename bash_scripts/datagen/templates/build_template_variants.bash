@@ -5,7 +5,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
-#SBATCH --output=logs/datagen_template_variants-%j.out
+#SBATCH --output=outputs/logs/datagen_template_variants-%j.out
 
 # CPU only. Builds one training variant of the templates in one PII set for one source, then its manifest and its
 # check. PII=old_pii is the 19 v1 types read from the v1 templates; PII=new_pii adds USERNAME, URL, OCCUPATION,

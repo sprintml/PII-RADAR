@@ -7,6 +7,8 @@ REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)
 cd "$REPOSITORY_ROOT"
 
 export WANDB_PROJECT=${WANDB_PROJECT:-edit_regen}
+# wandb writes its run directories to $WANDB_DIR/wandb, so this puts them in outputs/wandb.
+export WANDB_DIR=${WANDB_DIR:-$REPOSITORY_ROOT/outputs}
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-true}
 TORCHRUN_BIN=${TORCHRUN_BIN:-torchrun}
 SRUN_BIN=${SRUN_BIN:-srun}

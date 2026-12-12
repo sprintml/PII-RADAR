@@ -6,8 +6,8 @@ is a recipe ``config/visualization/panels/<family>.yaml``: its ``reader`` names
 the module of this package that reads and draws its data (a ``Reader`` class
 and a ``plot`` function), ``data_root`` the directory it reads, and ``visuals``
 its panels, each drawn from its own options over the ``shared`` ones. A figure
-is written to ``plots_out/paper/<name>``, a panel previewed on its own to
-``plots_out/paper/panels/<name>``, both as PNG and PDF. Nothing is written until
+is written to ``outputs/plots/paper/<name>``, a panel previewed on its own to
+``outputs/plots/paper/panels/<name>``, both as PNG and PDF. Nothing is written until
 ``PaperPlot.save``.
 """
 
@@ -32,7 +32,7 @@ from .style import PaperStyle
 
 CONFIG_DIR = REPO / "config/visualization"
 FIGURES = "figures.yaml"
-OUTPUT_ROOT = REPO / "plots_out/paper"
+OUTPUT_ROOT = REPO / "outputs/plots/paper"
 FORMATS = ("png", "pdf")
 SECTIONS = ("version", "reader", "data_root", "detection_rates", "shared", "visuals")
 

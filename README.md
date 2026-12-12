@@ -83,12 +83,12 @@ python -m src.edit_regen.hub.releases
 
 # Re-serialize a revision into its own directory (the pool cache path is recorded
 # absolutely) and verify parity with the training code on a GPU.
-python -m src.edit_regen.hub.export --device cuda:0                          # main -> hub/ReGen
-python -m src.edit_regen.hub.export --revision <name> --device cuda:0        # -> hub/ReGen-<name>
-python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output hub/ReGen-<run>-staging
+python -m src.edit_regen.hub.export --device cuda:0                          # main -> outputs/hub/ReGen
+python -m src.edit_regen.hub.export --revision <name> --device cuda:0        # -> outputs/hub/ReGen-<name>
+python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output outputs/hub/ReGen-<run>-staging
 
 # Then publish code, config, card and tokenizer (the weights stay local: org storage quota).
-hf upload SprintML/ReGen hub/ReGen . --exclude 'model.safetensors' --exclude '__pycache__/*'
+hf upload SprintML/ReGen outputs/hub/ReGen . --exclude 'model.safetensors' --exclude '__pycache__/*'
 ```
 
 `src/edit_regen/hub/releases.py` is that list: each revision names the training run, the pool cache
@@ -109,9 +109,9 @@ python -m src.edit_regen.visualization                              # every figu
 python -m src.edit_regen.visualization --visual missed_tpr --watch  # one, rerendered on save
 ```
 
-The figures read live data symlinks under `plot_data/` and are listed and tuned
+The figures read live data symlinks under `outputs/plot_data/` and are listed and tuned
 in [`config/visualization/figures.yaml`](config/visualization/figures.yaml) and
-the panel recipes beside it; each is written to `plots_out/paper/<name>.png` and
+the panel recipes beside it; each is written to `outputs/plots/paper/<name>.png` and
 `.pdf` under the file name the paper includes it by. See the
 [visualization guide](src/edit_regen/visualization/README.md) for the recipes
 and how the gains are read.

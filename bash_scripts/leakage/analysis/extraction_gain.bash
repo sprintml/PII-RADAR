@@ -15,14 +15,14 @@
 # The unscrubbed control (<arch>_<dataset>_[only_]scenario0_ref_0...) must be among the
 # model directories. Run from the repository root, or submit from it.
 # PYTHON overrides the interpreter (default: .venv/bin/python, else python).
-# Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.
+# Slurm does not create the log directory: mkdir -p outputs/logs/leakage before the first sbatch.
 
 #SBATCH --partition=all
 #SBATCH --mem=32G
 #SBATCH --cpus-per-task=2
 #SBATCH --time=02:00:00
 #SBATCH --job-name=leakage_extraction_gain
-#SBATCH --output=logs/leakage/extraction_gain-%j.out
+#SBATCH --output=outputs/logs/leakage/extraction_gain-%j.out
 
 set -euo pipefail
 

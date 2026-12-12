@@ -6,7 +6,7 @@
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
 #SBATCH --time=04:00:00
-#SBATCH --output=logs/datagen_story_controls-%j.out
+#SBATCH --output=outputs/logs/datagen_story_controls-%j.out
 
 # CPU only. Rebuilds the control rewrites of the Long Stories (Short) stories that start from PII-RADAR's output
 # (pii_masker's nemotron_english.regen_new_better.jsonl): Presidio's type-confusion table, the seven replacement controls

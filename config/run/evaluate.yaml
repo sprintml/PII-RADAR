@@ -18,7 +18,7 @@ evaluation:
   # adapter, which is occasionally what you want and never what you want by
   # accident.
   allow_untrained_initialization: false
-  output_dir: evaluation_outputs
+  output_dir: outputs/evaluation
   seed: 42
 
   # ReGen (python -m src.edit_regen.evaluate): PII detection, scored over whole

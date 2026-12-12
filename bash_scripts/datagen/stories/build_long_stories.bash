@@ -6,7 +6,7 @@
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
 #SBATCH --time=03:00:00
-#SBATCH --output=logs/datagen_long_stories-%j.out
+#SBATCH --output=outputs/logs/datagen_long_stories-%j.out
 
 # CPU only. Rebuilds the "Long Stories (Short)" source corpus of the leakage and extraction evaluations: its 25k
 # contact profiles (name, e-mail, phone from nvidia/Nemotron-PII; Faker cards; ai4privacy 300k IPs), then one

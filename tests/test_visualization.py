@@ -765,7 +765,7 @@ def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
     for family in shipped.values():
         recipe = yaml.safe_load(family.recipe.read_text())
         assert family.output == paper.OUTPUT_ROOT / "panels" and family.module().plot
-        assert recipe["data_root"].startswith("plot_data/")
+        assert recipe["data_root"].startswith("outputs/plot_data/")
         for name in family.visuals():
             options, _ = family.options(name)
             for strategy in options.get("strategies", []) if family.reader == "mia" else []:
@@ -775,7 +775,7 @@ def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
 
 
 @pytest.mark.skipif(
-    not all((paper.REPO / "plot_data" / data).exists() for data in ("informia/long_stories_short_random",
+    not all((paper.REPO / "outputs/plot_data" / data).exists() for data in ("informia/long_stories_short_random",
                                                                     "extraction/long_stories", "benchmark")),
     reason="the live inputs are not linked on this machine",
 )

@@ -5,14 +5,14 @@
 #   sbatch --nodes=2 bash_scripts/slurm_run.bash \
 #       bash_scripts/eval/regen_detection.bash \
 #       experiment_name=regen_ignore \
-#       evaluation.output_dir=evaluation_outputs/regen_ignore_detection \
+#       evaluation.output_dir=outputs/evaluation/regen_ignore_detection \
 #       evaluation.dataloader_num_workers=8
 #
 #   bash bash_scripts/eval/regen_detection.bash experiment_name=regen_ignore \
-#       evaluation.output_dir=evaluation_outputs/regen_ignore_detection  # one node
+#       evaluation.output_dir=outputs/evaluation/regen_ignore_detection  # one node
 #
 #   bash bash_scripts/eval/regen_detection.bash revision=lora_rank64 \
-#       evaluation.output_dir=evaluation_outputs/regen_lora_detection   # a registered build
+#       evaluation.output_dir=outputs/evaluation/regen_lora_detection   # a registered build
 #
 # Naming experiment_name= is enough, and revision=<name> is enough for a build
 # registered in src/edit_regen/hub/releases.py: it expands to that revision's
@@ -167,7 +167,7 @@ NODE_RANK=${SLURM_PROCID:-${SLURM_NODEID:-0}}
 NODE_COUNT=${SLURM_STEP_NUM_NODES:-${SLURM_NNODES:-1}}
 SLOT_COUNT=$((NODE_COUNT * ${#DEVICES[@]}))
 
-LOG_DIR=${REGEN_DETECTION_LOG_DIR:-logs/regen_detection/${SLURM_JOB_ID:-local}}
+LOG_DIR=${REGEN_DETECTION_LOG_DIR:-outputs/logs/regen_detection/${SLURM_JOB_ID:-local}}
 mkdir -p "$LOG_DIR"
 # Per node, so a multi-node job reports its own failures and a re-run in the
 # same directory does not inherit the previous attempt's list.

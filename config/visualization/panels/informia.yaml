@@ -1,8 +1,8 @@
-# The InforMIA panels on OLMo2 1B (long_stories_short); paths are relative to plot_data/informia.
+# The InforMIA panels on OLMo2 1B (long_stories_short); paths are relative to outputs/plot_data/informia.
 # Preview one: python -m src.edit_regen.visualization --visual informia_missed_tpr --watch
 version: 1
 reader: mia
-data_root: plot_data/informia
+data_root: outputs/plot_data/informia
 shared:
   csv: long_stories_short/reference_pii_losses/privasis_informia_4refs_raw.csv
   metric: TPR@5%FPR

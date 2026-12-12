@@ -6,7 +6,7 @@
 #SBATCH --mem=16G
 #SBATCH --ntasks=1
 #SBATCH --time=02:00:00
-#SBATCH --output=logs/datagen_compare_templates-%j.out
+#SBATCH --output=outputs/logs/datagen_compare_templates-%j.out
 
 # CPU only. Walks two template builds of one source in lockstep (v2 -> v3 by default) and fails on any difference
 # the newer version does not allow. Submit from the repository root:

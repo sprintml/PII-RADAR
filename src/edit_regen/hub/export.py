@@ -2,7 +2,7 @@
 
     python -m src.edit_regen.hub.export --device cuda:0
     python -m src.edit_regen.hub.export --revision lora_rank64 --device cuda:0
-    python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output hub/ReGen-staging
+    python -m src.edit_regen.hub.export --regen outputs/regen/<run>/model.pth --output outputs/hub/ReGen-staging
 
 The exporter re-serializes the training envelope (``model.pth``) into one
 ``model.safetensors`` next to ``config.json``, ``modeling_regen.py``, the model
@@ -367,7 +367,7 @@ def widen_to_directory(root: Path) -> None:
 
 def write_export(model, output: Path, tokenizer, card: Path) -> None:
     """Write config, weights, modeling file, model card and tokenizer into ``output``."""
-    # `hub/ReGen-<revision>` is a symlink onto the shared disk on this cluster, and a
+    # `outputs/hub/ReGen-<revision>` is a symlink onto the shared disk on this cluster, and a
     # newly registered revision has the link before the directory behind it. `mkdir`
     # refuses a dangling symlink however `exist_ok` is set, so create what it points at.
     output.resolve().mkdir(parents=True, exist_ok=True)

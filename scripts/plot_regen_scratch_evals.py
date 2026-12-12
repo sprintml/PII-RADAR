@@ -3,8 +3,8 @@
 
 Usage:
     python scripts/plot_regen_scratch_evals.py
-    python scripts/plot_regen_scratch_evals.py --eval-root evaluation_outputs \
-        --output plots_out/regen_scratch_evals --threshold 0.5
+    python scripts/plot_regen_scratch_evals.py --eval-root outputs/evaluation \
+        --output outputs/plots/regen_scratch_evals --threshold 0.5
 
 The input is the JSON written by ``src.edit_regen.evaluation.regen``.  No
 checkpoint, tokenizer, GPU, or W&B connection is needed.
@@ -168,8 +168,8 @@ def save_summary(data, models, out: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--eval-root", type=Path, default=Path("evaluation_outputs"))
-    parser.add_argument("--output", type=Path, default=Path("plots_out/regen_scratch_evals"))
+    parser.add_argument("--eval-root", type=Path, default=Path("outputs/evaluation"))
+    parser.add_argument("--output", type=Path, default=Path("outputs/plots/regen_scratch_evals"))
     parser.add_argument("--threshold", type=float, default=.5)
     parser.add_argument("--task", action="append", dest="tasks", help="Limit to a task; repeatable")
     parser.add_argument(

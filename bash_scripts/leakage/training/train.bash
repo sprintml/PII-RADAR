@@ -102,6 +102,8 @@ if [[ -n $SAVE_EPOCHS ]]; then
 fi
 
 export WANDB_PROJECT=${WANDB_PROJECT:-leakage}
+# wandb writes its run directories to $WANDB_DIR/wandb, so this puts them in outputs/wandb.
+export WANDB_DIR=${WANDB_DIR:-$REPOSITORY_ROOT/outputs}
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-true}
 # Gated base models (google/gemma-3-1b-pt) read the token from a repo-root
 # HF file when the environment does not provide one.
