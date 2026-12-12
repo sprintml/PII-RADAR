@@ -3,11 +3,11 @@
 import pytest
 import torch
 
-from src.edit_regen.evaluation.regen.masks import _pii_type_masks, _pii_type_spans
+from src.edit_regen.evaluation.regen.masks import pii_type_masks, pii_type_spans
 
 
 def _type_masks(pii_positions, valid_mask, edit_mask, padding_side="right"):
-    return _pii_type_masks(
+    return pii_type_masks(
         batch={"other_fields": {"pii_positions": pii_positions}},
         valid_mask=torch.tensor(valid_mask),
         edit_mask=torch.tensor(edit_mask),
@@ -88,7 +88,7 @@ def test_pii_type_masks_accept_a_document_with_no_annotated_pii():
     ],
 )
 def test_pii_type_spans_align_with_padding(padding_side, valid_mask, expected):
-    spans = _pii_type_spans(
+    spans = pii_type_spans(
         batch={"other_fields": {"pii_spans": [{"EMAIL": [[0, 1]]}, {"EMAIL": [[0]]}]}},
         valid_mask=torch.tensor(valid_mask),
         padding_side=padding_side,
@@ -99,7 +99,7 @@ def test_pii_type_spans_align_with_padding(padding_side, valid_mask, expected):
 
 def test_pii_type_spans_require_the_dataset_to_emit_them():
     with pytest.raises(ValueError, match="pii_spans"):
-        _pii_type_spans(
+        pii_type_spans(
             batch={"other_fields": {"pii_positions": [{"EMAIL": [0]}]}},
             valid_mask=torch.tensor([[True, True]]),
             padding_side="right",

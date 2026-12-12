@@ -1,16 +1,19 @@
-"""Helper functions for validating and materializing Edit ReGen arguments."""
+"""Compose a Hydra config and turn it into validated argument dataclasses."""
 
 from __future__ import annotations
 
 import difflib
 from collections.abc import Mapping, Sequence
 from dataclasses import fields
+from pathlib import Path
 from typing import Any
 
-from omegaconf import DictConfig
+from hydra import compose, initialize_config_dir
+from omegaconf import DictConfig, OmegaConf
 
-from ._argument_parsing import config_to_dict
-from ._argument_types import (
+from .arguments import (
+    CONFIG_DIR,
+    REGEN_LLM_PREFIXES,
     DecoderLoRAConfig,
     TextDataArguments,
     TextModelArguments,
@@ -50,6 +53,53 @@ ROOT_KEYS = frozenset(
         *UNSCHEMED_SECTIONS,
     }
 )
+
+
+def compose_config(
+    config_name: str = "train",
+    overrides: Sequence[str] = (),
+    *,
+    config_dir: Path = CONFIG_DIR,
+) -> DictConfig:
+    """Compose one root config with Hydra without changing the working directory."""
+    config_dir = config_dir.resolve()
+    with initialize_config_dir(
+        config_dir=str(config_dir),
+        job_name=f"edit_regen_{config_name}",
+        version_base="1.3",
+    ):
+        config = compose(config_name=config_name, overrides=list(overrides))
+    OmegaConf.resolve(config)
+    return config
+
+
+def config_to_dict(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
+    """Return a deeply resolved plain mapping for validation and serialization."""
+    if isinstance(config, DictConfig):
+        payload = OmegaConf.to_container(config, resolve=True)
+    else:
+        payload = OmegaConf.to_container(OmegaConf.create(config), resolve=True)
+    if not isinstance(payload, dict):
+        raise ValueError("The composed configuration must be a mapping")
+    return payload
+
+
+def experiment_name(config: Mapping[str, Any] | DictConfig) -> str:
+    """Return the required stable name of a composed experiment."""
+    name = config_to_dict(config).get("experiment_name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("The composed config must define experiment_name")
+    return name
+
+
+def config_section(payload: Mapping[str, Any], path: str) -> Any | None:
+    """Return the value at a dotted section path, or None if any level is absent."""
+    node: Any = payload
+    for part in path.split("."):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(part)
+    return node
 
 
 def _field_names(dataclass_type: type) -> set[str]:
@@ -94,29 +144,19 @@ def _validate_root(payload: Mapping[str, Any]) -> None:
     raise ValueError(" ".join(messages))
 
 
-def _section(payload: Mapping[str, Any], path: str) -> Any | None:
-    """Return the value at a dotted section path, or None if any level is absent."""
-    node: Any = payload
-    for part in path.split("."):
-        if not isinstance(node, Mapping):
-            return None
-        node = node.get(part)
-    return node
-
-
 def _validated_component(
     payload: Mapping[str, Any],
     component_name: str,
     dataclass_type: type,
 ) -> dict[str, Any]:
-    values = _section(payload, component_name)
+    values = config_section(payload, component_name)
     if not isinstance(values, Mapping):
         raise ValueError(f"{component_name} must be a mapping")
     values = {key: value for key, value in values.items() if key != "name"}
     unknown = sorted(set(values) - _field_names(dataclass_type))
     if unknown:
         raise ValueError(f"Unknown {component_name} keys: {unknown}")
-    return dict(values)
+    return values
 
 
 def _component_from_payload(
@@ -124,7 +164,7 @@ def _component_from_payload(
     section: str,
 ) -> Any | None:
     """Build one optional component, or None when the section is not selected."""
-    if _section(payload, section) is None:
+    if config_section(payload, section) is None:
         return None
     dataclass_type = SECTION_SCHEMAS[section]
     component = dataclass_type(**_validated_component(payload, section, dataclass_type))
@@ -146,20 +186,6 @@ def component_configs_from_config(
     }
 
 
-def decoder_lora_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> DecoderLoRAConfig | None:
-    """Return the optional, strictly validated decoder-LoRA config."""
-    return _component_from_payload(config_to_dict(config), "model.lora")
-
-
-def trainable_components_config_from_config(
-    config: Mapping[str, Any] | DictConfig,
-) -> TrainableComponentsConfig | None:
-    """Return the optional ReGen trainability selection."""
-    return _component_from_payload(config_to_dict(config), "model.trainable")
-
-
 def _validate_and_constrain(
     model_args: TextModelArguments,
     data_args: TextDataArguments,
@@ -168,10 +194,7 @@ def _validate_and_constrain(
     data_args.pack_conversations = False
     if training_args.trainer_class == "auto":
         llm_name = str(model_args.llm_name or "")
-        if llm_name.startswith((
-            "non_conditioned_regen_",
-            "text_profile_conditioned_regen_",
-        )):
+        if llm_name.startswith(REGEN_LLM_PREFIXES):
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
         else:
             training_args.trainer_class = "Trainer"
@@ -188,8 +211,6 @@ def args_from_config(
     **training_overrides: Any,
 ) -> tuple[TextModelArguments, TextDataArguments, TextTrainingArguments]:
     """Construct validated dataclasses from a composed Hydra config."""
-    from ._argument_parsing import compose_config
-
     if config is None:
         config = compose_config(config_name=config_name, overrides=overrides)
     elif overrides:

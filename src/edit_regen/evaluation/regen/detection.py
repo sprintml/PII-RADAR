@@ -20,14 +20,21 @@ on the holdout cannot quietly become a threshold chosen on the holdout.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from src.edit_regen.config import args_from_config
-from src.edit_regen.models import resolve_model_checkpoint
+from src.edit_regen import models
+from src.edit_regen.config import (
+    args_from_config,
+    component_configs_from_config,
+    hydra_task_overrides,
+)
+from src.edit_regen.config.arguments import REGEN_LLM_PREFIXES
+from src.edit_regen.data.cache_utils import sha256_file
+from src.edit_regen.models.checkpoints import resolve_model_checkpoint
+from src.edit_regen.runtime import model_device, set_seed
 
 from .gate import (
     DETECTION_ELIGIBLE_TASKS,
@@ -60,13 +67,6 @@ def load_evaluation_model(
     copy-gate calibration — so it is available, but only when asked for by
     name.
     """
-    from src.edit_regen.config import (
-        decoder_lora_config_from_config,
-        trainable_components_config_from_config,
-    )
-    from src.edit_regen import models
-    from src.edit_regen.runtime import model_device, set_seed
-
     if target_ckpt_path is not None:
         model_args.pretrained_ckpt_path = target_ckpt_path
     elif not allow_untrained_initialization:
@@ -76,19 +76,9 @@ def load_evaluation_model(
             "evaluation.allow_untrained_initialization=true to mean it."
         )
 
-    regen_heads = str(model_args.llm_name).startswith((
-        "non_conditioned_regen_",
-        "text_profile_conditioned_regen_",
-    ))
+    regen_heads = str(model_args.llm_name).startswith(REGEN_LLM_PREFIXES)
     set_seed(int(seed))
-    model_kwargs = {}
-    if regen_heads:
-        model_kwargs = {
-            "decoder_lora_config": decoder_lora_config_from_config(config),
-            "trainable_components_config": trainable_components_config_from_config(
-                config
-            ),
-        }
+    model_kwargs = component_configs_from_config(config) if regen_heads else {}
     model, tokenizer = models.load_model_and_tokenizer(
         model_args, training_args, **model_kwargs
     )
@@ -104,24 +94,7 @@ def load_evaluation_model(
 
 
 def _file_sha256(path: str | Path) -> str | None:
-    candidate = Path(path)
-    if not candidate.is_file():
-        return None
-    digest = hashlib.sha256()
-    with candidate.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _hydra_overrides() -> list[str] | None:
-    """Record the overrides this job composed from, when running under Hydra."""
-    try:
-        from hydra.core.hydra_config import HydraConfig
-
-        return list(HydraConfig.get().overrides.task)
-    except Exception:
-        return None
+    return sha256_file(path) if Path(path).is_file() else None
 
 
 def _dataset_metadata(dataset, task: str) -> dict[str, Any]:
@@ -192,6 +165,48 @@ def _verify_selection(
         raise ValueError("Model configuration differs from validation threshold calibration")
 
 
+def _requested_tasks(
+    phase: str, *, tasks: Sequence[str] | None, dataset_task: str | None,
+) -> tuple[str, ...]:
+    """The benchmark tasks a phase scores: the transfer sweep, or English validation alone."""
+    if phase == "detection":
+        requested = tuple(tasks) if tasks else DETECTION_TASKS
+        unknown = sorted(set(requested) - set(DETECTION_ELIGIBLE_TASKS))
+        if unknown:
+            raise ValueError(f"Unknown detection tasks: {unknown}")
+        return requested
+    requested = (dataset_task or VALIDATION_TASK,)
+    if requested[0] != VALIDATION_TASK:
+        raise ValueError(
+            f"phase={phase!r} scores {VALIDATION_TASK}; got {requested[0]!r}"
+        )
+    return requested
+
+
+def _record_threshold(
+    result: dict[str, Any], *, phase: str, task: str,
+    selection: dict[str, Any] | None, selection_json: str | None,
+) -> None:
+    """Record the threshold a result is read at: selected here, or carried in."""
+    if phase == "gate" and task == VALIDATION_TASK and selection is None:
+        try:
+            result["selected_threshold"] = select_validation_threshold(result)[
+                "copy_threshold"
+            ]
+        except ValueError:
+            # Every threshold in the sweep produced a constant classifier.
+            # The sweep is the evidence for that, so it is written and the
+            # null says no threshold was selectable -- raising here would
+            # discard a finished GPU run to report what the artifact
+            # already shows.
+            result["selected_threshold"] = None
+    if selection is not None:
+        result["selected_threshold"] = select_validation_threshold(selection)[
+            "copy_threshold"
+        ]
+        result["selection_json_sha256"] = _file_sha256(selection_json)
+
+
 def evaluate_detection_phase(
     config, *, phase: str, output_dir: str | Path, target_ckpt_path: str | None,
     dataset_task: str | None, tasks: Sequence[str] | None, thresholds: Sequence[float],
@@ -202,18 +217,7 @@ def evaluate_detection_phase(
     """Run one detection phase and return the result paths it wrote."""
     if phase not in DETECTION_PHASES:
         raise ValueError(f"Unknown detection phase {phase!r}")
-    if phase == "detection":
-        requested = tuple(tasks) if tasks else DETECTION_TASKS
-        unknown = sorted(set(requested) - set(DETECTION_ELIGIBLE_TASKS))
-        if unknown:
-            raise ValueError(f"Unknown detection tasks: {unknown}")
-    else:
-        requested = (dataset_task or VALIDATION_TASK,)
-        if requested[0] != VALIDATION_TASK:
-            raise ValueError(
-                f"phase={phase!r} scores {VALIDATION_TASK}; got {requested[0]!r}"
-            )
-
+    requested = _requested_tasks(phase, tasks=tasks, dataset_task=dataset_task)
     selection = (
         json.loads(Path(selection_json).read_text()) if selection_json else None
     )
@@ -238,10 +242,9 @@ def evaluate_detection_phase(
             checkpoint_sha256=checkpoint_sha256,
         )
 
-    root = Path(output_dir)
+    resolved = _resolve_thresholds(thresholds=thresholds, selection=selection)
     written: list[Path] = []
     for task in requested:
-        resolved = _resolve_thresholds(thresholds=thresholds, selection=selection)
         dataset, collator = load_gate_dataset(
             data_args, tokenizer, task=task,
             num_samples=num_samples,
@@ -263,27 +266,14 @@ def evaluate_detection_phase(
             "dataset": _dataset_metadata(dataset, task),
             "seed": seed,
             "selection_json": selection_json,
-            "hydra_overrides": _hydra_overrides(),
+            # The overrides this job composed from, when running under Hydra.
+            "hydra_overrides": hydra_task_overrides(),
         })
-        if phase == "gate" and task == VALIDATION_TASK and selection is None:
-            try:
-                result["selected_threshold"] = select_validation_threshold(result)[
-                    "copy_threshold"
-                ]
-            except ValueError:
-                # Every threshold in the sweep produced a constant classifier.
-                # The sweep is the evidence for that, so it is written and the
-                # null says no threshold was selectable -- raising here would
-                # discard a finished GPU run to report what the artifact
-                # already shows.
-                result["selected_threshold"] = None
-        if selection is not None:
-            result["selected_threshold"] = select_validation_threshold(selection)[
-                "copy_threshold"
-            ]
-            result["selection_json_sha256"] = _file_sha256(selection_json)
-
-        path = root / f"{task}_{phase}_metrics.json"
+        _record_threshold(
+            result, phase=phase, task=task, selection=selection,
+            selection_json=selection_json,
+        )
+        path = Path(output_dir) / f"{task}_{phase}_metrics.json"
         _write_result(path, result)
         written.append(path)
     return written

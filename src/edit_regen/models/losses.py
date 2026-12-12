@@ -57,6 +57,81 @@ def masked_gate_loss(
     return F.binary_cross_entropy_with_logits(selected_logits, targets)
 
 
+def _check_span_inputs(name: str, spans: Sequence, frames_per_token: int) -> None:
+    if not spans:
+        raise ValueError(f"{name} needs at least one span")
+    if frames_per_token < 1:
+        raise ValueError("frames_per_token must be positive")
+
+
+def gather_span_states(hidden: Tensor, rows: Sequence[int], columns: Sequence[int]) -> Tensor:
+    """Gather the token states at ``(rows[i], columns[i])`` into one flat ``[n, width]`` tensor."""
+    return hidden[
+        torch.tensor(rows, dtype=torch.long, device=hidden.device),
+        torch.tensor(columns, dtype=torch.long, device=hidden.device),
+    ]
+
+
+def _chunk_stride(chunk_positions: int, frames_per_token: int) -> int:
+    """Source states per chunk, so the transient a checkpoint bounds is the expanded one.
+
+    That is ``chunk_positions`` frames, not that many times the factor.
+    """
+    return max(1, chunk_positions // frames_per_token)
+
+
+def _check_ctc_targets(
+    targets: Sequence[Sequence[int]], frame_counts: Sequence[int], blank_token_id: int
+) -> None:
+    for target, capacity in zip(targets, frame_counts, strict=True):
+        if not target or ctc_minimum_length(target) > capacity:
+            raise ValueError(
+                f"CTC target needs {ctc_minimum_length(target)} frames, got {capacity}"
+            )
+        if blank_token_id in target:
+            raise ValueError("The CTC blank must not occur in a replacement target")
+
+
+def _reduced_log_probs(
+    states: Tensor, expand, unembedding, classes: Tensor, stride: int
+) -> Tensor:
+    """Per-frame log probabilities over ``classes`` plus one class for the rest of the vocabulary.
+
+    The recursion never reads the trailing class, but folding the rest of the
+    vocabulary into it keeps every row a distribution. That is load bearing:
+    the gradient PyTorch returns for CTC is in logit space and sums to zero
+    over the classes it was given, so dropping the remaining mass would leave
+    the loss right and the gradient quietly wrong. It is read as
+    ``log1p(-kept)`` rather than by masking, which would double the transient.
+    """
+    accumulate = torch.promote_types(states.dtype, torch.float32)
+    ceiling = 1.0 - torch.finfo(accumulate).eps
+
+    def project(chunk: Tensor) -> Tensor:
+        logits = unembedding(expand(chunk)).to(accumulate)
+        kept = logits.index_select(-1, classes) - logits.logsumexp(-1, keepdim=True)
+        rest = torch.log1p(-kept.logsumexp(-1, keepdim=True).exp().clamp(max=ceiling))
+        return torch.cat((kept, rest), dim=-1)
+
+    return torch.cat(
+        [checkpoint(project, chunk, use_reentrant=False) for chunk in states.split(stride)]
+    )
+
+
+def _padded_frames(log_probs: Tensor, frame_counts: Sequence[int]) -> Tensor:
+    """Lay each span's frames out in a row of ``[spans, frames, classes]``, zero padded."""
+    frames = max(frame_counts)
+    destination = torch.tensor(
+        [index * frames + frame
+         for index, count in enumerate(frame_counts) for frame in range(count)],
+        dtype=torch.long, device=log_probs.device,
+    )
+    padded = log_probs.new_zeros(len(frame_counts) * frames, log_probs.shape[-1]).index_copy(
+        0, destination, log_probs
+    )
+    return padded.view(len(frame_counts), frames, log_probs.shape[-1])
+
+
 def span_ctc_loss(
     hidden: Tensor,
     spans: Sequence[tuple[int, int, int, Sequence[int]]],
@@ -95,85 +170,72 @@ def span_ctc_loss(
     autocast dtype. Capacity and blank violations raise, rather than silently
     zeroing a span.
     """
-    if not spans:
-        raise ValueError("span_ctc_loss needs at least one span")
-    if frames_per_token < 1:
-        raise ValueError("frames_per_token must be positive")
+    _check_span_inputs("span_ctc_loss", spans, frames_per_token)
     targets = [[int(token) for token in target] for *_, target in spans]
     token_counts = [end - start for _, start, end, _ in spans]
     frame_counts = [count * frames_per_token for count in token_counts]
-    for target, capacity in zip(targets, frame_counts, strict=True):
-        if not target or ctc_minimum_length(target) > capacity:
-            raise ValueError(
-                f"CTC target needs {ctc_minimum_length(target)} frames, got {capacity}"
-            )
-        if blank_token_id in target:
-            raise ValueError("The CTC blank must not occur in a replacement target")
+    _check_ctc_targets(targets, frame_counts, blank_token_id)
 
-    device = hidden.device
-    rows = torch.tensor(
+    states = gather_span_states(
+        hidden,
         [row for (row, _, _, _), count in zip(spans, token_counts, strict=True)
          for _ in range(count)],
-        dtype=torch.long, device=device,
-    )
-    columns = torch.tensor(
         [position for _, start, end, _ in spans for position in range(start, end)],
-        dtype=torch.long, device=device,
     )
-
     alphabet = sorted({token for target in targets for token in target} | {blank_token_id})
-    blank = alphabet.index(blank_token_id)
-    classes = torch.tensor(alphabet, dtype=torch.long, device=device)
     reduced = {token: index for index, token in enumerate(alphabet)}
-
-    # The recursion never reads the trailing class, but folding the rest of the
-    # vocabulary into it keeps every row a distribution. That is load bearing:
-    # the gradient PyTorch returns for CTC is in logit space and sums to zero
-    # over the classes it was given, so dropping the remaining mass would leave
-    # the loss right and the gradient quietly wrong. It is read as
-    # ``log1p(-kept)`` rather than by masking, which would double the transient.
-    accumulate = torch.promote_types(hidden.dtype, torch.float32)
-    ceiling = 1.0 - torch.finfo(accumulate).eps
-
-    def project(states: Tensor) -> Tensor:
-        logits = unembedding(expand(states)).to(accumulate)
-        kept = logits.index_select(-1, classes) - logits.logsumexp(-1, keepdim=True)
-        rest = torch.log1p(-kept.logsumexp(-1, keepdim=True).exp().clamp(max=ceiling))
-        return torch.cat((kept, rest), dim=-1)
-
-    # Chunk the source states, so the transient the checkpoint bounds is the
-    # expanded one: ``chunk_positions`` frames, not that many times the factor.
-    stride = max(1, chunk_positions // frames_per_token)
-    log_probs = torch.cat(
-        [
-            checkpoint(project, states, use_reentrant=False)
-            for states in hidden[rows, columns].split(stride)
-        ]
+    log_probs = _reduced_log_probs(
+        states,
+        expand,
+        unembedding,
+        torch.tensor(alphabet, dtype=torch.long, device=hidden.device),
+        _chunk_stride(chunk_positions, frames_per_token),
     )
-
-    frames = max(frame_counts)
     length = max(len(target) for target in targets)
-    destination = torch.tensor(
-        [index * frames + frame
-         for index, count in enumerate(frame_counts) for frame in range(count)],
-        dtype=torch.long, device=device,
-    )
-    padded = log_probs.new_zeros(len(spans) * frames, log_probs.shape[-1]).index_copy(
-        0, destination, log_probs
-    )
     return F.ctc_loss(
-        padded.view(len(spans), frames, log_probs.shape[-1]).transpose(0, 1),
+        _padded_frames(log_probs, frame_counts).transpose(0, 1),
         torch.tensor(
             [[reduced[token] for token in target] + [0] * (length - len(target))
              for target in targets],
-            dtype=torch.long, device=device,
+            dtype=torch.long, device=hidden.device,
         ),
         torch.tensor(frame_counts, dtype=torch.long),
         torch.tensor([len(target) for target in targets], dtype=torch.long),
-        blank=blank,
+        blank=alphabet.index(blank_token_id),
         reduction="sum",
         zero_infinity=False,
     )
+
+
+def _left_to_right_frames(
+    spans: Sequence[tuple[int, int, int, Sequence[int]]],
+    stop_token_id: int,
+    frames_per_token: int,
+) -> tuple[list[int], list[int], list[int]]:
+    """The source positions whose frames carry a label, and every one of those frames' label.
+
+    A span contributes its leading tokens, enough to cover its target and the
+    stop; frames past the stop are ignored.
+    """
+    rows: list[int] = []
+    columns: list[int] = []
+    labels: list[int] = []
+    for row, start, end, target in spans:
+        target = [int(token) for token in target]
+        capacity = (end - start) * frames_per_token
+        if not target or len(target) > capacity:
+            raise ValueError(
+                f"Left-to-right target needs {len(target)} frames, got {capacity}"
+            )
+        if stop_token_id in target:
+            raise ValueError("The stop token must not occur in a replacement target")
+        supervised = target if len(target) == capacity else [*target, int(stop_token_id)]
+        tokens = -(-len(supervised) // frames_per_token)
+        rows.extend([row] * tokens)
+        columns.extend(range(start, start + tokens))
+        labels.extend(supervised)
+        labels.extend([LABEL_IGNORE_INDEX] * (tokens * frames_per_token - len(supervised)))
+    return rows, columns, labels
 
 
 def span_left_to_right_ce_loss(
@@ -202,31 +264,9 @@ def span_left_to_right_ce_loss(
     scored inside its own checkpoint, so the ``[frames, vocabulary]`` logits do
     not outlive the chunk. The sum is accumulated in at least float32.
     """
-    if not spans:
-        raise ValueError("span_left_to_right_ce_loss needs at least one span")
-    if frames_per_token < 1:
-        raise ValueError("frames_per_token must be positive")
-    rows: list[int] = []
-    columns: list[int] = []
-    labels: list[int] = []
-    for row, start, end, target in spans:
-        target = [int(token) for token in target]
-        capacity = (end - start) * frames_per_token
-        if not target or len(target) > capacity:
-            raise ValueError(
-                f"Left-to-right target needs {len(target)} frames, got {capacity}"
-            )
-        if stop_token_id in target:
-            raise ValueError("The stop token must not occur in a replacement target")
-        supervised = target if len(target) == capacity else [*target, int(stop_token_id)]
-        tokens = -(-len(supervised) // frames_per_token)
-        rows.extend([row] * tokens)
-        columns.extend(range(start, start + tokens))
-        labels.extend(supervised)
-        labels.extend([LABEL_IGNORE_INDEX] * (tokens * frames_per_token - len(supervised)))
-
-    device = hidden.device
-    targets = torch.tensor(labels, dtype=torch.long, device=device)
+    _check_span_inputs("span_left_to_right_ce_loss", spans, frames_per_token)
+    rows, columns, labels = _left_to_right_frames(spans, stop_token_id, frames_per_token)
+    targets = torch.tensor(labels, dtype=torch.long, device=hidden.device)
     accumulate = torch.promote_types(hidden.dtype, torch.float32)
 
     def score(states: Tensor, frame_labels: Tensor) -> Tensor:
@@ -235,13 +275,9 @@ def span_left_to_right_ce_loss(
             logits, frame_labels, ignore_index=LABEL_IGNORE_INDEX, reduction="sum"
         )
 
-    stride = max(1, chunk_positions // frames_per_token)
-    states = hidden[
-        torch.tensor(rows, dtype=torch.long, device=device),
-        torch.tensor(columns, dtype=torch.long, device=device),
-    ]
+    stride = _chunk_stride(chunk_positions, frames_per_token)
     total = hidden.new_zeros((), dtype=accumulate)
-    for index, chunk in enumerate(states.split(stride)):
+    for index, chunk in enumerate(gather_span_states(hidden, rows, columns).split(stride)):
         offset = index * stride * frames_per_token
         frame_labels = targets[offset : offset + chunk.shape[0] * frames_per_token]
         total = total + checkpoint(score, chunk, frame_labels, use_reentrant=False)

@@ -15,7 +15,6 @@ from src.edit_regen.runtime import (
 from src.edit_regen.trainer import get_trainer
 
 
-
 def train(config: DictConfig) -> None:
     """Train one fully composed experiment."""
     model_args, data_args, training_args = parse_args(config)

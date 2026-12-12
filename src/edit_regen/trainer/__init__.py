@@ -1,25 +1,12 @@
-"""Trainer implementations and construction APIs for Edit ReGen."""
+"""Training Edit ReGen with Hugging Face's Trainer.
 
-from .callbacks import (
-    CompactPrinterCallback,
-    CompactProgressCallback,
-    DatasetEpochCallback,
-)
-from .factory import (
-    get_profile_conditioned_regen_trainer,
-    get_regen_trainer,
-    get_trainer,
-)
-from .profile_conditioned_regen import ProfileConditionedReGenTrainer
-from .regen import ReGenTrainer
+``factory.get_trainer`` builds the trainer a run's config names: ``regen`` and
+``profile_conditioned_regen`` are the ReGen trainers, ``sampling`` their
+length-balanced sampler, ``reporting`` what they log, ``callbacks`` and
+``replacement_callbacks`` the callbacks they run, the latter the in-loop
+detection validation that selects the checkpoint.
+"""
 
-__all__ = [
-    "CompactPrinterCallback",
-    "CompactProgressCallback",
-    "DatasetEpochCallback",
-    "ProfileConditionedReGenTrainer",
-    "ReGenTrainer",
-    "get_profile_conditioned_regen_trainer",
-    "get_regen_trainer",
-    "get_trainer",
-]
+from .factory import get_trainer
+
+__all__ = ["get_trainer"]

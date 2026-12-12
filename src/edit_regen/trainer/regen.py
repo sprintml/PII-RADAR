@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from transformers import Trainer
 
-from .reporting import ReportingStrategy, ReGenReportBatch, ReGenReportingStrategy
+from .reporting import ReGenReportBatch, ReGenReportingStrategy
 from .sampling import PrecomputedLengthGroupedSamplerMixin
 
 
@@ -31,7 +31,7 @@ class ReGenTrainer(PrecomputedLengthGroupedSamplerMixin, Trainer):
         self.lambda_edit = lambda_edit
         self.lambda_token = lambda_token
         objective = getattr(self.model, "objective", None)
-        self._reporting_strategy: ReportingStrategy[ReGenReportBatch] = (
+        self._reporting_strategy = (
             ReGenReportingStrategy()
             if objective is None
             else ReGenReportingStrategy(token_loss_name=objective.log_name)

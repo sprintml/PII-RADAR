@@ -25,10 +25,8 @@ from typing import Any
 
 from transformers import TrainingArguments as HFTrainingArguments
 
-from ._argument_constants import CONFIG_DIR
-from ._argument_helpers import SECTION_SCHEMAS
-from ._argument_parsing import compose_config, config_to_dict
-from ._argument_types import TextTrainingArguments
+from .arguments import CONFIG_DIR, TextTrainingArguments
+from .loading import SECTION_SCHEMAS, compose_config, config_section, config_to_dict
 
 # Inherited Hugging Face settings this project tunes often enough that hiding
 # them behind --all is the wrong default. `gradient_accumulation_steps` is
@@ -73,15 +71,6 @@ _PRESENT_ONLY_FIELDS = frozenset(
 )
 
 
-def _section(payload: Mapping[str, Any], path: str) -> Any | None:
-    node: Any = payload
-    for part in path.split("."):
-        if not isinstance(node, Mapping):
-            return None
-        node = node.get(part)
-    return node
-
-
 def _render(value: Any) -> str:
     text = repr(getattr(value, "value", value))
     return text if len(text) <= 44 else text[:41] + "..."
@@ -114,7 +103,7 @@ def rows(
     listed: list[tuple[str, str, str, str]] = []
     unselected: list[str] = []
     for section, schema in SECTION_SCHEMAS.items():
-        present = _section(payload, section)
+        present = config_section(payload, section)
         if present is None:
             unselected.append(section)
             continue
@@ -136,7 +125,7 @@ def rows(
             if field.name in present:
                 value, status = present[field.name], "set"
             else:
-                value = schema(**{}).__dict__.get(field.name, field.default)
+                value = schema().__dict__.get(field.name, field.default)
                 status = "needs +"
             listed.append(
                 (

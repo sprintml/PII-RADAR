@@ -10,6 +10,14 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+# The Qwen attention projections a LoRA branch wraps, in injection order.
+ATTENTION_PROJECTIONS = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+
+def is_lora_parameter(name: str) -> bool:
+    """Whether a parameter name is one of the LoRA branch matrices."""
+    return name.endswith((".lora_A", ".lora_B"))
+
 
 class LoRALinear(nn.Module):
     """A pristine frozen linear projection plus an unmerged FP32 LoRA branch."""
@@ -74,33 +82,42 @@ def _tensor_sequence_sha256(tensors: list[Tensor]) -> str:
     return digest.hexdigest()
 
 
+def _decoder_layers(model: nn.Module):
+    layers = getattr(model.get_decoder(), "layers", None)
+    if layers is None:
+        raise TypeError("Qwen decoder does not expose layers")
+    return layers
+
+
+def _self_attention(layer_index: int, layer: nn.Module) -> nn.Module:
+    attention = getattr(layer, "self_attn", None)
+    if attention is None:
+        raise TypeError(f"Qwen layer {layer_index} has no self_attn")
+    return attention
+
+
 def inject_qwen_attention_lora(
     model: nn.Module,
     *,
     rank: int,
     alpha: float = 8.0,
     dropout: float = 0.0,
-    targets: tuple[str, ...] = ("q_proj", "k_proj", "v_proj", "o_proj"),
+    targets: tuple[str, ...] = ATTENTION_PROJECTIONS,
     expected_layers: int | None = 28,
 ) -> LoRAInventory:
     """Inject fresh q/k/v/o LoRA branches and leave every base tensor frozen."""
-    decoder = model.get_decoder()
-    layers = getattr(decoder, "layers", None)
-    if layers is None:
-        raise TypeError("Qwen decoder does not expose layers")
+    layers = _decoder_layers(model)
     if expected_layers is not None and len(layers) != int(expected_layers):
         raise ValueError(
             f"Expected {expected_layers} Qwen layers, found {len(layers)}"
         )
-    if tuple(targets) != ("q_proj", "k_proj", "v_proj", "o_proj"):
+    if tuple(targets) != ATTENTION_PROJECTIONS:
         raise ValueError("LoRA targets must be exactly q/k/v/o")
 
     names: list[str] = []
     modules: list[LoRALinear] = []
     for layer_index, layer in enumerate(layers):
-        attention = getattr(layer, "self_attn", None)
-        if attention is None:
-            raise TypeError(f"Qwen layer {layer_index} has no self_attn")
+        attention = _self_attention(layer_index, layer)
         for target in targets:
             base = getattr(attention, target, None)
             if not isinstance(base, nn.Linear):
@@ -135,16 +152,8 @@ def lora_named_parameters(model: nn.Module) -> list[tuple[str, nn.Parameter]]:
     return [
         (name, parameter)
         for name, parameter in model.named_parameters()
-        if name.endswith(".lora_A") or name.endswith(".lora_B")
+        if is_lora_parameter(name)
     ]
-
-
-def lora_state_dict(model: nn.Module) -> dict[str, Tensor]:
-    return {
-        name: tensor
-        for name, tensor in model.state_dict().items()
-        if name.endswith(".lora_A") or name.endswith(".lora_B")
-    }
 
 
 def assert_fresh_lora(inventory: LoRAInventory, model: nn.Module) -> None:
@@ -162,16 +171,10 @@ def assert_fresh_lora(inventory: LoRAInventory, model: nn.Module) -> None:
 
 def merge_qwen_attention_lora(model: nn.Module) -> tuple[str, ...]:
     """Merge every native Qwen LoRA branch into its dense base projection."""
-    decoder = model.get_decoder()
-    layers = getattr(decoder, "layers", None)
-    if layers is None:
-        raise TypeError("Qwen decoder does not expose layers")
     merged: list[str] = []
-    for layer_index, layer in enumerate(layers):
-        attention = getattr(layer, "self_attn", None)
-        if attention is None:
-            raise TypeError(f"Qwen layer {layer_index} has no self_attn")
-        for target in ("q_proj", "k_proj", "v_proj", "o_proj"):
+    for layer_index, layer in enumerate(_decoder_layers(model)):
+        attention = _self_attention(layer_index, layer)
+        for target in ATTENTION_PROJECTIONS:
             adapter = getattr(attention, target, None)
             if not isinstance(adapter, LoRALinear):
                 raise TypeError(

@@ -15,15 +15,6 @@ REGEN_CHECKPOINT_TYPES = frozenset(
 )
 
 
-def sha256_file(path: str | Path) -> str:
-    """Return the SHA-256 of one local artifact."""
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def state_dict_sha256(state_dict: Mapping[str, torch.Tensor]) -> str:
     """Hash names, dtypes, shapes, and exact tensor bytes deterministically."""
     digest = hashlib.sha256()
@@ -34,7 +25,6 @@ def state_dict_sha256(state_dict: Mapping[str, torch.Tensor]) -> str:
         digest.update(str(tuple(tensor.shape)).encode("ascii"))
         digest.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
     return digest.hexdigest()
-
 
 
 def resolve_model_checkpoint(checkpoint_path: str | Path) -> Path:
@@ -94,76 +84,81 @@ def save_model_checkpoint(model, output_dir: str | Path) -> Path:
     return destination
 
 
+def _is_regen_envelope(metadata: Mapping) -> bool:
+    # The two ReGens share one envelope; checkpoint_type is an identity key,
+    # so neither restores into the other.
+    return (
+        metadata.get("checkpoint_type") in REGEN_CHECKPOINT_TYPES
+        and metadata.get("format_version") == 1
+    )
+
+
+def _identity_keys(saved: Mapping, expected: Mapping) -> tuple[str, ...]:
+    """The metadata keys a checkpoint must share with the model it restores into."""
+    if not _is_regen_envelope(saved):
+        return tuple(expected)
+    excluded = {
+        "initialization_ancestry",
+        "trainable_components",
+        "state_dict_sha256",
+    }
+    if saved.get("decoder_state") == expected.get("decoder_state") == "merged_full":
+        # A dense decoder carries no adapters: whether LoRA was injected and
+        # folded before full_decoder training (as older builds did) or never
+        # created is provenance, not identity, once every weight is dense.
+        excluded.add("lora_topology")
+    return tuple(key for key in expected if key not in excluded)
+
+
+def _adapter_state_dict(model, payload: dict, path: Path) -> dict:
+    """Check an adapter envelope against the model it restores into; return its tensors."""
+    metadata = payload.get("metadata")
+    state_dict = payload.get("state_dict")
+    if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
+        raise TypeError(f"Adapter checkpoint {path} has an invalid envelope")
+    prepare = getattr(model, "prepare_checkpoint_load", None)
+    if callable(prepare):
+        prepare(metadata)
+    current_metadata = getattr(model, "checkpoint_metadata", None)
+    current_state = getattr(model, "checkpoint_state_dict", None)
+    if not callable(current_metadata) or not callable(current_state):
+        raise ValueError(
+            f"Adapter checkpoint {path} requires a compatible adapter model"
+        )
+    expected_metadata = dict(current_metadata())
+    saved_metadata = dict(metadata)
+    if _is_regen_envelope(saved_metadata):
+        if saved_metadata.get("state_dict_sha256") != state_dict_sha256(state_dict):
+            raise ValueError("ReGen checkpoint hash is invalid")
+    mismatches = {
+        key: (saved_metadata.get(key), expected_metadata.get(key))
+        for key in _identity_keys(saved_metadata, expected_metadata)
+        if saved_metadata.get(key) != expected_metadata.get(key)
+    }
+    if mismatches:
+        raise ValueError(
+            f"Adapter checkpoint metadata does not match the selected model: "
+            f"{mismatches}"
+        )
+    expected_keys = set(current_state())
+    actual_keys = set(state_dict)
+    if actual_keys != expected_keys:
+        raise ValueError(
+            "Adapter checkpoint keys do not match the selected model; "
+            f"missing={sorted(expected_keys - actual_keys)}, "
+            f"unexpected={sorted(actual_keys - expected_keys)}"
+        )
+    return state_dict
+
+
 def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
     """Load a canonical checkpoint into a compatible model and return its path."""
     path = resolve_model_checkpoint(checkpoint_path)
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict):
         raise TypeError(f"Checkpoint {path} does not contain a state dictionary")
-
-    adapter_checkpoint = "metadata" in payload or "state_dict" in payload
-    if adapter_checkpoint:
-        metadata = payload.get("metadata")
-        state_dict = payload.get("state_dict")
-        if not isinstance(metadata, Mapping) or not isinstance(state_dict, dict):
-            raise TypeError(f"Adapter checkpoint {path} has an invalid envelope")
-        prepare = getattr(model, "prepare_checkpoint_load", None)
-        if callable(prepare):
-            prepare(metadata)
-        current_metadata = getattr(model, "checkpoint_metadata", None)
-        current_state = getattr(model, "checkpoint_state_dict", None)
-        if not callable(current_metadata) or not callable(current_state):
-            raise ValueError(
-                f"Adapter checkpoint {path} requires a compatible adapter model"
-            )
-        expected_metadata = dict(current_metadata())
-        comparison_metadata = dict(metadata)
-        version = comparison_metadata.get("format_version")
-        checkpoint_type = comparison_metadata.get("checkpoint_type")
-        if checkpoint_type in REGEN_CHECKPOINT_TYPES and version == 1:
-            # The two ReGens share one envelope; checkpoint_type is an
-            # identity key, so neither restores into the other.
-            actual_hash = state_dict_sha256(state_dict)
-            if comparison_metadata.get("state_dict_sha256") != actual_hash:
-                raise ValueError("ReGen checkpoint hash is invalid")
-            excluded = {
-                "initialization_ancestry",
-                "trainable_components",
-                "state_dict_sha256",
-            }
-            if (
-                comparison_metadata.get("decoder_state")
-                == expected_metadata.get("decoder_state")
-                == "merged_full"
-            ):
-                # A dense decoder carries no adapters: whether LoRA was
-                # injected and folded before full_decoder training (as
-                # older builds did) or never created is provenance, not
-                # identity, once every weight is dense.
-                excluded.add("lora_topology")
-            identity_keys = tuple(
-                key for key in expected_metadata if key not in excluded
-            )
-        else:
-            identity_keys = tuple(expected_metadata)
-        mismatches = {
-            key: (comparison_metadata.get(key), expected_metadata.get(key))
-            for key in identity_keys
-            if comparison_metadata.get(key) != expected_metadata.get(key)
-        }
-        if mismatches:
-            raise ValueError(
-                f"Adapter checkpoint metadata does not match the selected model: "
-                f"{mismatches}"
-            )
-        expected_keys = set(current_state())
-        actual_keys = set(state_dict)
-        if actual_keys != expected_keys:
-            raise ValueError(
-                "Adapter checkpoint keys do not match the selected model; "
-                f"missing={sorted(expected_keys - actual_keys)}, "
-                f"unexpected={sorted(actual_keys - expected_keys)}"
-            )
+    if "metadata" in payload or "state_dict" in payload:
+        state_dict = _adapter_state_dict(model, payload, path)
     else:
         state_dict = payload
 
@@ -179,5 +174,3 @@ def load_model_checkpoint(model, checkpoint_path: str | Path) -> Path:
     print(f"  Missing keys: {len(incompatible.missing_keys)}")
     print(f"  Unexpected keys: {len(incompatible.unexpected_keys)}")
     return path
-
-

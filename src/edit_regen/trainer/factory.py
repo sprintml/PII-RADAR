@@ -10,8 +10,21 @@ from src.edit_regen.data import DataMode, build_data_bundle
 from .callbacks import DatasetEpochCallback, StopAtStepCallback, use_compact_console_logging
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
 from .regen import ReGenTrainer
+from .replacement_callbacks import ReplacementValidationCallback
 
 _TrainerT = TypeVar("_TrainerT", bound=Trainer)
+
+
+def _row_layout(model) -> dict:
+    """How the model's rows are laid out, which its datasets must be built to match.
+
+    The text-conditioned ReGen reads the profile as tokens of the row; its
+    caches are built that way and no other model may read them.
+    """
+    return {
+        "profile_prefix": bool(getattr(model, "profile_prefix", False)),
+        "prefix_profiles": int(getattr(model, "prefix_profiles", 1)),
+    }
 
 
 def _get_trainer(
@@ -23,9 +36,6 @@ def _get_trainer(
     data_mode: DataMode = DataMode.TEXT,
     trainer_kwargs=None,
 ) -> _TrainerT:
-    # The text-conditioned ReGen reads the profile as tokens of the row; its
-    # caches are built that way and no other model may read them.
-    profile_prefix = bool(getattr(model, "profile_prefix", False))
     bundle = build_data_bundle(
         data_args=data_args,
         tokenizer=tokenizer,
@@ -33,8 +43,7 @@ def _get_trainer(
         # The model already validated and resolved this from config; reading it
         # back keeps one source of truth for the cache capacity check.
         upsample_factor=getattr(model, "upsample_factor", None),
-        profile_prefix=profile_prefix,
-        prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
+        **_row_layout(model),
     )
     trainer = trainer_class(
         model=model,
@@ -72,21 +81,19 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
     It scores the gate on the benchmark and selects the checkpoint; the paired
     split feeds the CTC diagnostic reported beside it.
     """
-    from src.edit_regen.trainer.replacement_callbacks import ReplacementValidationCallback
-
     if data_args.eval_tasks is None:
         raise ValueError(
             "The replacement recipe validates on its paired split; set "
             "data.eval_tasks (data=multilingual does)"
         )
+
     def held_out(tasks):
         return build_data_bundle(
             data_args=replace(data_args, tasks=tasks, is_test=True),
             tokenizer=tokenizer,
             mode=DataMode.PROFILE_CONDITIONED_REGEN,
             upsample_factor=model.upsample_factor,
-            profile_prefix=bool(getattr(model, "profile_prefix", False)),
-            prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
+            **_row_layout(model),
         ).dataset
 
     ip_tasks = getattr(data_args, "ip_eval_tasks", None)
@@ -102,53 +109,16 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
     trainer.add_callback(callback)
 
 
-def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
-    if training_args.trainer_class == "ReGenTrainer":
-        return get_regen_trainer(model, tokenizer, data_args, training_args)
-    if training_args.trainer_class == "ProfileConditionedReGenTrainer":
-        return get_profile_conditioned_regen_trainer(
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
-    if training_args.trainer_class == "Trainer":
-        return _get_trainer(
-            Trainer,
-            model,
-            tokenizer,
-            data_args,
-            training_args,
-        )
-    raise ValueError(
-        f"Unknown text trainer_class={training_args.trainer_class!r}; "
-        "expected 'Trainer', 'ReGenTrainer', or "
-        "'ProfileConditionedReGenTrainer'."
-    )
+def _loss_weights(training_args) -> dict[str, float]:
+    return {
+        "lambda_copy": training_args.lambda_copy,
+        "lambda_edit": training_args.lambda_edit,
+        "lambda_token": training_args.lambda_token,
+    }
 
 
-def get_regen_trainer(model, tokenizer, data_args, training_args) -> ReGenTrainer:
-    return _get_trainer(
-        ReGenTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.REGEN,
-        trainer_kwargs={
-            "lambda_copy": training_args.lambda_copy,
-            "lambda_edit": training_args.lambda_edit,
-            "lambda_token": training_args.lambda_token,
-        },
-    )
-
-
-def get_profile_conditioned_regen_trainer(
-    model,
-    tokenizer,
-    data_args,
-    training_args,
-) -> ProfileConditionedReGenTrainer:
+def _check_trained_heads_are_supervised(model, training_args) -> None:
+    """Refuse loss weights that leave a trainable head without any gradient."""
     if not training_args.lambda_token and "frame_expand" in tuple(
         model.trainable_components
     ):
@@ -168,16 +138,41 @@ def get_profile_conditioned_regen_trainer(
             "a trainable copy_gate would only be recorded as trained. Select a "
             "trainable group without it."
         )
-    return _get_trainer(
-        ProfileConditionedReGenTrainer,
-        model,
-        tokenizer,
-        data_args,
-        training_args,
-        data_mode=DataMode.PROFILE_CONDITIONED_REGEN,
-        trainer_kwargs={
-            "lambda_copy": training_args.lambda_copy,
-            "lambda_edit": training_args.lambda_edit,
-            "lambda_token": training_args.lambda_token,
-        },
+
+
+def get_trainer(model, tokenizer, data_args, training_args) -> Trainer:
+    """Build the trainer ``training_args.trainer_class`` names, with its datasets and callbacks."""
+    if training_args.trainer_class == "ReGenTrainer":
+        return _get_trainer(
+            ReGenTrainer,
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+            data_mode=DataMode.REGEN,
+            trainer_kwargs=_loss_weights(training_args),
+        )
+    if training_args.trainer_class == "ProfileConditionedReGenTrainer":
+        _check_trained_heads_are_supervised(model, training_args)
+        return _get_trainer(
+            ProfileConditionedReGenTrainer,
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+            data_mode=DataMode.PROFILE_CONDITIONED_REGEN,
+            trainer_kwargs=_loss_weights(training_args),
+        )
+    if training_args.trainer_class == "Trainer":
+        return _get_trainer(
+            Trainer,
+            model,
+            tokenizer,
+            data_args,
+            training_args,
+        )
+    raise ValueError(
+        f"Unknown text trainer_class={training_args.trainer_class!r}; "
+        "expected 'Trainer', 'ReGenTrainer', or "
+        "'ProfileConditionedReGenTrainer'."
     )

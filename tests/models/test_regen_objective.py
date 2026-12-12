@@ -11,10 +11,9 @@ backbone off a doubled sequence. PAD is the CTC blank.
 import pytest
 import torch
 
-from src.edit_regen.models.regen import (
+from src.edit_regen.models.regen import RegenLMGenerationOutput, RegenLMOutput
+from src.edit_regen.models.objectives import (
     REPLACEMENT_OBJECTIVES,
-    RegenLMGenerationOutput,
-    RegenLMOutput,
     collapse_ctc,
     read_left_to_right,
 )

@@ -1,4 +1,4 @@
-"""Trainer callbacks for Edit ReGen datasets."""
+"""Trainer callbacks: compact console logs, dataset epochs, and an early stop."""
 
 from typing import Any
 
@@ -26,36 +26,28 @@ def _console_logs(logs: dict | None) -> dict:
     """Return a compact display copy without changing integration payloads."""
     if logs is None:
         return {}
-    selected = {
-        key: value for key, value in logs.items() if key in _CONSOLE_LOG_KEYS
-    }
-    return selected
+    return {key: value for key, value in logs.items() if key in _CONSOLE_LOG_KEYS}
 
 
-class CompactProgressCallback(ProgressCallback):
+class _CompactConsoleLogs:
+    """Hand the console callback below it only the compact log keys."""
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        return super().on_log(
+            args,
+            state,
+            control,
+            logs=_console_logs(logs),
+            **kwargs,
+        )
+
+
+class CompactProgressCallback(_CompactConsoleLogs, ProgressCallback):
     """Render compact tqdm logs without changing integration payloads."""
 
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        return super().on_log(
-            args,
-            state,
-            control,
-            logs=_console_logs(logs),
-            **kwargs,
-        )
 
-
-class CompactPrinterCallback(PrinterCallback):
+class CompactPrinterCallback(_CompactConsoleLogs, PrinterCallback):
     """Render compact plain logs when tqdm is disabled."""
-
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        return super().on_log(
-            args,
-            state,
-            control,
-            logs=_console_logs(logs),
-            **kwargs,
-        )
 
 
 def use_compact_console_logging(trainer) -> None:

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.models.regen import read_left_to_right
+from src.edit_regen.models.objectives import read_left_to_right
 from src.edit_regen.trainer.replacement_callbacks import (
     ReplacementValidationCallback,
     evaluate_gold_span_replacement,

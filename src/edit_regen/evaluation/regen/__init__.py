@@ -17,46 +17,8 @@ broadcast axis over probabilities the same forward pass produced -- so every
 aggregate and every per-type recall is a curve rather than one number, and only
 selection is restricted. Every task writes its own
 ``<task>_<phase>_metrics.json``.
+
+``gate`` scores the copy gate over whole PII at every threshold, ``masks``
+aligns a batch's PII annotations with its tokens, and ``detection`` runs a
+phase end to end and writes its artifacts.
 """
-
-from __future__ import annotations
-
-from importlib import import_module
-from typing import Any
-
-
-_EXPORTS = {
-    "AI4PRIVACY_TASKS": ".gate",
-    "DEGENERATE_FPR": ".gate",
-    "DEGENERATE_RECALL": ".gate",
-    "DETECTION_ELIGIBLE_TASKS": ".gate",
-    "DETECTION_TASKS": ".gate",
-    "DETECTION_THRESHOLDS": ".gate",
-    "MULTILINGUAL_TASK": ".gate",
-    "VALIDATION_TASK": ".gate",
-    "eligible_thresholds": ".gate",
-    "evaluate_gate_model": ".gate",
-    "gate_rates": ".gate",
-    "load_gate_dataset": ".gate",
-    "select_validation_threshold": ".gate",
-    "validate_thresholds": ".gate",
-    "DETECTION_PHASES": ".detection",
-    "SCHEMA_VERSION": ".detection",
-    "evaluate_detection_phase": ".detection",
-    "load_evaluation_model": ".detection",
-    "pii_type_masks": ".masks",
-}
-
-__all__ = list(_EXPORTS)
-
-
-def __getattr__(name: str) -> Any:
-    try:
-        module_name = _EXPORTS[name]
-    except KeyError:
-        raise AttributeError(
-            f"module {__name__!r} has no attribute {name!r}"
-        ) from None
-    value = getattr(import_module(module_name, __name__), name)
-    globals()[name] = value
-    return value

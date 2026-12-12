@@ -1,47 +1,53 @@
-"""Public configuration APIs for Edit ReGen."""
+"""Configuration for Edit ReGen commands.
+
+``arguments`` defines the validated argument dataclasses, ``loading`` composes a
+Hydra config and builds them from it, ``run_config`` persists a run's config
+and restores a checkpoint's model from it, and ``list_params`` lists every
+overridable path (``python -m src.edit_regen.config.list_params``).
+"""
 
 from .arguments import (
-    RESOLVED_CONFIG_FILENAME,
-    DataArguments,
     DecoderLoRAConfig,
-    ModelArguments,
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
     TrainableComponentsConfig,
-    TrainingArguments,
+)
+from .loading import (
     args_from_config,
+    component_configs_from_config,
     compose_config,
     config_to_dict,
-    component_configs_from_config,
-    decoder_lora_config_from_config,
     experiment_name,
+)
+from .run_config import (
+    RESOLVED_CONFIG_FILENAME,
+    hydra_task_overrides,
     parse_args,
     run_config_path,
-    trainable_components_config_from_config,
     save_args,
     with_run_model_config,
 )
+
+# The name the dataset classes take their arguments under.
+DataArguments = TextDataArguments
 
 __all__ = [
     "RESOLVED_CONFIG_FILENAME",
     "DataArguments",
     "DecoderLoRAConfig",
-    "ModelArguments",
     "TextDataArguments",
     "TextModelArguments",
     "TextTrainingArguments",
     "TrainableComponentsConfig",
-    "TrainingArguments",
     "args_from_config",
+    "component_configs_from_config",
     "compose_config",
     "config_to_dict",
-    "component_configs_from_config",
-    "decoder_lora_config_from_config",
     "experiment_name",
+    "hydra_task_overrides",
     "parse_args",
     "run_config_path",
-    "trainable_components_config_from_config",
     "save_args",
     "with_run_model_config",
 ]

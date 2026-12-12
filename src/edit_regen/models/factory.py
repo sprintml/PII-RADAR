@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Type
-
 import torch
-from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from src.edit_regen.config import (
-    ModelArguments,
     DecoderLoRAConfig,
+    TextModelArguments,
+    TextTrainingArguments,
     TrainableComponentsConfig,
-    TrainingArguments,
 )
 
 from .checkpoints import load_checkpoint_metadata, load_model_checkpoint
@@ -33,9 +31,6 @@ NON_CONDITIONED_REGEN_LLM_NAMES = {"non_conditioned_regen_qwen3"}
 TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"text_profile_conditioned_regen_qwen3"}
 REGEN_LLM_NAMES = NON_CONDITIONED_REGEN_LLM_NAMES | TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
 
-model_to_cfg = {
-    name: AutoConfig for name in sorted(STANDARD_LLM_NAMES | REGEN_LLM_NAMES)
-}
 model_to_llm_for_causal_cls = {
     **{name: AutoModelForCausalLM for name in STANDARD_LLM_NAMES},
     "non_conditioned_regen_qwen3": NonConditionedQwen3RegenLM,
@@ -47,7 +42,9 @@ model_to_tokenizer = {
 }
 
 
-def require_dense_checkpoint_for_full_decoder(model_args: ModelArguments, components) -> None:
+def _require_dense_checkpoint_for_full_decoder(
+    model_args: TextModelArguments, components
+) -> None:
     """Refuse a trained checkpoint that still carries LoRA under ``full_decoder``.
 
     ``full_decoder`` trains the dense decoder itself, so a ReGen never injects
@@ -70,9 +67,65 @@ def require_dense_checkpoint_for_full_decoder(model_args: ModelArguments, compon
         )
 
 
+def _attach_regen_heads(
+    model,
+    tokenizer,
+    model_args: TextModelArguments,
+    *,
+    decoder_lora_config: DecoderLoRAConfig | None,
+    trainable_components_config: TrainableComponentsConfig | None,
+) -> None:
+    """Attach and configure the ReGen heads on a freshly loaded backbone.
+
+    The non-conditioned ablation reads the document alone, the text-conditioned
+    variant reads the profile as tokens of the same row, closed by EOS.
+    """
+    llm_name = model_args.llm_name
+    if trainable_components_config is None:
+        raise ValueError("A ReGen requires a trainable_components configuration group")
+    if (model_args.prefix_profiles != 1
+            and llm_name not in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES):
+        raise ValueError(f"{llm_name} reads no profile prefix, so prefix_profiles must be 1")
+    # ``full_decoder`` trains the dense decoder itself, so the attach
+    # creates no adapters and the run has no LoRA group to name; every
+    # other trainability selection injects them and needs its rank.
+    if decoder_lora_config is None and (
+        "full_decoder" not in set(trainable_components_config.components)
+    ):
+        raise ValueError(
+            "A ReGen requires a decoder_lora configuration group unless "
+            "full_decoder is trainable"
+        )
+    from src.edit_regen.data.cache_utils import tokenizer_fingerprint
+
+    model.attach_regen_heads(
+        decoder_lora_config=decoder_lora_config,
+        trainable_config=trainable_components_config,
+        base_model_name_or_path=model_args.model_name_or_path,
+        qwen_revision=model_args.revision,
+        tokenizer_fingerprint=tokenizer_fingerprint(tokenizer),
+        upsample_factor=model_args.upsample_factor,
+        # PAD is both the batch padding and the CTC blank, so the
+        # objective introduces no vocabulary of its own.
+        slot_token_id=tokenizer.pad_token_id,
+        attention_mode=model_args.attention_mode,
+        replacement_objective=model_args.replacement_objective,
+        **(
+            {"profile_separator_id": tokenizer.eos_token_id,
+             "prefix_profiles": model_args.prefix_profiles}
+            if llm_name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
+            else {}
+        ),
+    )
+    _require_dense_checkpoint_for_full_decoder(
+        model_args, trainable_components_config.components
+    )
+    model.finalize_trainability()
+
+
 def load_model_and_tokenizer(
-    model_args: ModelArguments,
-    training_args: TrainingArguments,
+    model_args: TextModelArguments,
+    training_args: TextTrainingArguments,
     *,
     decoder_lora_config: DecoderLoRAConfig | None = None,
     trainable_components_config: TrainableComponentsConfig | None = None,
@@ -93,18 +146,17 @@ def load_model_and_tokenizer(
         )
 
     shared_kwargs = {
-        "cache_dir": training_args.cache_dir,
-        "trust_remote_code": model_args.trust_remote_code,
-        "revision": model_args.revision,
+        key: value
+        for key, value in {
+            "cache_dir": training_args.cache_dir,
+            "trust_remote_code": model_args.trust_remote_code,
+            "revision": model_args.revision,
+        }.items()
+        if value is not None
     }
-    shared_kwargs = {
-        key: value for key, value in shared_kwargs.items() if value is not None
-    }
-
-    tokenizer_cls: Type = model_to_tokenizer[llm_name]
     # Left padding: the ReGen builds its own position ids for it, and
     # generation wants it.
-    tokenizer = tokenizer_cls.from_pretrained(
+    tokenizer = model_to_tokenizer[llm_name].from_pretrained(
         model_args.model_name_or_path,
         padding_side="left",
         use_fast=True,
@@ -121,59 +173,21 @@ def load_model_and_tokenizer(
         model_kwargs["dtype"] = torch.float16
     elif training_args.bf16:
         model_kwargs["dtype"] = torch.bfloat16
-    model_cls: Type = model_to_llm_for_causal_cls[llm_name]
-    model = model_cls.from_pretrained(model_args.model_name_or_path, **model_kwargs)
+    model = model_to_llm_for_causal_cls[llm_name].from_pretrained(
+        model_args.model_name_or_path, **model_kwargs
+    )
     if hasattr(tokenizer, "copy_token_id"):
         model.copy_token_id = int(tokenizer.copy_token_id)
     if regen:
-        # The non-conditioned ablation reads the document alone, the
-        # text-conditioned variant reads the profile as tokens of the same row,
-        # closed by EOS.
-        if trainable_components_config is None:
-            raise ValueError("A ReGen requires a trainable_components configuration group")
-        if (model_args.prefix_profiles != 1
-                and llm_name not in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES):
-            raise ValueError(f"{llm_name} reads no profile prefix, so prefix_profiles must be 1")
-        # ``full_decoder`` trains the dense decoder itself, so the attach
-        # creates no adapters and the run has no LoRA group to name; every
-        # other trainability selection injects them and needs its rank.
-        if decoder_lora_config is None and (
-            "full_decoder" not in set(trainable_components_config.components)
-        ):
-            raise ValueError(
-                "A ReGen requires a decoder_lora configuration group unless "
-                "full_decoder is trainable"
-            )
-        from src.edit_regen.data.cache_utils import tokenizer_fingerprint
-
-        model.attach_regen_heads(
+        _attach_regen_heads(
+            model,
+            tokenizer,
+            model_args,
             decoder_lora_config=decoder_lora_config,
-            trainable_config=trainable_components_config,
-            base_model_name_or_path=model_args.model_name_or_path,
-            qwen_revision=model_args.revision,
-            tokenizer_fingerprint=tokenizer_fingerprint(tokenizer),
-            upsample_factor=model_args.upsample_factor,
-            # PAD is both the batch padding and the CTC blank, so the
-            # objective introduces no vocabulary of its own.
-            slot_token_id=tokenizer.pad_token_id,
-            attention_mode=model_args.attention_mode,
-            replacement_objective=model_args.replacement_objective,
-            **(
-                {"profile_separator_id": tokenizer.eos_token_id,
-                 "prefix_profiles": model_args.prefix_profiles}
-                if llm_name in TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
-                else {}
-            ),
+            trainable_components_config=trainable_components_config,
         )
-        require_dense_checkpoint_for_full_decoder(
-            model_args, trainable_components_config.components
-        )
-        model.finalize_trainability()
     print(f"Initialized model from {model_args.model_name_or_path}.")
     if model_args.pretrained_ckpt_path is not None:
-        checkpoint_path = load_model_checkpoint(
-            model,
-            model_args.pretrained_ckpt_path,
-        )
+        checkpoint_path = load_model_checkpoint(model, model_args.pretrained_ckpt_path)
         model_args.pretrained_ckpt_path = str(checkpoint_path)
     return model, tokenizer

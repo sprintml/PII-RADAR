@@ -1,15 +1,15 @@
-"""Task-specific training reporting strategies."""
+"""What a ReGen run reports: its training losses and gate rates, and its validation metrics."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol, TypeVar
+from typing import Any
 
 import torch
 from torch import Tensor
 
-from src.edit_regen.evaluation.regen.gate import eligible_thresholds
+from src.edit_regen.evaluation.regen.gate import eligible_thresholds, fixed_threshold_row
 
 
 @dataclass(frozen=True)
@@ -20,28 +20,6 @@ class ReGenReportBatch:
     outputs: object
     copy_token_id: int | None
     token_loss: Tensor | None = None
-
-
-_ReportBatchT = TypeVar("_ReportBatchT", contravariant=True)
-
-
-class ReportingStrategy(Protocol[_ReportBatchT]):
-    """Common lifecycle implemented by task-specific training reporters."""
-
-    def should_capture(self, *, trainer, model) -> bool:
-        """Return whether this forward pass should contribute reporting data."""
-
-    def capture(
-        self,
-        *,
-        trainer,
-        model,
-        batch: _ReportBatchT,
-    ) -> None:
-        """Consume the reporting projection of one training batch."""
-
-    def flush(self, *, trainer, logs: dict[str, float]) -> None:
-        """Add pending values to one Trainer log event."""
 
 
 def _output_value(outputs: object, name: str):
@@ -67,9 +45,8 @@ def _report_destinations(report_to) -> set[str]:
     }
 
 
-def _reporting_is_enabled(trainer, integration: str | None = None) -> bool:
-    destinations = _report_destinations(getattr(trainer.args, "report_to", None))
-    return bool(destinations) if integration is None else integration in destinations
+def _reports_to(trainer, integration: str) -> bool:
+    return integration in _report_destinations(getattr(trainer.args, "report_to", None))
 
 
 class _DistributedTensorAccumulator:
@@ -213,37 +190,19 @@ _REPLACEMENT_KEYS = (
 )
 
 
-def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
-    """Flatten one in-loop validation result into selectable metric groups.
-
-    The gate sweep and the CTC diagnostic answer different questions -- whether
-    the model found the spans, and whether it rewrote them -- so they are
-    reported under separate prefixes instead of one flat namespace, and the
-    W&B run selector can show either one alone. The per-threshold sweep, the
-    per-type recall and the per-type off-target rates each get their own
-    section beside the ``valid_detect`` aggregates.
-
-    Detection is scored over the PII the editor targets. The benchmark also
-    annotates types the profile schema has no field for, which the editor is
-    trained to copy; ``valid_detect_off_target/<type>`` is how often the gate
-    edits them anyway.
-    """
+def _detection_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """The ``valid_detect*`` groups: the fixed-threshold and best rows, the sweep, per-type rates."""
     detection = f"{VALIDATION_DETECTION_PREFIX}/"
     sweep = f"{VALIDATION_DETECTION_SWEEP_PREFIX}/"
     pii_recall = f"{VALIDATION_DETECTION_PII_RECALL_PREFIX}/"
     off_target = f"{VALIDATION_DETECTION_OFF_TARGET_PREFIX}/"
-    replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
     rows = result["thresholds"]
-    fixed = next(row for row in rows if row["copy_threshold"] == 0.5)
+    fixed = fixed_threshold_row(rows)
     # `best_*` is the same row the checkpoint selector would take, so it reads
     # the same eligibility bound: over a wide grid the all-edit end maximizes
     # F1 and is not a detector. It falls back to the raw rows only so a
     # collapsed gate still logs a curve to look at.
     best = max(eligible_thresholds(rows) or rows, key=lambda row: row["f1"])
-    health = result["health"]
-    # Absent on a detection-only run, which trains no frames to diagnose.
-    diagnostic = result.get("ctc_diagnostic")
-
     logs = {
         f"{detection}sample_count": float(result["sample_count"]),
         f"{detection}elapsed_seconds": float(result["elapsed_seconds"]),
@@ -251,7 +210,7 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
             bool(result["eligible_for_detection_selection"])
         ),
         f"{detection}gate_degenerate": float(
-            bool(health["gate_degenerate_at_fixed_threshold"])
+            bool(result["health"]["gate_degenerate_at_fixed_threshold"])
         ),
         f"{detection}best_copy_threshold": float(best["copy_threshold"]),
     }
@@ -272,10 +231,18 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
     logs[f"{detection}off_target_edit_rate"] = float(fixed["off_target_edit_rate"])
     for pii_type, type_metrics in fixed["off_target_metrics"].items():
         logs[f"{off_target}{pii_type}"] = float(type_metrics["edit_rate"])
+    return logs
 
+
+def _replacement_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """The ``valid_replace`` group, from the gold-span diagnostic and the IP set's decode."""
+    replacement = f"{VALIDATION_REPLACEMENT_PREFIX}/"
+    logs = {}
+    # Absent on a detection-only run, which trains no frames to diagnose.
+    diagnostic = result.get("ctc_diagnostic")
     if diagnostic is not None:
         logs[f"{replacement}all_empty"] = float(
-            bool(health["replacement_all_empty"])
+            bool(result["health"]["replacement_all_empty"])
         )
         logs.update({
             f"{replacement}{name}": float(diagnostic[name])
@@ -291,18 +258,45 @@ def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
                 tally["exact_rate"])
             logs[f"{VALIDATION_IP_REPLACEMENT_ERROR_PREFIX}/{field}"] = float(
                 tally["token_error_rate"])
-    ip_detection = result.get("ip_detection")
-    if ip_detection is not None:
-        ip_prefix = f"{VALIDATION_IP_DETECTION_PREFIX}/"
-        ip_fixed = next(row for row in ip_detection["thresholds"]
-                        if row["copy_threshold"] == 0.5)
-        logs[f"{ip_prefix}sample_count"] = float(ip_detection["sample_count"])
-        for name in _GATE_RATE_KEYS:
-            logs[f"{ip_prefix}{name}"] = float(ip_fixed[name])
-        for pii_type, type_metrics in ip_fixed["pii_type_metrics"].items():
-            logs[f"{VALIDATION_IP_DETECTION_PII_RECALL_PREFIX}/{pii_type}"] = float(
-                type_metrics["recall"])
     return logs
+
+
+def _ip_detection_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """The ``valid_ip_detect*`` groups: the gate on the held-out IP set, at the fixed threshold."""
+    ip_detection = result.get("ip_detection")
+    if ip_detection is None:
+        return {}
+    ip_prefix = f"{VALIDATION_IP_DETECTION_PREFIX}/"
+    ip_fixed = fixed_threshold_row(ip_detection["thresholds"])
+    logs = {f"{ip_prefix}sample_count": float(ip_detection["sample_count"])}
+    for name in _GATE_RATE_KEYS:
+        logs[f"{ip_prefix}{name}"] = float(ip_fixed[name])
+    for pii_type, type_metrics in ip_fixed["pii_type_metrics"].items():
+        logs[f"{VALIDATION_IP_DETECTION_PII_RECALL_PREFIX}/{pii_type}"] = float(
+            type_metrics["recall"])
+    return logs
+
+
+def replacement_validation_logs(result: Mapping[str, Any]) -> dict[str, float]:
+    """Flatten one in-loop validation result into selectable metric groups.
+
+    The gate sweep and the CTC diagnostic answer different questions -- whether
+    the model found the spans, and whether it rewrote them -- so they are
+    reported under separate prefixes instead of one flat namespace, and the
+    W&B run selector can show either one alone. The per-threshold sweep, the
+    per-type recall and the per-type off-target rates each get their own
+    section beside the ``valid_detect`` aggregates.
+
+    Detection is scored over the PII the editor targets. The benchmark also
+    annotates types the profile schema has no field for, which the editor is
+    trained to copy; ``valid_detect_off_target/<type>`` is how often the gate
+    edits them anyway.
+    """
+    return {
+        **_detection_logs(result),
+        **_replacement_logs(result),
+        **_ip_detection_logs(result),
+    }
 
 
 def log_validation_metrics(
@@ -318,7 +312,7 @@ def log_validation_metrics(
     to the run instead, on the ``train/global_step`` axis the Trainer's own
     logs already use. Returns whether the run accepted them.
     """
-    if not _reporting_is_enabled(trainer, "wandb"):
+    if not _reports_to(trainer, "wandb"):
         return False
     import wandb
 

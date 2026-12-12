@@ -38,6 +38,7 @@ from src.edit_regen.evaluation.regen.gate import (
     VALIDATION_TASK,
     eligible_thresholds,
     evaluate_gate_model,
+    fixed_threshold_row,
     load_gate_dataset,
 )
 from src.edit_regen.models.checkpoints import save_model_checkpoint
@@ -93,6 +94,59 @@ def token_edit_distance(predicted: Sequence[int], target: Sequence[int]) -> int:
     return previous[-1]
 
 
+class _GoldSpanTally:
+    """Counters over every decoded gold span, in aggregate and per ``pii_type``."""
+
+    def __init__(self, blank_token_id: int, decode) -> None:
+        self.blank_token_id = blank_token_id
+        self.decode = decode
+        self.counts = dict(spans=0, empty_spans=0, exact_spans=0, blank_slots=0,
+                           slots=0, target_tokens=0, output_tokens=0, edit_distance=0)
+        self.per_field: dict[str, Counter] = defaultdict(Counter)
+        self.examples = []
+
+    def add(self, *, field: str, slots: list[int], output: list[int], target: list[int],
+            source: list[int]) -> None:
+        """Count one span: its frames' argmax, their reading, its target and its source tokens."""
+        counts = self.counts
+        counts["spans"] += 1
+        counts["empty_spans"] += not output
+        counts["exact_spans"] += output == target
+        counts["blank_slots"] += slots.count(self.blank_token_id)
+        counts["slots"] += len(slots)
+        counts["target_tokens"] += len(target)
+        counts["output_tokens"] += len(output)
+        distance = token_edit_distance(output, target)
+        counts["edit_distance"] += distance
+
+        predicted_text, target_text = self.decode(output).strip(), self.decode(target).strip()
+        changed = source != target
+        exact = predicted_text == target_text
+        tally = self.per_field[field]
+        tally["spans"] += 1
+        tally["changed_spans"] += changed
+        tally["exact"] += exact
+        tally["exact_changed"] += exact and changed
+        tally["length_match"] += len(output) == len(target)
+        tally["output_tokens"] += len(output)
+        tally["target_tokens"] += len(target)
+        tally["edit_distance"] += distance
+        if len(self.examples) < 8:
+            self.examples.append({"type": field, "target": target_text, "prediction": predicted_text})
+
+    def summary(self, loss_name: str, loss: float) -> dict[str, Any]:
+        counts = self.counts
+        return {"scope": "gold-span-replacement-diagnostic", **counts,
+                "empty_span_fraction": counts["empty_spans"] / max(counts["spans"], 1),
+                "exact_span_rate": counts["exact_spans"] / max(counts["spans"], 1),
+                "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
+                "output_target_length_ratio": counts["output_tokens"] / max(counts["target_tokens"], 1),
+                "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
+                loss_name: loss,
+                "per_field": {field: dict(tally) for field, tally in sorted(self.per_field.items())},
+                "examples": self.examples}
+
+
 @torch.inference_mode()
 def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                                    num_samples=32, batch_size=8):
@@ -113,12 +167,8 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
     data = Subset(dataset, range(min(num_samples, len(dataset))))
     was_training = model.training
     model.eval()
-    counts = dict(spans=0, empty_spans=0, exact_spans=0, blank_slots=0,
-                  slots=0, target_tokens=0, output_tokens=0, edit_distance=0)
-    per_field: dict[str, Counter] = defaultdict(Counter)
+    tally = _GoldSpanTally(blank_token_id, collator.tokenizer.decode)
     loss_total, loss_tokens = 0.0, 0
-    examples = []
-    decode = collator.tokenizer.decode
     try:
         for batch in DataLoader(data, batch_size=batch_size, collate_fn=collator):
             inputs = {k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS}
@@ -135,44 +185,16 @@ def evaluate_gold_span_replacement(*, model, dataset, collator, device,
                     )
                     frames = model.expand_frames(hidden[row, start:end])
                     slots = unembedding(frames).argmax(-1).tolist()
-                    output = model.decode_frames(slots)
-                    target = list(span["target_ids"])
-                    counts["spans"] += 1
-                    counts["empty_spans"] += not output
-                    counts["exact_spans"] += output == target
-                    counts["blank_slots"] += slots.count(blank_token_id)
-                    counts["slots"] += len(slots)
-                    counts["target_tokens"] += len(target)
-                    counts["output_tokens"] += len(output)
-                    distance = token_edit_distance(output, target)
-                    counts["edit_distance"] += distance
-
-                    field = str(span["pii_type"])
-                    predicted_text, target_text = decode(output).strip(), decode(target).strip()
-                    changed = inputs["input_ids"][row, start:end].tolist() != target
-                    exact = predicted_text == target_text
-                    tally = per_field[field]
-                    tally["spans"] += 1
-                    tally["changed_spans"] += changed
-                    tally["exact"] += exact
-                    tally["exact_changed"] += exact and changed
-                    tally["length_match"] += len(output) == len(target)
-                    tally["output_tokens"] += len(output)
-                    tally["target_tokens"] += len(target)
-                    tally["edit_distance"] += distance
-                    if len(examples) < 8:
-                        examples.append({"type": field, "target": target_text, "prediction": predicted_text})
+                    tally.add(
+                        field=str(span["pii_type"]),
+                        slots=slots,
+                        output=model.decode_frames(slots),
+                        target=list(span["target_ids"]),
+                        source=inputs["input_ids"][row, start:end].tolist(),
+                    )
     finally:
         model.train(was_training)
-    return {"scope": "gold-span-replacement-diagnostic", **counts,
-            "empty_span_fraction": counts["empty_spans"] / max(counts["spans"], 1),
-            "exact_span_rate": counts["exact_spans"] / max(counts["spans"], 1),
-            "blank_fraction": counts["blank_slots"] / max(counts["slots"], 1),
-            "output_target_length_ratio": counts["output_tokens"] / max(counts["target_tokens"], 1),
-            "token_error_rate": counts["edit_distance"] / max(counts["target_tokens"], 1),
-            model.objective.log_name: loss_total / max(loss_tokens, 1),
-            "per_field": {field: dict(tally) for field, tally in sorted(per_field.items())},
-            "examples": examples}
+    return tally.summary(model.objective.log_name, loss_total / max(loss_tokens, 1))
 
 
 IP_FIELD = "ip_address"
@@ -289,53 +311,24 @@ class ReplacementValidationCallback(TrainerCallback):
         return self.trainer.accelerator.unwrap_model(self.trainer.model)
 
     def _validate(self, args, state) -> dict[str, Any]:
-        trainer = self.trainer
         model = self._model()
         if not hasattr(self, "dataset"):
             self.dataset, self.collator = load_gate_dataset(
                 self.data_args,
-                trainer.processing_class,
+                self.trainer.processing_class,
                 task=VALIDATION_TASK,
                 num_samples=self.samples,
                 profile_prefix=bool(getattr(model, "profile_prefix", False)),
                 prefix_profiles=int(getattr(model, "prefix_profiles", 1)),
             )
-        result = evaluate_gate_model(
-            model=model, dataset=self.dataset, collator=self.collator,
-            device=args.device, batch_size=args.per_device_train_batch_size,
-            thresholds=MONITOR_THRESHOLDS, show_progress=False,
-        )
-        diagnostic = None
-        if self.replacement:
-            diagnostic = evaluate_gold_span_replacement(
-                model=model, dataset=self.paired_dataset,
-                collator=trainer.data_collator, device=args.device,
-                num_samples=self.diagnostic_samples,
-                batch_size=args.per_device_train_batch_size,
-            )
-            result["ctc_diagnostic"] = diagnostic
-        if self.ip_dataset is not None:
-            # The whole held-out set, so a fine-tune that lifts IP recall shows
-            # whether it cost any other type its recall on the same documents.
-            result["ip_detection"] = evaluate_gate_model(
-                model=model, dataset=self.ip_dataset, collator=trainer.data_collator,
-                device=args.device, batch_size=args.per_device_train_batch_size,
-                thresholds=MONITOR_THRESHOLDS, show_progress=False,
-            )
-            if self.replacement:
-                result["ip_diagnostic"] = ip_replacement_diagnostic(
-                    model=model, dataset=self.ip_dataset,
-                    collator=trainer.data_collator, device=args.device,
-                    batch_size=args.per_device_train_batch_size,
-                )
+        result = self._score(model, args)
         result.update(
             {"step": state.global_step, "epoch": state.epoch, "split": "validation"}
         )
 
         root = Path(args.output_dir)
-        fixed = next(
-            row for row in result["thresholds"] if row["copy_threshold"] == 0.5
-        )
+        fixed = fixed_threshold_row(result["thresholds"])
+        diagnostic = result.get("ctc_diagnostic")
         gate_collapsed = (
             fixed["fpr"] >= DEGENERATE_FPR or fixed["recall"] <= DEGENERATE_RECALL
         )
@@ -354,26 +347,69 @@ class ReplacementValidationCallback(TrainerCallback):
         with (root / "validation.jsonl").open("a") as handle:
             handle.write(json.dumps(result) + "\n")
         log_validation_metrics(
-            trainer=trainer,
+            trainer=self.trainer,
             values=replacement_validation_logs(result),
             step=state.global_step,
         )
+        self._snapshot_if_best(model, result, eligible, root / "best_validation")
+        self._track_collapse(
+            state, root, fixed=fixed, diagnostic=diagnostic,
+            gate_collapsed=gate_collapsed, empty_replacements=empty_replacements,
+        )
+        return {key: getattr(self, key) for key in _BROADCAST_STATE}
 
-        selected = max(eligible, key=lambda row: row["f1"]) if eligible else None
-        if selected is not None and selected["f1"] > self.best_f1:
-            self.best_f1 = selected["f1"]
-            snapshot = root / "best_validation"
-            save_model_checkpoint(model, snapshot)
-            # The frozen threshold a holdout run carries in as
-            # evaluation.selection_json; the checkpoint's own metadata records
-            # the objective it was trained under.
-            (snapshot / "selection.json").write_text(
-                json.dumps(
-                    {**result, "selected_threshold": selected["copy_threshold"]},
-                    indent=2,
-                )
+    def _score(self, model, args) -> dict[str, Any]:
+        """Score the gate on the benchmark, and the diagnostics this run asks for."""
+        trainer = self.trainer
+        result = evaluate_gate_model(
+            model=model, dataset=self.dataset, collator=self.collator,
+            device=args.device, batch_size=args.per_device_train_batch_size,
+            thresholds=MONITOR_THRESHOLDS, show_progress=False,
+        )
+        if self.replacement:
+            result["ctc_diagnostic"] = evaluate_gold_span_replacement(
+                model=model, dataset=self.paired_dataset,
+                collator=trainer.data_collator, device=args.device,
+                num_samples=self.diagnostic_samples,
+                batch_size=args.per_device_train_batch_size,
             )
+        if self.ip_dataset is not None:
+            # The whole held-out set, so a fine-tune that lifts IP recall shows
+            # whether it cost any other type its recall on the same documents.
+            result["ip_detection"] = evaluate_gate_model(
+                model=model, dataset=self.ip_dataset, collator=trainer.data_collator,
+                device=args.device, batch_size=args.per_device_train_batch_size,
+                thresholds=MONITOR_THRESHOLDS, show_progress=False,
+            )
+            if self.replacement:
+                result["ip_diagnostic"] = ip_replacement_diagnostic(
+                    model=model, dataset=self.ip_dataset,
+                    collator=trainer.data_collator, device=args.device,
+                    batch_size=args.per_device_train_batch_size,
+                )
+        return result
 
+    def _snapshot_if_best(self, model, result, eligible, snapshot: Path) -> None:
+        """Save the checkpoint when its best eligible F1 beats every earlier validation."""
+        selected = max(eligible, key=lambda row: row["f1"]) if eligible else None
+        if selected is None or not selected["f1"] > self.best_f1:
+            return
+        self.best_f1 = selected["f1"]
+        save_model_checkpoint(model, snapshot)
+        # The frozen threshold a holdout run carries in as
+        # evaluation.selection_json; the checkpoint's own metadata records
+        # the objective it was trained under.
+        (snapshot / "selection.json").write_text(
+            json.dumps(
+                {**result, "selected_threshold": selected["copy_threshold"]},
+                indent=2,
+            )
+        )
+
+    def _track_collapse(
+        self, state, root: Path, *, fixed, diagnostic, gate_collapsed, empty_replacements
+    ) -> None:
+        """Count consecutive collapsed validations past the grace period, and warn on a run of them."""
         self.bad_gate_count = (
             self.bad_gate_count + 1
             if gate_collapsed and state.global_step >= GATE_GRACE_STEPS
@@ -385,23 +421,23 @@ class ReplacementValidationCallback(TrainerCallback):
             else 0
         )
         if (
-            self.bad_gate_count >= CONSECUTIVE_BAD_VALIDATIONS
-            or self.bad_replacement_count >= CONSECUTIVE_BAD_VALIDATIONS
+            self.bad_gate_count < CONSECUTIVE_BAD_VALIDATIONS
+            and self.bad_replacement_count < CONSECUTIVE_BAD_VALIDATIONS
         ):
-            warning = {
-                "step": state.global_step,
-                "epoch": state.epoch,
-                "reason": "persistent gate or empty replacement collapse",
-                "metrics": _compact(fixed),
-                "empty_span_fraction": (
-                    None if diagnostic is None else diagnostic["empty_span_fraction"]
-                ),
-            }
-            self.quality_warnings.append(warning)
-            with (root / "quality_warnings.jsonl").open("a") as handle:
-                handle.write(json.dumps(warning) + "\n")
-            print("QUALITY_WARNING " + json.dumps(warning), flush=True)
-        return {key: getattr(self, key) for key in _BROADCAST_STATE}
+            return
+        warning = {
+            "step": state.global_step,
+            "epoch": state.epoch,
+            "reason": "persistent gate or empty replacement collapse",
+            "metrics": _compact(fixed),
+            "empty_span_fraction": (
+                None if diagnostic is None else diagnostic["empty_span_fraction"]
+            ),
+        }
+        self.quality_warnings.append(warning)
+        with (root / "quality_warnings.jsonl").open("a") as handle:
+            handle.write(json.dumps(warning) + "\n")
+        print("QUALITY_WARNING " + json.dumps(warning), flush=True)
 
 
 __all__ = [

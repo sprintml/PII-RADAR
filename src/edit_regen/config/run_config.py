@@ -1,26 +1,34 @@
-"""Rebuild the model a checkpoint was trained as, from the config beside it.
+"""A run's own record of its configuration: written beside its checkpoints, read back to evaluate it.
+
+``parse_args`` validates a command's composed config and ``save_args`` writes
+it into the run's output directory: ``saved_config.json`` holds the validated
+arguments and ``resolved_config.yaml`` the composed Hydra config.
 
 Evaluation composes a preset to decide which datasets to score, and a preset
 carries a *default* model topology. That default is only ever right by
 coincidence: a run may have trained at a different ``upsample_factor``, LoRA
 rank, or trainable set than the group its preset names, and the composed model
 then either fails the checkpoint's identity check or, worse, restores into a
-plausible-but-wrong topology. The run itself already recorded what it built --
-``save_args`` writes ``resolved_config.yaml`` next to the checkpoint -- so the
-model section is read back from there and the preset's model defaults are
-discarded. Only ``model.*`` is restored: which benchmark to score, where to
-write, and how to batch are properties of the evaluation, not of the run.
+plausible-but-wrong topology. The run itself already recorded what it built,
+so ``with_run_model_config`` reads the model section back from
+``resolved_config.yaml`` and discards the preset's model defaults. Only
+``model.*`` is restored: which benchmark to score, where to write, and how to
+batch are properties of the evaluation, not of the run.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
-from ._argument_parsing import config_to_dict
+from .arguments import TextDataArguments, TextModelArguments, TextTrainingArguments
+from .loading import args_from_config, config_to_dict, experiment_name
 
 # Written by `save_args` into every run's output directory.
 RESOLVED_CONFIG_FILENAME = "resolved_config.yaml"
@@ -28,6 +36,58 @@ RESOLVED_CONFIG_FILENAME = "resolved_config.yaml"
 MIXTURE_PATH = "data.mixture"
 
 _UNSET = "<unset>"
+
+
+def parse_args(
+    config: Mapping[str, Any] | DictConfig,
+    *,
+    save_config: bool = True,
+) -> tuple[TextModelArguments, TextDataArguments, TextTrainingArguments]:
+    """Validate a Hydra-composed command config and persist its resolved form."""
+    model_args, data_args, training_args = args_from_config(config)
+    if training_args.process_index == 0:
+        print(f"experiment: {experiment_name(config)}")
+        print("model_args:", model_args)
+        print("data_args:", data_args)
+        print("training_args:", training_args)
+        if save_config:
+            save_args(
+                model_args,
+                data_args,
+                training_args,
+                resolved_config=config,
+            )
+    return model_args, data_args, training_args
+
+
+def save_args(
+    model_args: TextModelArguments,
+    data_args: TextDataArguments,
+    training_args: TextTrainingArguments,
+    *,
+    resolved_config: Mapping[str, Any] | DictConfig | None = None,
+) -> Path:
+    """Write validated arguments and, when available, the composed Hydra config."""
+    output_dir = Path(training_args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "saved_config.json"
+    payload = {
+        "model_args": asdict(model_args),
+        "data_args": asdict(data_args),
+        "training_args": training_args.to_dict(),
+    }
+    temporary = output_path.with_suffix(".json.tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.replace(temporary, output_path)
+    if resolved_config is not None:
+        resolved_path = output_dir / RESOLVED_CONFIG_FILENAME
+        resolved_payload = config_to_dict(resolved_config)
+        resolved_temporary = resolved_path.with_suffix(".yaml.tmp")
+        OmegaConf.save(OmegaConf.create(resolved_payload), resolved_temporary)
+        os.replace(resolved_temporary, resolved_path)
+    return output_path
 
 
 def run_config_path(checkpoint_path: str | Path) -> Path | None:
@@ -47,18 +107,18 @@ def run_config_path(checkpoint_path: str | Path) -> Path | None:
     return None
 
 
-def _task_overrides() -> tuple[str, ...]:
-    """Return this process's Hydra command-line overrides, if it has any."""
+def hydra_task_overrides() -> list[str] | None:
+    """Return this process's Hydra command-line overrides, or None outside a Hydra job."""
     try:
         from hydra.core.hydra_config import HydraConfig
 
         if not HydraConfig.initialized():
-            return ()
-        return tuple(str(item) for item in HydraConfig.get().overrides.task)
+            return None
+        return [str(item) for item in HydraConfig.get().overrides.task]
     except Exception:
-        # Composed programmatically (tests, `compose_config`): the caller passes
-        # its own overrides, and having none is not an error.
-        return ()
+        # Composed programmatically (tests, `compose_config`): there is no job
+        # to read overrides from, and that is not an error.
+        return None
 
 
 def _pinned_paths(overrides: Sequence[str]) -> list[str]:
@@ -153,11 +213,11 @@ def with_run_model_config(
     saved_model = saved.get("model")
     if not isinstance(saved_model, Mapping):
         raise ValueError(f"{source} records no model section")
+    if overrides is None:
+        overrides = hydra_task_overrides() or ()
     pinned = {
         path: _detached(OmegaConf.select(merged, path))
-        for path in _pinned_paths(
-            overrides if overrides is not None else _task_overrides()
-        )
+        for path in _pinned_paths(overrides)
     }
     before = config_to_dict(merged).get("model", {})
     merged.model = OmegaConf.create(dict(saved_model))
@@ -173,10 +233,3 @@ def with_run_model_config(
             print(f"  {MIXTURE_PATH}: {OmegaConf.select(merged, MIXTURE_PATH)} -> {trained}")
         OmegaConf.update(merged, MIXTURE_PATH, trained, force_add=True)
     return merged
-
-
-__all__ = [
-    "RESOLVED_CONFIG_FILENAME",
-    "run_config_path",
-    "with_run_model_config",
-]

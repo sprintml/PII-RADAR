@@ -1,81 +1,43 @@
-"""Public model APIs for standalone Edit ReGen."""
+"""The Edit ReGen models: the ReGen editors on Qwen3, their LoRA, losses and checkpoints.
+
+``regen`` holds the model classes and their tokenizer, ``objectives`` how a
+span's frames are trained and read back, ``losses`` the gate and replacement
+losses, ``lora`` the native decoder LoRA, ``checkpoints`` the ``model.pth``
+format, and ``factory`` the registry that loads a model by ``llm_name``.
+"""
 
 from .checkpoints import (
-    MODEL_CHECKPOINT_FILENAME,
-    load_checkpoint_metadata,
     load_model_checkpoint,
     resolve_model_checkpoint,
     save_model_checkpoint,
-    sha256_file,
-    state_dict_sha256,
 )
 from .factory import (
     NON_CONDITIONED_REGEN_LLM_NAMES,
     TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES,
-    STANDARD_LLM_NAMES,
-    AutoConfig,
-    AutoModel,
     AutoModelForCausalLM,
-    AutoTokenizer,
     load_model_and_tokenizer,
-    model_to_cfg,
     model_to_llm_for_causal_cls,
     model_to_tokenizer,
 )
 from .lora import (
-    LoRAInventory,
-    LoRALinear,
     assert_fresh_lora,
     inject_qwen_attention_lora,
     lora_named_parameters,
-    lora_state_dict,
-    merge_qwen_attention_lora,
 )
-from .regen import (
-    COPY_TOKEN,
-    NonConditionedQwen3RegenLM,
-    Qwen3RegenLM,
-    RegenLMGenerationOutput,
-    RegenLMOutput,
-    RegenTokenizer,
-    TextProfileConditionedQwen3RegenLM,
-    collapse_ctc,
-    contiguous_spans,
-)
+from .regen import RegenTokenizer
 
 __all__ = [
-    "AutoConfig",
-    "AutoModel",
     "AutoModelForCausalLM",
-    "AutoTokenizer",
-    "COPY_TOKEN",
-    "LoRAInventory",
-    "LoRALinear",
-    "MODEL_CHECKPOINT_FILENAME",
     "NON_CONDITIONED_REGEN_LLM_NAMES",
-    "NonConditionedQwen3RegenLM",
-    "Qwen3RegenLM",
-    "RegenLMGenerationOutput",
-    "RegenLMOutput",
     "RegenTokenizer",
-    "STANDARD_LLM_NAMES",
     "TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES",
-    "TextProfileConditionedQwen3RegenLM",
     "assert_fresh_lora",
-    "collapse_ctc",
-    "contiguous_spans",
     "inject_qwen_attention_lora",
-    "load_checkpoint_metadata",
     "load_model_and_tokenizer",
     "load_model_checkpoint",
     "lora_named_parameters",
-    "lora_state_dict",
-    "merge_qwen_attention_lora",
-    "model_to_cfg",
     "model_to_llm_for_causal_cls",
     "model_to_tokenizer",
     "resolve_model_checkpoint",
     "save_model_checkpoint",
-    "sha256_file",
-    "state_dict_sha256",
 ]

@@ -1,15 +1,10 @@
-"""Public execution helpers for Edit ReGen commands."""
+"""Execution helpers shared by the Edit ReGen commands: seeding, devices, rank-zero calls, the training loop."""
 
 from .distributed import main_process_call
-from .environment import (
-    in_slurm_job,
-    model_device,
-    set_seed,
-)
+from .environment import model_device, set_seed
 from .training import run_training, save_training_checkpoint
 
 __all__ = [
-    "in_slurm_job",
     "main_process_call",
     "model_device",
     "run_training",

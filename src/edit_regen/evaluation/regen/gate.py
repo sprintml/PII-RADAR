@@ -41,6 +41,10 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 
+from src.edit_regen.models.losses import label_masks
+
+from .masks import pii_type_masks, pii_type_spans
+
 VALIDATION_TASK = "ai4privacy_pii_masking_300k_english_validation"
 MULTILINGUAL_TASK = "ai4privacy_pii_masking_300k_validation"
 # The transfer benchmarks: the default sweep for phase=detection.
@@ -140,6 +144,11 @@ def eligible_thresholds(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def fixed_threshold_row(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The sweep row at the conventional 0.5 threshold, which every sweep records."""
+    return next(row for row in rows if row["copy_threshold"] == 0.5)
+
+
 def select_validation_threshold(result: dict[str, Any]) -> dict[str, Any]:
     """Choose the reported threshold, on the validation task only."""
     if result.get("dataset", {}).get("task") != VALIDATION_TASK:
@@ -158,6 +167,19 @@ def select_validation_threshold(result: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _accumulate_type(
+    pii_type: str, *, hits: torch.Tensor, total, sample_count: int,
+    totals: dict[str, torch.Tensor], samples: dict[str, int],
+) -> None:
+    """Add one batch's per-threshold [hit, missed] counts for one type."""
+    pair = torch.stack((hits, total - hits), dim=-1)
+    if pii_type not in totals:
+        totals[pii_type] = torch.zeros_like(pair)
+        samples[pii_type] = 0
+    totals[pii_type] += pair
+    samples[pii_type] += sample_count
+
+
 def _accumulate_types(
     masks: dict[str, torch.Tensor],
     *,
@@ -165,15 +187,15 @@ def _accumulate_types(
     totals: dict[str, torch.Tensor],
     samples: dict[str, int],
 ) -> None:
-    """Add one batch's per-type [edited, not edited] counts, per threshold."""
+    """Add one batch's per-type [edited, not edited] token counts, per threshold."""
     for pii_type, mask in masks.items():
-        hits = (predicted_edit & mask.unsqueeze(-1)).sum((0, 1))
-        pair = torch.stack((hits, mask.sum() - hits), dim=-1)
-        if pii_type not in totals:
-            totals[pii_type] = torch.zeros_like(pair)
-            samples[pii_type] = 0
-        totals[pii_type] += pair
-        samples[pii_type] += int(mask.any(dim=1).sum())
+        _accumulate_type(
+            pii_type,
+            hits=(predicted_edit & mask.unsqueeze(-1)).sum((0, 1)),
+            total=mask.sum(),
+            sample_count=int(mask.any(dim=1).sum()),
+            totals=totals, samples=samples,
+        )
 
 
 def _covered_spans(
@@ -250,135 +272,116 @@ def _accumulate_span_types(
 ) -> None:
     """Add one batch's per-type [found, missed] PII counts, per threshold."""
     for pii_type, type_spans in spans.items():
-        found = _covered_spans(type_spans, predicted_edit=predicted_edit)
-        pair = torch.stack((found, len(type_spans) - found), dim=-1)
-        if pii_type not in totals:
-            totals[pii_type] = torch.zeros_like(pair)
-            samples[pii_type] = 0
-        totals[pii_type] += pair
-        samples[pii_type] += len({row for row, _ in type_spans})
+        _accumulate_type(
+            pii_type,
+            hits=_covered_spans(type_spans, predicted_edit=predicted_edit),
+            total=len(type_spans),
+            sample_count=len({row for row, _ in type_spans}),
+            totals=totals, samples=samples,
+        )
 
 
-@torch.inference_mode()
-def evaluate_gate_model(
-    *, model, dataset, collator, device,
-    batch_size: int = 8, dataloader_num_workers: int = 0,
-    thresholds: Sequence[float] = (0.5,), show_progress: bool = True,
-    max_batches: int | None = None,
-) -> dict[str, Any]:
-    """Score the original source positions without materializing vocabulary logits."""
-    from src.edit_regen.evaluation.regen.masks import (
-        _pii_type_masks,
-        _pii_type_spans,
-    )
-    from src.edit_regen.models.losses import label_masks
+class _SweepTotals:
+    """One evaluation's running counts, per copy threshold."""
 
-    thresholds = validate_thresholds(thresholds)
-    if batch_size < 1 or dataloader_num_workers < 0:
-        raise ValueError("Invalid evaluation loader settings")
-    if max_batches is not None and max_batches < 1:
-        raise ValueError("max_batches must be positive")
-    device = torch.device(device)
-    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False,
-                        num_workers=dataloader_num_workers, collate_fn=collator)
-    threshold_tensor = torch.tensor(thresholds, device=device)
-    # [found PII, missed PII, spurious runs, edited copy tokens, copy tokens]
-    counts = torch.zeros((len(thresholds), 5), dtype=torch.long, device=device)
-    per_type: dict[str, torch.Tensor] = {}
-    per_type_samples: dict[str, int] = {}
-    per_off_type: dict[str, torch.Tensor] = {}
-    per_off_type_samples: dict[str, int] = {}
-    off_target_counts = torch.zeros(
-        (len(thresholds), 2), dtype=torch.long, device=device
-    )
-    was_training = model.training
-    started = time.perf_counter()
-    seen = 0
-    model.eval()
-    try:
-        for batch_index, batch in enumerate(
-            tqdm(loader, desc="Source gate", disable=not show_progress)
-        ):
-            if max_batches is not None and batch_index >= max_batches:
-                break
-            model_inputs = {
-                k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS
-            }
-            hidden = model.forward_backbone(**model_inputs)
-            # Match generate()'s gate semantics, including the model dtype's
-            # sigmoid rounding at threshold boundaries.
-            copy_probabilities = (
-                model.copy_gate(hidden).squeeze(-1).sigmoid().float()
-            )
-            labels = batch["labels"].to(device)
-            if copy_probabilities.shape != labels.shape:
-                raise ValueError("Gate logits must match original source coordinates")
-            copy, edit = label_masks(
-                labels=labels,
-                attention_mask=model_inputs.get("attention_mask"),
-                vocab_size=int(model.get_output_embeddings().out_features),
-                copy_token_id=int(model.copy_token_id),
-            )
-            typed_masks, off_target_masks = _pii_type_masks(
-                batch=batch, valid_mask=copy | edit, edit_mask=edit,
-                padding_side=collator.tokenizer.padding_side,
-            )
-            typed_spans = _pii_type_spans(
-                batch=batch, valid_mask=copy | edit,
-                padding_side=collator.tokenizer.padding_side,
-                keep_types=typed_masks.keys(),
-            )
-            predicted_edit = copy_probabilities.unsqueeze(-1) < threshold_tensor
-            # Types can annotate the same PII twice -- FULL_NAME alongside
-            # GIVEN_NAME and SURNAME is the common case -- so the document-level
-            # count is over distinct token groups, not the sum over types.
-            instances = sorted(
-                {span for type_spans in typed_spans.values() for span in type_spans}
-            )
-            tp = _covered_spans(instances, predicted_edit=predicted_edit)
-            edited_copy = (predicted_edit & copy.unsqueeze(-1)).sum((0, 1))
-            counts += torch.stack(
-                (
-                    tp,
-                    len(instances) - tp,
-                    _false_positive_runs(
-                        predicted_edit=predicted_edit,
-                        valid_mask=copy | edit,
-                        edit_mask=edit,
-                    ),
-                    edited_copy,
-                    copy.sum().expand(len(thresholds)),
-                ),
-                dim=-1,
-            )
-            _accumulate_span_types(
-                typed_spans, predicted_edit=predicted_edit,
-                totals=per_type, samples=per_type_samples,
-            )
-            _accumulate_types(
-                off_target_masks, predicted_edit=predicted_edit,
-                totals=per_off_type, samples=per_off_type_samples,
-            )
-            if off_target_masks:
-                # Types may share a token, so the aggregate counts the union.
-                union = torch.stack(list(off_target_masks.values())).any(dim=0)
-                edited = (predicted_edit & union.unsqueeze(-1)).sum((0, 1))
-                off_target_counts += torch.stack(
-                    (edited, union.sum() - edited), dim=-1
-                )
-            seen += labels.shape[0]
-    finally:
-        model.train(was_training)
-    if not seen:
-        raise ValueError("Evaluation dataset produced no examples")
-    host_types = {name: value.cpu().tolist() for name, value in per_type.items()}
-    host_off_types = {
-        name: value.cpu().tolist() for name, value in per_off_type.items()
+    def __init__(self, n_thresholds: int, device: torch.device) -> None:
+        # [found PII, missed PII, spurious runs, edited copy tokens, copy tokens]
+        self.counts = torch.zeros((n_thresholds, 5), dtype=torch.long, device=device)
+        self.per_type: dict[str, torch.Tensor] = {}
+        self.per_type_samples: dict[str, int] = {}
+        self.per_off_type: dict[str, torch.Tensor] = {}
+        self.per_off_type_samples: dict[str, int] = {}
+        self.off_target_counts = torch.zeros(
+            (n_thresholds, 2), dtype=torch.long, device=device
+        )
+        self.seen = 0
+
+
+def _score_batch(
+    model, batch, *, collator, device: torch.device, threshold_tensor: torch.Tensor,
+    totals: _SweepTotals,
+) -> None:
+    """Score one batch's gate at every threshold and add it to ``totals``."""
+    model_inputs = {
+        k: v.to(device) for k, v in batch.items() if k in MODEL_INPUT_KEYS
     }
-    host_off_counts = off_target_counts.cpu().tolist()
+    hidden = model.forward_backbone(**model_inputs)
+    # Match generate()'s gate semantics, including the model dtype's
+    # sigmoid rounding at threshold boundaries.
+    copy_probabilities = (
+        model.copy_gate(hidden).squeeze(-1).sigmoid().float()
+    )
+    labels = batch["labels"].to(device)
+    if copy_probabilities.shape != labels.shape:
+        raise ValueError("Gate logits must match original source coordinates")
+    copy, edit = label_masks(
+        labels=labels,
+        attention_mask=model_inputs.get("attention_mask"),
+        vocab_size=int(model.get_output_embeddings().out_features),
+        copy_token_id=int(model.copy_token_id),
+    )
+    typed_masks, off_target_masks = pii_type_masks(
+        batch=batch, valid_mask=copy | edit, edit_mask=edit,
+        padding_side=collator.tokenizer.padding_side,
+    )
+    typed_spans = pii_type_spans(
+        batch=batch, valid_mask=copy | edit,
+        padding_side=collator.tokenizer.padding_side,
+        keep_types=typed_masks.keys(),
+    )
+    predicted_edit = copy_probabilities.unsqueeze(-1) < threshold_tensor
+    # Types can annotate the same PII twice -- FULL_NAME alongside
+    # GIVEN_NAME and SURNAME is the common case -- so the document-level
+    # count is over distinct token groups, not the sum over types.
+    instances = sorted(
+        {span for type_spans in typed_spans.values() for span in type_spans}
+    )
+    tp = _covered_spans(instances, predicted_edit=predicted_edit)
+    edited_copy = (predicted_edit & copy.unsqueeze(-1)).sum((0, 1))
+    totals.counts += torch.stack(
+        (
+            tp,
+            len(instances) - tp,
+            _false_positive_runs(
+                predicted_edit=predicted_edit,
+                valid_mask=copy | edit,
+                edit_mask=edit,
+            ),
+            edited_copy,
+            copy.sum().expand(threshold_tensor.shape[0]),
+        ),
+        dim=-1,
+    )
+    _accumulate_span_types(
+        typed_spans, predicted_edit=predicted_edit,
+        totals=totals.per_type, samples=totals.per_type_samples,
+    )
+    _accumulate_types(
+        off_target_masks, predicted_edit=predicted_edit,
+        totals=totals.per_off_type, samples=totals.per_off_type_samples,
+    )
+    if off_target_masks:
+        # Types may share a token, so the aggregate counts the union.
+        union = torch.stack(list(off_target_masks.values())).any(dim=0)
+        edited = (predicted_edit & union.unsqueeze(-1)).sum((0, 1))
+        totals.off_target_counts += torch.stack(
+            (edited, union.sum() - edited), dim=-1
+        )
+    totals.seen += labels.shape[0]
+
+
+def _threshold_rows(
+    thresholds: Sequence[float], totals: _SweepTotals
+) -> list[dict[str, Any]]:
+    """One metrics row per threshold: the aggregate rates and the per-type ones."""
+    host_types = {name: value.cpu().tolist() for name, value in totals.per_type.items()}
+    host_off_types = {
+        name: value.cpu().tolist() for name, value in totals.per_off_type.items()
+    }
+    host_off_counts = totals.off_target_counts.cpu().tolist()
     rows = []
     for i, (threshold, values) in enumerate(
-        zip(thresholds, counts.cpu().tolist(), strict=True)
+        zip(thresholds, totals.counts.cpu().tolist(), strict=True)
     ):
         types = {}
         for name, type_counts in sorted(host_types.items()):
@@ -387,7 +390,7 @@ def evaluate_gate_model(
                 "true_positives": tp, "false_negatives": fn,
                 # Annotated PII of this type, not tokens: one value, one unit.
                 "edit_count": tp + fn, "recall": tp / (tp + fn),
-                "sample_count": per_type_samples[name],
+                "sample_count": totals.per_type_samples[name],
             }
         off_types = {}
         for name, type_counts in sorted(host_off_types.items()):
@@ -396,7 +399,7 @@ def evaluate_gate_model(
                 "edited_tokens": edited, "copied_tokens": copied,
                 "token_count": edited + copied,
                 "edit_rate": edited / (edited + copied),
-                "sample_count": per_off_type_samples[name],
+                "sample_count": totals.per_off_type_samples[name],
             }
         edited, copied = host_off_counts[i]
         found, missed, spurious, edited_copy, copy_total = values
@@ -418,8 +421,47 @@ def evaluate_gate_model(
             "pii_type_metrics": types,
             "off_target_metrics": off_types,
         })
+    return rows
+
+
+@torch.inference_mode()
+def evaluate_gate_model(
+    *, model, dataset, collator, device,
+    batch_size: int = 8, dataloader_num_workers: int = 0,
+    thresholds: Sequence[float] = (0.5,), show_progress: bool = True,
+    max_batches: int | None = None,
+) -> dict[str, Any]:
+    """Score the original source positions without materializing vocabulary logits."""
+    thresholds = validate_thresholds(thresholds)
+    if batch_size < 1 or dataloader_num_workers < 0:
+        raise ValueError("Invalid evaluation loader settings")
+    if max_batches is not None and max_batches < 1:
+        raise ValueError("max_batches must be positive")
+    device = torch.device(device)
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False,
+                        num_workers=dataloader_num_workers, collate_fn=collator)
+    threshold_tensor = torch.tensor(thresholds, device=device)
+    totals = _SweepTotals(len(thresholds), device)
+    was_training = model.training
+    started = time.perf_counter()
+    model.eval()
+    try:
+        for batch_index, batch in enumerate(
+            tqdm(loader, desc="Source gate", disable=not show_progress)
+        ):
+            if max_batches is not None and batch_index >= max_batches:
+                break
+            _score_batch(
+                model, batch, collator=collator, device=device,
+                threshold_tensor=threshold_tensor, totals=totals,
+            )
+    finally:
+        model.train(was_training)
+    if not totals.seen:
+        raise ValueError("Evaluation dataset produced no examples")
+    rows = _threshold_rows(thresholds, totals)
     return {
-        "sample_count": seen,
+        "sample_count": totals.seen,
         "thresholds": rows,
         "elapsed_seconds": time.perf_counter() - started,
     }
@@ -461,6 +503,7 @@ __all__ = [
     "VALIDATION_TASK",
     "eligible_thresholds",
     "evaluate_gate_model",
+    "fixed_threshold_row",
     "gate_rates",
     "load_gate_dataset",
     "select_validation_threshold",

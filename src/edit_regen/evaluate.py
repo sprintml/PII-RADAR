@@ -20,8 +20,13 @@ def _optional(options, name: str, cast):
     return None if value is None else cast(value)
 
 
-def _evaluate_regen(config: DictConfig, options, *, checkpoint: str | None) -> Path:
-    """Score a ReGen checkpoint's detection on the benchmarks the phase names."""
+def evaluate(config: DictConfig) -> Path:
+    """Score a ReGen checkpoint's detection on the benchmarks the phase names, and persist its metrics."""
+    # The preset decides what to score; the run being scored decides what the
+    # model is, so every model.* section comes from the resolved config saved
+    # beside its checkpoint rather than from the preset's defaults.
+    config = with_run_model_config(config)
+    options = config.evaluation
     phase = str(options.get("phase", "detection"))
     if phase not in DETECTION_PHASES:
         raise ValueError(
@@ -32,7 +37,7 @@ def _evaluate_regen(config: DictConfig, options, *, checkpoint: str | None) -> P
         config,
         phase=phase,
         output_dir=str(options.output_dir),
-        target_ckpt_path=checkpoint,
+        target_ckpt_path=_optional(options, "target_ckpt_path", str),
         dataset_task=_optional(options, "dataset_task", str),
         tasks=(
             [str(task) for task in options.tasks]
@@ -59,17 +64,6 @@ def _evaluate_regen(config: DictConfig, options, *, checkpoint: str | None) -> P
     for path in written:
         print(f"Saved {phase} evaluation results to {path}")
     return written[-1]
-
-
-def evaluate(config: DictConfig) -> Path:
-    """Evaluate one composed experiment and persist its metrics."""
-    # The preset decides what to score; the run being scored decides what the
-    # model is, so every model.* section comes from the resolved config saved
-    # beside its checkpoint rather than from the preset's defaults.
-    config = with_run_model_config(config)
-    options = config.evaluation
-    checkpoint = _optional(options, "target_ckpt_path", str)
-    return _evaluate_regen(config, options, checkpoint=checkpoint)
 
 
 @hydra.main(

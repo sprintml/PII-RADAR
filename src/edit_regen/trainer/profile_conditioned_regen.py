@@ -9,6 +9,7 @@ from src.edit_regen.models.checkpoints import (
     load_model_checkpoint,
     save_model_checkpoint,
 )
+from src.edit_regen.models.lora import is_lora_parameter
 
 from .regen import ReGenTrainer
 
@@ -55,7 +56,7 @@ class ProfileConditionedReGenTrainer(ReGenTrainer):
                 grouped["copy_gate"].append(parameter)
             elif name.startswith("frame_expand."):
                 grouped["frame_expand"].append(parameter)
-            elif name.endswith(".lora_A") or name.endswith(".lora_B"):
+            elif is_lora_parameter(name):
                 grouped["decoder_lora"].append(parameter)
             elif name.startswith("model.") or name.startswith("lm_head."):
                 grouped["full_decoder"].append(parameter)

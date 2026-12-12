@@ -37,7 +37,7 @@ with cross entropy, instead of with CTC (:data:`REPLACEMENT_OBJECTIVES`).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -50,13 +50,18 @@ from src.edit_regen.config import DecoderLoRAConfig, TrainableComponentsConfig
 from .lora import (
     LoRAInventory,
     inject_qwen_attention_lora,
+    is_lora_parameter,
     merge_qwen_attention_lora,
 )
-from .losses import (
-    LABEL_IGNORE_INDEX,
-    masked_gate_loss,
-    span_ctc_loss,
-    span_left_to_right_ce_loss,
+from .losses import LABEL_IGNORE_INDEX, gather_span_states, masked_gate_loss
+# collapse_ctc, contiguous_spans and read_left_to_right are also imported from
+# this module, by the model and trainer tests.
+from .objectives import (
+    REPLACEMENT_OBJECTIVES,
+    ReplacementObjective,
+    padded_span_bounds,
+    plan_detected_spans,
+    splice_replacements,
 )
 
 COPY_TOKEN = "[COPY]"
@@ -84,8 +89,6 @@ class RegenTokenizer(AutoTokenizer):
         return tokenizer
 
 
-
-
 @dataclass(frozen=True)
 class RegenLMOutput:
     """Gate logits, the three component losses, and the gate confusion.
@@ -103,6 +106,7 @@ class RegenLMOutput:
     counts: Tensor
     target_tokens: int
 
+
 class RegenLMGenerationOutput(NamedTuple):
     """Regenerated token rows and the gate decisions that produced them."""
 
@@ -110,90 +114,18 @@ class RegenLMGenerationOutput(NamedTuple):
     edit_mask: Tensor
 
 
-def padded_span_bounds(
-    positions: Tensor, source_start: int, source_end: int
-) -> tuple[int, int]:
-    """Map a span in unpadded source coordinates onto padded sequence positions.
-
-    ``positions`` are the row's unmasked columns. The span's CTC frames come
-    from expanding these token states, so no factor enters here.
-    """
-    if not 0 <= source_start < source_end <= positions.numel():
-        raise ValueError("Source spans must be nonempty and in bounds")
-    return int(positions[source_start]), int(positions[source_end - 1]) + 1
-
-
-def collapse_ctc(ids: Sequence[int], blank_token_id: int) -> list[int]:
-    """Collapse repeated tokens, then drop blanks: the standard CTC decoder."""
-    result, previous = [], None
-    for value in ids:
-        value = int(value)
-        if value != previous and value != blank_token_id:
-            result.append(value)
-        previous = value
-    return result
-
-
-def read_left_to_right(ids: Sequence[int], stop_token_id: int) -> list[int]:
-    """Every token before the first stop: the left-to-right decoder.
-
-    Repeats are kept, since nothing in this reading marks one off as an
-    alignment artifact; the frames after the stop were never supervised.
-    """
-    result = []
-    for value in ids:
-        value = int(value)
-        if value == stop_token_id:
-            break
-        result.append(value)
-    return result
-
-
-@dataclass(frozen=True)
-class ReplacementObjective:
-    """How a span's frames are trained against its replacement and read back.
-
-    ``checkpoint_name`` is what a checkpoint records as its ``objective``, an
-    identity key, so a model never restores weights trained under the other
-    reading. ``loss`` takes ``(hidden, spans, expand, unembedding, pad,
-    frames_per_token)`` and returns the batch's summed negative
-    log-likelihood; ``log_name`` is the training-log key its per-token mean
-    is reported under.
-    """
-
-    checkpoint_name: str
-    loss: Callable[..., Tensor]
-    read: Callable[[Sequence[int], int], list[int]]
-    log_name: str
-
-
-REPLACEMENT_OBJECTIVES: dict[str, ReplacementObjective] = {
-    # PAD-blank CTC over all of a span's frames, read back by collapsing.
-    "ctc": ReplacementObjective(
-        "single-pass-expanded-ctc-v1", span_ctc_loss, collapse_ctc, "ctc_loss"
-    ),
-    # The replacement from the span's first frame on, PAD as its stop.
-    "left_to_right_ce": ReplacementObjective(
-        "single-pass-expanded-left-to-right-ce-v1",
-        span_left_to_right_ce_loss,
-        read_left_to_right,
-        "ce_loss",
-    ),
-}
 ATTENTION_MODES = ("bidirectional", "causal")
 
 
-def contiguous_spans(mask: Sequence[bool]) -> list[tuple[int, int]]:
-    """Return half-open ``(start, end)`` runs of true positions."""
-    result, start = [], None
-    for index, edit in enumerate([*mask, False]):
-        if edit and start is None:
-            start = index
-        elif not edit and start is not None:
-            result.append((start, index))
-            start = None
-    return result
-
+def _story_attention_mask(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor:
+    """Check a token batch and its mask, defaulting to every position valid."""
+    if input_ids is None or input_ids.ndim != 2:
+        raise ValueError("ReGen requires story input_ids shaped [B, T]")
+    if attention_mask is None:
+        return torch.ones_like(input_ids)
+    if attention_mask.shape != input_ids.shape:
+        raise ValueError("Story attention mask must match story inputs")
+    return attention_mask
 
 
 class Qwen3RegenLM(Qwen3ForCausalLM):
@@ -292,8 +224,6 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         self.tokenizer_fingerprint = tokenizer_fingerprint
         self.trainable_components = tuple(trainable_config.components)
         self.lora_merged = False
-        self.prior_lora_merged = False
-        self.initialization_ancestry: dict[str, object] = {}
         self._attach_frame_expansion(upsample_factor, slot_token_id, replacement_objective)
 
     def _attach_frame_expansion(
@@ -357,7 +287,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             self.frame_expand.requires_grad_(True)
         if "loras" in components:
             for name, parameter in self.named_parameters():
-                if name.endswith(".lora_A") or name.endswith(".lora_B"):
+                if is_lora_parameter(name):
                     parameter.requires_grad_(True)
         if "full_decoder" in components:
             self.model.requires_grad_(True)
@@ -550,31 +480,13 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
 
         # Plan every detected span on the host first, so the decode is one
         # expansion and projection over all of their states, not one per span.
-        mask, ids, edits = scored.cpu(), input_ids.cpu(), edit_mask.cpu()
-        rows: list[int] = []
-        columns: list[int] = []
-        sources: list[list[int]] = []
-        plans: list[list[tuple[int, int, int, int]]] = []
-        for row in range(input_ids.shape[0]):
-            keep = mask[row]
-            positions = keep.nonzero(as_tuple=True)[0]
-            sources.append(ids[row][keep].tolist())
-            plan = []
-            for start, end in contiguous_spans(edits[row][keep].tolist()):
-                low, high = padded_span_bounds(positions, start, end)
-                frames = (high - low) * self.upsample_factor
-                plan.append((start, end, len(columns) * self.upsample_factor, frames))
-                rows.extend([row] * (high - low))
-                columns.extend(range(low, high))
-            plans.append(plan)
-
+        sources, plans, rows, columns = plan_detected_spans(
+            scored, input_ids, edit_mask, self.upsample_factor
+        )
         predicted: list[int] = []
         if columns:
             unembedding = self.get_output_embeddings()
-            states = hidden[
-                torch.tensor(rows, dtype=torch.long, device=hidden.device),
-                torch.tensor(columns, dtype=torch.long, device=hidden.device),
-            ]
+            states = gather_span_states(hidden, rows, columns)
             # Chunk the source states so the transient logit tensor is bounded
             # in frames, which is what the projection actually produces.
             stride = max(1, DECODE_CHUNK_POSITIONS // self.upsample_factor)
@@ -582,18 +494,8 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
                 predicted.extend(
                     unembedding(self.expand_frames(chunk)).argmax(dim=-1).tolist()
                 )
-
-        sequences = []
-        for source, plan in zip(sources, plans, strict=True):
-            result, cursor = [], 0
-            for start, end, offset, count in plan:
-                result.extend(source[cursor:start])
-                result.extend(self.decode_frames(predicted[offset : offset + count]))
-                cursor = end
-            result.extend(source[cursor:])
-            sequences.append(result)
+        sequences = splice_replacements(sources, plans, predicted, self.decode_frames)
         return RegenLMGenerationOutput(sequences=sequences, edit_mask=edit_mask)
-
 
     def forward_backbone(self, input_ids=None, attention_mask=None, **kwargs) -> Tensor:
         """Run one token row through Qwen; return every token's state.
@@ -602,12 +504,7 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
         frames are made from these by :meth:`expand_frames`, not by carrying
         extra positions through the backbone.
         """
-        if input_ids is None or input_ids.ndim != 2:
-            raise ValueError("ReGen requires story input_ids shaped [B, T]")
-        if attention_mask is None:
-            attention_mask = torch.ones_like(input_ids)
-        elif attention_mask.shape != input_ids.shape:
-            raise ValueError("Story attention mask must match story inputs")
+        attention_mask = _story_attention_mask(input_ids, attention_mask)
         # Left padding: positions count valid tokens from the row's first one.
         position_ids = attention_mask.long().cumsum(dim=1) - 1
         position_ids.masked_fill_(~attention_mask.bool(), 0)
@@ -625,17 +522,6 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             return_dict=True,
             **kwargs,
         ).last_hidden_state
-
-    def _decoder_state(self) -> str:
-        """Name what the saved LoRA branches sit on top of.
-
-        ``merged_prior_explicit_lora`` is not ``explicit_lora``: the frozen base
-        under those branches carries the prior stage's merged update, so the two
-        are not interchangeable and the identity check must separate them.
-        """
-        if self.lora_merged:
-            return "merged_full"
-        return "merged_prior_explicit_lora" if self.prior_lora_merged else "explicit_lora"
 
     def prepare_checkpoint_load(self, metadata: Mapping) -> None:
         """Only this class's own checkpoint type fits; the others read other rows."""
@@ -655,7 +541,9 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             "qwen_revision": self.qwen_revision,
             "qwen_attention_mode": self.attention_mode,
             "tokenizer_fingerprint": self.tokenizer_fingerprint,
-            "decoder_state": self._decoder_state(),
+            # What the saved decoder weights are: all dense, or LoRA branches
+            # on the frozen base.
+            "decoder_state": "merged_full" if self.lora_merged else "explicit_lora",
             "lora_topology": (
                 {
                     "rank": inventory.rank,
@@ -668,7 +556,9 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
                 else None
             ),
             "trainable_components": list(self.trainable_components),
-            "initialization_ancestry": dict(self.initialization_ancestry),
+            # Provenance, not identity (``load_model_checkpoint`` skips it);
+            # no build records an ancestry any more.
+            "initialization_ancestry": {},
             "objective": self.objective.checkpoint_name,
             "upsample_factor": int(self.upsample_factor),
             "slot_token_id": self.slot_token_id,
@@ -683,11 +573,10 @@ class Qwen3RegenLM(Qwen3ForCausalLM):
             if self.lora_merged:
                 include |= name.startswith("model.") or name.startswith("lm_head.")
             else:
-                include |= name.endswith(".lora_A") or name.endswith(".lora_B")
+                include |= is_lora_parameter(name)
             if include:
                 selected[name] = value
         return selected
-
 
 
 class NonConditionedQwen3RegenLM(Qwen3RegenLM):
@@ -699,7 +588,6 @@ class NonConditionedQwen3RegenLM(Qwen3RegenLM):
     """
 
     checkpoint_type = "non_conditioned_regen"
-
 
 
 class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
@@ -775,12 +663,7 @@ class TextProfileConditionedQwen3RegenLM(Qwen3RegenLM):
 
     def document_mask(self, input_ids: Tensor, attention_mask: Tensor | None) -> Tensor:
         """Return the columns after each row's first EOS: the document, its EOS included."""
-        if input_ids is None or input_ids.ndim != 2:
-            raise ValueError("ReGen requires story input_ids shaped [B, T]")
-        if attention_mask is None:
-            attention_mask = torch.ones_like(input_ids)
-        elif attention_mask.shape != input_ids.shape:
-            raise ValueError("Story attention mask must match story inputs")
+        attention_mask = _story_attention_mask(input_ids, attention_mask)
         if self.profile_separator_id is None:
             raise RuntimeError("Attach the ReGen heads before reading a batch")
         valid = attention_mask.bool()
