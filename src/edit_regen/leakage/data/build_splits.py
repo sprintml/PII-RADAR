@@ -123,7 +123,7 @@ class Builder:
             return halves, files
         if treatment.kind == "masked":
             halves, stats = mask_from_rewritten(
-                self.original, self.split(treatment.base), self.profiles, strict=self.args.strict_masking
+                self.original, self.split(treatment.base), self.profiles
             )
             files = {
                 "masking_stats.json": {
@@ -203,12 +203,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=SPLIT_SEED, help="Story-ID split, floor and random seed.")
     parser.add_argument("--floor-docs", type=int, default=FLOOR_DOCS_PER_HALF, help="PII floor per half.")
     parser.add_argument("--min-leaks", type=int, default=RANDOM_MIN_LEAKS, help="Random-selection floor (both halves).")
-    parser.add_argument(
-        "--strict-masking",
-        action="store_true",
-        help="Masked twins: a phone/card/IP counts as kept only if verbatim in the rewrite "
-        "(the source's splits used an alphanumeric match; see splits.mask_document).",
-    )
     parser.add_argument("--compare-root", type=Path, default=None, help="Compare with existing splits; write nothing.")
     return parser.parse_args(argv)
 

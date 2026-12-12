@@ -68,12 +68,7 @@ the figures still read the recorded `config/visualization/mia_detection.yaml`.
 
 ## Known deviations kept from the source (they change numbers if fixed)
 
-- InfoRMIA PII positions are off by one token: the position code assumes the document's last token ends
-  the input, but the datasets append EOS, so a PII is scored on its tokens 2..n plus the next token
-  (`attacks/pii_tokens.get_pii_positions_values`, marked NOTE).
 - The InfoRMIA KL term sums over the whole vocabulary, including y (Appx. D writes z != y).
-- `anonymizer_4b_masked` counts a reformatted phone/card/IP as missed; `build_splits --strict-masking`
-  applies the paper's "all characters unchanged" rule.
 - The paper's extraction runs came from an extended `extraction.py` not on disk; the port reproduces
   its survivor prompts and bans `redact` and `[` (`_nobracket`). By default it prompts from the
   reference half the 20-epoch model trained on; `--dataset nemotron_<t>_members` prompts from members.

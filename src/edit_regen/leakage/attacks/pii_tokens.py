@@ -165,12 +165,6 @@ def get_pii_positions_values(
     (case-insensitive); among the runs of that length the last one wins. The
     run is then right-aligned to ``len(item[token_col])``, the length of the
     per-position score array, and dropped when it falls outside it.
-
-    NOTE (kept for parity with the source's CSVs): the right alignment assumes
-    the scored sequence ends with the document's last token. The leakage
-    datasets append EOS, so in the shifted next-token score array every
-    position here is one to the right of the PII token itself: a PII's scores
-    are those of its tokens 2..n plus the token that follows it.
     """
 
     def ngrams(lst, n):

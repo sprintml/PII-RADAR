@@ -289,7 +289,6 @@ def mask_document(
     rewritten_text: str,
     profile: Mapping[str, Any],
     *,
-    strict: bool = False,
     stats: Counter | None = None,
 ) -> str:
     """``original_text`` with every profile value the rewriter replaced turned into ``[MASKED]``.
@@ -300,8 +299,6 @@ def mask_document(
     Survival is an exact substring check for names and e-mails; for phone, card
     and IP it is checked on alphanumeric lower-cased text (so ``FAKE-6535-4692-...``
     keeps ``6535469237610488``), as the source's masked splits were built.
-    ``strict=True`` checks every type exactly (the paper's "all characters
-    unchanged" rule); the source's splits were not built that way.
     """
     text = original_text
     normalized_rewrite = _normalize(rewritten_text)
@@ -316,7 +313,7 @@ def mask_document(
             outcome = "absent"
         elif (
             _normalize(value) in normalized_rewrite
-            if field in NORMALIZED_FIELDS and not strict
+            if field in NORMALIZED_FIELDS
             else value in rewritten_text
         ):
             outcome = "kept"
@@ -332,8 +329,6 @@ def mask_from_rewritten(
     original: Halves,
     rewritten: Halves,
     profiles: Mapping[str, Any],
-    *,
-    strict: bool = False,
 ) -> tuple[Halves, dict[str, dict[str, int]]]:
     """The masked twin of a rewritten split: original documents, the rewriter's replacements masked.
 
@@ -352,7 +347,7 @@ def mask_from_rewritten(
             {
                 "user_id": row["user_id"],
                 "text": mask_document(
-                    row["text"], rewrites[row["user_id"]]["text"], profiles[row["user_id"]], strict=strict, stats=counts
+                    row["text"], rewrites[row["user_id"]]["text"], profiles[row["user_id"]], stats=counts
                 ),
             }
             for row in original[half]
