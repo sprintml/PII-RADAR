@@ -34,7 +34,7 @@ MIN_FNR_PCT = 1.0
 # rated on that share alone.
 CORPORA = ("long_stories", "long_stories_gpt", "long_stories_claude", "long_stories_qwen")
 # The corpus names of data written before the rename (the source repo called the corpus
-# "nemotron"). The copies under outputs/leakage/results are relabelled; the story-source
+# "nemotron"). The copies under outputs/leakage/results are relabeled; the story-source
 # split (plot_data/{informia,extraction}/*_by_source) lives outside the repository and keeps
 # the old labels, so the readers still map them.
 LEGACY_CORPORA = {

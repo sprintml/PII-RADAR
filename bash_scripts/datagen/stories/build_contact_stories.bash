@@ -10,7 +10,7 @@
 
 # CPU only. Builds one of the other 25k contact-profile sets and fills all_stories.txt from it, cycling the
 # templates (as data/ours/external/{openpii,privasis}_{english,non_english}.json and mockaroo_world.json were built).
-# The Nemotron set has its own script (build_nemotron_stories.bash). Submit from the repository root:
+# Long Stories (Short) has its own script (build_long_stories.bash). Submit from the repository root:
 #
 #   sbatch --export=ALL,SOURCE=openpii,GROUP=english bash_scripts/datagen/stories/build_contact_stories.bash
 #   sbatch --export=ALL,SOURCE=privasis,GROUP=non_english bash_scripts/datagen/stories/build_contact_stories.bash

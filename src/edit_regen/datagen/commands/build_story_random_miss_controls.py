@@ -1,16 +1,16 @@
-"""Two rewrites of the original Nemotron-filled stories that replace the known PII at random, missing as often as
+"""Two rewrites of the original Long Stories (Short) stories that replace the known PII at random, missing as often as
 PII-RADAR does over all PII types together.
 
 Every story holds each of its 5 profile values (full name, e-mail, phone, card number, IP address) exactly once, where
 the template has [NAME], [EMAIL], [PHONE], [CREDIT_CARD] and [IP]. We count the values PII-RADAR left whole in its
-output (`nemotron_english.regen_new_better.jsonl`), then leave exactly that many values, chosen at random among all
-stories and types. Every other value is replaced by:
+output (pii_masker's `nemotron_english.regen_new_better.jsonl`), then leave exactly that many values, chosen at random
+among all stories and types. Every other value is replaced by:
 
 - `faker`: a default Faker value of that type (first name of the story's sex; IPv6 for an IPv6 original);
 - `mixed_profiles`: the value of that type from the profile PII-RADAR drew for another story, a different story per
   type; the name comes from a profile of the story's sex.
 
-Nothing else changes (pronouns stay as written). Writes `data/scrubbed/external/nemotron_english.<tag>.jsonl`.
+Nothing else changes (pronouns stay as written). Writes `data/scrubbed/external/long_stories_english.<tag>.jsonl`.
 
     .venv/bin/python -m src.edit_regen.datagen.commands.build_story_random_miss_controls --variant faker
 """
@@ -31,6 +31,7 @@ from src.edit_regen.datagen.commands.build_story_replacement_controls import (
     LEDGER,
     LOCALE,
     PROFILES,
+    SOURCE_STEM,
     SOURCE_TAG,
     STEM,
     STORIES_DIR,
@@ -69,7 +70,7 @@ def main(
     output = out_dir / f"{STEM}.{TAG_BY_VARIANT[variant]}.jsonl"
     if output.exists():
         raise typer.BadParameter(f"{output} exists; delete it first to rebuild")
-    radar = list(read_jsonl(stories_dir / f"{STEM}.{SOURCE_TAG}.jsonl"))
+    radar = list(read_jsonl(stories_dir / f"{SOURCE_STEM}.{SOURCE_TAG}.jsonl"))
     story_profiles = {p["profile_id"]: p for p in read_jsonl(story_profiles_path)}
     profiles = [story_profiles[r["user_id"]] for r in radar]
     radar_profiles = [parse_profile(json.loads(r[PROFILES])[0]) for r in radar]

@@ -145,6 +145,9 @@ def _mia_points(inputs, **options):
     ("long_stories_privasis_cleaner_masked", ("long_stories", "privasis_masked")),
     ("long_stories_gpt_privasis_cleaner_4b", ("long_stories_gpt", "privasis_cleaner_4b")),
     ("long_stories_qwen_scenario0", ("long_stories_qwen", "scenario0")),
+    # Labels written before the rename keep the source's corpus name.
+    ("nemotron_scenario0", ("long_stories", "scenario0")),
+    ("nemotron_gpt_privasis_cleaner_4b", ("long_stories_gpt", "privasis_cleaner_4b")),
     ("mystery", ("", "mystery")),
 ])  # fmt: skip
 def test_model_labels_name_the_corpus_and_the_scrubber(model, expected):

@@ -1,5 +1,8 @@
 """Build the Nemotron standalone contact-profile set (name, e-mail, phone, credit card, IP).
 
+The set is the profile pool of Long Stories (Short): its stories are filled from it, so the files are named
+after that corpus (`long_stories_english.*`), while each profile keeps `source: nemotron`, its origin.
+
 Names, e-mails and phones come from `nvidia/Nemotron-PII`, with each name and e-mail taken from one
 document so the pairing the profile claims is one the source states. Credit cards are generated with
 Faker (Nemotron's own are 90% Luhn-invalid) and IP addresses come from `ai4privacy/pii-masking-300k`
@@ -35,6 +38,8 @@ from src.edit_regen.datagen.openpii_corpus.nemotron_contact_profiles import (
 from src.edit_regen.datagen.synth_profiles.emails import load_email_mix
 
 app = typer.Typer(add_completion=False)
+# The corpus whose stories are filled from these profiles; it names the files written.
+CORPUS = "long_stories"
 
 
 @app.command()
@@ -51,7 +56,7 @@ def main(
         DEFAULT_PROFILES_DIR, help="Directory for the JSONL, its keyed twin and the metadata."
     ),
 ) -> None:
-    """Build `<out_dir>/nemotron_english.jsonl` plus its keyed `.json` and metadata sidecar."""
+    """Build `<out_dir>/long_stories_english.jsonl` plus its keyed `.json` and metadata sidecar."""
     typer.echo(f"loading pools (cache: {pool_cache_path})")
     harvest, ip_pool = load_nemotron_pools(pool_cache_path)
     typer.echo(
@@ -69,7 +74,7 @@ def main(
         card_seed=seed,
     )
 
-    name = f"{SOURCE}_{GROUP}"
+    name = f"{CORPUS}_{GROUP}"
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl_path = out_dir / f"{name}.jsonl"
     write_profiles(profiles, jsonl_path)

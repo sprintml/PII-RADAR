@@ -752,7 +752,8 @@ def validate_profiles(path: Path) -> dict[str, object]:
     for profile in profiles:
         address = str(profile.get(IP_FIELD, ""))
         try:
-            # Both families: the Nemotron set carries IPv6, every earlier set is IPv4-only.
+            # Both families: the Long Stories (Short) set (built from Nemotron-PII) carries IPv6,
+            # every earlier set is IPv4-only.
             if not ip_address(address).is_global:
                 failures.append(f"{profile['profile_id']}: non-global ip {address}")
         except ValueError:

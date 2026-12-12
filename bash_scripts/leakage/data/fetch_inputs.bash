@@ -8,11 +8,13 @@
 # Writes, relative to the repository root (roots: ../training/common.bash):
 #   data/leakage/long_stories_short/scrubbed/long_stories_english.json        unscrubbed stories (+ templates)
 #   data/leakage/long_stories_short/scrubbed/long_stories_english.<s>.jsonl   scrubber outputs
-#   data/leakage/long_stories_short/profiles.json                         story profiles (paths.PROFILES_PATH)
-#   data/leakage/dclm.jsonl                                               dclm_100k (Appx. F.5)
-#   outputs/leakage/splits/<treatment>/...                                with SPLITS=1
+#   data/leakage/long_stories_short/profiles.json                             story profiles (paths.PROFILES_PATH)
+#   data/leakage/dclm.jsonl                                                   dclm_100k (Appx. F.5)
+#   outputs/leakage/splits/<treatment>/...                                    with SPLITS=1
 # The inputs stay under data/leakage/: they are copied in, not produced by the
 # pipeline, whose outputs (the splits among them) all go to outputs/leakage/.
+# The sources spell the corpus nemotron (nemotron_english.*); the copies are renamed to
+# long_stories_english.*, the names src/edit_regen/leakage/data/treatments.py reads.
 # Existing files are kept (cp -n). Override the sources with the variables below.
 
 set -euo pipefail
@@ -39,18 +41,19 @@ copy() {  # copy SRC DST, keeping an existing DST
     echo "$1 -> $2"
 }
 
-copy "$REWRITTEN/nemotron_english.json" "$DATA/scrubbed/"
+copy "$REWRITTEN/nemotron_english.json" "$DATA/scrubbed/long_stories_english.json"
 for scrubber in presidio_t07 piiranha privacy_filter openpipe openpipe_regen \
                 privasis_cleaner privasis_cleaner_4b anonymizer_4b; do
-    copy "$REWRITTEN/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/"
+    copy "$REWRITTEN/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
 for scrubber in privasis_cleaner_masked privasis_cleaner_4b_masked regen_new_better; do
-    copy "$PII_MASKER_SCRUBBED/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/"
+    copy "$PII_MASKER_SCRUBBED/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
 for variant in consistent_replace presidio_type_errors mixed_replace faker_replace \
                faker_profiles_incons_mail faker_profiles_work_email_incons_mail \
                faker_better_profiles faker_better_profiles_with_company_emails; do
-    copy "$C8_DIR/nemotron_english.regen_new_better_$variant.jsonl" "$DATA/scrubbed/"
+    copy "$C8_DIR/nemotron_english.regen_new_better_$variant.jsonl" \
+        "$DATA/scrubbed/long_stories_english.regen_new_better_$variant.jsonl"
 done
 copy "$PROFILES" "$DATA/profiles.json"
 copy "$DCLM" "$LEAKAGE_INPUT_ROOT/dclm.jsonl"

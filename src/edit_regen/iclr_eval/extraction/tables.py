@@ -86,7 +86,7 @@ def hit_counts(records: pd.DataFrame, threshold: Threshold, *, checkpoint: str) 
 def survivor_evidence(records: pd.DataFrame, *, checkpoint: str | None=None) -> pd.DataFrame:
     """Where the survivors were read from, per `(scrubber, pii_type)` with the pooled `all` row last: `survivors`,
     those found verbatim `in local scrub` (`pii_in_document`) and the rest, `cluster flag only` -- targets the model's
-    released-text flag calls trained-on although the local scrub replaced them (on nemotron the 100 members whose
+    released-text flag calls trained-on although the local scrub replaced them (on Long Stories (Short) the 100 members whose
     original stories were planted into the training corpus) -- with the latter's share. The control's survivors are
     every target and have no document to be read from, so its rows carry the count and NaN elsewhere.
 

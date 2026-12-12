@@ -2,9 +2,9 @@
 
 Ported from `/storage1/antoni/multimodal_memorization` (`src/onion_scrub`, `src/dataset/text_pretrain_*`,
 `scripts/{prepare_reference_losses,eval_reference_pii_rmia_privasis}.py`, `bash_scripts/onion/`) and the
-extraction-gain code of `pii_masker`. Internal names keep the source's spelling: Long Stories (Short) is
-`long_stories`, the unscrubbed control is `scenario0`, a model config is `<arch>_long_stories_<treatment>_ref`.
-On-disk formats (split JSON, checkpoint `non_lora_trainables.bin`, InfoRMIA CSV, reference pickles,
+extraction-gain code of `pii_masker`. Long Stories (Short) is `long_stories` here (the source called it
+`nemotron`, a name its paths and file names keep), the unscrubbed control is `scenario0`, a model config is
+`<arch>_long_stories_<treatment>_ref`. On-disk formats (split JSON, checkpoint `non_lora_trainables.bin`, InfoRMIA CSV, reference pickles,
 result CSVs) are the source's, so existing artifacts can be dropped in. Roots are in [`paths.py`](paths.py);
 the drivers' copy of them is `bash_scripts/leakage/training/common.bash` (plus the attack roots in
 `bash_scripts/leakage/attacks/common.bash`).
@@ -93,8 +93,12 @@ ln -sfn ../../outputs/leakage/results/long_stories/extraction plot_data/extracti
 Those files are copies of the paper's results, in the layout stage 4 writes, so rerunning stage 4
 under the same `<method>` replaces them in place. The InfoRMIA CSVs come from
 `/storage1/antoni/multimodal_memorization/out/informia/<method>/reference_pii_losses/`, and the extraction
-parquets from pii_masker's `/storage4/scronion/data/eval/extraction/nemotron/`. The parquets keep
-pii_masker's `olmo_long_stories_only_*` names under the method `long_stories`. An extraction run of this
+parquets from pii_masker's `/storage4/scronion/data/eval/extraction/nemotron/`. The sources spell the
+corpus `nemotron` (methods `nemotron_short`, `gemma_nemotron`, ..., parquets `olmo_nemotron_only_*`);
+the copies were renamed to `long_stories` and their `model` / `dataset` (parquets: `dataset`, `corpus`,
+`model_dir`, `source_file`) labels rewritten to match, so a fresh copy needs the same relabeling. The
+parquets keep pii_masker's `only_` recipe tag (`olmo_long_stories_only_*`) under the method
+`long_stories`. An extraction run of this
 pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`long_stories_short`
 for the manifests above), so drawing it means relinking `plot_data/extraction/long_stories` and renaming
 the runs in `extraction.yaml`. `olmo7b_long_stories` has no copy because its source

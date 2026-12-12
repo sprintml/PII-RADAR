@@ -30,13 +30,14 @@ CISPA_MOCKAROO_EXTRACTION_DIR = Path("out") / "cispa" / "mockaroo"
 # The attack on the rewriter-trained models of the mockaroo_world story corpus (plus the ReGen-Text canary corpus),
 # checkpoints 5/10/15/20; every prompt is cut from the model's own training text.
 MOCKAROO_WORLD_EXTRACTION_DIR = Path("out") / "onion_scrub" / "mockaroo_world"
-# The attack on the models trained on the Nemotron-filled stories (`data/ours/external/nemotron_english.json`), rsynced
-# outside the repo: the unscrubbed control plus one model per scrubber, checkpoints 5/10/15/20, bracket-banned decoding.
-NEMOTRON_EXTRACTION_DIR = Path("/storage4/scronion/data/eval/extraction/nemotron")
+# The attack on the models trained on Long Stories (Short) (pii_masker's `data/ours/external/nemotron_english.json`),
+# rsynced outside the repo (the directory keeps the corpus's old name): the unscrubbed control plus one model per
+# scrubber, checkpoints 5/10/15/20, bracket-banned decoding.
+LONG_STORIES_EXTRACTION_DIR = Path("/storage4/scronion/data/eval/extraction/nemotron")
 # The same attack on OLMo2 7B, epoch 7 of the `ep5to7` runs copied from JURECA (`out/extraction/jureca_olmo7b_ep7/`).
 # The folder holds links to those files, renamed so `extraction.runs` can parse them: `_ep5to7` becomes `_ep7` on the
 # folders and the `_ref0` tail is dropped from the file names.
-NEMOTRON_OLMO7B_EP7_EXTRACTION_DIR = Path("out") / "extraction" / "olmo7b_ep7_from_ep5to7_links"
+LONG_STORIES_OLMO7B_EP7_EXTRACTION_DIR = Path("out") / "extraction" / "olmo7b_ep7_from_ep5to7_links"
 # Figures and tables the extraction notebook writes (the FNR-vs-kbit scatter).
 EXTRACTION_FIGURES_DIR = Path("out") / "extraction"
 # ReGen (profile-DDIM) evaluation outputs: one `<experiment>` directory of sampled-profile shards per checkpoint.

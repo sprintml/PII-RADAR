@@ -7,6 +7,12 @@ that builds them was migrated from bartekmarek's `pii_masker` (branch `refactor-
 control/labeling scripts marked below were untracked files in that checkout and were ported as found on disk on
 2026-12-12).
 
+pii_masker, `/storage4/scronion` and multimodal_memorization call Long Stories (Short) `nemotron`, after the
+Nemotron-PII values its profiles are built from; their files keep that name (`nemotron_english.*`, `nemotron.json`,
+`nemotron/<treatment>/`), and the paths below that point at them are quoted as they are. What this repo writes is named
+after the corpus: `long_stories_english.*`. `nemotron_contact_profiles` and `nemotron_profile_pools.json` keep the
+name because they are the Nemotron-PII harvest itself.
+
 | here | pii_masker | what it is |
 |---|---|---|
 | `src/edit_regen/datagen/openpii_corpus/` | `src/openpii_corpus/` (whole package) | contact profiles (`contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`), story filling (`story_fill`), ground-truth lookup (`profile_values`), training metadata (`training_metadata`, `rewriter_metadata`), plus the persona <-> document corpora and the synthetic-PII swap |
@@ -81,11 +87,11 @@ pools in `data/src/`, `data/privasis`, `data/scrubbed/external`, `data/profiles/
 
 ## Rebuilding
 
-### Nemotron stories (the evaluation corpus)
+### Long Stories (Short) (the evaluation corpus)
 
 ```bash
-sbatch bash_scripts/datagen/stories/build_nemotron_stories.bash          # profiles, validate, fill, cmp vs. scronion
-sbatch --export=ALL,REHARVEST=1 bash_scripts/datagen/stories/build_nemotron_stories.bash   # re-read Nemotron-PII/300k
+sbatch bash_scripts/datagen/stories/build_long_stories.bash          # profiles, validate, fill, cmp vs. scronion
+sbatch --export=ALL,REHARVEST=1 bash_scripts/datagen/stories/build_long_stories.bash   # re-read Nemotron-PII/300k
 ```
 
 which runs
@@ -93,9 +99,9 @@ which runs
 ```bash
 DATA=/home/bartekmarek/projects/pii_masker/data; OUT=data/datagen/stories
 python -m src.edit_regen.datagen.commands.build_nemotron_contact_profiles --seed 0 --n 25000 --out-dir $OUT/profiles
-python -m src.edit_regen.datagen.commands.validate contact-profiles $OUT/profiles/nemotron_english.jsonl
+python -m src.edit_regen.datagen.commands.validate contact-profiles $OUT/profiles/long_stories_english.jsonl
 python -m src.edit_regen.datagen.commands.fill_stories --stories $DATA/ours/all_stories.txt \
-    --profiles $OUT/profiles/nemotron_english.jsonl --output $OUT/ours/nemotron_english.json --unique-templates
+    --profiles $OUT/profiles/long_stories_english.jsonl --output $OUT/ours/long_stories_english.json --unique-templates
 ```
 
 `--unique-templates` matters: the evaluation corpus has one story per template (22,646 of the 25,000 profiles get
@@ -142,7 +148,8 @@ python -m src.edit_regen.datagen.commands.build_rewriter_metadata --dataset-dir 
 python -m src.edit_regen.datagen.commands.label_story_models --output $OUT/all_stories_models.csv
 ```
 
-The controls look stories up by the profile they were filled from (`--story-profiles`, default
+The controls read PII-RADAR's `$DATA/scrubbed/external/nemotron_english.regen_new_better.jsonl`, write
+`long_stories_english.<tag>.jsonl`, look stories up by the profile they were filled from (`--story-profiles`, default
 `$DATA/profiles/nemotron_english.jsonl`) and refuse to overwrite an existing output. `presidio_type_errors` needs the
 confusion table of `presidio_t07` first, and writes `replacement_counts.csv` beside it. `scrubber_type_confusion` reads
 the scrubbed stories from `$DATA/scrubbed/external` (no option).

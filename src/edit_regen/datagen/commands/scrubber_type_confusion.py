@@ -1,6 +1,6 @@
 """How often a masking tool gives the right type to story values that PII-RADAR detected.
 
-For each Nemotron English story, every place a profile value (name, e-mail, phone, card number, IP address) sits in
+For each Long Stories (Short) story, every place a profile value (name, e-mail, phone, card number, IP address) sits in
 the original story is a span. A value counts as detected by PII-RADAR when it no longer appears anywhere in
 PII-RADAR's output; only spans of detected values are counted. Each span gets the label of the tool's mask that covers
 most of it, or "missed" when no mask covers it.
@@ -32,6 +32,7 @@ from src.edit_regen.datagen.openpii_corpus.training_metadata import overlapping_
 
 # regen_train port: pii_masker read these relative to its repo root; they now point at its data directory.
 STORIES_DIR: Final = SCRUBBED_DIR / "external"
+# pii_masker's files of the Long Stories (Short) corpus keep its stem there, `nemotron_english`.
 STEM: Final = "nemotron_english"
 RADAR_FILE: Final = STORIES_DIR / f"{STEM}.regen_new_better.jsonl"
 OUTPUT_DIR: Final = EVAL_DIR / "scrubber_type_confusion"

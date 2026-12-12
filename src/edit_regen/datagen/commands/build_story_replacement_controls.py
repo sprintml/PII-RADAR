@@ -1,7 +1,7 @@
-"""Two control rewrites of the Nemotron-filled stories that keep PII-RADAR's detections and change only its values.
+"""Two control rewrites of the Long Stories (Short) stories that keep PII-RADAR's detections and change only its values.
 
-Both start from PII-RADAR's output on the stories (`nemotron_english.regen_new_better.jsonl`), so they replace exactly
-the spans PII-RADAR replaced and miss exactly the spans it missed. Each replaced span whose original text equals one
+Both start from PII-RADAR's output on the stories (pii_masker's `nemotron_english.regen_new_better.jsonl`), so they
+replace exactly the spans PII-RADAR replaced and miss exactly the spans it missed. Each replaced span whose original text equals one
 of the story's own profile values (full name, given name, last name, e-mail, phone, card number, IP address) has a
 known type; its PII-RADAR value is swapped, only where PII-RADAR wrote it in place of that original (the text just
 before or after it matches), for:
@@ -32,7 +32,7 @@ before or after it matches), for:
   first span.
 
 Replaced spans without a known type (pronouns, places, parts of a value) keep PII-RADAR's value. Writes
-`data/scrubbed/external/nemotron_english.<tag>.jsonl` with the same columns as PII-RADAR's file.
+`data/scrubbed/external/long_stories_english.<tag>.jsonl` with the same columns as PII-RADAR's file.
 
     .venv/bin/python -m src.edit_regen.datagen.commands.build_story_replacement_controls --variant faker
 """
@@ -116,7 +116,11 @@ FAKER_MAKER_BY_LABEL: Final = MappingProxyType(
 )
 # regen_train port: pii_masker read these relative to its repo root; they now point at its data directory.
 STORIES_DIR: Final = SCRUBBED_DIR / "external"
-STEM: Final = "nemotron_english"
+# pii_masker's files of the Long Stories (Short) corpus keep its stem there, `nemotron_english`.
+SOURCE_STEM: Final = "nemotron_english"
+# The control files written here are named after the corpus: Long Stories (Short).
+STEM: Final = "long_stories_english"
+# pii_masker's profiles of the corpus (contact profiles built from nvidia/Nemotron-PII).
 STORY_PROFILES: Final = PROFILES_DIR / "nemotron_english.jsonl"
 LEDGER: Final = "regen_replacements"
 PROFILES: Final = "regen_profiles"
@@ -484,7 +488,7 @@ def main(
     """Write one control rewrite of the stories."""
     if variant not in TAG_BY_VARIANT:
         raise typer.BadParameter(f"variant must be one of {sorted(TAG_BY_VARIANT)}")
-    source = stories_dir / f"{STEM}.{SOURCE_TAG}.jsonl"
+    source = stories_dir / f"{SOURCE_STEM}.{SOURCE_TAG}.jsonl"
     output = out_dir / f"{STEM}.{TAG_BY_VARIANT[variant]}.jsonl"
     if output.exists():
         raise typer.BadParameter(f"{output} exists; delete it first to rebuild")
