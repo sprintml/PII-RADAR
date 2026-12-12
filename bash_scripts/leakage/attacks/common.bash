@@ -73,7 +73,7 @@ slurm_wrapper_resources() {
             return 2
             ;;
     esac
-    RESOURCES+=(--nodes=1 --gres="gpu:${GPUS:-1}" --cpus-per-task="${CPUS:-8}" --time="${TIME:-1-00:00:00}")
+    RESOURCES+=(--gres="gpu:${GPUS:-1}" --cpus-per-task="${CPUS:-8}" --time="${TIME:-1-00:00:00}")
     if [[ -n ${DEPENDENCY:-} ]]; then
         RESOURCES+=(--dependency="$DEPENDENCY")
     fi

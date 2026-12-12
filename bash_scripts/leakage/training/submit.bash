@@ -70,7 +70,7 @@ case "$CLUSTER" in
         exit 2
         ;;
 esac
-RESOURCES+=(--nodes=1 --gres="gpu:$GPUS" --cpus-per-task="$CPUS" --time="$TIME")
+RESOURCES+=(--gres="gpu:$GPUS" --cpus-per-task="$CPUS" --time="$TIME")
 if [[ -n ${DEPENDENCY:-} ]]; then
     RESOURCES+=(--dependency="$DEPENDENCY")
 fi
