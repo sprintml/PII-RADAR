@@ -29,21 +29,18 @@ from pathlib import Path
 
 import yaml
 
-from ..paths import RESULTS_ROOT, SPLITS_ROOT
-from .evaluate_mia import (
-    DATASET_CONFIG_DIR,
+from ..data.splits import FLOOR_MANIFEST, HALVES
+from ..paths import DATASET_CONFIG_DIR, RESULTS_ROOT, SPLITS_ROOT
+from .reference_pickles import (
     DEFAULT_BASELINE_STRATEGY,
     PII_TYPES,
     REFERENCE_GROUP,
-    _pickle_paths,
     index_strategy_dirs,
     load_configured_strategies,
     load_strategy_keys,
+    pickle_paths,
     resolve_model_dirs,
 )
-
-FLOOR_MANIFEST = "pii_floor_injected.json"
-FLOOR_HALVES = ("members", "non_members")
 
 
 def floor_users(splits_root: Path, treatment: str) -> set[str]:
@@ -52,7 +49,7 @@ def floor_users(splits_root: Path, treatment: str) -> set[str]:
     if not path.is_file():
         return set()
     manifest = json.loads(path.read_text())
-    return {str(user) for half in FLOOR_HALVES for user in manifest.get(half, [])}
+    return {str(user) for half in HALVES for user in manifest.get(half, [])}
 
 
 def split_strategy(strategy: str, corpus: str) -> str:
@@ -78,7 +75,7 @@ def detection_rates(
     if baseline_strategy not in strategy_dirs:
         raise FileNotFoundError(f"No {baseline_strategy} pickles under {reference_root}")
     corpus = corpus or baseline_strategy.rsplit("_", 1)[0]
-    baseline_keys = load_strategy_keys(*_pickle_paths(strategy_dirs[baseline_strategy], baseline_strategy))
+    baseline_keys = load_strategy_keys(*pickle_paths(strategy_dirs[baseline_strategy], baseline_strategy))
 
     rates: dict[str, dict[str, float]] = {pii_type: {} for pii_type in PII_TYPES}
     missed: dict[str, dict[str, int]] = {}
@@ -87,7 +84,7 @@ def detection_rates(
             continue
         treatment = split_strategy(strategy, corpus)
         excluded = floor_users(splits_root, treatment)
-        keys = load_strategy_keys(*_pickle_paths(model_dir, strategy))
+        keys = load_strategy_keys(*pickle_paths(model_dir, strategy))
         if stray := keys - baseline_keys:
             raise ValueError(f"{strategy} keeps {len(stray)} PII the baseline does not have; different splits?")
         kept, total = type_counts(keys, excluded), type_counts(baseline_keys, excluded)

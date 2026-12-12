@@ -37,8 +37,8 @@ import numpy as np
 import pandas as pd
 
 from ..paths import RESULTS_ROOT
-from .evaluate_mia import PII_TYPES
 from .extraction_records import CONTROL_SCRUBBER, TRAINING_COLUMN
+from .reference_pickles import PII_TYPES
 
 ALL_TYPES = "all"
 HIT_COLUMN = "normalized_extraction"

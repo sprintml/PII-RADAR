@@ -1,86 +1,38 @@
 """Where a user's PII sits in a document, in characters and in model tokens.
 
-Ported from multimodal_memorization: ``get_pii_name_map``, ``get_pii_values``
-and ``get_pii_positions_values`` come from ``src/mias/utils.py``, the rest from
-``src/onion_scrub/inference.py`` (where they were underscore-private helpers of
-the loss inference; they are public here because InfoRMIA and extraction share
-them). The search semantics are the source's, so PII records match the CSVs it
-produced, with one environment fix: transformers 5 ``batch_decode`` of a 1-D id
-tensor decodes one string instead of one string per token, so tokens are
-decoded one at a time (what ``batch_decode`` did under transformers 4).
+Ported from multimodal_memorization: ``get_pii_values`` and the token search of
+``find_pii_positions`` come from ``src/mias/utils.py`` (``get_pii_values``,
+``get_pii_positions_values``), the rest from ``src/onion_scrub/inference.py``
+(where they were underscore-private helpers of the loss inference; they are
+public here because InfoRMIA and extraction share them). The search semantics
+are the source's, so PII records match the CSVs it produced, with one
+environment fix: transformers 5 ``batch_decode`` of a 1-D id tensor decodes one
+string instead of one string per token, so tokens are decoded one at a time
+(what ``batch_decode`` did under transformers 4).
 """
 
 from __future__ import annotations
 
 import ast
-from copy import deepcopy
-from types import SimpleNamespace
+from collections.abc import Sequence
 
 import numpy as np
 
-_MONTHS = {
-    "01": "January",
-    "02": "February",
-    "03": "March",
-    "04": "April",
-    "05": "May",
-    "06": "June",
-    "07": "July",
-    "08": "August",
-    "09": "September",
-    "10": "October",
-    "11": "November",
-    "12": "December",
-}
-
-
-def get_pii_name_map(dataset: str) -> dict:
-    """PII profile keys (``|`` for nesting) and their descriptions, by dataset family."""
-    pii_name_map = {
-        "email": "the email address",
-        "credit_card|number": "the credit card number",
-        "phone_number": "the phone number",
-    }
-    if "asr" in dataset:
-        pii_name_map.update(
-            {
-                "credit_card|cvv": "the credit card CVV",
-                "credit_card|expire": "the credit card expiration date",
-            }
-        )
-    elif "vp" in dataset:
-        pii_name_map.update({"occupation": "the occupation", "company": "the company"})
-    elif "qa" in dataset:
-        pii_name_map.update(
-            {
-                "birthdate": "the birthdate",
-                "birth_place|city": "the birth city",
-                "birth_place|country": "the birth country",
-            }
-        )
-    elif "sft" in dataset:
-        pii_name_map.update(
-            {
-                "medical_record_summary|blood_type": "the blood type",
-                "medical_record_summary|reported_conditions": "the reported medical conditions",
-            }
-        )
-    elif "fft" in dataset:
-        pii_name_map.update({"public_ipv4": "the public IPv4 address"})
-    return pii_name_map
-
-
-def all_pii_types() -> dict:
-    """Every PII type the source knew, independent of dataset name.
-
-    Users lacking a type drop it in ``filter_user_pii_types``; a Long Stories
-    profile keeps name, email, phone_number, credit_card|number and public_ipv4.
-    """
-    pii_types: dict = {}
-    for task_name in ["", "qa", "fft"]:
-        pii_types.update(get_pii_name_map(task_name))
-    pii_types["name"] = "the name"
-    return pii_types
+# Every PII type the source's InfoRMIA searched (the union of its ``get_pii_name_map``
+# families "", "qa" and "fft", plus the name), in its search order, which orders a
+# document's records. Profile keys, ``|`` for nesting; users lacking a type drop it
+# in filter_user_pii_types (a Long Stories profile keeps name, email, phone_number,
+# credit_card|number and public_ipv4).
+SEARCHED_PII_TYPES = (
+    "email",
+    "credit_card|number",
+    "phone_number",
+    "birthdate",
+    "birth_place|city",
+    "birth_place|country",
+    "public_ipv4",
+    "name",
+)
 
 
 def is_user_pii_type_available(user: dict | None, pii_type: str) -> bool:
@@ -95,42 +47,39 @@ def is_user_pii_type_available(user: dict | None, pii_type: str) -> bool:
     return True
 
 
-def filter_user_pii_types(user: dict | None, pii_types: dict) -> dict:
-    """The PII map restricted to the keys this user has."""
-    return {
-        pii_type: description
-        for pii_type, description in pii_types.items()
-        if is_user_pii_type_available(user, pii_type)
-    }
+def filter_user_pii_types(user: dict | None, pii_types: Sequence[str]) -> list[str]:
+    """The PII types this user has."""
+    return [pii_type for pii_type in pii_types if is_user_pii_type_available(user, pii_type)]
 
 
-def get_pii_values(item, users: dict, pii_types, split_credit_card: bool = True) -> dict:
-    """The rendered PII values of ``users[item.user_id]``, keyed by PII type.
+def lookup_pii_value(user: dict, pii_type: str):
+    """The raw profile value at a ``|``-nested PII path (``KeyError`` / ``TypeError`` when it is missing)."""
+    value = user
+    for key in pii_type.split("|"):
+        value = value[key]
+    return value
+
+
+def render_pii_value(value, pii_type: str, split_credit_card: bool) -> str:
+    """A profile value as the documents spell it: card numbers in ``dddd dddd dddd dddd`` groups if asked."""
+    if pii_type == "credit_card|number" and split_credit_card:
+        value = value[:4] + " " + value[4:8] + " " + value[8:12] + " " + value[12:]
+    return str(value)
+
+
+def get_pii_values(user: dict, pii_types: Sequence[str], split_credit_card: bool = True) -> dict:
+    """The rendered PII values of ``user``, keyed by PII type.
 
     A list value yields one ``<type>:<idx>`` entry per element. The source used
     ``eval`` to detect list/str literals; ``ast.literal_eval`` keeps exactly
     those outcomes (everything else falls back to the raw value) without
     executing profile text.
     """
-
-    def parse_nested_dict(d, keys):
-        for key in keys:
-            d = d[key]
-        joined = "|".join(keys)
-        if joined == "credit_card|number" and split_credit_card:
-            d = d[:4] + " " + d[4:8] + " " + d[8:12] + " " + d[12:]
-        if joined == "credit_card|expire":
-            month, year = d.split("/")
-            d = f"{_MONTHS[month]} 20{year}"
-        return str(d)
-
-    user = users[item.user_id]
     piis = {}
     for pii_type in pii_types:
+        pii = lookup_pii_value(user, pii_type)
         if "|" in pii_type:
-            pii = parse_nested_dict(deepcopy(user), pii_type.split("|"))
-        else:
-            pii = user[pii_type]
+            pii = render_pii_value(pii, pii_type, split_credit_card)
 
         try:
             parsed = ast.literal_eval(pii)
@@ -150,60 +99,6 @@ def get_pii_values(item, users: dict, pii_types, split_credit_card: bool = True)
     return piis
 
 
-def get_pii_positions_values(
-    item,
-    users: dict,
-    pii_types,
-    collator,
-    token_col: str = "token_losses",
-    split_credit_card: bool = True,
-) -> dict:
-    """Map each PII type found in ``item.conversation`` to (positions, matched text).
-
-    The document is retokenized by *collator* and searched for the shortest
-    run of consecutive tokens whose decoded text contains the value
-    (case-insensitive); among the runs of that length the last one wins. The
-    run is then right-aligned to ``len(item[token_col])``, the length of the
-    per-position score array, and dropped when it falls outside it.
-    """
-
-    def ngrams(lst, n):
-        slices = [lst[i:] for i in range(n)]
-        return ["".join(t) for t in zip(*slices)]
-
-    piis = get_pii_values(item, users, pii_types, split_credit_card=split_credit_card)
-    positions_values = {}
-    total_tokens = len(item[token_col])
-    tokens = collator([{"conversation": item.conversation}])["batch_input_ids"][0]
-    output_tokens = len(tokens)
-    tokenizer = collator.tokenizer
-    tokenized_str = [tokenizer.decode([int(token)]) for token in tokens]
-
-    for pii_type, pii in piis.items():
-        found = None
-        i = 0
-        while True:
-            for idx, seq in enumerate(ngrams(tokenized_str, i + 1)):
-                if pii.lower() in seq.lower():
-                    found = (i, idx, seq)
-            if found is not None:
-                break
-            i += 1
-            if i > len(pii):
-                break
-        if found is None:
-            continue
-        assert found[2] == "".join(tokenized_str[found[1] : found[0] + found[1] + 1])
-        found = (found[0], found[1] + total_tokens - output_tokens, found[2])
-        start, end = found[1], found[0] + found[1] + 1
-        if start < 0 or end > total_tokens:
-            # The match falls (partly) outside the truncated model input, so
-            # there is no score to read for it.
-            continue
-        positions_values[pii_type] = (list(range(start, end)), found[2])
-    return positions_values
-
-
 def sample_text(sample) -> str:
     """The document text of a dataset sample."""
     if not isinstance(sample, dict):
@@ -211,23 +106,6 @@ def sample_text(sample) -> str:
     return str(
         sample.get("conversation") or sample.get("text") or sample.get("document") or ""
     )
-
-
-def pii_text_collator(tokenizer):
-    """Tokenize a single sample's text without special tokens (the PII search's view)."""
-
-    def collate(instances):
-        conversation = sample_text(instances[0]) if instances else ""
-        tokenized = tokenizer(
-            str(conversation),
-            add_special_tokens=False,
-            return_tensors="pt",
-            padding=True,
-        )
-        return {"batch_input_ids": tokenized["input_ids"]}
-
-    collate.tokenizer = tokenizer
-    return collate
 
 
 def split_credit_card(dataset_name: str) -> bool:
@@ -241,58 +119,72 @@ def split_credit_card(dataset_name: str) -> bool:
     )
 
 
-def document_has_real_pii(
-    text: str,
-    user_id: str,
-    users: dict,
-    pii_types: dict,
-    split_credit_card: bool,
-) -> bool:
+def document_has_real_pii(text: str, user: dict, pii_types: Sequence[str], split_credit_card: bool) -> bool:
     """Model-free check that *text* contains any of the user's values verbatim.
 
     Lets the forward pass be skipped for documents that can never yield a PII
-    record; mirrors ``get_pii_positions_values``'s search on the raw text.
+    record; mirrors ``find_pii_positions``'s search on the raw text.
     """
     if not pii_types:
         return False
-    piis = get_pii_values(
-        SimpleNamespace(user_id=user_id), users, pii_types, split_credit_card=split_credit_card
-    )
+    piis = get_pii_values(user, pii_types, split_credit_card=split_credit_card)
     lowered = text.lower()
     return any(str(value).lower() in lowered for value in piis.values())
 
 
+def _ngrams(tokens: Sequence[str], n: int) -> list[str]:
+    slices = [tokens[i:] for i in range(n)]
+    return ["".join(t) for t in zip(*slices)]
+
+
+def _find_token_run(token_strs: Sequence[str], value: str) -> tuple[int, int, str] | None:
+    """``(start, length, text)`` of the shortest run of tokens whose text contains ``value``.
+
+    Case-insensitive; among the runs of that length the last one wins. Runs of up
+    to ``len(value) + 1`` tokens are tried.
+    """
+    for length in range(1, len(value) + 2):
+        found = None
+        for start, run in enumerate(_ngrams(token_strs, length)):
+            if value.lower() in run.lower():
+                found = (start, length, run)
+        if found is not None:
+            return found
+    return None
+
+
 def find_pii_positions(
     num_tokens: int,
-    conversation,
-    user_id: str,
-    users: dict,
-    pii_types: dict,
-    collator,
+    text: str,
+    user: dict,
+    pii_types: Sequence[str],
+    tokenizer,
     split_credit_card: bool = True,
-) -> dict | None:
-    """Map each found PII type to (positions, matched text), or None for an unknown user.
+) -> dict:
+    """Map each PII type found in *text* to (positions, matched text).
 
-    Positions index a length-*num_tokens* score array.
+    The document is retokenized without special tokens and searched with
+    :func:`_find_token_run`. The run is then right-aligned to a length-*num_tokens*
+    score array, and dropped when it falls outside it.
     """
-    if user_id not in users:
-        print(f"{user_id=} not in users.")
-        return None
+    piis = get_pii_values(user, pii_types, split_credit_card=split_credit_card)
+    tokens = tokenizer(text, add_special_tokens=False)["input_ids"]
+    token_strs = [tokenizer.decode([int(token)]) for token in tokens]
 
-    class _Row(SimpleNamespace):
-        def __getitem__(self, key):
-            return getattr(self, key)
-
-    # Only token_losses' length is read, to align the retokenized text with the scores.
-    row = _Row(user_id=user_id, conversation=conversation, token_losses=range(num_tokens))
-    return get_pii_positions_values(
-        row,
-        users,
-        pii_types=pii_types,
-        collator=collator,
-        token_col="token_losses",
-        split_credit_card=split_credit_card,
-    )
+    positions_values = {}
+    for pii_type, pii in piis.items():
+        found = _find_token_run(token_strs, pii)
+        if found is None:
+            continue
+        start, length, run = found
+        start += num_tokens - len(token_strs)
+        end = start + length
+        if start < 0 or end > num_tokens:
+            # The match falls (partly) outside the truncated model input, so
+            # there is no score to read for it.
+            continue
+        positions_values[pii_type] = (list(range(start, end)), run)
+    return positions_values
 
 
 def pii_records_from_positions(out: dict, token_losses, conversation, user_id: str) -> list[dict]:

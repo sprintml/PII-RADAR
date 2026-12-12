@@ -9,8 +9,6 @@ Gemma3 1B. Fine-tuned weights are a full ``model.state_dict()`` saved as
 
 from __future__ import annotations
 
-from typing import Type
-
 import torch
 from transformers import (
     AutoTokenizer,
@@ -24,7 +22,6 @@ model_to_llm_for_causal_cls = {
     "default_olmo2": Olmo2ForCausalLM,
     "default_gemma": Gemma3ForCausalLM,
 }
-model_to_tokenizer = {name: AutoTokenizer for name in model_to_llm_for_causal_cls}
 
 
 def model_dtype(training_args) -> torch.dtype:
@@ -54,10 +51,6 @@ def load_pretrained_weights(model, checkpoint_path: str | None) -> None:
     print(f"  Unexpected keys: {len(unexpected)}")
 
 
-# The source's private name, kept for ported callers.
-_load_pretrained_weights_if_any = load_pretrained_weights
-
-
 def load_model_and_tokenizer(model_args, training_args):
     """Load a text-only causal LM and its left-padding tokenizer.
 
@@ -75,8 +68,7 @@ def load_model_and_tokenizer(model_args, training_args):
     if getattr(training_args, "cache_dir", None):
         cache_kwargs["cache_dir"] = training_args.cache_dir
 
-    tokenizer_cls: Type = model_to_tokenizer[model_args.llm_name]
-    tokenizer = tokenizer_cls.from_pretrained(
+    tokenizer = AutoTokenizer.from_pretrained(
         model_args.model_name_or_path, padding_side="left", **cache_kwargs
     )
     if tokenizer.pad_token_id is None:
@@ -87,7 +79,7 @@ def load_model_and_tokenizer(model_args, training_args):
     # pad rows poison the other positions); eager attention does not.
     if model_args.llm_name == "default_gemma":
         model_kwargs["attn_implementation"] = "eager"
-    model_cls: Type = model_to_llm_for_causal_cls[model_args.llm_name]
+    model_cls = model_to_llm_for_causal_cls[model_args.llm_name]
     model = model_cls.from_pretrained(model_args.model_name_or_path, **model_kwargs)
     print(f"Initialized model from {model_args.model_name_or_path}.")
 
@@ -101,5 +93,4 @@ __all__ = [
     "load_pretrained_weights",
     "model_dtype",
     "model_to_llm_for_causal_cls",
-    "model_to_tokenizer",
 ]

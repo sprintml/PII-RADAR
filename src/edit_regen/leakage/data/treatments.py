@@ -21,12 +21,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from ..paths import PROFILES_PATH, SCRUBBED_ROOT
+from ..paths import SCRUBBED_ROOT
 
 CORPUS = "long_stories"
 # Unscrubbed stories: [{"user_id", "template", "text"}] (source: nemotron/rewritten/nemotron_english.json).
 SOURCE_STORIES = SCRUBBED_ROOT / "long_stories_english.json"
-# Story profiles, {user_id: profile}: paths.PROFILES_PATH (source: /storage4/scronion/profiles/nemotron.json).
 SPLIT_SEED = 123
 FLOOR_DOCS_PER_HALF = 100
 RANDOM_MIN_LEAKS = 200

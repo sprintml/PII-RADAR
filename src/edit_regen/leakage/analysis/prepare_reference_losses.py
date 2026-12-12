@@ -37,21 +37,17 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import yaml
 
-from ..paths import CONFIG_ROOT, INFORMIA_ROOT, RESULTS_ROOT
+from ..data.registry import load_dataset_configs
+from ..paths import DATASET_CONFIG_DIR, INFORMIA_ROOT, RESULTS_ROOT, resolve_repo_path
+from ..reference_split import reference_half
 
-# src/edit_regen/leakage/analysis/prepare_reference_losses.py -> repository root.
-REPO_ROOT = Path(__file__).resolve().parents[4]
-
-DATASET_CONFIG_DIR = CONFIG_ROOT / "datasets"
 DEFAULT_PARALLEL = 4
 DEFAULT_TARGET_COLUMN = "pii_losses"
 CONVERSATION_COLUMN = "conversation"
 USER_ID_COLUMN = "user_id"
 PII_TYPE_COLUMN = "pii_type"
 INDEX_COLUMNS = [USER_ID_COLUMN, PII_TYPE_COLUMN]
-REFERENCE_SPLIT_SEED = 42
 
 _REF_DIR_RE = re.compile(r"^(.+)_ref_?(\d+)$")
 _SKIP_CSV_SUBSTRINGS = ("paired",)
@@ -82,17 +78,6 @@ class RunResult:
     run: ReferenceRun
     rows: int | None
     skipped: bool = False
-
-
-def load_dataset_configs(config_dir: Path = DATASET_CONFIG_DIR) -> dict[str, dict[str, Any]]:
-    """Every dataset entry of the YAML registry, without constructing a dataset."""
-    configs: dict[str, dict[str, Any]] = {}
-    for yaml_file in sorted(config_dir.glob("*.yaml")):
-        with yaml_file.open("r") as handle:
-            data = yaml.safe_load(handle)
-        if isinstance(data, dict):
-            configs.update(data)
-    return configs
 
 
 def output_group_name(target_column: str) -> str:
@@ -240,19 +225,11 @@ def read_ref_data(csv_path: Path, target_column: str) -> pd.DataFrame:
     return frame.set_index(INDEX_COLUMNS).sort_index()
 
 
-def _resolve_metadata_path(metadata_path: str | Path) -> Path:
-    """A registry path as written (absolute or relative to the CWD), else under the repository root."""
-    path = Path(metadata_path)
-    if path.is_absolute() or path.exists():
-        return path
-    return REPO_ROOT / path
-
-
 def reference_user_ids(dataset_config: dict[str, Any], ref_indices: tuple[int, ...]) -> dict[int, set[str]]:
     """The users every reference model trained on: half of the config's sorted users, per its pair's shuffle."""
     users: set[str] = set()
     for metadata_path in dataset_config["metadata_paths"]:
-        resolved = _resolve_metadata_path(metadata_path)
+        resolved = resolve_repo_path(metadata_path)
         with resolved.open("r") as handle:
             metadata = json.load(handle)
         if not isinstance(metadata, list):
@@ -263,19 +240,7 @@ def reference_user_ids(dataset_config: dict[str, Any], ref_indices: tuple[int, .
     num_users = len(unique_users)
     if num_users == 0 or num_users % 2:
         raise ValueError(f"Reference splits need a nonzero, even number of users; got {num_users}.")
-
-    shuffled_by_pair: dict[int, list[str]] = {}
-    selected: dict[int, set[str]] = {}
-    for ref_idx in ref_indices:
-        pair_idx = ref_idx // 2
-        if pair_idx not in shuffled_by_pair:
-            order = np.arange(num_users)
-            np.random.RandomState(REFERENCE_SPLIT_SEED + pair_idx).shuffle(order)
-            shuffled_by_pair[pair_idx] = [unique_users[i] for i in order]
-        shuffled = shuffled_by_pair[pair_idx]
-        half = num_users // 2
-        selected[ref_idx] = set(shuffled[:half] if ref_idx % 2 == 0 else shuffled[half:])
-    return selected
+    return {ref_idx: set(reference_half(unique_users, ref_idx)) for ref_idx in ref_indices}
 
 
 def build_in_out_mask(user_id: str, ref_indices: tuple[int, ...], members: dict[int, set[str]]) -> np.ndarray:

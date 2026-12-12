@@ -26,20 +26,16 @@ import json
 import os
 from dataclasses import asdict, dataclass, field, fields
 from functools import cache
-from pathlib import Path
 from typing import Any, Optional
 
 import transformers
 import yaml
 
-from src.edit_regen.leakage.paths import CONFIG_ROOT
+from src.edit_regen.leakage.paths import MODEL_CONFIG_DIR, REPO_ROOT
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
-MODEL_CONFIG_DIR = CONFIG_ROOT / "models"
 SECTIONS = ("model_args", "data_args", "training_args")
 
-_MODEL_MAX_LENGTH_SENTINEL = 1_000_000
-_DEFAULT_MODEL_MAX_LENGTH = 4096
+DEFAULT_MODEL_MAX_LENGTH = 4096
 
 
 @dataclass
@@ -89,7 +85,7 @@ class TextDataArguments:
 @dataclass
 class TextTrainingArguments(transformers.TrainingArguments):
     model_max_length: int = field(
-        default=_DEFAULT_MODEL_MAX_LENGTH,
+        default=DEFAULT_MODEL_MAX_LENGTH,
         metadata={"help": "Token cap per document (also capped by the model)."},
     )
     cache_dir: Optional[str] = field(default=None)
@@ -138,13 +134,13 @@ _DATACLASS_OF_SECTION = {
 def available_methods() -> list[str]:
     """Method names, i.e. the YAML files under config/leakage/models."""
     return sorted(
-        path.stem for path in (REPOSITORY_ROOT / MODEL_CONFIG_DIR).glob("*.yaml")
+        path.stem for path in (REPO_ROOT / MODEL_CONFIG_DIR).glob("*.yaml")
     )
 
 
 @cache
 def _load_method_config(method: str) -> dict:
-    path = REPOSITORY_ROOT / MODEL_CONFIG_DIR / f"{method}.yaml"
+    path = REPO_ROOT / MODEL_CONFIG_DIR / f"{method}.yaml"
     if not path.is_file():
         raise KeyError(
             f"Unknown method {method!r}: no {MODEL_CONFIG_DIR / (method + '.yaml')}. "
@@ -152,11 +148,6 @@ def _load_method_config(method: str) -> dict:
         )
     with path.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle) or {}
-
-
-def load_method_config(method: str) -> dict:
-    """The raw YAML of one method (a copy, safe to modify)."""
-    return copy.deepcopy(_load_method_config(method))
 
 
 def _merge(parent: dict, child: dict) -> dict:
@@ -280,72 +271,14 @@ def save_args(model_args, data_args, training_args, general=None) -> None:
         handle.write(json.dumps(saved_config, indent=4, default=str))
 
 
-# --------------------------------------------------------------------------- #
-# Sequence length
-# --------------------------------------------------------------------------- #
-
-
-def _coerce_max_length(value: Optional[Any]) -> Optional[int]:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        length = int(value)
-    except (TypeError, ValueError):
-        return None
-    if length <= 0 or length >= _MODEL_MAX_LENGTH_SENTINEL:
-        return None
-    return length
-
-
-def infer_model_max_length(
-    model: Any,
-    tokenizer: Optional[Any] = None,
-    requested_length: Optional[int] = None,
-    fallback_length: int = _DEFAULT_MODEL_MAX_LENGTH,
-    default_requested_length: Optional[int] = None,
-) -> int:
-    """The requested length, capped by the model's and tokenizer's limits."""
-    config = getattr(model, "config", None)
-    if config is None:
-        config = getattr(getattr(model, "module", None), "config", None)
-
-    candidates = []
-    if config is not None:
-        for key in ("max_position_embeddings", "n_positions", "seq_length", "n_ctx"):
-            value = _coerce_max_length(getattr(config, key, None))
-            if value is not None:
-                candidates.append(value)
-
-    if tokenizer is not None:
-        token_limit = _coerce_max_length(tokenizer.model_max_length)
-        if token_limit is not None:
-            candidates.append(token_limit)
-
-    inferred_max_length = min(candidates) if candidates else None
-    explicit = _coerce_max_length(requested_length)
-    if default_requested_length is not None and explicit == default_requested_length:
-        explicit = None
-    if explicit is None:
-        resolved = inferred_max_length
-    else:
-        resolved = explicit
-        if inferred_max_length is not None and explicit > inferred_max_length:
-            resolved = inferred_max_length
-    if resolved is None:
-        resolved = fallback_length
-    return resolved
-
-
 __all__ = [
+    "DEFAULT_MODEL_MAX_LENGTH",
     "GeneralArgs",
-    "MODEL_CONFIG_DIR",
     "TextDataArguments",
     "TextModelArguments",
     "TextTrainingArguments",
     "args_from_config",
     "available_methods",
-    "infer_model_max_length",
-    "load_method_config",
     "parse_args",
     "resolve_config",
     "save_args",

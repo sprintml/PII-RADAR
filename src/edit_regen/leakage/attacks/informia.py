@@ -32,8 +32,7 @@ multimodal_memorization's ``out/onion/informia``):
         --ckpt_paths outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
         --users_source <profiles.json>
 
-Ported from ``src/onion_scrub/informia_inference.py``; ``reference_indices``
-from ``scripts/eval_reference_pii_rmia_privasis.py``.
+Ported from ``src/onion_scrub/informia_inference.py``.
 """
 
 from __future__ import annotations
@@ -53,16 +52,19 @@ from torch.utils.data import DataLoader, Subset
 from tqdm.auto import tqdm
 
 from src.edit_regen.leakage.attacks.pii_tokens import (
-    all_pii_types,
+    SEARCHED_PII_TYPES,
     document_has_real_pii,
     filter_user_pii_types,
     find_pii_positions,
     pii_records_from_positions,
-    pii_text_collator,
     sample_text,
     split_credit_card,
 )
+from src.edit_regen.leakage.data.factory import get_dataset_and_collator
 from src.edit_regen.leakage.paths import INFORMIA_ROOT
+from src.edit_regen.leakage.reference_split import reference_indices
+from src.edit_regen.leakage.training.models import load_model_and_tokenizer
+from src.edit_regen.leakage.training.text_config import args_from_config
 from src.edit_regen.runtime.environment import model_device, set_seed
 
 # Sequence length cap for scoring, independent of the training config's.
@@ -72,6 +74,9 @@ INFERENCE_MAX_LENGTH = 4096
 # so chunking only bounds the fp32 (chunk, V) temporaries: unchunked, a
 # 4096-token document with gemma's 262k vocabulary needs ~45 GB for 4 models.
 SCORE_CHUNK_TOKENS = 512
+
+# The collator's label for unsupervised (padding) positions.
+IGNORE_INDEX = -100
 
 CSV_COLUMNS = (
     "user_id",
@@ -83,20 +88,6 @@ CSV_COLUMNS = (
     "positions",
     "all_token_losses",
 )
-
-
-def validate_num_refs(num_refs: int) -> None:
-    if num_refs < 4 or num_refs % 2:
-        raise ValueError(f"--num-refs must be an even integer of at least 4; got {num_refs}.")
-
-
-def reference_indices(ref_idx: int, num_refs: int) -> list[int]:
-    """Return all reference IDs outside ``ref_idx``'s adjacent pair."""
-    validate_num_refs(num_refs)
-    if not 0 <= ref_idx < num_refs:
-        raise IndexError(f"Reference index {ref_idx} is outside [0, {num_refs}).")
-    pair_start = (ref_idx // 2) * 2
-    return [i for i in range(num_refs) if i not in (pair_start, pair_start + 1)]
 
 
 def compute_per_token_informia(
@@ -171,21 +162,6 @@ def _to_device(batch: Mapping, device) -> dict:
     }
 
 
-def _to_model_inputs(sample: Mapping):
-    input_ids = sample.get("batch_input_ids")
-    if input_ids is None:
-        input_ids = sample["input_ids"]
-    labels = sample.get("batch_labels")
-    if labels is None:
-        labels = sample["labels"]
-    attention_mask = sample.get("batch_attention_mask")
-    if attention_mask is None:
-        attention_mask = sample.get("attention_mask")
-    if attention_mask is None:
-        attention_mask = torch.ones_like(input_ids, dtype=torch.long)
-    return input_ids, labels, attention_mask
-
-
 def _empty_record(user_id: str, text: str, all_token_losses: list[float]) -> dict:
     return {
         "user_id": user_id,
@@ -199,17 +175,57 @@ def _empty_record(user_id: str, text: str, all_token_losses: list[float]) -> dic
     }
 
 
+def _score_batch(
+    ref_models: list, collator, items: list[dict], targets_refs: list[list[int]], device
+) -> tuple[int, list[tuple[list, list]]]:
+    """Negated per-token InfoRMIA scores of a batch, with each model as the target in turn.
+
+    Returns the number of scored positions per row (the padded length minus one)
+    and, per target, the full ``(rows, positions)`` score matrix and each row's
+    supervised scores.
+    """
+    sample = _to_device(collator(items), device)
+    input_ids, labels = sample["input_ids"], sample["labels"]
+    attention_mask = sample.get("attention_mask")
+    if attention_mask is None:
+        attention_mask = torch.ones_like(input_ids, dtype=torch.long)
+
+    with torch.no_grad():
+        shift_labels = labels[:, 1:]
+        valid = shift_labels.ne(IGNORE_INDEX)
+        flat_labels = shift_labels[valid]
+
+        logits = [
+            _supervised_logits(model, input_ids, attention_mask, valid) for model in ref_models
+        ]
+        per_target_scores = []
+        for flat_scores in _informia_scores(logits, targets_refs, flat_labels):
+            # Negate: saved values follow the loss convention (lower = member).
+            token_scores = torch.zeros(
+                shift_labels.shape, dtype=flat_scores.dtype, device=flat_scores.device
+            )
+            token_scores[valid] = -flat_scores
+            per_target_scores.append(
+                (
+                    token_scores.cpu().tolist(),
+                    [
+                        token_scores[i][valid[i]].cpu().tolist()
+                        for i in range(token_scores.size(0))
+                    ],
+                )
+            )
+    return shift_labels.size(1), per_target_scores
+
+
 def run_informia_on_dataset(
     dataset,
     collator,
     ref_models: list,
     device,
     users: dict,
-    pii_types: dict,
+    pii_types,
     batch_size: int = 1,
     dataloader_num_workers: int = 1,
-    ignore_index: int = -100,
-    pii_collator=None,
     split_credit_card: bool = True,
 ) -> list[list[dict]]:
     """Run InfoRMIA on one dataset with every ref model as the target in turn.
@@ -223,11 +239,9 @@ def run_informia_on_dataset(
     empty_pii_records = [[] for _ in range(num_models)]
     user_pii_cache = {}
 
-    if pii_collator is None:
-        tokenizer = getattr(collator, "tokenizer", None)
-        if tokenizer is None:
-            raise TypeError("collator must expose a tokenizer for PII extraction")
-        pii_collator = pii_text_collator(tokenizer)
+    tokenizer = getattr(collator, "tokenizer", None)
+    if tokenizer is None:
+        raise TypeError("collator must expose a tokenizer for PII extraction")
 
     dataloader = DataLoader(
         dataset,
@@ -241,8 +255,7 @@ def run_informia_on_dataset(
     for batch in tqdm(dataloader):
         # Documents without any of their user's real PII values can never
         # yield a PII record; skip their forward pass.
-        keep_items = []
-        keep_pii_types = []
+        scorable = []
         for item in batch:
             user_id = item.get("user_id", "not defined")
             text = sample_text(item)
@@ -250,66 +263,32 @@ def run_informia_on_dataset(
                 user_pii_cache[user_id] = filter_user_pii_types(users.get(user_id), pii_types)
             user_pii_types = user_pii_cache[user_id]
             if user_pii_types and document_has_real_pii(
-                text, user_id, users, user_pii_types, split_credit_card
+                text, users[user_id], user_pii_types, split_credit_card
             ):
-                keep_items.append(item)
-                keep_pii_types.append(user_pii_types)
+                scorable.append((item, user_id, text, user_pii_types))
             else:
                 for records in empty_pii_records:
                     records.append(_empty_record(user_id, text, []))
 
-        if not keep_items:
+        if not scorable:
             continue
 
-        sample = _to_device(collator(keep_items), device)
-        input_ids, labels, attention_mask = _to_model_inputs(sample)
-
-        with torch.no_grad():
-            shift_labels = labels[:, 1:]
-            valid = shift_labels.ne(ignore_index)
-            flat_labels = shift_labels[valid]
-
-            logits = [
-                _supervised_logits(model, input_ids, attention_mask, valid) for model in ref_models
-            ]
-            per_target_scores = []
-            for flat_scores in _informia_scores(logits, targets_refs, flat_labels):
-                # Negate: saved values follow the loss convention (lower = member).
-                token_scores = torch.zeros(
-                    shift_labels.shape, dtype=flat_scores.dtype, device=flat_scores.device
-                )
-                token_scores[valid] = -flat_scores
-                per_target_scores.append(
-                    (
-                        token_scores.cpu().tolist(),
-                        [
-                            token_scores[i][valid[i]].cpu().tolist()
-                            for i in range(token_scores.size(0))
-                        ],
-                    )
-                )
-            del logits
-
-        for i, item in enumerate(keep_items):
-            user_id = item.get("user_id", "not defined")
-            text = sample_text(item)
+        num_tokens, per_target_scores = _score_batch(
+            ref_models, collator, [item for item, *_ in scorable], targets_refs, device
+        )
+        for i, (_, user_id, text, user_pii_types) in enumerate(scorable):
             # The PII search is CPU-bound and identical for every target (only
             # the scores differ), so run it once per document.
             positions = find_pii_positions(
-                shift_labels.size(1),
+                num_tokens,
                 text,
-                user_id,
-                users,
-                keep_pii_types[i],
-                pii_collator,
+                users[user_id],
+                user_pii_types,
+                tokenizer,
                 split_credit_card=split_credit_card,
             )
             for target_idx, (token_scores_list, supervised_lists) in enumerate(per_target_scores):
-                pii_records = (
-                    pii_records_from_positions(positions, token_scores_list[i], text, user_id)
-                    if positions is not None
-                    else []
-                )
+                pii_records = pii_records_from_positions(positions, token_scores_list[i], text, user_id)
                 for record in pii_records:
                     record["all_token_losses"] = supervised_lists[i]
                 if pii_records:
@@ -338,10 +317,7 @@ def prepare_model_for_inference(model):
 
 def build_inference_dataset(data_args, tokenizer, dataset_name: str):
     """The (dataset, collator) pair of one registered dataset, capped at INFERENCE_MAX_LENGTH."""
-    from src.edit_regen.leakage.data import get_dataset_and_collator
-
     infer_data_args = copy.copy(data_args)
-    infer_data_args.is_test = False
     infer_data_args.tasks = dataset_name
     return get_dataset_and_collator(
         data_args=infer_data_args,
@@ -376,7 +352,7 @@ def run_informia_inference(
         f"(CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '<unset>')})"
     )
     ref_models = [prepare_model_for_inference(model) for model in ref_models]
-    pii_types = all_pii_types()
+    pii_types = SEARCHED_PII_TYPES
 
     all_results = {}
     for dataset_name in inference_tasks:
@@ -477,6 +453,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def load_reference_models(method: str, model_name: str, ckpt_paths, device):
+    """The fine-tuned model of every checkpoint on ``device``, the tokenizer and data args of the config."""
+    ref_models = []
+    tokenizer = data_args = None
+    for ckpt_path in ckpt_paths:
+        model_args, data_args, training_args = args_from_config(method, model_name)
+        model_args.pretrained_ckpt_path = str(ckpt_path)
+        model, tokenizer = load_model_and_tokenizer(model_args, training_args)
+        ref_models.append(model.to(device))
+    return ref_models, tokenizer, data_args
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     inference_tasks = [name.strip() for name in args.dataset_names.split(",") if name.strip()]
@@ -493,19 +481,11 @@ def main(argv=None) -> None:
     # Fail before loading any weights if the ref count cannot be paired.
     reference_indices(0, len(args.ckpt_paths))
 
-    from src.edit_regen.leakage.training.models import load_model_and_tokenizer
-    from src.edit_regen.leakage.training.text_config import args_from_config
-
     set_seed(args.seed)
     device = model_device()
-    ref_models = []
-    tokenizer = data_args = None
-    for ckpt_path in args.ckpt_paths:
-        model_args, data_args, training_args = args_from_config(args.method, args.model_name)
-        model_args.pretrained_ckpt_path = str(ckpt_path)
-        model, tokenizer = load_model_and_tokenizer(model_args, training_args)
-        ref_models.append(model.to(device))
-
+    ref_models, tokenizer, data_args = load_reference_models(
+        args.method, args.model_name, args.ckpt_paths, device
+    )
     with open(args.users_source, encoding="utf-8") as handle:
         users = json.load(handle)
 

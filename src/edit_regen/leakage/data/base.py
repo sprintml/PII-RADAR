@@ -2,7 +2,7 @@
 
 Ported from ``src/onion_scrub/data/base.py``. ``args`` is any data-arguments
 object; the datasets only read ``reference_idx`` / ``num_reference`` from it
-(see :class:`~src.edit_regen.leakage.data.text_document.MSpRInTReferenceMixin`),
+(see :class:`~src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset`),
 so the source's MOKA ``DataArguments`` is not needed.
 """
 

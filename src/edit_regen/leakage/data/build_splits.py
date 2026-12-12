@@ -28,10 +28,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..paths import SCRUBBED_ROOT, SPLITS_ROOT
+from ..paths import PROFILES_PATH, SCRUBBED_ROOT, SPLITS_ROOT
 from .splits import (
     FLOOR_MANIFEST,
     HALVES,
+    MASK,
     SPLIT_FILES,
     Halves,
     build_original_split,
@@ -49,7 +50,6 @@ from .splits import (
 from .treatments import (
     FLOOR_DOCS_PER_HALF,
     GROUPS,
-    PROFILES_PATH,
     RANDOM_MIN_LEAKS,
     SOURCE_STORIES,
     SPLIT_SEED,
@@ -103,52 +103,61 @@ class Builder:
 
     def build(self, treatment: Treatment) -> tuple[Halves, dict[str, Any]]:
         """``(halves, side files)``: the split and ``{file name: JSON}`` to write beside it."""
-        if treatment.kind == "original":
-            halves = build_original_split(self.stories, self.args.seed)
-            return halves, {}
-        if treatment.kind == "scrubbed":
-            source = self.scrubbed_root / treatment.source
-            floor = self.floor() if treatment.floor else None
-            halves, stats = build_scrubbed_split(read_records(source), self.original, floor=floor)
-            files: dict[str, Any] = {
-                "split_stats.json": {
-                    "source": str(source),
-                    "original_split_dir": str(self.splits_root / "scenario0"),
-                    "pii_floor": FLOOR_MANIFEST if floor else None,
-                    **stats,
-                }
+        recipes = {
+            "original": self._build_original,
+            "scrubbed": self._build_scrubbed,
+            "masked": self._build_masked,
+            "random": self._build_random,
+        }
+        if treatment.kind not in recipes:
+            raise ValueError(f"Unknown treatment kind {treatment.kind!r}")
+        return recipes[treatment.kind](treatment)
+
+    def _build_original(self, treatment: Treatment) -> tuple[Halves, dict[str, Any]]:
+        return build_original_split(self.stories, self.args.seed), {}
+
+    def _build_scrubbed(self, treatment: Treatment) -> tuple[Halves, dict[str, Any]]:
+        source = self.scrubbed_root / treatment.source
+        floor = self.floor() if treatment.floor else None
+        halves, stats = build_scrubbed_split(read_records(source), self.original, floor=floor)
+        files: dict[str, Any] = {
+            "split_stats.json": {
+                "source": str(source),
+                "original_split_dir": str(self.splits_root / "scenario0"),
+                "pii_floor": FLOOR_MANIFEST if floor else None,
+                **stats,
             }
-            if floor:
-                files[FLOOR_MANIFEST] = floor
-            return halves, files
-        if treatment.kind == "masked":
-            halves, stats = mask_from_rewritten(
-                self.original, self.split(treatment.base), self.profiles
-            )
-            files = {
-                "masking_stats.json": {
-                    "original_dir": str(self.splits_root / "scenario0"),
-                    "rewritten_dir": str(self.splits_root / treatment.base),
-                    "mask": "[MASKED]",
-                    "stats": stats,
-                }
+        }
+        if floor:
+            files[FLOOR_MANIFEST] = floor
+        return halves, files
+
+    def _build_masked(self, treatment: Treatment) -> tuple[Halves, dict[str, Any]]:
+        halves, stats = mask_from_rewritten(self.original, self.split(treatment.base), self.profiles)
+        files: dict[str, Any] = {
+            "masking_stats.json": {
+                "original_dir": str(self.splits_root / "scenario0"),
+                "rewritten_dir": str(self.splits_root / treatment.base),
+                "mask": MASK,
+                "stats": stats,
             }
-            # The rewritten base's floor documents are original, hence unmasked here: same manifest.
-            if TREATMENTS_BY_NAME[treatment.base].floor:
-                files[FLOOR_MANIFEST] = self.floor()
-            return halves, files
-        if treatment.kind == "random":
-            templates = {story["user_id"]: story["template"] for story in self.stories}
-            halves, report = build_random_split(
-                self.split(treatment.base),
-                templates,
-                self.profiles,
-                min_leaks=self.args.min_leaks,
-                seed=self.args.seed,
-            )
-            return halves, {"random_stats.json": {"reference_dir": str(self.splits_root / treatment.base),
-                                                  "real_docs_reference_to_random": report}}  # fmt: skip
-        raise ValueError(f"Unknown treatment kind {treatment.kind!r}")
+        }
+        # The rewritten base's floor documents are original, hence unmasked here: same manifest.
+        if TREATMENTS_BY_NAME[treatment.base].floor:
+            files[FLOOR_MANIFEST] = self.floor()
+        return halves, files
+
+    def _build_random(self, treatment: Treatment) -> tuple[Halves, dict[str, Any]]:
+        templates = {story["user_id"]: story["template"] for story in self.stories}
+        halves, report = build_random_split(
+            self.split(treatment.base),
+            templates,
+            self.profiles,
+            min_leaks=self.args.min_leaks,
+            seed=self.args.seed,
+        )
+        return halves, {"random_stats.json": {"reference_dir": str(self.splits_root / treatment.base),
+                                              "real_docs_reference_to_random": report}}  # fmt: skip
 
     def run(self, treatment: Treatment) -> bool:
         halves, files = self.build(treatment)

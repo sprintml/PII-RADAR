@@ -31,29 +31,34 @@ from __future__ import annotations
 import argparse
 import multiprocessing as mp
 import os
-import pickle
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yaml
 from tqdm import tqdm
 
-from ..paths import CONFIG_ROOT, RESULTS_ROOT
+from ..paths import DATASET_CONFIG_DIR, RESULTS_ROOT
+from ..reference_split import reference_indices, validate_num_refs
 from .metrics import METRICS, score_attack
+from .reference_pickles import (
+    DEFAULT_BASELINE_STRATEGY,
+    PII_KEY_COLUMNS,
+    PII_TYPES,
+    REFERENCE_GROUP,
+    discover_model_strategies,
+    index_strategy_dirs,
+    load_configured_strategies,
+    load_frame,
+    load_strategy_keys,
+    pickle_paths,
+    resolve_model_dirs,
+    strategy_stem,
+)
 
-PII_TYPES = ["credit_card|number", "email", "name", "phone_number", "public_ipv4"]
-PII_KEY_COLUMNS = ("user_id", "pii_type")
-MEMBER_SUFFIX = "_members"
-NON_MEMBER_SUFFIX = "_non_members"
-REFERENCE_GROUP = "reference_pii_losses"
-DATASET_CONFIG_DIR = CONFIG_ROOT / "datasets"
 # The source pipeline's output prefix; the visualization's recipes name the CSVs by it.
 OUTPUT_PREFIX = "privasis"
-LEGACY_STRATEGY_PREFIX = "privasis_"
-DEFAULT_BASELINE_STRATEGY = "long_stories_scenario0"
 # TPR@5%FPR only resolves a real ROC point once 5% of the negatives is at least
 # one row; below that np.interp extrapolates from the (0, tpr) corner instead.
 DEFAULT_MIN_CLASS_COUNT = 20
@@ -113,70 +118,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def validate_num_refs(num_refs: int) -> None:
-    if num_refs < 4 or num_refs % 2:
-        raise ValueError(f"--num-refs must be an even integer of at least 4; got {num_refs}.")
-
-
-def reference_indices(ref_idx: int, num_refs: int) -> list[int]:
-    """Every reference outside ``ref_idx``'s adjacent pair."""
-    validate_num_refs(num_refs)
-    if not 0 <= ref_idx < num_refs:
-        raise IndexError(f"Reference index {ref_idx} is outside [0, {num_refs}).")
-    pair_start = (ref_idx // 2) * 2
-    return [i for i in range(num_refs) if i not in (pair_start, pair_start + 1)]
-
-
-def load_configured_strategies(config_dir: Path) -> list[str]:
-    """Strategies the registry declares as both ``<strategy>_members`` and ``<strategy>_non_members``."""
-    order: list[str] = []
-    members: set[str] = set()
-    non_members: set[str] = set()
-    config_paths = sorted(config_dir.glob("*.yaml"))
-    if not config_paths:
-        raise FileNotFoundError(f"No dataset configs in {config_dir}.")
-    for config_path in config_paths:
-        with config_path.open("r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
-        for name in data if isinstance(data, dict) else ():
-            if not isinstance(name, str):
-                continue
-            if name.endswith(NON_MEMBER_SUFFIX):
-                base, side = name[: -len(NON_MEMBER_SUFFIX)], non_members
-            elif name.endswith(MEMBER_SUFFIX):
-                base, side = name[: -len(MEMBER_SUFFIX)], members
-            else:
-                continue
-            side.add(base)
-            if base not in order:
-                order.append(base)
-    paired = [strategy for strategy in order if strategy in members and strategy in non_members]
-    if not paired:
-        raise ValueError(f"No member/non-member strategy pairs in {config_dir}.")
-    return paired
-
-
-def _pickle_paths(model_dir: Path, strategy: str) -> tuple[Path, Path]:
-    return model_dir / f"{strategy}{MEMBER_SUFFIX}.pkl", model_dir / f"{strategy}{NON_MEMBER_SUFFIX}.pkl"
-
-
 def build_scenarios(model_dir: Path, strategies: Sequence[str]) -> list[Scenario]:
     """One self-attack per strategy from its member/non-member pickle pair."""
     scenarios = []
     for strategy in strategies:
-        members_path, non_members_path = _pickle_paths(model_dir, strategy)
+        members_path, non_members_path = pickle_paths(model_dir, strategy)
         if not members_path.is_file() or not non_members_path.is_file():
             raise FileNotFoundError(f"Missing {members_path.name} or {non_members_path.name} in {model_dir}.")
         scenarios.append(Scenario(strategy, strategy, members_path, non_members_path))
     return scenarios
-
-
-def load_frame(path: Path) -> pd.DataFrame:
-    with path.open("rb") as handle:
-        frame = pickle.load(handle)
-    if not isinstance(frame, pd.DataFrame):
-        raise TypeError(f"Expected a pandas DataFrame in {path}; got {type(frame)}.")
-    return frame.reset_index()
 
 
 def load_scenario(scenario: Scenario) -> pd.DataFrame:
@@ -190,17 +140,6 @@ def load_scenario(scenario: Scenario) -> pd.DataFrame:
     if filtered.empty:
         raise ValueError(f"No {scenario.model} rows match the {len(scenario.key_filter)} missed PII of {scenario.dataset}.")
     return filtered
-
-
-def load_strategy_keys(members_path: Path, non_members_path: Path) -> frozenset[tuple[str, str]]:
-    """The ``(user_id, pii_type)`` keys of a strategy's pickles: exactly the PII its scrubber missed."""
-    keys: set[tuple[str, str]] = set()
-    for path in (members_path, non_members_path):
-        frame = load_frame(path)
-        if missing := set(PII_KEY_COLUMNS).difference(frame.columns):
-            raise ValueError(f"{path} lacks {sorted(missing)} to identify missed PII.")
-        keys.update(zip(*(frame[column] for column in PII_KEY_COLUMNS)))
-    return frozenset(keys)
 
 
 def prepare_arrays(data: pd.DataFrame, num_refs: int, scenario: Scenario) -> tuple[np.ndarray, np.ndarray]:
@@ -235,6 +174,71 @@ def target_scores(loss_sums: np.ndarray, ref_idx: int, num_refs: int, score: str
     return probabilities[:, ref_idx] / probabilities[:, reference_indices(ref_idx, num_refs)].mean(axis=1)
 
 
+def _class_scores(
+    scores: np.ndarray, type_labels: np.ndarray, scenario: Scenario, pii_type: str, ref_idx: int, min_class_count: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """Member and non-member scores and labels of one PII type and target; None (and why) when a class is too small."""
+    if not len(scores):
+        print(f"No rows for PII type '{pii_type}' in {scenario.label}.")
+        return None
+    if np.unique(type_labels).size < 2:
+        print(
+            f"Skipping PII type '{pii_type}', ref {ref_idx}, scenario {scenario.label}: "
+            f"only one membership class present ({len(type_labels)} row(s))."
+        )
+        return None
+    member_scores, non_member_scores = scores[type_labels], scores[~type_labels]
+    member_labels, non_member_labels = type_labels[type_labels], type_labels[~type_labels]
+    member_count, non_member_count = len(member_scores), len(non_member_scores)
+    if min(member_count, non_member_count) < min_class_count:
+        print(
+            f"Skipping PII type '{pii_type}', ref {ref_idx}, scenario {scenario.label}: "
+            f"{member_count} member(s) and {non_member_count} non-member(s) are below "
+            f"--min-class-count={min_class_count}."
+        )
+        return None
+    return member_scores, non_member_scores, member_labels, non_member_labels
+
+
+def _bootstrap_rows(
+    scenario: Scenario,
+    pii_type: str,
+    ref_idx: int,
+    classes: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    *,
+    metric: str,
+    num_bootstraps: int,
+    sample_fraction: float,
+    seed: int,
+) -> list[dict[str, object]]:
+    """``num_bootstraps`` draws of ``sample_fraction`` of the members against every non-member."""
+    member_scores, non_member_scores, member_labels, non_member_labels = classes
+    member_count = len(member_scores)
+    rng = np.random.RandomState(seed)
+    sample_size = min(max(int(member_count * sample_fraction), 1), member_count)
+    rows: list[dict[str, object]] = []
+    for b_idx in range(num_bootstraps):
+        chosen = rng.permutation(member_count)[:sample_size]
+        metrics = score_attack(
+            np.concatenate([member_scores[chosen], non_member_scores]),
+            np.concatenate([member_labels[chosen], non_member_labels]),
+        )
+        rows.append(
+            {
+                "model": scenario.model,
+                "dataset": scenario.dataset,
+                "pii_type": pii_type,
+                "ref_idx": ref_idx,
+                "score": metrics[metric] * 100,
+                "AUC": metrics["AUC"] * 100,
+                "TPR@1%FPR": metrics["TPR@1%FPR"] * 100,
+                "TPR@5%FPR": metrics["TPR@5%FPR"] * 100,
+                "bootstrap_idx": b_idx,
+            }
+        )
+    return rows
+
+
 def evaluate_scenario(
     scenario: Scenario,
     num_refs: int,
@@ -255,79 +259,27 @@ def evaluate_scenario(
         ratios = target_scores(loss_sums, ref_idx, num_refs, score)
         for pii_type in PII_TYPES:
             mask = pii_values == pii_type
-            scores = ratios[mask]
-            type_labels = labels[mask, ref_idx]
-            if not len(scores):
-                print(f"No rows for PII type '{pii_type}' in {scenario.label}.")
+            classes = _class_scores(ratios[mask], labels[mask, ref_idx], scenario, pii_type, ref_idx, min_class_count)
+            if classes is None:
                 continue
-            if np.unique(type_labels).size < 2:
-                print(
-                    f"Skipping PII type '{pii_type}', ref {ref_idx}, scenario {scenario.label}: "
-                    f"only one membership class present ({len(type_labels)} row(s))."
+            results.extend(
+                _bootstrap_rows(
+                    scenario,
+                    pii_type,
+                    ref_idx,
+                    classes,
+                    metric=metric,
+                    num_bootstraps=num_bootstraps,
+                    sample_fraction=sample_fraction,
+                    seed=seed,
                 )
-                continue
-            member_scores, non_member_scores = scores[type_labels], scores[~type_labels]
-            member_labels, non_member_labels = type_labels[type_labels], type_labels[~type_labels]
-            member_count, non_member_count = len(member_scores), len(non_member_scores)
-            if min(member_count, non_member_count) < min_class_count:
-                print(
-                    f"Skipping PII type '{pii_type}', ref {ref_idx}, scenario {scenario.label}: "
-                    f"{member_count} member(s) and {non_member_count} non-member(s) are below "
-                    f"--min-class-count={min_class_count}."
-                )
-                continue
-
-            rng = np.random.RandomState(seed)
-            sample_size = min(max(int(member_count * sample_fraction), 1), member_count)
-            for b_idx in range(num_bootstraps):
-                chosen = rng.permutation(member_count)[:sample_size]
-                metrics = score_attack(
-                    np.concatenate([member_scores[chosen], non_member_scores]),
-                    np.concatenate([member_labels[chosen], non_member_labels]),
-                )
-                results.append(
-                    {
-                        "model": scenario.model,
-                        "dataset": scenario.dataset,
-                        "pii_type": pii_type,
-                        "ref_idx": ref_idx,
-                        "score": metrics[metric] * 100,
-                        "AUC": metrics["AUC"] * 100,
-                        "TPR@1%FPR": metrics["TPR@1%FPR"] * 100,
-                        "TPR@5%FPR": metrics["TPR@5%FPR"] * 100,
-                        "bootstrap_idx": b_idx,
-                    }
-                )
+            )
     return results
 
 
 def evaluate_scenario_worker(args: tuple[Scenario, int, str, int, str]) -> list[dict[str, object]]:
     scenario, num_refs, metric, min_class_count, score = args
     return evaluate_scenario(scenario, num_refs, metric, min_class_count, score)
-
-
-def resolve_model_dirs(reference_root: Path, models: Sequence[str] | None) -> list[Path]:
-    if models:
-        model_dirs = [reference_root / model for model in models]
-        if missing := [str(path) for path in model_dirs if not path.is_dir()]:
-            raise FileNotFoundError(f"Missing model directories {missing}.")
-        return model_dirs
-    discovered = sorted(path for path in reference_root.iterdir() if path.is_dir())
-    if not discovered:
-        raise FileNotFoundError(f"No model directories found under {reference_root}.")
-    return discovered
-
-
-def discover_model_strategies(model_dir: Path, config_strategies: set[str]) -> list[str]:
-    """Configured strategies with both pickles in ``model_dir``."""
-    members = {path.stem.removesuffix(MEMBER_SUFFIX) for path in model_dir.glob(f"*{MEMBER_SUFFIX}.pkl")}
-    non_members = {path.stem.removesuffix(NON_MEMBER_SUFFIX) for path in model_dir.glob(f"*{NON_MEMBER_SUFFIX}.pkl")}
-    return sorted(members & non_members & config_strategies)
-
-
-def strategy_stem(strategy: str) -> str:
-    """A strategy without the source's ``privasis_`` prefix, as the transfer CSV's name spells its baseline."""
-    return strategy.removeprefix(LEGACY_STRATEGY_PREFIX)
 
 
 def pick_strategies(config_strategies: Sequence[str], requested: Sequence[str] | None) -> list[str]:
@@ -337,19 +289,6 @@ def pick_strategies(config_strategies: Sequence[str], requested: Sequence[str] |
     if missing := [item for item in requested if item not in config_strategies]:
         raise ValueError(f"Requested strategies are not in the dataset registry: {', '.join(missing)}")
     return requested
-
-
-def index_strategy_dirs(model_dirs: Sequence[Path], config_strategies: set[str]) -> dict[str, Path]:
-    """The model directory holding each strategy's pickles, preferring the one named after the strategy."""
-    candidates: dict[str, list[Path]] = {}
-    for model_dir in model_dirs:
-        for strategy in discover_model_strategies(model_dir, config_strategies):
-            candidates.setdefault(strategy, []).append(model_dir)
-    resolved = {}
-    for strategy, dirs in candidates.items():
-        preferred = [d for d in dirs if d.name.endswith(strategy_stem(strategy))]
-        resolved[strategy] = (preferred or sorted(dirs))[0]
-    return resolved
 
 
 def build_fn_scenarios(
@@ -370,7 +309,7 @@ def build_fn_scenarios(
         if baseline_dir is None:
             print(f"  [SKIP] No '{baseline_strategy}' pickles under {reference_root}; skipping the transfer analysis.")
             return []
-    baseline_members, baseline_non_members = _pickle_paths(baseline_dir, baseline_strategy)
+    baseline_members, baseline_non_members = pickle_paths(baseline_dir, baseline_strategy)
     for path in (baseline_members, baseline_non_members):
         if not path.is_file():
             raise FileNotFoundError(f"Missing baseline pickle {path}.")
@@ -390,7 +329,7 @@ def build_fn_scenarios(
     scenarios = []
     for strategy in selected:
         strategy_dir = strategy_dirs[strategy]
-        keys = load_strategy_keys(*_pickle_paths(strategy_dir, strategy))
+        keys = load_strategy_keys(*pickle_paths(strategy_dir, strategy))
         print(f"  {strategy}: {len(keys)} missed PII (from {strategy_dir.name})")
         scenarios.append(Scenario(baseline_strategy, strategy, baseline_members, baseline_non_members, keys))
     return scenarios

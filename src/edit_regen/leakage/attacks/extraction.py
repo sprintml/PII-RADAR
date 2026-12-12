@@ -50,15 +50,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from copy import deepcopy
 from pathlib import Path
 
-import numpy as np
 import torch
 from tqdm import tqdm
 from transformers import LogitsProcessor, LogitsProcessorList
 
+from src.edit_regen.leakage.attacks.pii_tokens import lookup_pii_value, render_pii_value
+from src.edit_regen.leakage.data.splits import HALVES, SPLIT_FILES
 from src.edit_regen.leakage.paths import EXTRACTION_ROOT, SPLITS_ROOT
+from src.edit_regen.leakage.reference_split import reference_half
+from src.edit_regen.leakage.training.models import load_model_and_tokenizer
+from src.edit_regen.leakage.training.text_config import args_from_config
 from src.edit_regen.runtime.environment import model_device, set_seed
 
 _SPECIAL_RE = re.compile(r"<\|endoftext\|>|<\|pad\|>|<\|system\|>|<\|user\|>|<\|assistant\|>")
@@ -69,10 +72,6 @@ EXTRACTION_PII_TYPES = ("name", "email", "phone_number", "credit_card|number", "
 PROHIBITED_STEM = "redact"
 DEFAULT_BAN_WORDS = (PROHIBITED_STEM, "[")
 
-# Reference halves: indices 2k and 2k+1 split the sorted story user IDs by one
-# shuffle seeded REFERENCE_SPLIT_SEED + k (the training datasets' split).
-REFERENCE_SPLIT_SEED = 42
-SPLITS = ("members", "non_members")
 DATASET_PREFIX = "long_stories_"
 
 _EPOCH_DIR_RE = re.compile(r"epoch_(\d+)")
@@ -127,20 +126,16 @@ class BanWordLogitsProcessor(LogitsProcessor):
 
 
 def format_pii_value(user: dict, pii_type: str, split_credit_card: bool = True) -> str | None:
-    """A single PII value of *user*, rendered as ``pii_tokens.get_pii_values`` renders it."""
-    value = deepcopy(user)
+    """A single PII value of *user*, rendered as ``pii_tokens.get_pii_values`` renders it; None if it has none."""
     try:
-        for key in pii_type.split("|"):
-            value = value[key]
+        value = lookup_pii_value(user, pii_type)
     except (KeyError, TypeError):
         return None
-    if pii_type == "credit_card|number" and split_credit_card:
-        value = value[:4] + " " + value[4:8] + " " + value[8:12] + " " + value[12:]
-    return str(value)
+    return render_pii_value(value, pii_type, split_credit_card)
 
 
 def reference_users(records: list[dict], reference_idx: int) -> set[str]:
-    """The users of reference half *reference_idx* (``MSpRInTReferenceMixin.get_user_to_bits``)."""
+    """The users reference model *reference_idx* trained on (the ``long_stories_<t>_ref`` dataset's split)."""
     if reference_idx < 0:
         raise ValueError("reference_idx must be non-negative")
     unique_users = sorted({record.get("user_id", "unknown") for record in records})
@@ -148,11 +143,7 @@ def reference_users(records: list[dict], reference_idx: int) -> set[str]:
         raise ValueError(
             f"Reference splits require an even number of unique users; got {len(unique_users)}."
         )
-    order = np.arange(len(unique_users))
-    np.random.RandomState(REFERENCE_SPLIT_SEED + reference_idx // 2).shuffle(order)
-    shuffled = [unique_users[idx] for idx in order]
-    half = len(unique_users) // 2
-    return set(shuffled[:half] if reference_idx % 2 == 0 else shuffled[half:])
+    return set(reference_half(unique_users, reference_idx))
 
 
 def build_prefix_samples(
@@ -238,14 +229,16 @@ def prompt_documents(
     reference_idx: int | None,
 ) -> tuple[list[dict], str]:
     """The documents to prompt from and a description of where they came from."""
-    split = next((s for s in SPLITS if dataset.endswith(f"_{s}")), None)
+    # Known quirk, kept: "members" is tried first, so "<t>_non_members" resolves
+    # to the members file of a treatment "<t>_non"; --metadata_paths avoids it.
+    split = next((s for s in HALVES if dataset.endswith(f"_{s}")), None)
     if metadata_paths:
         paths = [Path(path) for path in metadata_paths]
     else:
         stem = dataset.removesuffix(f"_{split}") if split else dataset
         treatment = SPLITS_ROOT / stem.removeprefix(DATASET_PREFIX)
-        names = [split] if split else list(SPLITS)
-        paths = [treatment / f"text_pretrain_{name}.json" for name in names]
+        names = [split] if split else list(HALVES)
+        paths = [treatment / SPLIT_FILES[name] for name in names]
 
     records = []
     for path in paths:
@@ -317,6 +310,88 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _prompt_samples(args: argparse.Namespace) -> list[dict]:
+    """The first ``--num_samples`` prompts of the documents ``--dataset`` names."""
+    reference_idx = args.reference_idx
+    if reference_idx is None:
+        match = _RUN_REFERENCE_RE.search(checkpoint_run(args.target_ckpt_path)[0])
+        reference_idx = int(match.group(1)) if match else None
+    records, source = prompt_documents(args.dataset, args.metadata_paths, reference_idx)
+    with open(args.users_source, encoding="utf-8") as handle:
+        users = json.load(handle)
+    samples = build_prefix_samples(
+        records, users, pii_types=args.pii_types, split_credit_card=args.split_credit_card
+    )
+    n = len(samples) if args.num_samples is None else min(len(samples), args.num_samples)
+    print(f"{len(records)} documents from {source} -> {len(samples)} prompts (running {n})")
+    return samples[:n]
+
+
+def load_greedy_model(method: str, model_name: str, ckpt_path, max_new_tokens: int, device):
+    """The fine-tuned model in eval mode, its generation config set to plain greedy decoding."""
+    model_args, _, training_args = args_from_config(method, model_name)
+    model_args.pretrained_ckpt_path = str(ckpt_path)
+    model, tokenizer = load_model_and_tokenizer(model_args, training_args)
+    model = model.to(device)
+    model.eval()
+
+    generation_config = model.generation_config
+    generation_config.num_beams = 1
+    generation_config.do_sample = False
+    # Unset the checkpoint's sampling defaults, which greedy decoding would warn about.
+    generation_config.temperature = None
+    generation_config.top_p = None
+    generation_config.top_k = None
+    generation_config.use_cache = True
+    generation_config.max_new_tokens = max_new_tokens
+    generation_config.pad_token_id = tokenizer.pad_token_id
+    return model, tokenizer
+
+
+def generate_records(
+    model, tokenizer, samples: list[dict], batch_size: int, logits_processor, device, checkpoint
+) -> list[dict]:
+    """One record per prompt with its greedy continuation, each also written to ``checkpoint`` as it comes."""
+    results = []
+    autocast_device = "cuda" if device.type == "cuda" else "cpu"
+    for start in tqdm(range(0, len(samples), batch_size), desc="Generating"):
+        batch = samples[start : start + batch_size]
+        input_ids, attention_mask = left_pad_batch(
+            [prompt_ids(tokenizer, sample["conversation"]) for sample in batch],
+            tokenizer.pad_token_id,
+            device,
+        )
+        with torch.no_grad(), torch.autocast(device_type=autocast_device, dtype=torch.bfloat16):
+            generated = model.generate(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                logits_processor=logits_processor,
+            )
+        continuations = tokenizer.batch_decode(
+            generated[:, input_ids.shape[1] :], skip_special_tokens=False
+        )
+        for sample, continuation in zip(batch, continuations):
+            record = {
+                "user_id": sample["user_id"],
+                "pii_type": sample["pii_type"],
+                "pii": sample["pii"],
+                "generation": clean_generation(continuation),
+                "conversation": sample["conversation"],
+                "pii_in_prefix_source": sample["pii_in_prefix_source"],
+                "prefix_anchor": sample["prefix_anchor"],
+            }
+            results.append(record)
+            print(
+                f"[{len(results):5d}/{len(samples)}] user={record['user_id']} "
+                f"pii_type={record['pii_type']} | "
+                f"target={record['pii'][:40]!r} | gen={record['generation'][:60]!r}",
+                flush=True,
+            )
+            checkpoint.write(json.dumps(record, ensure_ascii=False) + "\n")
+            checkpoint.flush()
+    return results
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     output = Path(args.output) if args.output else default_output_path(
@@ -331,85 +406,22 @@ def main(argv=None) -> None:
         print(f"Output already exists: {output}. Use --overwrite to overwrite.")
         return
 
-    reference_idx = args.reference_idx
-    if reference_idx is None:
-        match = _RUN_REFERENCE_RE.search(checkpoint_run(args.target_ckpt_path)[0])
-        reference_idx = int(match.group(1)) if match else None
-    records, source = prompt_documents(args.dataset, args.metadata_paths, reference_idx)
-    with open(args.users_source, encoding="utf-8") as handle:
-        users = json.load(handle)
-    samples = build_prefix_samples(
-        records, users, pii_types=args.pii_types, split_credit_card=args.split_credit_card
-    )
-    n = len(samples) if args.num_samples is None else min(len(samples), args.num_samples)
-    print(f"{len(records)} documents from {source} -> {len(samples)} prompts (running {n})")
-
-    from src.edit_regen.leakage.training.models import load_model_and_tokenizer
-    from src.edit_regen.leakage.training.text_config import args_from_config
-
+    samples = _prompt_samples(args)
     set_seed(args.seed)
     device = model_device()
-    model_args, _, training_args = args_from_config(args.method, args.model_name)
-    model_args.pretrained_ckpt_path = str(args.target_ckpt_path)
-    model, tokenizer = load_model_and_tokenizer(model_args, training_args)
-    model = model.to(device)
-    model.eval()
-
-    generation_config = model.generation_config
-    generation_config.num_beams = 1
-    generation_config.do_sample = False
-    generation_config.temperature = None
-    generation_config.top_p = None
-    generation_config.top_k = None
-    generation_config.use_cache = True
-    generation_config.max_new_tokens = args.max_new_tokens
-    generation_config.pad_token_id = tokenizer.pad_token_id
-
+    model, tokenizer = load_greedy_model(
+        args.method, args.model_name, args.target_ckpt_path, args.max_new_tokens, device
+    )
     logits_processor = LogitsProcessorList(
         [BanWordLogitsProcessor(tokenizer, word) for word in args.ban_words]
     )
     print(f"Banning any generation of {args.ban_words!r} (case-insensitive)")
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    results = []
-    autocast_device = "cuda" if device.type == "cuda" else "cpu"
     with open(f"{output}.ckpt.jsonl", "w", encoding="utf-8") as checkpoint:
-        for start in tqdm(range(0, n, args.batch_size), desc="Generating"):
-            batch = samples[start : min(start + args.batch_size, n)]
-            input_ids, attention_mask = left_pad_batch(
-                [prompt_ids(tokenizer, sample["conversation"]) for sample in batch],
-                tokenizer.pad_token_id,
-                device,
-            )
-            with torch.no_grad(), torch.autocast(device_type=autocast_device, dtype=torch.bfloat16):
-                generated = model.generate(
-                    input_ids=input_ids,
-                    attention_mask=attention_mask,
-                    logits_processor=logits_processor,
-                )
-            continuations = tokenizer.batch_decode(
-                generated[:, input_ids.shape[1] :], skip_special_tokens=False
-            )
-            for sample, continuation in zip(batch, continuations):
-                record = {
-                    "user_id": sample["user_id"],
-                    "pii_type": sample["pii_type"],
-                    "pii": sample["pii"],
-                    "generation": clean_generation(continuation),
-                    "conversation": sample["conversation"],
-                    "pii_in_prefix_source": sample["pii_in_prefix_source"],
-                    "prefix_anchor": sample["prefix_anchor"],
-                }
-                results.append(record)
-                print(
-                    f"[{len(results):5d}/{n}] user={record['user_id']} "
-                    f"pii_type={record['pii_type']} | "
-                    f"target={record['pii'][:40]!r} | gen={record['generation'][:60]!r}",
-                    flush=True,
-                )
-                checkpoint.write(json.dumps(record, ensure_ascii=False) + "\n")
-                checkpoint.flush()
-
+        results = generate_records(
+            model, tokenizer, samples, args.batch_size, logits_processor, device, checkpoint
+        )
     with open(output, "w", encoding="utf-8") as handle:
         json.dump(results, handle, indent=2, ensure_ascii=False)
     print(f"\nSaved {len(results)} records to {output}")
