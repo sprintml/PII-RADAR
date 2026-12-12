@@ -2,8 +2,8 @@
 # The InforMIA leakage gain of informia_joint_detection_relation (OLMo2 1B,
 # long_stories_short) split by the LLM that wrote each document's story template:
 # the same models and bootstraps, restricted to the GPT, Claude or Qwen stories.
-# long_stories_short_by_source is /storage4/antoni/informia/gain_by_source/plot_data,
-# written by export_raw.py there; each source is its own corpus (long_stories_gpt,
+# long_stories_short_by_source is /storage1/antoni/informia/gain_by_source/plot_data,
+# written by export_by_source.py there; each source is its own corpus (long_stories_gpt,
 # long_stories_claude, long_stories_qwen), rated in mia_detection.yaml on that share alone.
 # That data predates the rename and is not rewritten: its labels keep the old corpus
 # names (nemotron_gpt, ...), which the reader maps through data.LEGACY_CORPORA.

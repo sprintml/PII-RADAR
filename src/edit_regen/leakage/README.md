@@ -101,9 +101,9 @@ parquets keep pii_masker's `only_` recipe tag (`olmo_long_stories_only_*`) under
 `long_stories`. An extraction run of this
 pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`long_stories_short`
 for the manifests above), so drawing it means relinking `outputs/plot_data/extraction/long_stories` and renaming
-the runs in `extraction.yaml`. `olmo7b_long_stories` has no copy because its source
-(`/storage4/antoni/informia/olmo7b_nemotron`) was missing when the others were copied. The OLMo2 7B panels need stage 4's output, or
-the source's two CSVs, in `outputs/leakage/results/olmo7b_long_stories/reference_pii_losses/`.
+the runs in `extraction.yaml`. `olmo7b_long_stories` was copied later, the same way, from
+`out/informia/olmo7b_nemotron`, which was rebuilt with `informia_pickles_and_eval.bash olmo7b_nemotron` from the raw
+per-reference CSVs brought back from JURECA (`/storage1/antoni/informia/olmo7b_nemotron`).
 
 `analysis/detection_rates.py` recomputes Fig. 2's x-axis into `results/<method>/detection_rates.yaml`;
 the figures still read the recorded `config/visualization/mia_detection.yaml`.

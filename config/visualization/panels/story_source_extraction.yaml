@@ -2,8 +2,8 @@
 # extraction_joint_gain_relation (OLMo2 1B, long_stories) split by the LLM that wrote
 # each document's story template: the same runs, restricted to the users whose
 # story GPT, Claude or Qwen wrote, as story_source_informia does for InforMIA.
-# long_stories_by_source is /storage4/antoni/informia/gain_by_source/extraction/plot_data,
-# written by export_extraction.py there; each source is its own corpus (long_stories_gpt,
+# long_stories_by_source is /storage1/antoni/informia/gain_by_source/extraction/plot_data,
+# written by export_by_source.py there; each source is its own corpus (long_stories_gpt,
 # long_stories_claude, long_stories_qwen), rated in mia_detection.yaml on that share alone.
 # That data predates the rename and is not rewritten: its files keep pii_masker's
 # olmo_nemotron_only_* names and its labels the old corpus names, which the reader
