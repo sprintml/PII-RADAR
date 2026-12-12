@@ -61,7 +61,7 @@ DIGITS_PREFIX = "email_digits"
 
 Echo = Callable[[str], None]
 
-# Set once per worker process by the pool initialiser: forking the pack readers is cheaper than
+# Set once per worker process by the pool initializer: forking the pack readers is cheaper than
 # shipping them through a pickle on every task.
 _CONTEXT: dict[str, object] = {}
 

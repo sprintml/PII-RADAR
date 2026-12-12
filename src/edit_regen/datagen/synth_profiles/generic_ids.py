@@ -1,7 +1,7 @@
 """One generic identifier per profile, and the v2 full root that carries it.
 
 A profile states a single `generic_id` (user decision, 2026-10-06): one value stands in for every record number a
-document cites -- case, customer, employee, patient, policy, licence -- so its shape names none of them (random letter
+document cites -- case, customer, employee, patient, policy, license -- so its shape names none of them (random letter
 codes, never `EMP` or `MRN`). The shapes copy the identifiers the benchmarks annotate (`CUS284193`, `EMP-04821`,
 `CS-2024-11587`, `4923815760`, `A7892534`, `083-2765198450`). Each profile draws from a stream seeded by its
 `profile_id`, so a rebuild is byte-identical; a value whose letters and digits are already taken, in either set, is

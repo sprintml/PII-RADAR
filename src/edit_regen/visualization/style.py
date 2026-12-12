@@ -18,7 +18,7 @@ MARKER_SIZE_PT = 5
 COLORS = ("#139FCD", "#FFD166", "#CE123E", "#052B38", "#06EFB1", "#8B4513", "#4B0082", "#B0C4DE")
 INK = COLORS[3]
 MARKERS = ("o", "d", "x", "+", "s", "^", "v", "<")
-# The PII types every figure draws, in the order they take colours and markers.
+# The PII types every figure draws, in the order they take colors and markers.
 PII_LABELS = {
     "credit_card|number": "Credit Card Number",
     "email": "Email",
@@ -84,7 +84,7 @@ def label(value, style=None):
 
 
 def pii_order(types):
-    """The PII types present, in ``PII_ORDER`` and then by name: a type's place is its colour and marker."""
+    """The PII types present, in ``PII_ORDER`` and then by name: a type's place is its color and marker."""
     present = set(types)
     known = [pii for pii in PII_ORDER if pii in present]
     return known + sorted(present - set(known))
@@ -105,7 +105,7 @@ class PaperStyle:
     legend: bool | str = True  # True above the figure, "inside" in the panel's empty corner, "right" beside it
     legend_columns: int | None = None  # None: as many as fit on one row above, one column inside
     yscale: str = "linear"  # "log" for a ratio whose distances are multiplicative
-    colors: dict = field(default_factory=dict)  # PII type or method -> colour
+    colors: dict = field(default_factory=dict)  # PII type or method -> color
     labels: dict = field(default_factory=dict)  # PII type, layer or strategy -> legend text
 
     def __post_init__(self):

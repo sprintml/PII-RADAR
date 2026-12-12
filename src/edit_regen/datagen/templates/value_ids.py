@@ -4,7 +4,7 @@ Training must rewrite a value the same way wherever it stands, and two different
 and phone b -> b', never a -> b'. From v3 on every span and kept value carries a `value_id`. Equal ids hold one
 value whatever its spelling (`+1-415-742-9385` and `415-742-9385`, `Anna Nowak` and `Anna`); different ids hold
 different values. Ids count from 1 by first appearance in the template and are unique across kinds within one
-document. Who owns a value is not modelled (decision of 2026-10-07).
+document. Who owns a value is not modeled (decision of 2026-10-07).
 """
 
 from __future__ import annotations

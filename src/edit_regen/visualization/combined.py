@@ -2,7 +2,7 @@
 
 Each panel is drawn by its own family's ``plot`` from its own recipe entry; in
 a row, into one panel of a shared figure, so a panel is exactly its stand-alone
-figure with the legend lifted out and merged with its neighbours' beside or
+figure with the legend lifted out and merged with its neighbors' beside or
 above the row.
 """
 
@@ -74,7 +74,7 @@ def plot(data, *, style=None, panel=None, panels=None, titles=None, sharey=False
         if sharey:
             lows, highs = zip(*(ax.get_ylim() for ax in axes))
             for ax in axes:
-                # A log panel labels the levels of its own span, so it is relabelled over the shared one.
+                # A log panel labels the levels of its own span, so it is relabeled over the shared one.
                 if ax.get_yscale() == "log":
                     log_yaxis(ax, min(lows), max(highs))
                 else:

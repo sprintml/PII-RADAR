@@ -1,4 +1,4 @@
-"""Official name registers, normalised once into `reference/names_registry/<CC>.<kind>.tsv`.
+"""Official name registers, normalized once into `reference/names_registry/<CC>.<kind>.tsv`.
 
 Each register ships in its own shape (PESEL CSVs per sex, INSEE zips with per-year or per-decade
 columns, one SCB workbook, the IBGE ranking API), so the fetch step reduces them all to one
@@ -28,7 +28,7 @@ SEX_FEMALE = "female"
 SEX_MALE = "male"
 SEX_ANY = "any"
 
-# One normalised row: which pool it feeds, the name as it will be emitted, the sex it is recorded under, bearers.
+# One normalized row: which pool it feeds, the name as it will be emitted, the sex it is recorded under, bearers.
 RegistryRow = tuple[str, str, str, int]
 
 PESEL_GIVEN_MALE_URL = (
@@ -148,7 +148,7 @@ def ibge_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
 
 @dataclass(frozen=True)
 class RegistrySpec:
-    """One country's register: the files to fetch, keyed by role, and the parser that normalises them."""
+    """One country's register: the files to fetch, keyed by role, and the parser that normalizes them."""
 
     region: str
     label: str
@@ -224,7 +224,7 @@ def read_registry(region: str, kind: str, *, registry_dir: Path | None = None) -
 
 
 def available_regions(*, registry_dir: Path | None = None) -> frozenset[str]:
-    """Countries with both normalised tables on disk."""
+    """Countries with both normalized tables on disk."""
     registry_dir = registry_dir or REGISTRY_DIR
     if not registry_dir.exists():
         return frozenset()

@@ -24,7 +24,7 @@ from src.edit_regen.datagen.synth_profiles.writer import jsonl_paths
 
 app = typer.Typer(add_completion=False)
 
-# A column whose top shape covers more than half of it is separable by format alone. Normalised entropy is
+# A column whose top shape covers more than half of it is separable by format alone. Normalized entropy is
 # reported but not gated, because it scores a 19k-shape IBAN column below a four-shape one.
 MAX_TOP_SHAPE_SHARE = 0.50
 # Fewer shapes than this is the `openpii_english` credit-card failure mode (5,000 values in eight shapes).

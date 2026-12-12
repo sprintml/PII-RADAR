@@ -44,7 +44,7 @@ def shannon_bits(values: Iterable[object]) -> float:
     return -sum((count / total * math.log2(count / total) for count in counts.values())) if total else 0.0
 
 def email_parts(email: object) -> tuple[str, str]:
-    """`(domain, digit suffix of the local part)` of a normalised e-mail address."""
+    """`(domain, digit suffix of the local part)` of a normalized e-mail address."""
     local, _, domain = normalize_for_extraction(email).rpartition('@')
     suffix = LOCAL_SUFFIX_RE.search(local)
     return (domain, suffix.group(1) if suffix else '')
@@ -58,7 +58,7 @@ def email_bits(emails: Iterable[object]) -> float:
     return shannon_bits(domains) + shannon_bits(suffixes) + EMAIL_TEMPLATE_BITS
 
 def name_parts(name: object) -> tuple[str, str]:
-    """`(first name, family name)` of a normalised full name; a single-token name has an empty family part."""
+    """`(first name, family name)` of a normalized full name; a single-token name has an empty family part."""
     first, _, family = normalize_for_extraction(name).partition(' ')
     return (first, family)
 

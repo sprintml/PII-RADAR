@@ -15,7 +15,7 @@ from src.edit_regen.config import (
 )
 
 
-# train.yaml has no default preset; tests of preset-independent behaviour pin
+# train.yaml has no default preset; tests of preset-independent behavior pin
 # the text-conditioned ReGen preset.
 TEXT = "preset=regen/text_profile_ctc"
 

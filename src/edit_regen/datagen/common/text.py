@@ -61,7 +61,7 @@ def is_ascii_foldable(text: str) -> bool:
 
 
 def is_latin_script(text: str) -> bool:
-    """Whether every letter is Latin-script, which is what decides if a romanisation is needed."""
+    """Whether every letter is Latin-script, which is what decides if a romanization is needed."""
     return all(not char.isalpha() or "LATIN" in unicodedata.name(char, "") for char in text)
 
 

@@ -101,7 +101,7 @@ TREATMENTS: tuple[Treatment, ...] = (
     # PII-RADAR (Sec. 5.4, Fig. 6; Tab. 14 default row) and its masked twin (Fig. 6 "PII-RADAR Mask").
     _scrubbed("regen_new_better", "PII-RADAR"),
     Treatment("regen_new_better_masked", "masked", "PII-RADAR Mask", base="regen_new_better"),
-    # Random selection (Fig. 2 grey markers, Sec. 3.2).
+    # Random selection (Fig. 2 gray markers, Sec. 3.2).
     *(Treatment(f"random_{name}", "random", f"random selection matching {name}", base=name) for name in _RANDOMIZED),
     # Appx. C.8 replacement ablations: PII-RADAR's spans, other values (pii_masker's
     # build_story_replacement_controls outputs, source dir ReGen/iclr_rebuttal/).

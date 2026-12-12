@@ -17,7 +17,7 @@ attention, for states that are read at 6.5% of positions: the rest of the
 document is copied, and the slots behind it were computed by every layer and
 then discarded. CTC's likelihood already factorizes over frames given the
 backbone, so nothing the loss exploits is lost by making them siblings rather
-than neighbours.
+than neighbors.
 
 PAD is both the blank and the padding token, so the objective adds one
 ``hidden x upsample_factor * hidden`` matrix and no embedding row or output

@@ -453,7 +453,7 @@ per reason as `dataset.skipped_reasons`, and what was kept as
 filter that moves shows up in the artifact instead of silently redefining a
 benchmark between two runs that look comparable.
 
-`AI4PrivacyEvalDataset(..., keep_negatives=False)` reproduces the old behaviour
+`AI4PrivacyEvalDataset(..., keep_negatives=False)` reproduces the old behavior
 if an old number has to be reconstructed.
 
 The AI4Privacy benchmarks read the validation files only.
@@ -548,7 +548,7 @@ config/
 ├── run/                        # Hydra's configuration root
 │   ├── train.yaml              # training command
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
-│   ├── _hydra.yaml             # Hydra behaviour + default experiment_name
+│   ├── _hydra.yaml             # Hydra behavior + default experiment_name
 │   ├── preset/                 # complete run bundles
 │   │   ├── regen/text_profile_ctc{,_multilingual,_multilingual_300k}.yaml
 │   │   ├── regen/ablation/     # one change each on top of regen/ip_regen_lora
@@ -574,7 +574,7 @@ config/
     └── privasis.yaml           # membership-inference text corpora
 ```
 
-The distinction between neighbours: a `model/backbone` config identifies a
+The distinction between neighbors: a `model/backbone` config identifies a
 pretrained checkpoint, `model/architecture` selects the Python implementation in
 `src/edit_regen/models/` (`text_profile_conditioned_regen_qwen3` and its
 unconditioned ablation `non_conditioned_regen_qwen3` are two architectures on

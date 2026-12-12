@@ -138,7 +138,7 @@ def _authority_checks(text: str, context: ValueContext) -> list[CheckResult]:
 
 
 def _misclassified_as(text: str) -> str | None:
-    """Name the kind this value obviously is, if it is obviously not the kind it was labelled."""
+    """Name the kind this value obviously is, if it is obviously not the kind it was labeled."""
     if EMAIL_RE.fullmatch(text):
         return "EMAIL"
     if DOTTED_QUAD_RE.fullmatch(text):

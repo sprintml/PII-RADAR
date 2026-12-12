@@ -55,7 +55,7 @@ class GeoTable:
 
 @dataclass(frozen=True)
 class NamePool:
-    """One country's weighted name columns; the per-sex cumulative weights are materialised once per process."""
+    """One country's weighted name columns; the per-sex cumulative weights are materialized once per process."""
 
     given: pa.Array
     given_sex: pa.Array
@@ -102,7 +102,7 @@ def _locate(cdf: np.ndarray, uniform: float) -> int:
 def _cdf_by_sex(
     sexes: Sequence[str], weights: np.ndarray, *, any_rows_join: bool
 ) -> Mapping[str, tuple[np.ndarray, np.ndarray]]:
-    """Per sex, the row positions eligible and their normalised cumulative weights; `any` is the whole pool.
+    """Per sex, the row positions eligible and their normalized cumulative weights; `any` is the whole pool.
 
     With `any_rows_join`, rows recorded under `any` are eligible for every sex (a surname list with no
     per-sex forms); without it, a sex with no rows of its own falls back to the whole pool.

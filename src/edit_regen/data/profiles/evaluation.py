@@ -259,7 +259,7 @@ class PrivasisEvalDataset(ExternalPIIEvalDataset):
 
         The corpus file holds two orders of magnitude more records than a
         bounded run reads, so decoding stops at the row group that fills the
-        request rather than materialising the whole file.
+        request rather than materializing the whole file.
         """
         limit = self.num_samples
         if limit is None:

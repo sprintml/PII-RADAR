@@ -61,7 +61,7 @@ from .subdivisions import short_subdivision
 # than over the raw `address`, which said `Lübsstraße, 115` whatever the
 # locale. Four more came with the part split: a bare `{street}`, the two orders
 # of a street and a number written apart, and a two-line European form. The
-# original weights are renormalised by the 1.25 the four add.
+# original weights are renormalized by the 1.25 the four add.
 ADDRESS_SHAPES: tuple[tuple[str, float], ...] = (
     ("{street_line}", 0.24),
     ("{street_line}, {city}", 0.12),

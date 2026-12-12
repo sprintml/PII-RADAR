@@ -3,7 +3,7 @@
 Nothing here knows a checksum: each `stdnum` module's length, alphabet and check width are measured
 by probing it, and a value is produced by drawing a body and trying every completion until the
 module accepts one. Date-bearing schemes seed the body from the record's own birth date. Passports
-and driving licences have no public checksum, so the ceiling is the documented national format.
+and driving licenses have no public checksum, so the ceiling is the documented national format.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ class ModuleShape:
     def free_width(self) -> int:
         """Characters of the body the caller may choose once the layout's fixed part is spent.
 
-        This is the reachable identifier space and what the probe maximises; the budget is the widest date spelling.
+        This is the reachable identifier space and what the probe maximizes; the budget is the widest date spelling.
         """
         return max(0, self.body_length - SPENT_BY_TEMPLATE[self.template])
 
@@ -230,7 +230,7 @@ def _probe_combinations() -> Iterator[tuple[str, str, str, int]]:
 def probe_module_shape(module_name: str, *, seed: int = 0) -> ModuleShape | None:
     """Measure a module's generation parameters, or None when nothing this search tries works.
 
-    The search maximises free width subject to the success rate being affordable, not success rate:
+    The search maximizes free width subject to the success rate being affordable, not success rate:
     a cramped date layout that solves easily still collides at scale.
     """
     module = load_stdnum_module(module_name)
@@ -440,7 +440,7 @@ def passport_for(region: str, rng: np.random.Generator) -> tuple[str, str]:
 
 
 def driver_license_for(region: str, rng: np.random.Generator) -> tuple[str, str]:
-    """A driving-licence number and its provenance; documented formats are matched exactly, separators included."""
+    """A driving-license number and its provenance; documented formats are matched exactly, separators included."""
     pattern = DRIVER_LICENSE_PATTERN_BY_REGION.get(region)
     if pattern is not None:
         for _ in range(MAX_BODY_ATTEMPTS):

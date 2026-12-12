@@ -2,9 +2,9 @@
 
 ``relation`` is the paper's figure: PII detection rate (x) against a gain over
 the unscrubbed models (y), 1.0 drawn dashed as the level of no scrubbing, one
-colour and marker per PII type. A panel has a treatment layer and may have a
-reference layer read against it, drawn behind in open grey. ``attack`` draws an
-attack score itself on a log-FNR axis labelled as the detection rate, one marker
+color and marker per PII type. A panel has a treatment layer and may have a
+reference layer read against it, drawn behind in open gray. ``attack`` draws an
+attack score itself on a log-FNR axis labeled as the detection rate, one marker
 per scrubber. ``agreement`` draws one target model's gain against another's
 around the diagonal. The per-method panel is ``methods.draw``.
 
@@ -28,7 +28,7 @@ ERROR_SCALE = 1.96
 LOG_LEVELS = (1, 1.5, 2, 3, 5, 7)
 # One shape per scrubber of an attack panel, in the order named; the unscrubbed arm is the star.
 STRATEGY_MARKERS = (*MARKERS, "P", "h", "p", "X")
-# Detection rates labelled on the log-FNR axis: even steps of FNR, read as detection.
+# Detection rates labeled on the log-FNR axis: even steps of FNR, read as detection.
 DETECTION_TICKS = (0, 50, 80, 90, 95, 98, 99)
 # A legend handle whose text is a heading over the entries below it, set in bold.
 HEADING = "heading"
@@ -38,7 +38,7 @@ def relation(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
     """Draw ``points``, one row per layer, strategy and PII type with ``detection_pct`` and ``gain``.
 
     A row missing either coordinate is not drawn. With ``gain_sd`` the
-    treatment carries bars of ``error_scale`` SDs; the grey reference carries none.
+    treatment carries bars of ``error_scale`` SDs; the gray reference carries none.
     """
     shown = points.dropna(subset=["detection_pct", "gain"])
     if not shown.layer.eq(TREATMENT).any():
@@ -77,7 +77,7 @@ def relation(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
 def agreement(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
     """The treatment layer's gain (x) against the reference layer's (y), each run's own target model.
 
-    One point per strategy and PII type measured in both, coloured and shaped by
+    One point per strategy and PII type measured in both, colored and shaped by
     PII type, around y = x; Pearson's and Spearman's correlation over the points
     sit in the lower right. Bars are ``error_scale`` SDs on both axes.
     """
@@ -116,11 +116,11 @@ def agreement(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
 
 
 def attack(ax, scores, style, *, ylabel, error_scale=ERROR_SCALE):
-    """Draw the detection rate against the attack score, colour per PII type and shape per scrubber.
+    """Draw the detection rate against the attack score, color per PII type and shape per scrubber.
 
     ``scores`` has one row per strategy and PII type with ``detection_pct``,
     ``score`` and ``score_sd``; the unscrubbed arm is a filled star at no
-    detection. The axis is the FNR on a log scale, reversed and labelled as the
+    detection. The axis is the FNR on a log scale, reversed and labeled as the
     detection rate, so the scrubbers crowded at 95-99% are told apart. A row
     without a detection rate is not drawn.
     """
@@ -141,7 +141,7 @@ def attack(ax, scores, style, *, ylabel, error_scale=ERROR_SCALE):
             if row.empty:
                 continue
             base = name == BASELINE_STRATEGY
-            # Open shapes, so that neighbours overlap legibly; lines are drawn as they are.
+            # Open shapes, so that neighbors overlap legibly; lines are drawn as they are.
             filled = base or shape in ("x", "+")
             ax.errorbar(
                 100 - row.detection_pct, row.score, yerr=error_scale * row.score_sd.fillna(0), fmt=shape,
@@ -217,7 +217,7 @@ def figure_legend(fig, entries, *, columns=None, **kwargs):
 
 
 def log_yaxis(ax, low, high):
-    """Log y-axis over the limits, labelled at every log level inside them."""
+    """Log y-axis over the limits, labeled at every log level inside them."""
     if low <= 0:
         raise ValueError("A log axis needs a positive lower limit")
     ax.set_yscale("log")
@@ -225,7 +225,7 @@ def log_yaxis(ax, low, high):
     levels = sorted(level * 10.0**power for power in range(-3, 4) for level in LOG_LEVELS)
     ticks = [level for level in levels if low <= level <= high]
     if len(ticks) < 2:
-        # A span narrower than two levels is labelled at plain steps instead.
+        # A span narrower than two levels is labeled at plain steps instead.
         ticks = [tick for tick in MaxNLocator(4).tick_values(low, high) if low <= tick <= high]
     if len(ticks) >= 2:
         ax.yaxis.set_major_locator(FixedLocator(ticks))

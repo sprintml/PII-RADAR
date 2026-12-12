@@ -23,8 +23,8 @@ from .style import BASELINE_LINE, COLORS, REFERENCE_COLOR, label
 MASKING = ("openpipe", "piiranha", "presidio", "privacy_filter")
 # The headings the legend lists the methods under.
 METHOD_KINDS = ("Masking", "Rewriting")
-# A colour per method, a tool's masking and rewriting alike; `style.colors` overrides it,
-# a method in neither is grey. Drawn at ALPHA, so the solid star stays in front.
+# A color per method, a tool's masking and rewriting alike; `style.colors` overrides it,
+# a method in neither is gray. Drawn at ALPHA, so the solid star stays in front.
 METHOD_COLORS = {
     "regen_lora_2x_masked": "#F28E9E", "regen_new_better_masked": "#F28E9E", "privacy_filter": "#009E73",
     "openpipe": "#0072B2", "openpipe_regen": "#0072B2",
@@ -66,13 +66,13 @@ def draw(ax, points, style, *, ylabel, highlight, value, names="all", places=Non
          arrow_label_at=0.5):  # fmt: skip
     """Draw each method's detection rate against ``value`` (``gain`` or ``score``), ``highlight`` a red star.
 
-    A method is named in its colour beside its point when ``names`` is "all" or
+    A method is named in its color beside its point when ``names`` is "all" or
     lists it, and in the legend otherwise, under its kind; "highlight" names only
     the star. ``places`` sets a name's offset from its point in points,
     ``[dx, dy, align]``, with a fourth item ``leader`` for a line to it; a method
     not placed is named on its left. The unscrubbed level is the dashed "No
     scrubbing" line, named under it at the left. With ``arrow_from`` an arrow runs
-    from that method to the star, labelled with how many times lower the star's
+    from that method to the star, labeled with how many times lower the star's
     value is, ``arrow_label_at`` of the way up it.
     """
     base = points[points.strategy.eq(BASELINE_STRATEGY)][value]

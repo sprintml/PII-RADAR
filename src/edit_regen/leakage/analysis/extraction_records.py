@@ -80,7 +80,7 @@ def normalize_for_extraction(value: object) -> str:
 
 
 def has_normalized_match(pii: str, generation: str) -> bool:
-    """The normalised PII occurs in the normalised generation (sliding-window similarity 1.0)."""
+    """The normalized PII occurs in the normalized generation (sliding-window similarity 1.0)."""
     norm_pii = normalize_for_extraction(pii)
     return bool(norm_pii) and norm_pii in normalize_for_extraction(generation)
 

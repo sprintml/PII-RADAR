@@ -1,7 +1,7 @@
 """Privy protocol traces (JSON, SQL, XML, HTML) -> template rows, typed by the Faker provider behind each slot.
 
 Privy (`beki/privy`, MIT) fills OpenAPI payload templates with Faker values. Its `entity_type` labels are not usable
-as PII labels: e-mails, phone numbers, IBANs and URLs come labelled `O`. The `masked` text names the provider of
+as PII labels: e-mails, phone numbers, IBANs and URLs come labeled `O`. The `masked` text names the provider of
 every slot instead (`{{email}}`, `{{first_name_female}}`), in text order, so a slot's type is read from its provider.
 Everything outside a slot (keys, SQL, markup, literals) is template text and stays verbatim.
 """
@@ -73,7 +73,7 @@ PERSONA = 0
 PROVIDER_RE = re.compile(r"\{\{(\w+)\}\}")
 BYTES_REPR_QUOTES = ("'", '"')
 JSON_CHUNK_CHARS = 1 << 22
-# The record fields `prepare` keeps; `tokens` / `tags` (Privy's own tokenisation) are dropped.
+# The record fields `prepare` keeps; `tokens` / `tags` (Privy's own tokenization) are dropped.
 KEPT_RECORD_FIELDS = ("full_text", "masked", "spans", "template_id")
 
 REJECT_PROVIDER_MISMATCH = "provider_mismatch"

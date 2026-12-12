@@ -114,7 +114,7 @@ def _draw(cdf: Sequence[tuple[str, float]], *seed_parts: object) -> str:
 
 
 def _cdf(weight_by_value: Mapping[str, float]) -> tuple[tuple[str, float], ...]:
-    """Cumulative distribution over sorted keys, normalised. Empty input yields an empty tuple."""
+    """Cumulative distribution over sorted keys, normalized. Empty input yields an empty tuple."""
     total = sum(weight_by_value.values())
     if total <= 0:
         return ()
@@ -351,7 +351,7 @@ def build_email_mix(domains: Sequence[str]) -> dict[str, object]:
 
 
 def _emittable(shapes: Mapping[str, float]) -> dict[str, float]:
-    """The reference's shape distribution restricted to `EMITTED_SHAPES`; the excluded mass is renormalised away."""
+    """The reference's shape distribution restricted to `EMITTED_SHAPES`; the excluded mass is renormalized away."""
     return {shape: shapes.get(shape, 0.0) for shape in EMITTED_SHAPES if shapes.get(shape, 0.0) > 0}
 
 

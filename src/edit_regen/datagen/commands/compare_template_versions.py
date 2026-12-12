@@ -8,7 +8,7 @@ must expand back to one text.
 - Every v1 placeholder must reappear at the same source offsets with the same type.
 - A v1 kept value of a promoted label must become a placeholder of its v2 type there; every other kept value must stay
   kept.
-- Privasis organisations may turn into either EMPLOYER or ORGANIZATION, because v1 did not store the key; the v2 key
+- Privasis organizations may turn into either EMPLOYER or ORGANIZATION, because v1 did not store the key; the v2 key
   must agree with the employer rule.
 
 **v2 -> v3.**

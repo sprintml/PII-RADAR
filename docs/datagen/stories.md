@@ -4,7 +4,7 @@ The leakage (`src/edit_regen/leakage/`, "Long Stories (Short)") and extraction (
 evaluations train and attack models on **filled stories**: LLM-written story templates with five PII placeholders
 (`[NAME] [EMAIL] [PHONE] [IP] [CREDIT_CARD]`, plus pronoun placeholders) filled from one contact profile each. The code
 that builds them was migrated from bartekmarek's `pii_masker` (branch `refactor-common`, commit 0cecc09; the four
-control/labelling scripts marked below were untracked files in that checkout and were ported as found on disk on
+control/labeling scripts marked below were untracked files in that checkout and were ported as found on disk on
 2026-12-12).
 
 | here | pii_masker | what it is |

@@ -97,9 +97,9 @@ L_det = BCE(M, C(h)) with a positive weight for recall. L_type = CE over the slo
 
 By default the gold spans from M. With probability p_sched, ramped from 0 to 0.3 over the first half of training, use the gate's thresholded prediction instead, with targets assigned by overlap: a predicted span that overlaps a gold slot gets the gold replacement; a predicted span with no gold overlap (a false positive) gets its own source tokens as the target, so the head learns to leave non-PII alone; gold slots the gate missed are dropped from the head's sequence, since they are the gate's loss to fix. This is what closes the train/test gap the current model has, where replacement is trained on gold spans only and then run on thresholded gate output.
 
-Ragged partial overlaps (the gate marks "Dana" but not "Ruiz") are the one case without a clean target. For training, snap the predicted span to the gold boundaries before building the head's input. For inference, snap using a second, lower threshold tau_low on the immediate neighbours of a detected span. Treat this as a decision to revisit once the gate's span-boundary accuracy is measured.
+Ragged partial overlaps (the gate marks "Dana" but not "Ruiz") are the one case without a clean target. For training, snap the predicted span to the gold boundaries before building the head's input. For inference, snap using a second, lower threshold tau_low on the immediate neighbors of a detected span. Treat this as a decision to revisit once the gate's span-boundary accuracy is measured.
 
-### 5.4 Optimisation
+### 5.4 Optimization
 
 - AdamW, bf16, gradient clipping at 1.0; one epoch over the 1.4M templates as today.
 - Learning rates: 2e-4 for the head and its projections, the current LoRA rate for the trunk; 1k warm-up steps, cosine decay.
@@ -135,7 +135,7 @@ Per type, a character-level automaton for the format and, for card and national-
 | Gate, types, spans | two linear layers, a scan | negligible | |
 | Head prefix | one parallel pass over the sum of source positions | under 1 ms | cached keys and values |
 | Head decoding | E steps, E = number of generated tokens | 0.2 to 0.5 ms per step, so 5 to 20 ms at batch 1 | kernel-launch bound; batches across documents |
-| Amortised, batch 64 | E_max steps for the batch | well under 1 ms of head time per document | throughput is what matters at scale |
+| Amortized, batch 64 | E_max steps for the batch | well under 1 ms of head time per document | throughput is what matters at scale |
 
 The head's per-step cost is a handful of small matrix products and is dominated by launch overhead, which is why depth matters more than width: four layers doubles the step time, doubling d barely changes it. Measure before trusting these numbers; they are order-of-magnitude estimates.
 
@@ -160,7 +160,7 @@ Keep the paper's suite (recall, precision, type accuracy, Valid, Distinct, Top-1
 - Strict validity: Luhn for cards, mod-97 for IBANs, national-ID checksums, in addition to the format-level Valid.
 - Source-overlap rate: how often a generated value shares a token with the source value at the same position; should sit at the chance level for that type.
 - Trained distinguisher: a small classifier on surrogate versus real values per type, as the stronger adversary reviewers will ask for.
-- Novelty: nearest-neighbour distance of generated profiles to the training corpus, to separate generation from memorisation of the profile pool.
+- Novelty: nearest-neighbor distance of generated profiles to the training corpus, to separate generation from memorization of the profile pool.
 - Temperature sweep (0.7, 0.85, 1.0) reported once, to show the tail-mass argument rather than to pick a value.
 
 ## 10. Ablations
@@ -179,13 +179,13 @@ Keep the paper's suite (recall, precision, type accuracy, Valid, Distinct, Top-1
 - **The loop.** E sequential head steps are the one place the design bends "single pass". Latency at batch 1 is launch-bound; throughput at scale batches across documents and stays close to today. Measure both and report both.
 - **Head capacity.** Two layers may be too few for long structured values or for reformatting; four layers is still tens of millions of parameters. Decide from the depth ablation.
 - **Exposure bias.** Teacher forcing at training, sampling at inference. On 20 to 60 tokens this is mild; the scheduled sampling on spans addresses the larger gap, the one on ragged spans.
-- **Leakage through h.** The head reads trunk states that encode the source values. Independence is the training optimum, not a guarantee, exactly as today; the source-overlap rate and the trained distinguisher are the check. A logit mask forbidding the source token at the same position is possible but penalises legitimate coincidences (common names); do not add it by default.
+- **Leakage through h.** The head reads trunk states that encode the source values. Independence is the training optimum, not a guarantee, exactly as today; the source-overlap rate and the trained distinguisher are the check. A logit mask forbidding the source token at the same position is possible but penalizes legitimate coincidences (common names); do not add it by default.
 - **Validity is learned.** Nothing forbids an invalid output without the FSA mask. Report strict validity and keep the mask as the hard option.
 - **Ragged spans.** Snapping is a heuristic. If span-boundary errors dominate detection errors, the fix belongs in the gate (a BIO tagger), not in the head.
-- **Tokenisation boundaries.** Targets must come from the tokenisation of T[p_t] in context (Section 5.1), and splicing must work on ids, not strings. The span-restricted diff catches the residual cases.
+- **Tokenization boundaries.** Targets must come from the tokenization of T[p_t] in context (Section 5.1), and splicing must work on ids, not strings. The span-restricted diff catches the residual cases.
 - **Multi-person documents.** The head can keep two identities apart because it sees all spans, but only if training templates contain several people with distinct target profiles. Privasis-Zero annotates one focal person; check what OpenPII 1M provides, and build multi-person templates if neither does.
-- **Memorisation of the profile pool.** Any generator trained on the 10.7M profiles can reproduce rows. One epoch, fresh profile pairs per template, and the novelty metric keep this visible.
-- **Trunk drift.** Adding the head changes what h is optimised for. The frozen-LoRA warm-up and the pilot in Section 12 make this observable before it matters.
+- **Memorization of the profile pool.** Any generator trained on the 10.7M profiles can reproduce rows. One epoch, fresh profile pairs per template, and the novelty metric keep this visible.
+- **Trunk drift.** Adding the head changes what h is optimized for. The frozen-LoRA warm-up and the pilot in Section 12 make this observable before it matters.
 
 ## 12. Build order
 

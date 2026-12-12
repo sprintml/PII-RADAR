@@ -341,7 +341,7 @@ def matching_derived_email(
     *,
     mix: EmailMix,
 ) -> str | None:
-    """A name-derived address the match rule recognises, or None when the name folds to nothing ASCII.
+    """A name-derived address the match rule recognizes, or None when the name folds to nothing ASCII.
 
     `name_derived_email` samples its shape from the measured reference mix, which includes the
     initials-only, truncated and opaque shapes real people use — and which the rule cannot read a name

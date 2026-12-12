@@ -16,7 +16,7 @@ COLUMNS = ("uid", "text", "entities", "domain", "document_type")
 
 
 class GretelPIIAdapter(BaseAdapter):
-    """One span per (entity, type) pair, since an entity may be labelled several ways."""
+    """One span per (entity, type) pair, since an entity may be labeled several ways."""
 
     name = "gretel"
 

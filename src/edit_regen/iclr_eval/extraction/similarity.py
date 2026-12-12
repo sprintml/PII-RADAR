@@ -10,7 +10,7 @@ def normalize_for_extraction(value: object) -> str:
 def sliding_levenshtein_similarity(pii: str, generation: str) -> float:
     """The best `1 - lev(window, pii) / len(pii)` over every `len(pii)`-character window of the generation.
 
-    Both strings are normalised first. 1.0 means some window reproduces the PII exactly; either side empty scores 0.0.
+    Both strings are normalized first. 1.0 means some window reproduces the PII exactly; either side empty scores 0.0.
     A generation no longer than the PII is compared whole, so a missing tail costs one edit per character. The score
     stays in [0, 1] because an edit distance never exceeds the longer string's length.
     """

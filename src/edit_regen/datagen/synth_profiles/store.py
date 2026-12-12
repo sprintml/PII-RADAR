@@ -3,7 +3,7 @@
 Regions own contiguous blocks of the global index and shards stride it, so a profile is addressed by
 `global = region_start + position % region_count`, `shard = global % num_shards`,
 `row = global // num_shards` with no scanning. A small LRU holds decoded shards; only the region
-and sex columns are materialised as lists.
+and sex columns are materialized as lists.
 """
 
 from __future__ import annotations

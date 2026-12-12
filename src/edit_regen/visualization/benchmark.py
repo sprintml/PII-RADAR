@@ -62,7 +62,7 @@ def cost_frontier(ax, points, style, *, ylabel, highlight):
     """Throughput (log x) against the score, ``highlight`` a red star named above it.
 
     The staircase is the frontier of the prior methods, those no other prior
-    method beats on speed and score at once, and the grey region under it
+    method beats on speed and score at once, and the gray region under it
     everything they dominate.
     """
     for _, point in points.iterrows():
@@ -131,7 +131,7 @@ def replacement_shape(data, *, style, outcomes, ranks, highlight):
         share = (frame[frame["rank"] == TOP].set_index("scrubber").cumulative * 100).reindex(table.index)
         _top(right, share, highlight)
         left.tick_params(axis="y", labelsize=10)
-        # The outcome key centred over the whole figure rather than over the left panel.
+        # The outcome key centered over the whole figure rather than over the left panel.
         handles, labels = left.get_legend_handles_labels()
         order = [2, 1, 0]  # Placeholder, Invalid, Valid: left to right as drawn
         fig.legend([handles[i] for i in order], [labels[i] for i in order], ncol=3, loc="outside upper center",
@@ -155,7 +155,7 @@ def _diverging(ax, table, highlight, bar=0.55, value_size=9.5, label_size=11):
     for y, value in enumerate(table.valid):
         ax.text(value + 2, y, f"{value:.0f}%", va="center", fontsize=value_size, color=OUTCOMES["valid"][1],
                 fontweight="bold" if table.index[y] == highlight else None)  # fmt: skip
-    # "placeholder% / invalid%" at the outer end, each number in its segment's colour, chained right to left.
+    # "placeholder% / invalid%" at the outer end, each number in its segment's color, chained right to left.
     for y, (key, row) in enumerate(table.iterrows()):
         text = {"va": "center", "ha": "right", "fontsize": value_size, "fontweight": "bold" if key == highlight else None}
         piece = ax.text(-row.placeholder - row.invalid - 2, y, f"{row.invalid:.0f}%", color=OUTCOMES["invalid"][1],
@@ -168,7 +168,7 @@ def _diverging(ax, table, highlight, bar=0.55, value_size=9.5, label_size=11):
     ax.set_xlim(-190, 118)
     ax.spines["bottom"].set_bounds(-100, 118)  # the room left of -100 holds the numbers, not the scale
     # Two half-plots joined at zero: the zero line is their shared edge and runs down past the ticks to the
-    # labels, each half labelled from the edge outwards.
+    # labels, each half labeled from the edge outwards.
     below = blended_transform_factory(ax.transData, ax.transAxes)
     ax.plot([0, 0], [1, -0.3], transform=below, color="black", linewidth=0.6, clip_on=False)
     for x, ha, text in ((-6, "right", "Placeholder/Invalid PII (%)"), (6, "left", "Valid PII (%)")):

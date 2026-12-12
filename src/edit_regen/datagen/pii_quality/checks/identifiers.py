@@ -60,7 +60,7 @@ PASSPORT_PATTERN_BY_REGION = MappingProxyType(
     }
 )
 
-# Only countries with one nationally defined licence number. US, CA and AU are deliberately absent
+# Only countries with one nationally defined license number. US, CA and AU are deliberately absent
 # because their formats are per state or province.
 DRIVER_LICENSE_PATTERN_BY_REGION = MappingProxyType(
     {

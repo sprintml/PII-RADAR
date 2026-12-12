@@ -1,4 +1,4 @@
-# Training behaviour
+# Training behavior
 
 How the trained models, datasets, and evaluators behave at runtime. For the
 config layout and the exact override paths, see
@@ -134,7 +134,7 @@ else about the render changes except what reads the row's language -- the birth
 cue and the date-format inventory -- and the profiles are still drawn uniformly
 over the pool, so a German or Japanese document is as likely to be rewritten to
 a US identity as an English one is. That is what the preset trains the gate to
-accept, not a modelling claim about who those documents are about.
+accept, not a modeling claim about who those documents are about.
 
 Every document is read as one person's: a mapped placeholder is an edit
 whichever persona the corpus attributed it to, so the people a template tells

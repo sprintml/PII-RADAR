@@ -67,7 +67,7 @@ relaxed micro/macro scores use the original ICU/annotation-cleanup rules.
 other people's PII is scored as false positives: their precision and F1 measure
 the annotation, not the system (recall is unaffected). Every `metrics.csv` row
 carries an `incomplete_gold` flag. `metrics.csv` keeps their values (the original
-tables print them in grey); `sweep.csv` blanks every precision and F1 column of
+tables print them in gray); `sweep.csv` blanks every precision and F1 column of
 those rows, as the original threshold-sweep tables and plots do. Counts and recall
 are always kept.
 

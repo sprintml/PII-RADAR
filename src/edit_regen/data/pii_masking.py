@@ -84,7 +84,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
     annotation_source = "privacy_mask"
     label_types = LABEL_TYPES
     # ``language`` is task scope; ``no_pii`` / ``untargeted_only`` appear only
-    # when a task explicitly asks for the pre-negatives behaviour.
+    # when a task explicitly asks for the pre-negatives behavior.
     SKIP_REASONS = ("malformed", "language", "no_pii", "untargeted_only")
 
     @classmethod

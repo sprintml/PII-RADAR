@@ -68,7 +68,7 @@ MIN_TOKEN_LENGTH = 2
 ANCHORED_TOKEN_LENGTH = 3
 # Shorter alphabetic runs (`sal`, `kim`) are meaningless as gazetteer evidence.
 MIN_FOREIGN_RUN = 4
-# A prefix shorter than this is not a recognisable truncation of anything.
+# A prefix shorter than this is not a recognizable truncation of anything.
 MIN_TRUNCATION = 3
 # Longest initial abbreviation accepted beside a family name: `l` in `lzhu`, `ld` in `ldzhu`.
 MAX_INITIAL_RUN = 2
@@ -254,7 +254,7 @@ def _initial_beside(local: str, used: Sequence[bool], span_start: int, span_end:
 
 
 def _truncation(local: str, tokens: Sequence[str]) -> bool:
-    """Whether the local part opens with a recognisable prefix of one of the name's tokens."""
+    """Whether the local part opens with a recognizable prefix of one of the name's tokens."""
     return any(
         len(token) > MIN_TRUNCATION and local.startswith(token[:length])
         for token in tokens

@@ -264,7 +264,7 @@ class ShardTask:
 
 @dataclass
 class ShardStats:
-    """Everything the manifest needs from one shard, JSON-serialisable and mergeable."""
+    """Everything the manifest needs from one shard, JSON-serializable and mergeable."""
 
     shard_index: int = -1
     row_start: int = 0

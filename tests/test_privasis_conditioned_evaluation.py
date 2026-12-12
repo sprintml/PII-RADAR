@@ -50,7 +50,7 @@ class _EncoderTokenizer:
 def test_privasis_scores_the_taxonomy_the_templates_rewrite():
     """The benchmark speaks the training taxonomy, minus what it never annotates.
 
-    A type the editor is trained to rewrite but the benchmark leaves unlabelled
+    A type the editor is trained to rewrite but the benchmark leaves unlabeled
     is silently reported as a copy target, which is why the four that cannot be
     scored are pinned here rather than left to drift.
     """

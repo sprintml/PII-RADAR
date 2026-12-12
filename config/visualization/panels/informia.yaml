@@ -45,7 +45,7 @@ visuals:
   # combined_informia_joint_target_models.
   informia_joint_detection_relation: {}
 
-  # The same with the random twins behind in open grey, at the same detection rate;
+  # The same with the random twins behind in open gray, at the same detection rate;
   # combined_informia_extraction_joint's left panel and the middle one of
   # informia_joint_random_olmo_metrics.
   informia_joint_random_detection_relation: &random
@@ -89,7 +89,7 @@ visuals:
 
   # The two halves of the leakage gain against each scrubber's detection rate: the
   # unscrubbed models attacked on each scrubber's leftover PII, and the scrubbed
-  # models attacked on their own; x is the FNR on a log scale, labelled as the
+  # models attacked on their own; x is the FNR on a log scale, labeled as the
   # detection rate. The star is the unscrubbed models attacked on all of their PII.
   # The halves of combined_informia_fn_attacks.
   informia_unscrubbed_fn_attack:

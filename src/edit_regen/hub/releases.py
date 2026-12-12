@@ -195,7 +195,7 @@ RELEASES: dict[str, Release] = {
             revision="regen_new_better",
             run="new_ip_regen",
             description="final_regen's recipe on the IP templates rebuilt 2026-09-25: the address stands"
-            " unlabelled in front of a random word at least five words clear of other PII, not under"
+            " unlabeled in front of a random word at least five words clear of other PII, not under"
             " an `IP:` label beside a slot; 93.3k documents, the 5.3k templates with no such word skipped",
         ),
         Release(

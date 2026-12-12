@@ -58,8 +58,8 @@ data and drawing functions names it, and an option no kind takes is an error.
 
 | `kind` | Readers | Draws |
 | --- | --- | --- |
-| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer behind it in open grey |
-| `attack` | mia, extraction | one `half` of the gain itself (`unscrubbed` or `scrubbed`) on a log-FNR axis labelled as detection |
+| `relation` | mia, extraction | detection rate against the gain, one series per PII type; `reference_csv`/`reference_runs` add a reference layer behind it in open gray |
+| `attack` | mia, extraction | one `half` of the gain itself (`unscrubbed` or `scrubbed`) on a log-FNR axis labeled as detection |
 | `agreement` | mia | `csv`'s gain against `reference_csv`'s, one point per scrubber and PII type, around y = x |
 | `method_gain` | mia, extraction | one point per method: its gain over every PII type, `highlight` a red star, `arrow_from` an arrow to it |
 | `method_score` | mia | one point per method: its scrubbed models' attack on the PII it missed, against the unscrubbed level |

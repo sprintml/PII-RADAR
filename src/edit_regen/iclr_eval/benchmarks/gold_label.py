@@ -23,7 +23,7 @@ def relabel_span(span: Mapping[str, object], taxonomy_key: str) -> Mapping[str, 
     return {**span, LABEL_KEY: label}
 
 def relabel_record(record: Mapping[str, object], benchmark: str) -> tuple[Mapping[str, object], Counter[tuple[str, str]]]:
-    """`(record, changes)`: the record with every gold span relabelled, and `(new_label, RELABELLED)` counts.
+    """`(record, changes)`: the record with every gold span relabeled, and `(new_label, RELABELLED)` counts.
 
     The record itself comes back when no span changes.
     """

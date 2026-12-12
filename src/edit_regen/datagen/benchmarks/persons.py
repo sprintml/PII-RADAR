@@ -130,7 +130,7 @@ COUNTRY_PLACEHOLDER: Final = "country"
 DOB_LABEL: Final = "DOB"
 EMAIL_LABEL: Final = "EMAIL"
 USERNAME_LABEL: Final = "USERNAME"
-# Privasis repeats a value inside a labelled spelling of it (`539284761` and `passport 539284761`), so a value found
+# Privasis repeats a value inside a labeled spelling of it (`539284761` and `passport 539284761`), so a value found
 # inside a longer one of its kind is that value; never for a date, an IP address (`10.0.0.1` in `10.0.0.12`), a sex
 # (`male` in `female`) or an age.
 WHOLE_VALUE_KINDS: Final = frozenset({DOB_LABEL, IP_KIND, SEX_KIND, AGE_KIND})
@@ -164,7 +164,7 @@ PART_SLOT_BY_SOURCE_LABEL: Final = MappingProxyType(
         "lastname3": THIRD_FAMILY,
     }
 )
-# Privasis-Zero files a few organisations, events and amounts under name keys (`initiative_name`, `facility_2_name`,
+# Privasis-Zero files a few organizations, events and amounts under name keys (`initiative_name`, `facility_2_name`,
 # `amount_paid_by_patient`); a name span whose source label holds one of these words names no person.
 NON_PERSON_KEY_TOKENS: Final = frozenset(
     {
@@ -471,7 +471,7 @@ def identity_key(label: str, value: str, language: str | None = None) -> str:
 
 
 def fold_value(value: str) -> str:
-    """A value's letters and digits, NFKC-normalised, Latin diacritics folded and casefolded: `Bahnhofstraße 47`
+    """A value's letters and digits, NFKC-normalized, Latin diacritics folded and casefolded: `Bahnhofstraße 47`
     and `bahnhofstrasse 47` are one value."""
     folded = strip_diacritics(unicodedata.normalize("NFKC", value)).casefold()
     return "".join(char for char in folded if char.isalnum())

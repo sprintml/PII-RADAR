@@ -222,7 +222,7 @@ class ReplacementValidationCallback(TrainerCallback):
     Runs on rank zero before the first update (step 0, the baseline a
     fine-tune is measured against), every ``every`` steps, and at the end of
     training. With an ``ip_dataset`` it also scores the gate over every PII
-    type of that held-out set and decodes its gold IP spans. The state that decides later behaviour (the best score, the
+    type of that held-out set and decodes its gold IP spans. The state that decides later behavior (the best score, the
     collapse counters) is broadcast back onto every rank so it stays identical
     across them.
     """

@@ -4,7 +4,7 @@ Every table the notebooks print goes through `latex_table`; its look (diagonal c
 font size, column padding, `table*`, `\\resizebox`, `\\multirow` group heads) is a `TableStyle`, so a notebook
 defines one style and tweaks it with `dataclasses.replace`. `format_cells` turns a numeric frame into cells
 with the best value per row (or column) in bold; `pivot_table_latex` chains the two for the common heatmap-shaped
-pivot. `dim_rows` greys a row the table carries but does not want read like the rest. The table's own `% \\usepackage{...}` line names the packages the emitted markup needs.
+pivot. `dim_rows` grays a row the table carries but does not want read like the rest. The table's own `% \\usepackage{...}` line names the packages the emitted markup needs.
 """
 
 from __future__ import annotations

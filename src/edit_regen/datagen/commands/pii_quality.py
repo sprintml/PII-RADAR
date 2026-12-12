@@ -182,7 +182,7 @@ def filter_dataset(
     out_dir: Path = typer.Option(DEFAULT_OUT_ROOT, "--out-dir", help="Root the validation runs wrote to."),
     corpora_dir: Path = typer.Option(CORPORA_DIR, "--corpora-dir", help="Source corpora directory."),
     drop_suspect: bool = typer.Option(
-        False, "--drop-suspect", help="Also retire SUSPECT spans. Off by default: those are judgement calls."
+        False, "--drop-suspect", help="Also retire SUSPECT spans. Off by default: those are judgment calls."
     ),
 ) -> None:
     """Write a filtered copy with invalid spans retired; text is never modified."""

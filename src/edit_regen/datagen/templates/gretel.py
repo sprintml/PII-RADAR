@@ -13,10 +13,10 @@ container, so a surname inside a full name is not split off), and a row still ho
 
 The labels are noisy too (v3 build of 2026-10-10: a quarter of the rows hold one implausible span). A span whose value
 cannot be of its type is dropped and its text stays verbatim: dates without a digit (`today`, `de laatste jaren`, 24 %
-of DATE), names and organisations without a capital (`ge eller ta emot mutor`), field labels and blanks as values
+of DATE), names and organizations without a capital (`ge eller ta emot mutor`), field labels and blanks as values
 (`[Phone Number]`, `Date of Birth`, `BBAN`, `[email protected]`). Conversely a value is often annotated once only, so
 as in the v3 Privasis build its other mentions are masked too: every spelling of a number (`respelling_hits`) and
-every whole-word repeat of a name, e-mail, username or address. Event dates and organisations are not propagated.
+every whole-word repeat of a name, e-mail, username or address. Event dates and organizations are not propagated.
 """
 
 from __future__ import annotations

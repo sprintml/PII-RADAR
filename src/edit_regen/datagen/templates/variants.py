@@ -154,7 +154,7 @@ def variant_schema(version: int) -> pa.Schema:
 
 
 def kept_label_for(source: str) -> Callable[[Mapping[str, Any]], str]:
-    """How a written-back placeholder is labelled in `kept_pii`: OpenPII by its upstream label, Privasis by the kept
+    """How a written-back placeholder is labeled in `kept_pii`: OpenPII by its upstream label, Privasis by the kept
     label its attribute key classifies as (v1's label), else by its type."""
     if source == SOURCE_OPENPII:
         return lambda span: str(span["source_label"])

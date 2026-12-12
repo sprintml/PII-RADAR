@@ -114,7 +114,7 @@ def _iter_rows(
     shard's budget is taken at an even stride rather than off the front: a
     prefix would inventory Brazil and report every other region as unseen.
     Reading the columns is cheap next to templating them, so the whole shard is
-    read and only the sampled rows are materialised as Python.
+    read and only the sampled rows are materialized as Python.
     """
     quotas = _shard_quotas(counts, limit)
     offset = 0

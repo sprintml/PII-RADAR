@@ -154,7 +154,7 @@ PLACE_ASCII_COLUMN = 2
 PLACE_ALTERNATES_COLUMN = 3
 PLACE_FEATURE_CLASS_COLUMN = 6
 # Feature class P is "city, village, ...". A is administrative divisions, which we skip: a corpus
-# annotating a region name as a CITY is a labelling question, not a gazetteer one.
+# annotating a region name as a CITY is a labeling question, not a gazetteer one.
 POPULATED_PLACE_CLASS = "P"
 
 # GeoNames postal dump columns.
@@ -308,7 +308,7 @@ def _pubmed_pairs(name: str) -> Iterator[tuple[str, str, str | None]]:
                     for affiliation in author.iter("Affiliation"):
                         text = affiliation.text or ""
                         for address in EMAIL_RE.findall(text):
-                            # The ForeName/LastName labelling is discarded because the corpora carry
+                            # The ForeName/LastName labeling is discarded because the corpora carry
                             # only a single name string, so both sides of the comparison must be
                             # classified by the same positional rule.
                             found.append((f"{fore} {last}", address.rstrip("."), text))
@@ -429,7 +429,7 @@ def _write_pattern_table(table: _PatternTable) -> None:
 
 
 def _curated_names() -> tuple[set[str], set[str]]:
-    """Every name in the normalised registers on disk and in the Faker locales the generator uses."""
+    """Every name in the normalized registers on disk and in the Faker locales the generator uses."""
     from src.edit_regen.datagen.synth_profiles import name_pools, tables
 
     given: set[str] = set()

@@ -1,4 +1,4 @@
-"""Two-rank behaviour of the replacement objective's collectives.
+"""Two-rank behavior of the replacement objective's collectives.
 
 Rank-zero validation runs inside :func:`main_process_call`, so peers wait
 there instead of entering the next backward pass, and a reporting failure

@@ -1,6 +1,6 @@
 """Privasis-Zero rows -> template rows: attribute values located by search, every row exported.
 
-The corpus carries no offsets, so each classified attribute value is searched in the normalised record
+The corpus carries no offsets, so each classified attribute value is searched in the normalized record
 text. Unlike `openpii_corpus.privasis.templatize` nothing is rejected: what cannot be found is reported in
 `unlocated`, and the row is flagged as a possible leak only when the miss is of a kind that can hide
 behind a respelling (an id, phone, address, e-mail or birthdate; not a name that is simply absent).
@@ -171,7 +171,7 @@ NAME_PART_STOPWORDS = frozenset(
     "y e".split()
 )
 NAME_PARTICLES = frozenset("van von de der den del della di da la le du des bin ibn al y e".split())
-# A multi-word value ending in one of these is a place, an organisation or a thing, not a person.
+# A multi-word value ending in one of these is a place, an organization or a thing, not a person.
 NON_PERSON_TAIL = frozenset(
     (*ORGANIZATION_STEMS, *THING_STEMS,
      *"gala retreat marathon fund initiative summit expo fair league cup race run walk centre center institute shelter "
@@ -267,7 +267,7 @@ def _name_token_ok(token: str) -> bool:
 
 
 def looks_like_person_name(value: str) -> bool:
-    """Shape test for values under a loose `*_name` key: 2-4 capitalised words, no digits, not a place tail."""
+    """Shape test for values under a loose `*_name` key: 2-4 capitalized words, no digits, not a place tail."""
     tokens = value.split()
     if not 2 <= len(tokens) <= MAX_PERSON_NAME_TOKENS or len(value) > MAX_PERSON_NAME_LENGTH:
         return False
@@ -314,7 +314,7 @@ def date_variants(value: str) -> list[str]:
 
 
 def _stray_prefix(run: str, first: bool) -> int:
-    """How many leading digits of a digit run after a separator may be a generation artefact.
+    """How many leading digits of a digit run after a separator may be a generation artifact.
 
     A "1" is doubled after the separator (`RG‑1874563920`), and years get their century repeated
     (`23-Apr-191967`, `30-10-202002`); the first run of a value is never touched.
@@ -329,7 +329,7 @@ def _stray_prefix(run: str, first: bool) -> int:
 
 
 def _digit_items(value: str) -> tuple[tuple[str, bool], ...]:
-    """The digits of a value with a flag on the digits that may be a stray artefact after a separator."""
+    """The digits of a value with a flag on the digits that may be a stray artifact after a separator."""
     items: list[tuple[str, bool]] = []
     for index, run in enumerate(_DIGIT_RUN_RE.findall(value)):
         optional = _stray_prefix(run, index == 0)

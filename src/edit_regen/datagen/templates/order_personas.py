@@ -3,7 +3,7 @@
 A K-profile ReGen is trained to fill the k-th distinct value of each field from its k-th profile. Two different values
 of one field then always come from two different profiles (phone a -> a', phone b -> b'), one value comes from one
 profile wherever and however it is spelled, and the model has only the order to learn. Who owns which value is not
-modelled (decision of 2026-10-07): the second e-mail and the second name both come from profile 2 whether or not the
+modeled (decision of 2026-10-07): the second e-mail and the second name both come from profile 2 whether or not the
 source text gives them to one person. K, the `persons` of a template, is its largest k.
 
 A span's field is the profile field regen_train renders it from (`contracts.PII_TAXONOMY_FIELDS`, the benchmaxx
@@ -97,7 +97,7 @@ FIELD_BY_TYPE_V1: Mapping[str, str] = MappingProxyType(
     }
 )
 # regen_train `contracts.BENCHMAXX_TAXONOMY_FIELDS` beyond the v1 types: the promoted types and their fields.
-# ORGANIZATION is left out there, so an organisation is copied and adds no person.
+# ORGANIZATION is left out there, so an organization is copied and adds no person.
 FIELD_BY_PROMOTED_TYPE: Mapping[str, str] = MappingProxyType(
     {
         USERNAME: "username",

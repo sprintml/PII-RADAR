@@ -44,10 +44,10 @@ FIGURE_WIDTH_ICLR_IN = FIGURE_WIDTH_ICLR_PT / TEX_PT_PER_IN
 
 LINE_WIDTH_PT = 1.25
 
-# The unscrubbed / reference series. No colour in `COLORS_LIST` is red.
+# The unscrubbed / reference series. No color in `COLORS_LIST` is red.
 BASELINE_COLOR = "#CE123E"
 
-# The outcome of a replaced span, as in the regen_train paper figure: a placeholder holds no value, so it is grey;
+# The outcome of a replaced span, as in the regen_train paper figure: a placeholder holds no value, so it is gray;
 # an invalid value is a failure, so it is red (a darker red than `BASELINE_COLOR`, which never shares its figure).
 PLACEHOLDER_COLOR = "#BDBDBD"
 INVALID_COLOR = "#C62828"
@@ -137,7 +137,7 @@ FANCY_NAMES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-# One stable hue per scrubber tag, so a system keeps its colour across figures. Drawn from `COLORS_LIST` minus the
+# One stable hue per scrubber tag, so a system keeps its color across figures. Drawn from `COLORS_LIST` minus the
 # pale entries (#FFD166, #06EFB1, #F0E442) that a thin line on a white panel does not carry; families share a hue
 # (Privasis orange/brown, Anonymizer pink to indigo by size, OpenPipe cyan for both instruction modes) and `gold` --
 # the benchmarks' own values -- keeps the baseline red. A figure over tags missing here falls back to its own cycle.
@@ -190,7 +190,7 @@ FANCY_DATASET_NAMES: Mapping[tuple[str, str], str] = MappingProxyType(
     }
 )
 
-# Dotted grey reference lines and the dashed black chance diagonal in ROC plots.
+# Dotted gray reference lines and the dashed black chance diagonal in ROC plots.
 REFERENCE_LINE_STYLE: Mapping[str, object] = MappingProxyType(
     {"color": "gray", "lw": 1.0, "ls": ":"}
 )

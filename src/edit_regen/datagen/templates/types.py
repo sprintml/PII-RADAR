@@ -1,4 +1,4 @@
-"""Placeholder vocabulary and the two label maps: OpenPII labels and tokenised Privasis attribute keys.
+"""Placeholder vocabulary and the two label maps: OpenPII labels and tokenized Privasis attribute keys.
 
 Privasis keys are free-form (1.4M distinct profile keys), so `classify_key` works on the key's word
 tokens, never on substrings: `hotel_name` must not hit "tel" and `cardiologist_name` must not hit "card".
@@ -184,7 +184,7 @@ TYPE_BY_OPENPII_LABEL: Mapping[str, str] = MappingProxyType(
         "SOCIALNUM": NATIONAL_ID,
         "IDCARDNUM": NATIONAL_ID,
         "PASSPORTNUM": PASSPORT,
-        # v2: the OpenPII spellings of the promoted kinds. An OpenPII organisation names no relation to the
+        # v2: the OpenPII spellings of the promoted kinds. An OpenPII organization names no relation to the
         # subject, so it is never read as the employer.
         "USERNAME": USERNAME,
         "URL": URL,
@@ -255,20 +255,20 @@ PROMOTED_TYPE_BY_KEPT_LABEL: Mapping[str, str] = MappingProxyType(
         KEPT_OCCUPATION: OCCUPATION,
         KEPT_ORGANIZATION: ORGANIZATION,
         KEPT_GENERIC_ID: GENERIC_ID,
-        # A profile states one generic identifier, so professional licence numbers share it.
+        # A profile states one generic identifier, so professional license numbers share it.
         KEPT_LICENSE_NUMBER: GENERIC_ID,
         KEPT_ACCOUNT_NUMBER: ACCOUNT_NUMBER,
         KEPT_IBAN: IBAN,
     }
 )
-# An organisation key names the subject's own employer when its stem is one of these words alone or mentions the
+# An organization key names the subject's own employer when its stem is one of these words alone or mentions the
 # employer (`previous_employer`); a qualified stem (`insurance_company`, `defendant_company`) is another party.
 EMPLOYER_STEMS = frozenset({"employer", "company", "business", "workplace", "organization", "organisation"})
 EMPLOYER_TOKEN = "employer"
 
 
 def is_employer_key(key: str) -> bool:
-    """Whether an organisation key names the subject's employer rather than a bank, court or other party."""
+    """Whether an organization key names the subject's employer rather than a bank, court or other party."""
     tokens = tokens_of(key)
     stem = tokens[:-1] if len(tokens) > 1 and tokens[-1] == "name" else tokens
     return (len(stem) == 1 and stem[0] in EMPLOYER_STEMS) or EMPLOYER_TOKEN in stem

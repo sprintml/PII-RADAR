@@ -11,7 +11,7 @@ The slot goes in front of a word drawn uniformly over the text, with a space
 after it and nothing else: no label, no bracket, no line of its own. The model
 has to read the address off its own shape, which is how the address stands in
 prose and logs, where an ``IP:`` label is the exception. An earlier build
-labelled every insertion (``IP address: <IP_ADDRESS>``, ``(IP: <IP_ADDRESS>)``)
+labeled every insertion (``IP address: <IP_ADDRESS>``, ``(IP: <IP_ADDRESS>)``)
 and the model trained on it wrote the profile's phone number wherever a bare
 address stood.
 

@@ -9,7 +9,7 @@ shared:
 
 visuals:
   # Throughput against token recall, one point per method, PII-RADAR the red star;
-  # the staircase is the prior methods' Pareto frontier, the grey region under it
+  # the staircase is the prior methods' Pareto frontier, the gray region under it
   # everything they dominate. The figure cost_frontier_token_recall.
   benchmark_cost_frontier:
     kind: cost_frontier

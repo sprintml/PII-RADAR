@@ -2,7 +2,7 @@
 
 The derived fields exist for corroboration: a name spelled inside an e-mail local part is the only
 positive evidence the validator has for names and usernames. Non-Latin names derive them from the
-romanised spelling `names-dataset` carries; a name with no Latin spelling gets none.
+romanized spelling `names-dataset` carries; a name with no Latin spelling gets none.
 """
 
 from __future__ import annotations

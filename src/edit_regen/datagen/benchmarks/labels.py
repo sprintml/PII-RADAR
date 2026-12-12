@@ -273,7 +273,7 @@ def is_mapped(taxonomy_key: str, source_label: str) -> bool:
 #
 # The detectors are coarser than the benchmarks (presidio has one DATE_TIME, piiranha one DATE_OF_BIRTH,
 # every detector one LOCATION), so one mask label is equivalent to several gold labels. The question the
-# table answers is "did the scrubber recognise the identifier class", not whether it can tell a DOB from
+# table answers is "did the scrubber recognize the identifier class", not whether it can tell a DOB from
 # a meeting date. The first entry of each tuple is the primary kind a false positive is charged to; for the
 # date masks that is DOB, the only date kind of the taxonomy (DATE stays equivalent so a date mask over a
 # generic-date gold span is not a wrong type, but DATE itself is outside `COMMON_KINDS`).
@@ -332,7 +332,7 @@ GT_KIND_BY_MASK_LABEL: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "BANKING_NUMBER": ("ACCOUNT_NUMBER", "IBAN", "CREDIT_CARD"),
         # pplx-pii-masking's `account_number` is "national ID, SSN, IBAN, card, account ids": its only class for
         # a numeric identifier, so the government documents it has nowhere else to file (passport, driving
-        # licence, tax number) are equivalent too.
+        # license, tax number) are equivalent too.
         "ACCOUNT_OR_ID": (
             "ACCOUNT_NUMBER",
             "IBAN",

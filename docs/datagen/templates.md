@@ -44,7 +44,7 @@ The paths come from `datagen/common/paths.py` and `datagen/common/hf_data.py`.
 ### `dataset_templates/` (v1, 19 types), 2026-09-10
 
 v1 cannot be rebuilt from this code. The current code always promotes the eight v2 types out of `kept_pii`, and
-`--template-version` only switches between the v2 and v3 behaviour: no v1 code path is left. v1 stays as built. Its
+`--template-version` only switches between the v2 and v3 behavior: no v1 code path is left. v1 stays as built. Its
 check still runs:
 
 ```bash
@@ -143,7 +143,7 @@ This one was never pii_masker code. regen_train built it with its own
 ## Notes
 
 - `manifest.json` records the `git rev-parse HEAD` of the directory the build runs in, which is now regen_train's.
-- The Privasis manifest's normalisation note still reads `src.common.value_patterns.normalize_text`, as in the
+- The Privasis manifest's normalization note still reads `src.common.value_patterns.normalize_text`, as in the
   existing builds. It is a manifest string, not an import, and was left unchanged so that rebuilt manifests match.
 - `datagen/templates/report.py` (per-type counts, cached under `out/templates/`) was used by pii_masker's
   `notebooks/templates_pii_counts.ipynb`. The notebook was not migrated.

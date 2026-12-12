@@ -392,7 +392,7 @@ def test_resolve_profile_keys_reads_the_schema_off_a_concat_dataset(pool_cache):
 def test_resolve_profile_keys_rejects_disagreeing_datasets(pool_cache):
     # Shaped like a ConcatDataset without needing a real one: the resolver
     # walks `.datasets`, so a pool cache beside a Privasis-schema dataset is
-    # exactly the mix that must be refused rather than silently mislabelled.
+    # exactly the mix that must be refused rather than silently mislabeled.
     mixed = SimpleNamespace(
         datasets=[
             _open(pool_cache, "profiles", "train"),

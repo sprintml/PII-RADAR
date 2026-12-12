@@ -236,7 +236,7 @@ def test_ai4privacy_keeps_documents_with_nothing_to_rewrite(monkeypatch, tmp_pat
 def test_ai4privacy_keep_negatives_false_reproduces_the_old_benchmark(
     monkeypatch, tmp_path
 ):
-    """The pre-negatives behaviour stays reachable, and is attributed per reason."""
+    """The pre-negatives behavior stays reachable, and is attributed per reason."""
     dataset = _fixture_dataset(
         monkeypatch, tmp_path, language="English", keep_negatives=False
     )

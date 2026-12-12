@@ -398,7 +398,7 @@ def test_left_to_right_ce_matches_per_frame_cross_entropy(frames_per_token):
 
     The reference expands every frame of every span and labels it by hand, so
     this pins the frame order, the stop, the unsupervised tail, a target that
-    fills its span (no stop), and that projecting only the labelled frames, in
+    fills its span (no stop), and that projecting only the labeled frames, in
     any chunking, changes neither the value nor the gradient.
     """
     torch.manual_seed(4)

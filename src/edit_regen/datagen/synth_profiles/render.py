@@ -50,7 +50,7 @@ def _render_date(value: str, index: int) -> str:
 def _name_parts(value: str, region: str, given: str | None, family: str | None) -> tuple[str, str] | None:
     """`(given, family)` for a full name, or None when it cannot be established.
 
-    Splitting must honour `FAMILY_NAME_FIRST_REGIONS`, or the family name gets initialised.
+    Splitting must honor `FAMILY_NAME_FIRST_REGIONS`, or the family name gets initialized.
     """
     if given and family:
         return given, family

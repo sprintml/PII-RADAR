@@ -4,7 +4,7 @@ An annotated type is either *targeted* -- the editor rewrites it, so its tokens
 are the ground-truth edits -- or *off target*: PII the profile schema has no
 field for, which the editor is trained to copy and which is therefore scored as
 a copy target, not as a missed edit. The dataset decides which is which and
-resolves any token the two share in favour of the edit, so here the split is
+resolves any token the two share in favor of the edit, so here the split is
 read back off the edit mask and the contract is asserted.
 
 Two views of the same annotations live here. :func:`_pii_type_masks` builds the

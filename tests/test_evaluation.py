@@ -192,7 +192,7 @@ def test_false_positives_count_predicted_runs_that_touch_no_annotated_pii():
     # A run covering only part of the PII is already a false negative; charging
     # precision for the same miss would double count one mistake.
     assert runs([[False, True, False, False, False, False]]) == [0]
-    # Nor does spilling out of the PII into neighbouring copy tokens add one.
+    # Nor does spilling out of the PII into neighboring copy tokens add one.
     assert runs([[False, True, True, True, False, False]]) == [0]
     assert runs([[False, False, False, False, False, False]]) == [0]
 

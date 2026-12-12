@@ -1,6 +1,6 @@
 # @package _global_
 
-# Hydra's own behaviour and the default run name, shared by every root command
+# Hydra's own behavior and the default run name, shared by every root command
 # (train, evaluate, and the precompute commands). Hydra writes nothing: no
 # working-directory change, no output subdir, no log files.
 

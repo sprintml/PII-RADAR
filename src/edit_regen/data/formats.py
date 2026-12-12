@@ -61,7 +61,7 @@ def value_template(value: str, *, relaxed: bool = False) -> str:
     sit near 60% instead of near 100%: `ten_m_ours_1m.json` alone held 49k
     distinct email templates, 20k of them seen exactly once in ~1M rows).
     Punctuation is kept verbatim, so a template still shows the separators a
-    reader recognises the field by.  Because literals are never alphanumeric,
+    reader recognizes the field by.  Because literals are never alphanumeric,
     a class symbol can never be confused with a literal character.
 
     ``relaxed`` merges digits and letters into one ``X`` class, which keeps
@@ -116,7 +116,7 @@ def value_template(value: str, *, relaxed: bool = False) -> str:
 
 # The fields whose format the build transfers from the source value to the
 # target value. Every one is an identifier written in a fixed shape a reader
-# recognises the field by; `name`, `city`, `country`, `email` and `address`
+# recognizes the field by; `name`, `city`, `country`, `email` and `address`
 # are deliberately absent, because their shape *is* their content.
 FORMAT_TRANSFER_FIELDS: tuple[str, ...] = (
     "date_of_birth",

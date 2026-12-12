@@ -44,7 +44,7 @@ MAX_NAME_LENGTH = 24
 INNER_MARKS = frozenset("-'")
 MAX_REPEATED_LETTER = 2
 # A family name is at most a double barrel with a particle between (`Ferreira Da Silva`, `van der Berg`); every
-# token is capitalised or a known particle, and the last one is never a particle (`Dussen van` is a list error).
+# token is capitalized or a known particle, and the last one is never a particle (`Dussen van` is a list error).
 MAX_FAMILY_TOKENS = 3
 
 # Faker's base provider is `("Doe",)`; a locale that keeps it stores its surnames under another name.
@@ -66,7 +66,7 @@ class NamePoolRows:
     family: tuple[NameRow, ...]
     given_source: str
     family_source: str
-    # Whether the script rule had to be dropped to reach `MIN_NAME_POOL` (names-dataset romanises CJK/Korean names).
+    # Whether the script rule had to be dropped to reach `MIN_NAME_POOL` (names-dataset romanizes CJK/Korean names).
     script_relaxed: bool = False
 
 

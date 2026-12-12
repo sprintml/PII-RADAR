@@ -25,8 +25,8 @@ before or after it matches), for:
 - `presidio_type_errors`: copies the type errors Presidio (score threshold 0.7) makes. Every typed span gets a label
   drawn from Presidio's label shares for that type, counted over the spans Presidio found (written by
   `src.edit_regen.datagen.commands.scrubber_type_confusion`). A span gets the value of its label's type: a donor profile value for the five
-  profile types, a Faker value for other labels (date, city, country, URL). A name span labelled as a person keeps
-  its own part of the name (given name, last name or full name). If every name span of a story is labelled as a
+  profile types, a Faker value for other labels (date, city, country, URL). A name span labeled as a person keeps
+  its own part of the name (given name, last name or full name). If every name span of a story is labeled as a
   person, all profile values come from one donor of the same sex (as `consistent_profiles`); otherwise each type
   comes from a different donor (as `mixed_profiles`). The ledger keeps one replacement per original: the value of its
   first span.
@@ -432,7 +432,7 @@ def draw_labels(
 
 
 def labelled_kind(kind: str, label: str, profile_kind_by_label: Mapping[str, str]) -> str:
-    """The value key a span of `kind` labelled `label` is filled with: its own name part if a name span is labelled
+    """The value key a span of `kind` labeled `label` is filled with: its own name part if a name span is labeled
     as a person, the label's profile field for another profile label, else the label itself (a Faker value)."""
     target = profile_kind_by_label.get(label, label)
     return kind if target == "name" and kind in NAME_PART_TYPES else target
@@ -449,7 +449,7 @@ def type_error_values(
     """Spans keyed by the value each one gets, the values, and whether the story's profile is consistent.
 
     `draw_donor(kinds, consistent)` returns donor values for those profile fields, from one donor if `consistent`.
-    The profile is consistent when every name span is labelled as a person.
+    The profile is consistent when every name span is labeled as a person.
     """
     spans = [
         (start, end, labelled_kind(kind, label, profile_kind_by_label))
@@ -521,7 +521,7 @@ def main(
                 if kind != UNTYPED
             }
         elif variant in SCRUBBER_BY_TYPE_ERROR_VARIANT:
-            new_by_kind = {}  # Filled below, once the spans are placed and labelled.
+            new_by_kind = {}  # Filled below, once the spans are placed and labeled.
         elif variant in EMAIL_STYLE_BY_VARIANT:
             fake.seed_instance(seed + index)
             ipv6 = any(":" in pair["original"] for pair, kind in zip(pairs, kinds, strict=True) if kind == "ip_address")

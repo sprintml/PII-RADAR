@@ -144,7 +144,7 @@ SPEC_BY_NAME: Mapping[str, BenchmarkSpec] = MappingProxyType(
 )
 
 BENCHMARK_NAMES = tuple(SPEC_BY_NAME)
-# FiNER-139 is export-only (its scrub runs were cancelled), so the eval notebook skips it.
+# FiNER-139 is export-only (its scrub runs were canceled), so the eval notebook skips it.
 EVAL_BENCHMARK_NAMES = tuple(name for name in BENCHMARK_NAMES if name != FINER_TEST)
 
 # Benchmarks whose gold annotates a single person per document: SPY marks only the injected Faker persona, Privasis-Zero

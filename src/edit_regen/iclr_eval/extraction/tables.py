@@ -185,7 +185,7 @@ def random_control_pairs(auc: pd.DataFrame, fn_kbit: pd.Series, *, controls: Seq
     `auc` is an `extraction_auc` table, `fn_kbit` the false-negative kbit handed back on the same index (the
     `false negatives` kbit of `surrogates.kbit_readings`), `controls` the `random_<scrubber>` tags to pair. The control
     masked the scrubber's removal count per PII type at random, so the FNR matches by construction and the other
-    columns say what the scrubber's CHOICE of values did: a detector that leaves the hard-to-memorise values in the
+    columns say what the scrubber's CHOICE of values did: a detector that leaves the hard-to-memorize values in the
     text reads lower than its random twin. Columns are `(metric, side)` over `PAIR_METRICS`; a control whose twin
     is not in `auc` is dropped.
     """

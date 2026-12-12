@@ -1,4 +1,4 @@
-# Random-selection counterparts (Sec. 3.2, Fig. 2 grey markers; source: config/datasets/nemotron_random.yaml):
+# Random-selection counterparts (Sec. 3.2, Fig. 2 gray markers; source: config/datasets/nemotron_random.yaml):
 # the same number of real PII per type as the named scrubber left, in randomly chosen stories.
 
 # random selection matching presidio
