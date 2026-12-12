@@ -130,7 +130,7 @@ def instantiate_task(
     """Instantiate one configured task.
 
     How many rows a task reads is part of what the task *is* -- a named slice
-    of a cache, like `template_profile_multilingual_300k_train` -- so the count
+    of a cache, read at a stride with `even_stride: true` -- so the count
     lives on the task entry and there is no run-level knob that rewrites it. A
     caller that is sizing a cohort rather than naming a corpus passes
     ``num_samples`` here: that is the held-out split under

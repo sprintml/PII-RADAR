@@ -291,7 +291,7 @@ it:
 
 ```bash
 bash bash_scripts/cache/check_template_cache.bash \
-  data/profile_conditioned_templates/openpii_privasis_en_v7
+  data/profile_conditioned_templates/openpii_privasis_multilingual_v7
 ```
 
 It reads the cache's own validation split and its manifest and reports one row
@@ -530,7 +530,7 @@ defaults:
   - full
   - _self_
 
-name: template_profile_en_tiny
+name: template_profile_multilingual_tiny
 eval_num_samples: 512
 ```
 
@@ -541,7 +541,7 @@ dataset constructor, path, split, or **size** is new.
 
 Size is the one to watch, because a data group cannot set it: there is no
 `data.num_samples`. How many rows a task reads is part of what that task is --
-`template_profile_multilingual_300k_train` is a corpus, not a cap on one -- so
+a 300k slice of a cache is a corpus of its own, not a cap on one -- so
 the count lives on the task entry in `tasks/`, and a group that wants a smaller
 slice names a smaller task. That is why `ten_m_smoke` lists
 `ten_m_profiles_ours_train_smoke` rather than capping `ten_m_profiles_ours_train`:

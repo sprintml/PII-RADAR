@@ -26,25 +26,12 @@
 # `templates.birth_cue`, and
 # `bash bash_scripts/cache/check_template_cache.bash <cache>` accepts it.
 
-template_profile_en_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
-  split: train
-  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
-
-template_profile_en_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
-  split: validation
-  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
-
-# The 30-language twin. Privasis is English throughout, so it is unchanged;
-# OpenPII contributes all 30 of its languages rather than the 163,740 English
-# rows out of 1.31M, which is roughly 2.5M documents in total. Nothing but the
-# language filter differs -- same algorithm, same row layout, same reader -- and
-# the profiles are still drawn uniformly over the pool, so a document's language
-# does not constrain the identity it is rewritten to. The per-language tally the
-# build actually wrote is `statistics.<split>.documents_language_<code>`.
+# The 30-language corpus. Privasis is English throughout; OpenPII contributes
+# all 30 of its languages rather than the 163,740 English rows out of 1.31M,
+# which is roughly 2.5M documents in total. The profiles are drawn uniformly
+# over the pool, so a document's language does not constrain the identity it
+# is rewritten to. The per-language tally the build actually wrote is
+# `statistics.<split>.documents_language_<code>`.
 template_profile_multilingual_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
@@ -57,54 +44,10 @@ template_profile_multilingual_validation:
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
-# The previous mixture (`template-profile-text-prefix-v4`), kept selectable so
-# the postal-form change has a before-picture to be measured against: same
-# documents, same profiles, same row layout, but numeric postcodes, the state
-# written short 40% of the time instead of 75%, and the country always spelled
-# out. No data group composes these any more, and no `_en_v6` twin exists,
-# because that cache was never built.
-# The cache itself was removed from storage1 on 2026-09-20 to make room; the
-# command below rebuilds it.
-template_profile_multilingual_v6_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
-  split: train
-  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
-
-template_profile_multilingual_v6_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
-  split: validation
-  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
-
-# A 300k slice of the same v7 cache, for a run that wants the mixture without
-# the 2.48M rows. `even_stride` is what makes it a slice of the corpus rather
-# than of its first corpus: the rows are written in source order -- all of
-# OpenPII, then all of Privasis-Zero -- so a prefix of 300k is 100% OpenPII and
-# 12% English, while the stride holds 52/48 and the full language tally. No
-# build of its own; it reads the cache `template_profile_multilingual_train`
-# reads. Validation is the whole held-out split, so both share one task.
-template_profile_multilingual_300k_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
-  split: train
-  num_samples: 300000
-  even_stride: true
-  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
-
-
-template_profile_en_300k_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
-  cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
-  split: train
-  num_samples: 300000
-  even_stride: true
-  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language en
-
 # 100k templates drawn uniformly over the 30-language OpenPII and Privasis-Zero
 # rows, each given one IP-address slot next to a PII slot it already has
 # (`templates.insertion`), then rendered like the mixture. The corpora annotate
-# 4.7k IP addresses against 1.82M phone numbers; this is the optional top-up.
+# 4.7k IP addresses against 1.82M phone numbers; this is the top-up.
 # Document ids end `+ip`, so these rows draw other profiles than the same
 # templates' rows in `openpii_privasis_multilingual_v7`, and the split is still
 # read from the upstream id, so no template straddles the two caches' splits.

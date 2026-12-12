@@ -735,21 +735,6 @@ def test_the_reader_refuses_every_other_generation(tmp_path):
     assert len(with_algorithm(PREVIOUS_TEMPLATE_ALGORITHM)) == 3
 
 
-def test_the_previous_mixture_is_selectable_but_never_the_default():
-    """The v6 corpus stays a loadable task; no data group composes it."""
-    tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
-    for split in ("train", "validation"):
-        entry = tasks[f"template_profile_multilingual_v6_{split}"]
-        assert entry["cache_path"].endswith("openpii_privasis_multilingual_v6")
-        assert entry["split"] == split
-        # The current tasks of the same name must not have followed it back.
-        assert tasks[f"template_profile_multilingual_{split}"]["cache_path"].endswith(
-            "openpii_privasis_multilingual_v7")
-    # No data group composes it.
-    for group in Path("config/run/data/conditioned").glob("*.yaml"):
-        assert "template_profile_multilingual_v6" not in group.read_text()
-
-
 def _data_group_overrides(preset_path):
     """The `/data/conditioned` option each preset's defaults list names, if any."""
     defaults = yaml.safe_load(preset_path.read_text()).get("defaults", [])
