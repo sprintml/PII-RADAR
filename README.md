@@ -17,25 +17,27 @@ The package has two main entry points:
 ```bash
 # Fine-tune a configured model; train.yaml has no default preset.
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
-  preset=regen/text_profile_ctc
+  preset=regen/regen_new_better
 
 # The same under Slurm (one torchrun launcher per node, one worker per visible
 # GPU), with Hydra overrides after the training script.
 sbatch --gres=gpu:4 bash_scripts/slurm_run.bash bash_scripts/train.bash \
-  preset=regen/text_profile_ctc \
-  +trainer.max_steps=1000 experiment_name=regen_text_profile_ctc_1k
+  preset=regen/regen_new_better \
+  +trainer.max_steps=1000 experiment_name=regen_new_better_1k
 
 # Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
 # replacement, the target profile as text before the document, so a replacement
-# may be up to 10x its span's token length. The template cache draws its
-# profiles from the 10M pool, whose cache is built once.
+# may be up to 10x its span's token length. The default mixture is the
+# 30-language templates plus 100k with an inserted IP address each; the template
+# caches draw their profiles from the 10M pool, whose cache is built once.
 bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
-bash bash_scripts/train.bash preset=regen/text_profile_ctc
-
-# The same recipe over all 30 OpenPII languages.
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
-bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
+  --insert-ip --sample-documents 100000
+bash bash_scripts/train.bash preset=regen/regen_new_better
+
+# The same recipe with four target profiles in the prefix, one per person.
+bash bash_scripts/train.bash preset=regen/multiperson
 
 # Train the autoregressive profile baseline: SmolLM-135M fine-tuned from its
 # published weights on the 10.67M-profile pool, one profile per row, each
@@ -58,7 +60,7 @@ python -m src.edit_regen.evaluation.profile_lm merge \
 # threshold grid on AI4Privacy English validation.
 sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash \
   experiment_name=<run>
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+python -m src.edit_regen.evaluate preset=regen/regen_new_better \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.5,0.65,0.75]'
@@ -69,7 +71,7 @@ lives under `model`, `trainer`, or `data`, and each group stays independently
 overridable on top of a preset. To find the exact path for a setting:
 
 ```bash
-python -m src.edit_regen.config.list_params preset=regen/text_profile_ctc
+python -m src.edit_regen.config.list_params preset=regen/regen_new_better
 python -m src.edit_regen.config.list_params --groups
 ```
 

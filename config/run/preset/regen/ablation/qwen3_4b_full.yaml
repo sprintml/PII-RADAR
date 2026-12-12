@@ -10,7 +10,7 @@
 #   sbatch --nodes=1 bash_scripts/slurm_run.bash bash_scripts/train.bash \
 #       preset=regen/ablation/qwen3_4b_full
 defaults:
-  - /preset/regen/ip_regen_lora
+  - /preset/regen/regen_new_better
   - override /model/backbone: qwen3_4b
   - _self_
 

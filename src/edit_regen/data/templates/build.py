@@ -635,7 +635,7 @@ def build_template_profile_cache(
     # Paired with no pool cache by default. A template cache is not built from
     # one -- the profiles are drawn from the raw pool under `profile_root` and
     # split by `validation_size`/`split_seed` here -- and nothing trained on a
-    # template cache reads one: `regen/text_profile_ctc` is stock Qwen3 plus this
+    # template cache reads one: `regen/regen_new_better` is stock Qwen3 plus this
     # data, and evaluates on this cache's own validation split. Naming a cache
     # asks for the two to be checked to hold out the same profiles, which is
     # what a build whose model also draws profiles from that cache wants.

@@ -68,7 +68,7 @@ class Release:
     description: str
     # The preset decides the data section the benchmarks are tokenized under;
     # the model topology comes from the run's own resolved_config.yaml.
-    preset: str = "regen/text_profile_ctc"
+    preset: str = "regen/regen_new_better"
     # The run's final checkpoint, not a mid-training snapshot: what is released
     # and benchmarked is the model the run ended at.
     checkpoint_file: str = "model.pth"

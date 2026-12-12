@@ -61,8 +61,8 @@ template_profile_multilingual_validation:
 # the postal-form change has a before-picture to be measured against: same
 # documents, same profiles, same row layout, but numeric postcodes, the state
 # written short 40% of the time instead of 75%, and the country always spelled
-# out. Nothing composes these by default -- `data/conditioned=templates_multilingual_v6`
-# asks for them -- and no `_en_v6` twin exists, because that cache was never built.
+# out. No data group composes these any more, and no `_en_v6` twin exists,
+# because that cache was never built.
 # The cache itself was removed from storage1 on 2026-09-20 to make room; the
 # command below rebuilds it.
 template_profile_multilingual_v6_train:
@@ -108,7 +108,8 @@ template_profile_en_300k_train:
 # Document ids end `+ip`, so these rows draw other profiles than the same
 # templates' rows in `openpii_privasis_multilingual_v7`, and the split is still
 # read from the upstream id, so no template straddles the two caches' splits.
-# `data/conditioned=templates_multilingual_ip` trains on the mixture plus this.
+# `data/conditioned=templates_multilingual`, the default mixture, trains on the
+# 30-language cache plus this.
 template_profile_multilingual_ip_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
@@ -121,7 +122,7 @@ template_profile_multilingual_ip_validation:
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
-# The `ip_regen_lora` mixture (the 30-language cache plus the IP top-up) built
+# The default mixture (the 30-language cache plus the IP top-up) built
 # at 3 and 5 CTC frames per source token instead of 10, for the frame-factor
 # ablation. Same seed, same templates and the same per-document profile draws,
 # so each cache is the factor-10 one minus the documents whose replacement in
@@ -176,7 +177,7 @@ template_profile_multilingual_ip_upsample5_validation:
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
 
-# The `ip_regen_lora` mixture read without its profile prefix, for the
+# The default mixture read without its profile prefix, for the
 # unconditioned ablation (`non_conditioned_regen_qwen3`): the same two caches,
 # each row cut at its `profile_length`, so the model reads `[document, EOS]`
 # and the documents, labels and spans are exactly the conditioned run's. No
@@ -217,7 +218,7 @@ template_profile_multilingual_ip_no_profile_validation:
 # other row is one person's. The prefix is the persons' target profiles in
 # order, one per line, then distractors up to four, closed by the one EOS.
 # Same templates, splits and seed as v7. Loads only under
-# `model.architecture.prefix_profiles: 4`; `data/conditioned=templates_multilingual_persons_ip`
+# `model.architecture.prefix_profiles: 4`; `data/conditioned=templates_multilingual_persons`
 # trains on both.
 template_profile_multilingual_persons_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset

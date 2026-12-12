@@ -1,6 +1,6 @@
 # @package data
 
-# `templates_multilingual_ip` with four target profiles in every prefix: the
+# `templates_multilingual` with four target profiles in every prefix: the
 # rows the multiperson templates hold take their order persons from there, and
 # each person renders its own profile pair (k-th person, profile (k - 1) mod 4;
 # unreached positions are distractors). Validation is the mixture's held-out

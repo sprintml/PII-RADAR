@@ -736,7 +736,7 @@ def test_the_reader_refuses_every_other_generation(tmp_path):
 
 
 def test_the_previous_mixture_is_selectable_but_never_the_default():
-    """A run can ask for the v6 corpus; nothing composes it without asking."""
+    """The v6 corpus stays a loadable task; no data group composes it."""
     tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
     for split in ("train", "validation"):
         entry = tasks[f"template_profile_multilingual_v6_{split}"]
@@ -745,13 +745,9 @@ def test_the_previous_mixture_is_selectable_but_never_the_default():
         # The current tasks of the same name must not have followed it back.
         assert tasks[f"template_profile_multilingual_{split}"]["cache_path"].endswith(
             "openpii_privasis_multilingual_v7")
-    group = yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual_v6.yaml").read_text())
-    assert group["tasks"] == ["template_profile_multilingual_v6_train"]
-    assert group["eval_tasks"] == ["template_profile_multilingual_v6_validation"]
-    # No preset names it: reaching it takes `data/conditioned=templates_multilingual_v6`.
-    for preset in Path("config/run/preset/regen").glob("*.yaml"):
-        assert "templates_multilingual_v6" not in preset.read_text()
+    # No data group composes it.
+    for group in Path("config/run/data/conditioned").glob("*.yaml"):
+        assert "template_profile_multilingual_v6" not in group.read_text()
 
 
 def _data_group_overrides(preset_path):
@@ -761,42 +757,25 @@ def _data_group_overrides(preset_path):
             for key in entry if key.endswith("/data/conditioned")]
 
 
-def test_the_ip_top_up_is_its_own_cache_and_only_its_group_trains_on_it():
+def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
     tasks = yaml.safe_load(Path("config/tasks/template_profiles.yaml").read_text())
     for split in ("train", "validation"):
         entry = tasks[f"template_profile_multilingual_ip_{split}"]
         assert entry["cache_path"].endswith("openpii_privasis_multilingual_v7_ip_n100000")
         assert "--insert-ip --sample-documents 100000" in entry["precompute_command"]
     group = yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual_ip.yaml").read_text())
+        Path("config/run/data/conditioned/templates_multilingual.yaml").read_text())
     assert group["tasks"] == ["template_profile_multilingual_train",
                               "template_profile_multilingual_ip_train"]
     assert group["eval_tasks"] == ["template_profile_multilingual_validation"]
-    only = yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual_ip_inserted.yaml").read_text())
-    assert only["tasks"] == ["template_profile_multilingual_ip_train"]
-    # The mixture plus the top-up is `ip_regen_lora`'s, trained from scratch; the
-    # IP-inserted set alone is the fine-tuning preset's, which starts from a
-    # trained checkpoint it must be given.
+    # Held-out templates, with every PII an edit and one inserted IP each.
+    assert group["ip_eval_tasks"] == ["template_profile_multilingual_ip_validation"]
+    # The mixture plus the top-up is what regen_new_better trains on; every
+    # other preset either inherits it or swaps in a group of its own.
     by_preset = {path.stem: _data_group_overrides(path)
                  for path in Path("config/run/preset/regen").glob("*.yaml")}
-    assert {name for name, groups in by_preset.items()
-            if any(group.startswith("templates_multilingual_ip") for group in groups)} == {
-        "text_profile_ctc_multilingual_lora_ip_finetune", "ip_regen_lora"}
-    assert by_preset["ip_regen_lora"] == ["templates_multilingual_ip"]
-    preset = yaml.safe_load(Path(
-        "config/run/preset/regen/text_profile_ctc_multilingual_lora_ip_finetune.yaml"
-    ).read_text())
-    assert by_preset["text_profile_ctc_multilingual_lora_ip_finetune"] == [
-        "templates_multilingual_ip_inserted"]
-    # A fine-tune starts from a trained checkpoint; the preset names one.
-    assert preset["model"]["architecture"]["pretrained_ckpt_path"]
-    # Both IP groups score the top-up's own validation split: held-out
-    # templates, with every PII an edit and one inserted IP each.
-    for data in (group, only):
-        assert data["ip_eval_tasks"] == ["template_profile_multilingual_ip_validation"]
-    assert preset["trainer"]["learning_rate"] < 1e-4
-    assert preset["trainer"]["decoder_lora_learning_rate"] < 3e-4
+    assert by_preset["regen_new_better"] == ["templates_multilingual"]
+    assert by_preset["multiperson"] == ["templates_multilingual_persons"]
 
 
 def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):
