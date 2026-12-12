@@ -396,7 +396,7 @@ The AI4Privacy benchmarks read the validation files only.
 
 ```text
 config/
-├── run/                        # Hydra's configuration root
+├── pii-radar/                  # Hydra's configuration root
 │   ├── train.yaml              # training command
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behavior + default experiment_name

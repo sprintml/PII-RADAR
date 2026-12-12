@@ -3,7 +3,7 @@
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-CONFIG_DIR = PROJECT_ROOT / "config" / "run"
+CONFIG_DIR = PROJECT_ROOT / "config" / "pii-radar"
 
 # The decoder tokenizer every profile cache is built with. Pinned so a cache
 # and the model that reads it cannot drift apart silently.

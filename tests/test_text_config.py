@@ -121,7 +121,7 @@ def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):
         args_from_config(config)
 
 
-PRESET_DIR = Path("config/run/preset")
+PRESET_DIR = Path("config/pii-radar/preset")
 PRESETS = sorted(
     str(path.relative_to(PRESET_DIR).with_suffix(""))
     for path in PRESET_DIR.rglob("*.yaml")

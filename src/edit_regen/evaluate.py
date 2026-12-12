@@ -73,7 +73,7 @@ def evaluate(config: DictConfig) -> Path:
 
 
 @hydra.main(
-    version_base="1.3", config_path="../../config/run", config_name="evaluate"
+    version_base="1.3", config_path="../../config/pii-radar", config_name="evaluate"
 )
 def main(config: DictConfig) -> None:
     evaluate(config)

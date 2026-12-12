@@ -749,7 +749,7 @@ def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
         assert entry["cache_path"].endswith("openpii_privasis_multilingual_v7_ip_n100000")
         assert "--insert-ip --sample-documents 100000" in entry["precompute_command"]
     group = yaml.safe_load(
-        Path("config/run/data/multilingual.yaml").read_text())
+        Path("config/pii-radar/data/multilingual.yaml").read_text())
     assert group["tasks"] == ["template_profile_multilingual_train",
                               "template_profile_multilingual_ip_train"]
     assert group["eval_tasks"] == ["template_profile_multilingual_validation"]
@@ -758,7 +758,7 @@ def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
     # The mixture plus the top-up is what regen_new_better trains on; every
     # other preset either inherits it or swaps in a group of its own.
     by_preset = {path.stem: _data_group_overrides(path)
-                 for path in Path("config/run/preset").glob("*.yaml")}
+                 for path in Path("config/pii-radar/preset").glob("*.yaml")}
     assert by_preset["regen_new_better"] == ["multilingual"]
     assert by_preset["multiperson"] == ["multiperson"]
 

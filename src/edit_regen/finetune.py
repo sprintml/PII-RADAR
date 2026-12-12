@@ -45,7 +45,7 @@ def train(config: DictConfig) -> None:
         trainer.accelerator.end_training()
 
 
-@hydra.main(version_base="1.3", config_path="../../config/run", config_name="train")
+@hydra.main(version_base="1.3", config_path="../../config/pii-radar", config_name="train")
 def main(config: DictConfig) -> None:
     train(config)
 
