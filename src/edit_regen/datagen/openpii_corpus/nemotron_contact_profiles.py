@@ -88,7 +88,7 @@ def _folded(value: str) -> str:
 
 
 def email_matches_name(given: str, family: str, email: str) -> bool:
-    """Whether the address's local part is recognisably built from this name.
+    """Whether the address's local part is recognizably built from this name.
 
     Accepts both name parts in either order, one part with the other's initial, and a single part
     alone. Family-only and given-only together are about a quarter of real addresses, so excluding

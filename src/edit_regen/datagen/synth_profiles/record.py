@@ -331,5 +331,5 @@ def fill_identifier(
 
 
 def country_name(region: str) -> str:
-    """The ISO-3166 English name `check_country` recognises, or the code itself when unknown."""
+    """The ISO-3166 English name `check_country` recognizes, or the code itself when unknown."""
     return name_by_alpha2().get(region, region)

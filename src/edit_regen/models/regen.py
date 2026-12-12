@@ -138,7 +138,7 @@ def read_left_to_right(ids: Sequence[int], stop_token_id: int) -> list[int]:
     """Every token before the first stop: the left-to-right decoder.
 
     Repeats are kept, since nothing in this reading marks one off as an
-    alignment artefact; the frames after the stop were never supervised.
+    alignment artifact; the frames after the stop were never supervised.
     """
     result = []
     for value in ids:
