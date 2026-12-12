@@ -40,15 +40,6 @@ datagen = [
     "tldextract>=5.3",
     "typer>=0.9.0",
 ]
-iclr-eval = [
-    "dateparser>=1.4",
-    "pandas>=2.0",
-    "phonenumbers>=9.0",
-    "pyicu==2.16.2",
-    "rapidfuzz>=3.14.5",
-    "scikit-learn>=1.7.2",
-    "tldextract>=5.3",
-]
 # Sec. 3 missed-PII leakage pipeline (src/leakage): DeepSpeed ZeRO-2 training, pandas analysis.
 leakage = [
     "deepspeed>=0.20.2,<0.21",

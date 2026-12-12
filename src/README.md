@@ -69,9 +69,6 @@ tuned, and adding new components.
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 `runtime`, and `trainer`; the root command modules only orchestrate those APIs.
 
-Saved masking, replacement and extraction outputs are scored on CPU, without
-models, by `python -m src.edit_regen.iclr_eval.cli` (`uv sync --extra iclr-eval`).
-
 ## Hub release
 
 `src/edit_regen/hub/modeling_regen.py` is the standalone inference code behind
