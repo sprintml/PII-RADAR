@@ -14,6 +14,7 @@
 #   sbatch --export=ALL,SOURCE=privasis bash_scripts/datagen/templates/compare_template_versions.bash
 #   sbatch --export=ALL,SOURCE=openpii,OLD_ROOT=/storage4/scronion/dataset_templates,NEW_ROOT=/storage4/scronion/dataset_templates_v2 \
 #       bash_scripts/datagen/templates/compare_template_versions.bash      # v1 -> v2
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 

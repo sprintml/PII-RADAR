@@ -15,6 +15,7 @@
 #
 #   sbatch --export=ALL,SOURCE=gretel_finance bash_scripts/datagen/templates/build_templates_extra.bash
 #   sbatch --export=ALL,SOURCE=privy bash_scripts/datagen/templates/build_templates_extra.bash
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 

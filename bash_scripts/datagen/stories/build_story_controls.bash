@@ -22,6 +22,7 @@
 # Outputs go to OUT_ROOT (default data/datagen/stories/scrubbed under this repo):
 #   $OUT_ROOT/long_stories_english.<tag>.jsonl, and $OUT_ROOT/scrubber_type_confusion/presidio_t07/ for the table.
 # A control file that already exists is refused; delete it to rebuild. PYTHON overrides the interpreter.
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 
@@ -30,7 +31,7 @@ if [[ ! -d src/edit_regen/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
-mkdir -p logs
+mkdir -p outputs/logs
 PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHONUNBUFFERED=1
 export MPLBACKEND=Agg

@@ -20,6 +20,7 @@
 # privasis, its Privasis-Zero 60k sample (data/privasis/); mockaroo draws from MOCKAROO_ROOT. Outputs go to OUT_ROOT
 # (default data/datagen/stories under this repo): profiles/<source>_<group>.jsonl and ours/<source>_<group>.json.
 # PYTHON overrides the interpreter.
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 
@@ -28,7 +29,7 @@ if [[ ! -d src/edit_regen/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
-mkdir -p logs
+mkdir -p outputs/logs
 PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHONUNBUFFERED=1
 

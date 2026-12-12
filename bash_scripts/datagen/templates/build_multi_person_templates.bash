@@ -18,6 +18,7 @@
 #       bash_scripts/datagen/templates/build_multi_person_templates.bash
 #
 # The census and the quotas go to datagen.common.paths.DATA_DIR/templates/multi_person (pii_masker's data directory).
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 

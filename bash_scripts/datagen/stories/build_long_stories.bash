@@ -23,6 +23,7 @@
 # harvests them again from the Hugging Face cache into $OUT_ROOT/src/ instead (both datasets must already be in
 # HF_HOME: the job runs offline). STORIES overrides the template file. PYTHON overrides the interpreter.
 # Adapted from pii_masker's slurms/build_nemotron_profiles.sbatch (its unit-test step is not ported).
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 
@@ -31,7 +32,7 @@ if [[ ! -d src/edit_regen/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
-mkdir -p logs
+mkdir -p outputs/logs
 PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHONUNBUFFERED=1
 export HF_HOME="${HF_HOME:-/storage3/huggingface}"

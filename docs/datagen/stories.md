@@ -73,7 +73,7 @@ Control files of this page and the `nemotron/` split each became (matched with `
 
 Run everything from the repository root, as `python -m src.edit_regen.datagen.commands.<name>` or
 `sbatch bash_scripts/datagen/stories/<name>.bash` (the scripts use `.venv/bin/python`; `PYTHON=` overrides it; logs go
-to `outputs/logs/datagen_<name>-<job>.out`). Everything is CPU only. Packages `pyproject.toml` does not list yet: `typer`,
+to `outputs/logs/datagen_<name>-<job>.out`, a directory Slurm does not create: `mkdir -p outputs/logs` first). Everything is CPU only. Packages `pyproject.toml` does not list yet: `typer`,
 `python-dotenv`, `pandas`, `matplotlib` + `seaborn` (only `scrubber_type_confusion`), `tabulate` (its markdown tables),
 and through `synth_profiles.emails` / `pii_quality` the profile pipeline's `tldextract`, `phonenumbers`,
 `python-stdnum`, `dateparser`.

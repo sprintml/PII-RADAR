@@ -18,6 +18,7 @@
 # OUT_ROOT too). OVERWRITE=1 rebuilds shards that already exist (only ever for the version the directory was built
 # as); CHECK=0 skips check_templates, e.g. to run it as its own job beside the jobs that read the build.
 # PYTHON overrides the interpreter (default: the repository's .venv).
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 

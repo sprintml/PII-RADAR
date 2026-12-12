@@ -19,6 +19,7 @@
 #
 # IN_ROOT overrides the input root. LIMIT=<rows per shard> SHARDS=<file names> make a smoke run; pass OUT_ROOT so it
 # does not land in the real root.
+# Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
 
