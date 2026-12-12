@@ -5,12 +5,12 @@ import unicodedata
 
 import pytest
 
-from src.edit_regen.datagen.common.text import NON_ALNUM_RE, overlaps_any, strip_marks
-from src.edit_regen.datagen.pii_quality import coherence
-from src.edit_regen.datagen.pii_quality.adapters.base import get_adapter, in_shard
-from src.edit_regen.datagen.pii_quality.email_pattern_sources import PatternTable, person_key
-from src.edit_regen.datagen.pii_quality.regions import SOURCE_PHONE, SOURCE_REGION_COLUMN, region_failure_status
-from src.edit_regen.datagen.pii_quality.verdict import Status
+from src.datagen.common.text import NON_ALNUM_RE, overlaps_any, strip_marks
+from src.datagen.pii_quality import coherence
+from src.datagen.pii_quality.adapters.base import get_adapter, in_shard
+from src.datagen.pii_quality.email_pattern_sources import PatternTable, person_key
+from src.datagen.pii_quality.regions import SOURCE_PHONE, SOURCE_REGION_COLUMN, region_failure_status
+from src.datagen.pii_quality.verdict import Status
 
 
 def test_in_shard_is_modulo_and_counts_every_row():

@@ -6,9 +6,9 @@ now lives here:
 
 | package / directory | what it is |
 |---|---|
-| `src/edit_regen/datagen/synth_profiles/` | the generator: resource pack, per-field generators, shard writer, e-mail contention pass, whole-set checks, quality filter, Mockaroo enrichment, `generic_id`, training-view export |
-| `src/edit_regen/datagen/pii_quality/` | the value grader: every value gets VALID / SUSPECT / INVALID / UNCHECKED (checksums, numbering plans, GeoNames, Luhn, mod-97, PSL, name gazetteers) |
-| `src/edit_regen/datagen/commands/` | the CLI steps below, run from the repo root as `python -m src.edit_regen.datagen.commands.<name>` |
+| `src/datagen/synth_profiles/` | the generator: resource pack, per-field generators, shard writer, e-mail contention pass, whole-set checks, quality filter, Mockaroo enrichment, `generic_id`, training-view export |
+| `src/datagen/pii_quality/` | the value grader: every value gets VALID / SUSPECT / INVALID / UNCHECKED (checksums, numbering plans, GeoNames, Luhn, mod-97, PSL, name gazetteers) |
+| `src/datagen/commands/` | the CLI steps below, run from the repo root as `python -m src.datagen.commands.<name>` |
 | `bash_scripts/datagen/profiles/` | slurm wrappers: graded shards (`pii_quality_shards.sbatch`), the v2 view (`build_profiles_v2.sbatch`) |
 
 What the sets contain, how they were filtered and how well they grade is documented with the data:
@@ -22,7 +22,7 @@ The commands need the `datagen` extra of `pyproject.toml` (`uv sync --extra data
 (PESEL / SCB name registers) and `names-dataset` (only for `fetch_pii_reference_data --what names` and
 `build_synth_profile_resources`). Everything is CPU only.
 
-`python -m src.edit_regen.datagen.commands.pii_quality validate` stamps the versions of `python-stdnum`, `phonenumbers`,
+`python -m src.datagen.commands.pii_quality validate` stamps the versions of `python-stdnum`, `phonenumbers`,
 `tldextract` and `dateparser` into its output: a verdict is reproducible only with the same versions.
 
 ## External data
@@ -46,7 +46,7 @@ The scronion README writes the staging root as `/storage4/PII_screp/...`. That p
 The resource pack and the cleaned Mockaroo export the 10M build starts from:
 
 ```
-C=src.edit_regen.datagen.commands
+C=src.datagen.commands
 STAGE=/data2/bartekmarek/PII_screp/synth_profiles_regen   REGEN=/storage4/multimodal_memorization/ReGen
 python -m $C.fetch_pii_reference_data --what names_registry ; python -m $C.fetch_pii_reference_data --what names   # registers, then the gazetteer that includes them (network)
 for W in cities postal occupations email_patterns; do python -m $C.fetch_pii_reference_data --what $W; done   # GeoNames, O*NET, PubMed/Debian e-mail shapes
@@ -62,7 +62,7 @@ The scronion README's "Reproducing" section, in this repo's commands. `N` runs o
 steps are what `bash_scripts/datagen/profiles/pii_quality_shards.sbatch` runs as a slurm array.
 
 ```
-C=src.edit_regen.datagen.commands
+C=src.datagen.commands
 PII=/data2/bartekmarek/PII_screp   STAGE=$PII/synth_profiles_10m
 FULL=/storage4/scronion/dataset_full   TRAIN=/storage4/scronion/dataset_training
 REGIONS="--region BR --region DE --region FR --region IT --region ES --region PL --region SE --region DK --region NL"
@@ -117,10 +117,10 @@ sbatch bash_scripts/datagen/profiles/build_profiles_v2.sbatch
 which runs
 
 ```
-python -m src.edit_regen.datagen.commands.add_generic_ids --full-root /storage4/scronion/dataset_full --out-root /storage4/scronion/dataset_full_v2 --workers 8
-python -m src.edit_regen.datagen.commands.export_training_profiles --full-root /storage4/scronion/dataset_full_v2/$SET --out /storage4/scronion/dataset_training_v2/$SET --workers 8
-python -m src.edit_regen.datagen.commands.report_profile_fill --root /storage4/scronion/dataset_training_v2/$SET --out /storage4/scronion/dataset_training_v2/$SET/fill_report.md
+python -m src.datagen.commands.add_generic_ids --full-root /storage4/scronion/dataset_full --out-root /storage4/scronion/dataset_full_v2 --workers 8
+python -m src.datagen.commands.export_training_profiles --full-root /storage4/scronion/dataset_full_v2/$SET --out /storage4/scronion/dataset_training_v2/$SET --workers 8
+python -m src.datagen.commands.report_profile_fill --root /storage4/scronion/dataset_training_v2/$SET --out /storage4/scronion/dataset_training_v2/$SET/fill_report.md
 ```
 
 for `SET` in `profiles` and `mockaroo_profiles`. The fields the training view keeps are `TRAINING_FIELDS` in
-`src/edit_regen/datagen/synth_profiles/training_export.py`.
+`src/datagen/synth_profiles/training_export.py`.

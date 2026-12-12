@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Data creation (src/edit_regen/datagen): synthetic profiles, template datasets, filled stories.
+# Data creation (src/datagen): synthetic profiles, template datasets, filled stories.
 datagen = [
     "dateparser>=1.4",
     "matplotlib>=3.9",

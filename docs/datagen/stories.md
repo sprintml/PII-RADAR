@@ -15,10 +15,10 @@ name because they are the Nemotron-PII harvest itself.
 
 | here | pii_masker | what it is |
 |---|---|---|
-| `src/edit_regen/datagen/openpii_corpus/` | `src/openpii_corpus/` (the parts used here) | contact profiles (`contact_profiles`, with one builder per source: `openpii_contact_profiles`, `privasis_contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`), story filling (`story_fill`), ground-truth lookup (`profile_values`), training metadata (`training_metadata`, `rewriter_metadata`), the persona <-> document corpus check (`validate`), and the row parsing and splicing `datagen.templates` builds on (`privasis`, `spans`, `privacy_mask`) |
-| `src/edit_regen/datagen/story_eval/canaries.py` | `src/story_eval/canaries.py` | the canary split of a scrubbed story corpus |
-| `src/edit_regen/datagen/story_eval/` (`radar_controls`, `replacement_controls`, `random_miss_controls`, `type_confusion`) | the non-CLI part of `scripts/build_story_replacement_controls.py`, `build_story_random_miss_controls.py` and `scrubber_type_confusion.py` | what the control and confusion commands do |
-| `src/edit_regen/datagen/commands/` | `scripts/<name>.py` | the CLI steps below |
+| `src/datagen/openpii_corpus/` | `src/openpii_corpus/` (the parts used here) | contact profiles (`contact_profiles`, with one builder per source: `openpii_contact_profiles`, `privasis_contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`), story filling (`story_fill`), ground-truth lookup (`profile_values`), training metadata (`training_metadata`, `rewriter_metadata`), the persona <-> document corpus check (`validate`), and the row parsing and splicing `datagen.templates` builds on (`privasis`, `spans`, `privacy_mask`) |
+| `src/datagen/story_eval/canaries.py` | `src/story_eval/canaries.py` | the canary split of a scrubbed story corpus |
+| `src/datagen/story_eval/` (`radar_controls`, `replacement_controls`, `random_miss_controls`, `type_confusion`) | the non-CLI part of `scripts/build_story_replacement_controls.py`, `build_story_random_miss_controls.py` and `scrubber_type_confusion.py` | what the control and confusion commands do |
+| `src/datagen/commands/` | `scripts/<name>.py` | the CLI steps below |
 | `bash_scripts/datagen/stories/` | `slurms/build_nemotron_profiles.sbatch` (adapted) | slurm wrappers |
 
 ## Where the evaluation inputs come from
@@ -72,14 +72,14 @@ Control files of this page and the `nemotron/` split each became (matched with `
 
 ## Environment
 
-Run everything from the repository root, as `python -m src.edit_regen.datagen.commands.<name>` or
+Run everything from the repository root, as `python -m src.datagen.commands.<name>` or
 `sbatch bash_scripts/datagen/stories/<name>.bash` (the scripts use `.venv/bin/python`; `PYTHON=` overrides it; logs go
 to `outputs/logs/datagen_<name>-<job>.out`, a directory Slurm does not create: `mkdir -p outputs/logs` first). Everything is CPU only. Packages `pyproject.toml` does not list yet: `typer`,
 `python-dotenv`, `pandas`, `matplotlib` + `seaborn` (only `scrubber_type_confusion`), `tabulate` (its markdown tables),
 and through `synth_profiles.emails` / `pii_quality` the profile pipeline's `tldextract`, `phonenumbers`,
 `python-stdnum`, `dateparser`.
 
-Default paths come from `src/edit_regen/datagen/common/paths.py`: `DATA_DIR` is pii_masker's data directory
+Default paths come from `src/datagen/common/paths.py`: `DATA_DIR` is pii_masker's data directory
 (`/home/bartekmarek/projects/pii_masker/data` -> `/data3/bartekmarek/pii_masker/data`), read-only for anyone but
 bartekmarek. Every command that writes takes an output option; the slurm scripts write under `data/datagen/stories/`
 of this repo (git-ignored) and never over the originals. pii_masker's relative `data/...` defaults (the memoized
@@ -99,9 +99,9 @@ which runs
 
 ```bash
 DATA=/home/bartekmarek/projects/pii_masker/data; OUT=data/datagen/stories
-python -m src.edit_regen.datagen.commands.build_nemotron_contact_profiles --seed 0 --n 25000 --out-dir $OUT/profiles
-python -m src.edit_regen.datagen.commands.validate contact-profiles $OUT/profiles/long_stories_english.jsonl
-python -m src.edit_regen.datagen.commands.fill_stories --stories $DATA/ours/all_stories.txt \
+python -m src.datagen.commands.build_nemotron_contact_profiles --seed 0 --n 25000 --out-dir $OUT/profiles
+python -m src.datagen.commands.validate contact-profiles $OUT/profiles/long_stories_english.jsonl
+python -m src.datagen.commands.fill_stories --stories $DATA/ours/all_stories.txt \
     --profiles $OUT/profiles/long_stories_english.jsonl --output $OUT/ours/long_stories_english.json --unique-templates
 ```
 
@@ -132,21 +132,21 @@ repo does not rebuild them. From them:
 # Replacement and random-miss controls from PII-RADAR's output (all variants; VARIANTS= / MISS_VARIANTS= to choose):
 sbatch bash_scripts/datagen/stories/build_story_controls.bash
 # one by one:
-python -m src.edit_regen.datagen.commands.scrubber_type_confusion --scrubber presidio_t07 --output-dir $OUT/confusion
-python -m src.edit_regen.datagen.commands.build_story_replacement_controls --variant presidio_type_errors \
+python -m src.datagen.commands.scrubber_type_confusion --scrubber presidio_t07 --output-dir $OUT/confusion
+python -m src.datagen.commands.build_story_replacement_controls --variant presidio_type_errors \
     --out-dir $OUT/scrubbed --confusion-dir $OUT/confusion          # seed 20261106
-python -m src.edit_regen.datagen.commands.build_story_random_miss_controls --variant faker --out-dir $OUT/scrubbed   # seed 20261107
+python -m src.datagen.commands.build_story_random_miss_controls --variant faker --out-dir $OUT/scrubbed   # seed 20261107
 
 # Canaries: stories whose rewrite kept a real value, unscrubbed, and the corpus that plants them back:
-python -m src.edit_regen.datagen.commands.build_story_canaries --corpus mockaroo_world --scrubber regen_text \
+python -m src.datagen.commands.build_story_canaries --corpus mockaroo_world --scrubber regen_text \
     --out-dir $OUT/canaries
 
 # [REDACTED_*] / [FP_*] / [UNREDACTED_*] training metadata of maskers, and (user_id, original, output) of rewriters:
-python -m src.edit_regen.datagen.commands.build_training_metadata --focus-dir external --out-dir $OUT/training_metadata
-python -m src.edit_regen.datagen.commands.build_rewriter_metadata --dataset-dir external --out-dir $OUT/rewriter_metadata
+python -m src.datagen.commands.build_training_metadata --focus-dir external --out-dir $OUT/training_metadata
+python -m src.datagen.commands.build_rewriter_metadata --dataset-dir external --out-dir $OUT/rewriter_metadata
 
 # Which LLM wrote each template (writes all_stories_models.csv):
-python -m src.edit_regen.datagen.commands.label_story_models --output $OUT/all_stories_models.csv
+python -m src.datagen.commands.label_story_models --output $OUT/all_stories_models.csv
 ```
 
 The controls read PII-RADAR's `$DATA/scrubbed/external/nemotron_english.regen_new_better.jsonl`, write

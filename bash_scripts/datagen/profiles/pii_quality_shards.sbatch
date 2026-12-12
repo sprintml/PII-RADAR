@@ -15,7 +15,7 @@
 #       bash_scripts/datagen/profiles/pii_quality_shards.sbatch
 #
 # Then merge the shards:
-#   python -m src.edit_regen.datagen.commands.pii_quality report --out-dir "$OUT_DIR" --dataset "$DATASET"
+#   python -m src.datagen.commands.pii_quality report --out-dir "$OUT_DIR" --dataset "$DATASET"
 #
 # Adapted from pii_masker's slurms/pii_quality_shards.sbatch.
 
@@ -30,7 +30,7 @@ REFERENCE_DATE="${REFERENCE_DATE:-2026-09-02}"
 SHARD_INDEX=$((SHARD_OFFSET + ${SLURM_ARRAY_TASK_ID:-0}))
 
 echo "dataset=$DATASET shard=$SHARD_INDEX/$NUM_SHARDS out=$OUT_DIR ref=$REFERENCE_DATE host=$(hostname)"
-python -m src.edit_regen.datagen.commands.pii_quality validate \
+python -m src.datagen.commands.pii_quality validate \
     --dataset "$DATASET" \
     --num-shards "$NUM_SHARDS" \
     --shard-index "$SHARD_INDEX" \

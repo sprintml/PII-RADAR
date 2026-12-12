@@ -3,11 +3,11 @@
 import numpy as np
 import pytest
 
-from src.edit_regen.datagen.pii_quality.checks.identifiers import PASSPORT_PATTERN_BY_REGION
-from src.edit_regen.datagen.synth_profiles import documents, record
-from src.edit_regen.datagen.synth_profiles.constants import DIGITS
-from src.edit_regen.datagen.synth_profiles.rng import generator_for, random_string
-from src.edit_regen.datagen.synth_profiles.writer import (
+from src.datagen.pii_quality.checks.identifiers import PASSPORT_PATTERN_BY_REGION
+from src.datagen.synth_profiles import documents, record
+from src.datagen.synth_profiles.constants import DIGITS
+from src.datagen.synth_profiles.rng import generator_for, random_string
+from src.datagen.synth_profiles.writer import (
     MANIFEST_FILE,
     parquet_shards,
     read_manifest,

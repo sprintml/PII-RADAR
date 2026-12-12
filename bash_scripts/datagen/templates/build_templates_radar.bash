@@ -24,7 +24,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-if [[ ! -d src/edit_regen/datagen ]]; then
+if [[ ! -d src/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
@@ -48,11 +48,11 @@ fi
 echo "sources=$SOURCES out=$OUT_ROOT shards=$NUM_SHARDS workers=$WORKERS overwrite=${OVERWRITE:-0} host=$(hostname)"
 for source in $SOURCES; do
     echo "=== $source $(date -Is)"
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_templates build --source "$source" --out-root "$OUT_ROOT" \
+    "$PYTHON" -m src.datagen.commands.build_templates build --source "$source" --out-root "$OUT_ROOT" \
         --num-shards "$NUM_SHARDS" --workers "$WORKERS" --template-version 1 "${OVERWRITE_ARGS[@]}"
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_templates finalize --source "$source" --out-root "$OUT_ROOT"
+    "$PYTHON" -m src.datagen.commands.build_templates finalize --source "$source" --out-root "$OUT_ROOT"
     if [[ "${CHECK:-1}" == 1 ]]; then
-        "$PYTHON" -m src.edit_regen.datagen.commands.check_templates --source "$source" --out-root "$OUT_ROOT"
+        "$PYTHON" -m src.datagen.commands.check_templates --source "$source" --out-root "$OUT_ROOT"
     fi
 done
 echo "=== done $(date -Is)"

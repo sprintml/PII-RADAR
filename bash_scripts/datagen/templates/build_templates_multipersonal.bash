@@ -25,7 +25,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-if [[ ! -d src/edit_regen/datagen ]]; then
+if [[ ! -d src/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
@@ -48,7 +48,7 @@ fi
 if [[ -n "${SHARDS:-}" ]]; then
     SMOKE_ARGS+=(--shards "$SHARDS")
 fi
-COMMAND=src.edit_regen.datagen.commands.build_template_variants
+COMMAND=src.datagen.commands.build_template_variants
 
 echo "sources=$SOURCES in=${IN_ROOT:-default} out=${OUT_ROOT:-default} workers=$WORKERS host=$(hostname)"
 for source in $SOURCES; do

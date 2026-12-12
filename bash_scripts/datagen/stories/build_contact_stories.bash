@@ -25,7 +25,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-if [[ ! -d src/edit_regen/datagen ]]; then
+if [[ ! -d src/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
@@ -41,15 +41,15 @@ MOCKAROO_ROOT="${MOCKAROO_ROOT:-/storage4/scronion/dataset_training/mockaroo_pro
 echo "source=$SOURCE group=${GROUP:-} out=$OUT_ROOT host=$(hostname) job=${SLURM_JOB_ID:-none}"
 if [[ "$SOURCE" == mockaroo ]]; then
     GROUP="${GROUP:-world}"
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_mockaroo_contact_profiles --root "$MOCKAROO_ROOT" \
+    "$PYTHON" -m src.datagen.commands.build_mockaroo_contact_profiles --root "$MOCKAROO_ROOT" \
         --group "$GROUP" --seed 0 --out-dir "$OUT_ROOT/profiles"
 else
     GROUP="${GROUP:?set GROUP=english or non_english}"
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_contact_profiles --source "$SOURCE" --group "$GROUP" \
+    "$PYTHON" -m src.datagen.commands.build_contact_profiles --source "$SOURCE" --group "$GROUP" \
         --seed 0 --out-dir "$OUT_ROOT/profiles"
 fi
 NAME="${SOURCE}_${GROUP}"
-"$PYTHON" -m src.edit_regen.datagen.commands.validate contact-profiles "$OUT_ROOT/profiles/$NAME.jsonl"
-"$PYTHON" -m src.edit_regen.datagen.commands.fill_stories --stories "$STORIES" \
+"$PYTHON" -m src.datagen.commands.validate contact-profiles "$OUT_ROOT/profiles/$NAME.jsonl"
+"$PYTHON" -m src.datagen.commands.fill_stories --stories "$STORIES" \
     --profiles "$OUT_ROOT/profiles/$NAME.jsonl" --output "$OUT_ROOT/ours/$NAME.json"
 echo "finished build_contact_stories $NAME"

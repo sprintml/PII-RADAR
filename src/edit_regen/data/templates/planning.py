@@ -28,9 +28,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from src.datagen.templates.span_rules import address_subpart_is_city, birth_cue, has_birth_cue
+
 from ..contracts import PII_TAXONOMY_FIELDS, source_fields
 from .corpus import ALL_LANGUAGES
-from .span_rules import address_subpart_is_city, birth_cue, has_birth_cue
 
 # The taxonomy types the corpora annotate as verbatim `kept_pii` rather than as
 # a placeholder, and which the build still rewrites from the profile.

@@ -107,8 +107,8 @@ FAMILY_FORMATS: dict[str, tuple[str, ...]] = {
 # convention every one of these languages abbreviates by.
 #
 # The keys are the thirty the template corpora carry, the same set
-# `span_rules.BIRTH_CUE_STEMS` reads. `ja`, `ko` and `zh` state no names: their
-# families number the month.
+# `BIRTH_CUE_STEMS` of `src.datagen.templates.span_rules` reads. `ja`, `ko`
+# and `zh` state no names: their families number the month.
 MONTH_NAMES: dict[str, tuple[str, ...]] = {
     "en": ("January", "February", "March", "April", "May", "June", "July",
            "August", "September", "October", "November", "December"),

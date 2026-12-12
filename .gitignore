@@ -29,9 +29,9 @@ reports/
 # which records it holds, and which identities its records are rewritten
 # towards. Code reads these at import, so they must ship with the repo.
 !config/benchmarks/*.json
-# Resource tables the data-creation code reads at import (src/edit_regen/datagen).
-!src/edit_regen/datagen/**/*.json
-!src/edit_regen/datagen/**/*.csv
+# Resource tables the data-creation code reads at import (src/datagen).
+!src/datagen/**/*.json
+!src/datagen/**/*.csv
 
 /sources/
 /experiments/

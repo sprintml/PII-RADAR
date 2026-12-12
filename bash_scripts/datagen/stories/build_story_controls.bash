@@ -27,7 +27,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-if [[ ! -d src/edit_regen/datagen ]]; then
+if [[ ! -d src/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
@@ -49,16 +49,16 @@ echo "replacement variants: ${VARIANTS:-none}; random-miss variants: ${MISS_VARI
 
 # scrubber_type_confusion reads its stories from the module's STORIES_DIR (pii_masker's data/scrubbed/external).
 if [[ " $VARIANTS " == *" presidio_type_errors "* ]]; then
-    "$PYTHON" -m src.edit_regen.datagen.commands.scrubber_type_confusion --scrubber presidio_t07 \
+    "$PYTHON" -m src.datagen.commands.scrubber_type_confusion --scrubber presidio_t07 \
         --output-dir "$CONFUSION_DIR"
 fi
 for variant in $VARIANTS; do
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_story_replacement_controls --variant "$variant" \
+    "$PYTHON" -m src.datagen.commands.build_story_replacement_controls --variant "$variant" \
         --stories-dir "$STORIES_DIR" --out-dir "$OUT_ROOT" --story-profiles "$STORY_PROFILES" \
         --confusion-dir "$CONFUSION_DIR"
 done
 for variant in $MISS_VARIANTS; do
-    "$PYTHON" -m src.edit_regen.datagen.commands.build_story_random_miss_controls --variant "$variant" \
+    "$PYTHON" -m src.datagen.commands.build_story_random_miss_controls --variant "$variant" \
         --stories-dir "$STORIES_DIR" --out-dir "$OUT_ROOT" --story-profiles "$STORY_PROFILES"
 done
 echo "finished build_story_controls"

@@ -46,9 +46,8 @@ wants out of that.
 
 from .._lazy import lazy_exports
 
-# Loaded on first access: `span_rules` is also read by the data-creation code
-# (`src.edit_regen.datagen.templates`), which should not pay for the cache
-# build's imports.
+# Loaded on first access, so a reader of one submodule does not pay for the
+# cache build's imports.
 _EXPORTS = {
     "ALL_LANGUAGES": ".corpus",
     "PREVIOUS_TEMPLATE_ALGORITHM": ".dataset",

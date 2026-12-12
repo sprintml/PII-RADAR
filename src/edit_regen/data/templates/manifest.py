@@ -13,6 +13,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from src.datagen.templates.span_rules import (
+    ADDRESS_SUBPART_WORDS,
+    BIRTH_CUE_STEMS,
+    BIRTH_CUE_SUBSTRING_LANGUAGES,
+    BIRTH_CUE_TRAILING_WINDOW,
+    BIRTH_CUE_UNIVERSAL_STEMS,
+    BIRTH_CUE_WINDOW,
+)
 from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 
 from ..cache_utils import source_identity, tokenizer_fingerprint
@@ -31,14 +39,6 @@ from .dataset import TEMPLATE_ALGORITHM, TEMPLATE_SCHEMA_VERSION
 from .dates import NUMERIC_FORMATS, language_formats
 from .insertion import MIN_WORDS_FROM_PII
 from .planning import KEPT_FIELDS, span_fields
-from .span_rules import (
-    ADDRESS_SUBPART_WORDS,
-    BIRTH_CUE_STEMS,
-    BIRTH_CUE_SUBSTRING_LANGUAGES,
-    BIRTH_CUE_TRAILING_WINDOW,
-    BIRTH_CUE_UNIVERSAL_STEMS,
-    BIRTH_CUE_WINDOW,
-)
 from .subdivisions import SUBDIVISION_CODES, SUBDIVISION_TYPE_PREFIXES
 
 

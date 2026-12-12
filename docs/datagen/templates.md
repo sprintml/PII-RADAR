@@ -1,7 +1,7 @@
 # Template datasets: how to rebuild them
 
 The `<TYPE>`-placeholder template datasets under `/storage4/scronion/dataset_templates*` are built by
-`src/edit_regen/datagen/templates/` (the producer: one adapter per source, `export.py` for the sharded build,
+`src/datagen/templates/` (the producer: one adapter per source, `export.py` for the sharded build,
 `variants.py`, `multi_person/`, and the libraries behind the check and report commands). Training reads them
 through `src/edit_regen/data/templates/` (the consumer, `--templates-root`). The code was migrated from
 bartekmarek's `pii_masker` (branch `refactor-common`, commit 0cecc09): `src/templates` became `datagen/templates`,
@@ -12,7 +12,7 @@ which directory is which").
 
 ## Before running
 
-- Run everything from the repository root: `python -m src.edit_regen.datagen.commands.<name>`, or
+- Run everything from the repository root: `python -m src.datagen.commands.<name>`, or
   `sbatch bash_scripts/datagen/templates/<name>.bash` (the scripts `cd` to `$SLURM_SUBMIT_DIR` and refuse any other
   directory). They use `.venv/bin/python`; set `PYTHON=` to use another interpreter. Logs go to
   `outputs/logs/datagen_<name>-<job>.out`; Slurm does not create that directory, so `mkdir -p outputs/logs`
@@ -21,8 +21,12 @@ which directory is which").
   exists is skipped, and `--overwrite` (`OVERWRITE=1`) redoes it.
 - The build refuses to write into a directory built as another template version. Never rebuild v1 or v2 in place;
   both are still read. Point `OUT_ROOT` / `--out-root` somewhere new to reproduce one.
-- Third-party packages beyond regen_train's core dependencies: `typer`, `pandas`, `phonenumbers`, `dateparser` (the
-  last three are in the `iclr-eval` extra). `tokenizers` comes with `transformers`.
+- Third-party packages beyond regen_train's core dependencies: `typer`, `pandas`, `phonenumbers`, `dateparser`, all
+  in the `datagen` extra (`uv sync --extra datagen`). `tokenizers` comes with `transformers`.
+- `src/datagen` is a package of its own and imports nothing from `src/edit_regen`. The one module both sides read is
+  `src/datagen/templates/span_rules.py` (is a DATE a birth date, is a short ADDRESS a bare place name): the
+  multi-person build and the training cache build (`src/edit_regen/data/templates/planning.py`) apply the same
+  rules. It is standard library only, so training needs no `datagen` extra to import it.
 - `datagen.templates` imports `datagen.synth_profiles.writer`, `datagen.openpii_corpus.{spans,privacy_mask,privasis}`
   and `datagen.pii_quality.{taxonomy,checks.contact}`, which are migrated beside it.
 - `datagen/benchmarks/` holds only the slice of pii_masker's scrubber benchmark that the templates use:
@@ -58,7 +62,7 @@ script builds both sources into a new root (it refuses the shipped one), then fi
 ```bash
 sbatch --export=ALL,OUT_ROOT=/storage4/scronion/dataset_templates_v1_rebuild \
     bash_scripts/datagen/templates/build_templates_radar.bash
-python -m src.edit_regen.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates
+python -m src.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates
 ```
 
 The shipped build ran from uncommitted pii_masker code at `aa311e2`; the first commit holding it is `aa103ed`
@@ -72,10 +76,10 @@ the report, each a subcommand of `build_multi_person_templates` (`--per-k 1=1000
 the quotas of `plan` and `build`; `eval-set` writes the validation set):
 
 ```bash
-M=src.edit_regen.datagen.commands.build_multi_person_templates
+M=src.datagen.commands.build_multi_person_templates
 python -m $M census --workers 32 && python -m $M plan
 python -m $M build --workers 32 --out-root /storage4/scronion/dataset_templates --overwrite
-python -m src.edit_regen.datagen.commands.check_templates --source multi_person --out-root /storage4/scronion/dataset_templates
+python -m src.datagen.commands.check_templates --source multi_person --out-root /storage4/scronion/dataset_templates
 python -m $M check --workers 8 --out-root /storage4/scronion/dataset_templates
 python -m $M report --out-root /storage4/scronion/dataset_templates
 ```
@@ -86,10 +90,10 @@ Has the same rows as v1, plus USERNAME, URL, OCCUPATION, EMPLOYER, ORGANIZATION,
 IBAN as placeholders. `compare_template_versions` checks that every v1 -> v2 difference is an allowed promotion:
 
 ```bash
-python -m src.edit_regen.datagen.commands.build_templates build --source openpii --template-version 2 \
+python -m src.datagen.commands.build_templates build --source openpii --template-version 2 \
     --out-root <new root> --num-shards 32 --workers 32
-python -m src.edit_regen.datagen.commands.build_templates finalize --source openpii --out-root <new root>
-python -m src.edit_regen.datagen.commands.compare_template_versions --source openpii \
+python -m src.datagen.commands.build_templates finalize --source openpii --out-root <new root>
+python -m src.datagen.commands.compare_template_versions --source openpii \
     --old-root /storage4/scronion/dataset_templates --new-root <new root>
 ```
 
@@ -99,11 +103,11 @@ This is the default of `build_templates`. Every spelling of a masked number is m
 `value_id`. `new_pii` reads it:
 
 ```bash
-python -m src.edit_regen.datagen.commands.build_templates build --source openpii --num-shards 32 --workers 32
-python -m src.edit_regen.datagen.commands.build_templates finalize --source openpii
-python -m src.edit_regen.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates_v3
-python -m src.edit_regen.datagen.commands.compare_template_versions --source privasis   # v2 -> v3
-python -m src.edit_regen.datagen.commands.report_template_value_ids --source privasis   # rows with 2+ values
+python -m src.datagen.commands.build_templates build --source openpii --num-shards 32 --workers 32
+python -m src.datagen.commands.build_templates finalize --source openpii
+python -m src.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates_v3
+python -m src.datagen.commands.compare_template_versions --source privasis   # v2 -> v3
+python -m src.datagen.commands.report_template_value_ids --source privasis   # rows with 2+ values
 ```
 
 ### `dataset_templates_multiperson/{old_pii,new_pii}/`, 2026-10-10
@@ -136,7 +140,7 @@ CTC length check. It writes to `/data3/bartekmarek/tmp/ctc_length_bias/templates
 it). The decode step (`scripts.ctc_length_bias`) was not migrated.
 
 ```bash
-python -m src.edit_regen.datagen.commands.length_check_templates --dataset nemotron_test
+python -m src.datagen.commands.length_check_templates --dataset nemotron_test
 ```
 
 ### ai4privacy (`data/sources/dataset_templates/ai4privacy`)

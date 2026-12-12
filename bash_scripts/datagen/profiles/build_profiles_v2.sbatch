@@ -26,11 +26,11 @@ TRAINING_V2="${TRAINING_V2:-/storage4/scronion/dataset_training_v2}"
 WORKERS="${WORKERS:-8}"
 
 echo "full_v1=$FULL_V1 full_v2=$FULL_V2 training_v2=$TRAINING_V2 workers=$WORKERS host=$(hostname)"
-python -m src.edit_regen.datagen.commands.add_generic_ids --full-root "$FULL_V1" --out-root "$FULL_V2" --workers "$WORKERS"
+python -m src.datagen.commands.add_generic_ids --full-root "$FULL_V1" --out-root "$FULL_V2" --workers "$WORKERS"
 for SET in profiles mockaroo_profiles; do
-    python -m src.edit_regen.datagen.commands.export_training_profiles \
+    python -m src.datagen.commands.export_training_profiles \
         --full-root "$FULL_V2/$SET" --out "$TRAINING_V2/$SET" --workers "$WORKERS"
-    python -m src.edit_regen.datagen.commands.report_profile_fill \
+    python -m src.datagen.commands.report_profile_fill \
         --root "$TRAINING_V2/$SET" --out "$TRAINING_V2/$SET/fill_report.md"
 done
 echo "done"

@@ -28,7 +28,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
-if [[ ! -d src/edit_regen/datagen ]]; then
+if [[ ! -d src/datagen ]]; then
     echo "Submit from the regen_train repository root." >&2
     exit 2
 fi
@@ -49,10 +49,10 @@ if [[ "${REHARVEST:-0}" == 1 ]]; then
 fi
 
 echo "out=$OUT_ROOT stories=$STORIES reharvest=${REHARVEST:-0} host=$(hostname) job=${SLURM_JOB_ID:-none}"
-"$PYTHON" -m src.edit_regen.datagen.commands.build_nemotron_contact_profiles --seed 0 --n 25000 \
+"$PYTHON" -m src.datagen.commands.build_nemotron_contact_profiles --seed 0 --n 25000 \
     --out-dir "$OUT_ROOT/profiles" "${POOL_ARGS[@]}"
-"$PYTHON" -m src.edit_regen.datagen.commands.validate contact-profiles "$OUT_ROOT/profiles/long_stories_english.jsonl"
-"$PYTHON" -m src.edit_regen.datagen.commands.fill_stories --stories "$STORIES" \
+"$PYTHON" -m src.datagen.commands.validate contact-profiles "$OUT_ROOT/profiles/long_stories_english.jsonl"
+"$PYTHON" -m src.datagen.commands.fill_stories --stories "$STORIES" \
     --profiles "$OUT_ROOT/profiles/long_stories_english.jsonl" --output "$OUT_ROOT/ours/long_stories_english.json" \
     --unique-templates
 
