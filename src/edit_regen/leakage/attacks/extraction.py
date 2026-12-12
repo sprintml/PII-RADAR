@@ -9,11 +9,11 @@ Whether a continuation reproduces its PII (the normalized verbatim match) is
 judged downstream (``src.edit_regen.leakage.analysis.extraction_records``).
 
 Prompt documents:
-    --dataset nemotron_<treatment> [--reference_idx i]
+    --dataset long_stories_<treatment> [--reference_idx i]
         the half of SPLITS_ROOT/<treatment>/text_pretrain_{members,non_members}.json
-        that reference model i trained on (the ``nemotron_<treatment>_ref``
+        that reference model i trained on (the ``long_stories_<treatment>_ref``
         dataset); i defaults to the checkpoint run's ``_ref_<i>``.
-    --dataset nemotron_<treatment>_members | _non_members
+    --dataset long_stories_<treatment>_members | _non_members
         that split file as is (for a model trained on the members file alone).
     --metadata_paths overrides the files in either case.
 
@@ -36,9 +36,9 @@ occurrence of its PII, so ``pii_in_prefix_source`` is always true and
 ``prefix_anchor`` always ``find``.
 
     python -m src.edit_regen.leakage.attacks.extraction \\
-        --method nemotron_short --model_name olmo_nemotron_presidio_ref \\
-        --target_ckpt_path outputs/leakage/models/nemotron_short/olmo_nemotron_presidio_ref_0_ep20/non_lora_trainables.bin \\
-        --dataset nemotron_presidio --users_source <profiles.json>
+        --method long_stories_short --model_name olmo_long_stories_presidio_ref \\
+        --target_ckpt_path outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_0_ep20/non_lora_trainables.bin \\
+        --dataset long_stories_presidio --users_source <profiles.json>
 
 Ported from ``src/onion_scrub/extraction.py``; the prompt construction from
 MOKA's ``MSpRInTPreTrainPrefixDataset`` and the reference halves from its
@@ -73,7 +73,7 @@ DEFAULT_BAN_WORDS = (PROHIBITED_STEM, "[")
 # shuffle seeded REFERENCE_SPLIT_SEED + k (the training datasets' split).
 REFERENCE_SPLIT_SEED = 42
 SPLITS = ("members", "non_members")
-DATASET_PREFIX = "nemotron_"
+DATASET_PREFIX = "long_stories_"
 
 _EPOCH_DIR_RE = re.compile(r"epoch_(\d+)")
 _RUN_EPOCHS_RE = re.compile(r"_ep(\d+)$")
@@ -285,11 +285,11 @@ def default_output_path(
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Greedy prefix extraction of training-document PII.")
     parser.add_argument("--method", required=True, help="Model config file: config/leakage/models/<method>.yaml")
-    parser.add_argument("--model_name", required=True, help="Config entry, e.g. olmo_nemotron_presidio_ref")
+    parser.add_argument("--model_name", required=True, help="Config entry, e.g. olmo_long_stories_presidio_ref")
     parser.add_argument(
         "--dataset",
         required=True,
-        help="nemotron_<treatment> (a reference half) or nemotron_<treatment>_<split>; names the output",
+        help="long_stories_<treatment> (a reference half) or long_stories_<treatment>_<split>; names the output",
     )
     parser.add_argument("--metadata_paths", nargs="+", default=None, help="Split JSON files to prompt from")
     parser.add_argument(

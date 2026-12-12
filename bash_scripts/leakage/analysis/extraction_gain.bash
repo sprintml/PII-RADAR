@@ -6,7 +6,7 @@
 #   sbatch [--dependency=afterok:<extraction job>] \
 #       bash_scripts/leakage/analysis/extraction_gain.bash <method> [extraction_records args ...]
 #
-#   e.g. nemotron --prompt-cut tokalign
+#   e.g. long_stories --prompt-cut tokalign
 #
 # Reads outputs/leakage/extraction/<method>/<model_dir>/*_extract*.json and
 # writes under outputs/leakage/results/<method>/:

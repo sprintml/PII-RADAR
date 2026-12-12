@@ -127,7 +127,7 @@ for `SET` in `profiles` and `mockaroo_profiles`. The fields the training view ke
 ## The ReGen pool cache over the v2 view (benchmaxx, 27 fields)
 
 The Qwen-tokenized cache ReGen samples from is built by `src/edit_regen/data/profiles/pool.py`. For the 21-field v1
-view that is `bash_scripts/regen/precompute_10m_profiles.bash`. For the 27 benchmaxx fields over the v2 view:
+view that is `bash_scripts/cache/precompute_10m_profiles.bash`. For the 27 benchmaxx fields over the v2 view:
 
 ```
 OUTPUT=data/regen_profile_pools/10M_profiles_rendered_benchmaxx_qwen3_0.6B \

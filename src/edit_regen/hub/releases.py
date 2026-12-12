@@ -16,7 +16,7 @@ card written for it.
 
     python -m src.edit_regen.hub.releases                           # what is registered
     python -m src.edit_regen.hub.export --revision lora_rank64
-    bash bash_scripts/regen_detection_multigpu.bash revision=lora_rank64 ...
+    bash bash_scripts/eval/regen_detection.bash revision=lora_rank64 ...
 
 `--overrides` prints the same expansion for any other evaluator:
 

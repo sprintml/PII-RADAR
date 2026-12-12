@@ -23,7 +23,7 @@ from src.edit_regen.visualization.style import REFERENCE_COLOR, PaperStyle
 
 PII = ["email", "phone_number"]
 RATES = {
-    "nemotron": {pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95, "anonymizer_4b": 1.0, "presidio": 0.5}
+    "long_stories": {pii: {"scenario0": 0.0, "openpipe": rate, "privasis": 0.95, "anonymizer_4b": 1.0, "presidio": 0.5}
                  for pii, rate in zip(PII, (0.96, 0.69))},
 }  # fmt: skip
 
@@ -97,29 +97,29 @@ def _data(module, inputs):
 def mia_inputs(tmp_path):
     source = tmp_path / "mia_source"
     source.mkdir()
-    scrub = _mia_rows(["nemotron_scenario0", "nemotron_openpipe", "nemotron_privasis_cleaner",
-                       "nemotron_anonymizer_4b", "nemotron_anonymizer_4b_masked"])  # fmt: skip
+    scrub = _mia_rows(["long_stories_scenario0", "long_stories_openpipe", "long_stories_privasis_cleaner",
+                       "long_stories_anonymizer_4b", "long_stories_anonymizer_4b_masked"])  # fmt: skip
     # One measurement missing: openpipe's e-mail was never attacked.
-    scrub = scrub[~(scrub.model.eq("nemotron_openpipe") & scrub.pii_type.eq("email"))]
+    scrub = scrub[~(scrub.model.eq("long_stories_openpipe") & scrub.pii_type.eq("email"))]
     _write_run(
         source,
         "scrub",
         scrub,
-        baseline="nemotron_scenario0",
-        spelling="nemotron_scenario0",
+        baseline="long_stories_scenario0",
+        spelling="long_stories_scenario0",
     )
-    random = _mia_rows(["nemotron_scenario0", "nemotron_random_openpipe", "nemotron_random_privasis_cleaner",
-                        "nemotron_random_anonymizer_4b"], base=12)  # fmt: skip
+    random = _mia_rows(["long_stories_scenario0", "long_stories_random_openpipe", "long_stories_random_privasis_cleaner",
+                        "long_stories_random_anonymizer_4b"], base=12)  # fmt: skip
     _write_run(
         source,
         "random",
         random,
-        baseline="nemotron_scenario0",
-        spelling="nemotron_scenario0",
+        baseline="long_stories_scenario0",
+        spelling="long_stories_scenario0",
     )
     # An older run spells the transfer CSV with the bare strategy.
-    _write_run(source, "older", _mia_rows(["nemotron_scenario0", "nemotron_openpipe"]),
-               baseline="nemotron_scenario0", spelling="scenario0")  # fmt: skip
+    _write_run(source, "older", _mia_rows(["long_stories_scenario0", "long_stories_openpipe"]),
+               baseline="long_stories_scenario0", spelling="scenario0")  # fmt: skip
     drawn = ["openpipe", "privasis", "anonymizer_4b"]
     family = _recipe(tmp_path, source, "mia", "mia", {
         "shared": {"pii_types": PII, "style": {"width_pt": 300, "dpi": 72}},
@@ -138,13 +138,13 @@ def _mia_points(inputs, **options):
 
 
 @pytest.mark.parametrize("model,expected", [
-    ("nemotron_scenario0", ("nemotron", "scenario0")),
-    ("olmo_nemotron_privacy_filter", ("nemotron", "privacy_filter")),
-    ("nemotron_random_openpipe", ("nemotron", "openpipe")),
-    ("nemotron_rewritten_random_anonymizer_4b", ("nemotron", "anonymizer_4b")),
-    ("nemotron_privasis_cleaner_masked", ("nemotron", "privasis_masked")),
-    ("nemotron_gpt_privasis_cleaner_4b", ("nemotron_gpt", "privasis_cleaner_4b")),
-    ("nemotron_qwen_scenario0", ("nemotron_qwen", "scenario0")),
+    ("long_stories_scenario0", ("long_stories", "scenario0")),
+    ("olmo_long_stories_privacy_filter", ("long_stories", "privacy_filter")),
+    ("long_stories_random_openpipe", ("long_stories", "openpipe")),
+    ("long_stories_rewritten_random_anonymizer_4b", ("long_stories", "anonymizer_4b")),
+    ("long_stories_privasis_cleaner_masked", ("long_stories", "privasis_masked")),
+    ("long_stories_gpt_privasis_cleaner_4b", ("long_stories_gpt", "privasis_cleaner_4b")),
+    ("long_stories_qwen_scenario0", ("long_stories_qwen", "scenario0")),
     ("mystery", ("", "mystery")),
 ])  # fmt: skip
 def test_model_labels_name_the_corpus_and_the_scrubber(model, expected):
@@ -152,7 +152,7 @@ def test_model_labels_name_the_corpus_and_the_scrubber(model, expected):
 
 
 def test_references_pool_within_a_draw_and_a_missing_one_is_refused():
-    raw = _mia_rows(["nemotron_openpipe"]).sample(frac=1, random_state=17)
+    raw = _mia_rows(["long_stories_openpipe"]).sample(frac=1, random_state=17)
     raw = raw.assign(**{"TPR@5%FPR": raw.score, "baseline": 1.0})
     pooled = mia.pool_references(mia.normalize_results(raw, metric="TPR@5%FPR").assign(baseline=1.0))
     # Two PII types times three draws: the four references are one attack, not four.
@@ -207,9 +207,9 @@ def test_an_option_goes_to_the_function_that_takes_it_and_a_typo_is_refused(mia_
 def test_a_transfer_csv_is_found_by_either_spelling_and_rates_are_keyed_by_corpus(mia_inputs):
     data = _data(mia, mia_inputs)
     assert data.transfer_csv("live/older_raw.csv", metric="AUC") == "live/older_scenario0_fn_raw.csv"
-    assert data.transfer_csv("live/scrub_raw.csv", metric="AUC") == "live/scrub_nemotron_scenario0_fn_raw.csv"
+    assert data.transfer_csv("live/scrub_raw.csv", metric="AUC") == "live/scrub_long_stories_scenario0_fn_raw.csv"
     older = mia.points(data, csv="live/older_raw.csv", strategies=["openpipe"], pii_types=PII)
-    assert older.detection_pct.tolist() == [96, 69] and older.corpus.eq("nemotron").all()
+    assert older.detection_pct.tolist() == [96, 69] and older.corpus.eq("long_stories").all()
     with pytest.raises(DataError, match="keyed by corpus"):
         parse_detection_rates(yaml.safe_dump({"version": 1, "rates": {"elsewhere": {}}}).encode())
 
@@ -377,7 +377,7 @@ RUNS = {
 }
 
 
-def _extraction_rows(scrubber, plan, *, epoch, dataset="nemotron"):
+def _extraction_rows(scrubber, plan, *, epoch, dataset="long_stories"):
     rows = []
     for pii, (survivors, hits) in plan.items():
         values = VALUES[pii][-survivors:] if (scrubber, pii) == ("openpipe", "phone_number") else VALUES[pii]
@@ -748,7 +748,7 @@ def test_an_agreement_panel_pairs_each_cell_of_two_runs_around_the_diagonal(mia_
 
 
 def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
-    rates = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]["nemotron"]
+    rates = yaml.safe_load((paper.CONFIG_DIR / "mia_detection.yaml").read_text())["rates"]["long_stories"]
     index = paper.visual_index()  # every visual belongs to one family
     shipped = families()
     figures = shipped.pop("figures")
@@ -772,8 +772,8 @@ def test_shipped_recipes_draw_every_panel_into_a_figure_from_rated_strategies():
 
 
 @pytest.mark.skipif(
-    not all((paper.REPO / "plot_data" / data).exists() for data in ("informia/nemotron_short_random",
-                                                                    "extraction/nemotron", "benchmark")),
+    not all((paper.REPO / "plot_data" / data).exists() for data in ("informia/long_stories_short_random",
+                                                                    "extraction/long_stories", "benchmark")),
     reason="the live inputs are not linked on this machine",
 )
 def test_shipped_figures_render_from_the_live_inputs(tmp_path, capsys):

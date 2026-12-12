@@ -29,9 +29,20 @@ MASKED_SUFFIX = "_masked"
 MIN_FNR_PCT = 1.0
 # A scrubber removes a different share of each corpus, so a rate is keyed by the
 # corpus a model trained on, which the producer puts first in every model name.
-# nemotron_{gpt,claude,qwen} are the nemotron corpus's documents whose story template
-# GPT, Claude or Qwen wrote: the same models, attacked and rated on that share alone.
-CORPORA = ("nemotron", "nemotron_gpt", "nemotron_claude", "nemotron_qwen")
+# long_stories is the paper's Long Stories (Short); long_stories_{gpt,claude,qwen} are its
+# documents whose story template GPT, Claude or Qwen wrote: the same models, attacked and
+# rated on that share alone.
+CORPORA = ("long_stories", "long_stories_gpt", "long_stories_claude", "long_stories_qwen")
+# The corpus names of data written before the rename (the source repo called the corpus
+# "nemotron"). The copies under outputs/leakage/results are relabelled; the story-source
+# split (plot_data/{informia,extraction}/*_by_source) lives outside the repository and keeps
+# the old labels, so the readers still map them.
+LEGACY_CORPORA = {
+    "nemotron": "long_stories",
+    "nemotron_gpt": "long_stories_gpt",
+    "nemotron_claude": "long_stories_claude",
+    "nemotron_qwen": "long_stories_qwen",
+}
 # A visual's two layers: the treatment drawn, and an optional reference read against it.
 TREATMENT, REFERENCE = "treatment", "reference"
 # The two halves of a gain: the unscrubbed models attacked on a scrubber's
@@ -41,6 +52,11 @@ HALVES = ("unscrubbed", "scrubbed")
 
 class DataError(ValueError):
     """An absent, ambiguous, changed or incompatible evaluation artifact."""
+
+
+def corpus(name):
+    """A corpus under its current name (a legacy name mapped, any other verbatim)."""
+    return LEGACY_CORPORA.get(name, name)
 
 
 def strategy(name):

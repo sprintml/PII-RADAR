@@ -99,7 +99,7 @@ intended batch.
 `regen/text_profile_ctc` is the ReGen recipe:
 
 ```bash
-bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 ```
 
@@ -203,27 +203,6 @@ a constant PAD and its only other input is its position, which is what a
 per-frame transform of the token's own state encodes. And CTC's likelihood
 already factorizes over frames given the backbone, so the loss never exploited
 whatever the slots might have learned from each other.
-
-Measured on an A40 with `.cache/ctc_bench/bench_expansion.py`, which times both
-shapes against the same weights and the same spans -- bf16 autocast, gradient
-checkpointing, `upsample_factor` 2:
-
-| batch | tokens | spans | upsampled ms / GiB | expanded ms / GiB | speedup | memory |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| p50 x 4 | 856 | 39 | 904 / 3.4 | 484 / 3.2 | 1.87x | 1.06x |
-| p50 x 8 | 856 | 65 | 1727 / 4.8 | 899 / 4.1 | 1.92x | 1.17x |
-| p50 x 16 | 856 | 133 | 3363 / 7.8 | 1738 / 6.1 | 1.93x | 1.28x |
-| p99 x 4 | 2780 | 76 | 3454 / 5.2 | 1506 / 3.8 | 2.29x | 1.37x |
-| p99 x 8 | 2780 | 113 | 6882 / 8.5 | 2941 / 5.8 | 2.34x | 1.48x |
-| p99 x 16 | 2780 | 188 | 13846 / 15.5 | 5808 / 10.0 | 2.38x | 1.56x |
-
-The gain grows with length because attention is the part that scales
-quadratically: per-row cost is roughly `L * (1 + L/6144)` for Qwen3-0.6B,
-where the attention term matches the linear one at L = 6144. It falls short of
-that ratio because the CTC loss itself does not shrink -- the same spans, the
-same frames, the same vocabulary projection, now over 6.5% of half as many
-positions. The expansion costs `upsample_factor` times one `d x d` matmul on
-those positions.
 
 It also makes the factor cheap. Raising `upsample_factor` from 2 to 4 used to
 quadruple the sequence; now it widens one matmul on those 6.5% of positions,

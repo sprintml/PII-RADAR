@@ -28,12 +28,7 @@ STANDARD_LLM_NAMES = {
     "default_gemma",
     "default_falcon",
     "smol",
-    "profile_lm_smollm",
 }
-# The autoregressive profile LM is a stock causal LM; it needs its own name
-# only so `trainer_class: auto` can reach ProfileLMTrainer and the tokenizer
-# can be right-padded (see below).
-PROFILE_LM_LLM_NAMES = {"profile_lm_smollm"}
 NON_CONDITIONED_REGEN_LLM_NAMES = {"non_conditioned_regen_qwen3"}
 TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES = {"text_profile_conditioned_regen_qwen3"}
 REGEN_LLM_NAMES = NON_CONDITIONED_REGEN_LLM_NAMES | TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES
@@ -107,27 +102,14 @@ def load_model_and_tokenizer(
     }
 
     tokenizer_cls: Type = model_to_tokenizer[llm_name]
-    # Left padding everywhere else: the ReGen builds its own position ids for
-    # it, and generation wants it. Teacher-forced causal-LM training does not
-    # -- Llama takes positions from `cache_position` rather than from the
-    # attention mask, so a left-padded row would train every real token at the
-    # wrong position.
-    padding_side = "right" if llm_name in PROFILE_LM_LLM_NAMES else "left"
+    # Left padding: the ReGen builds its own position ids for it, and
+    # generation wants it.
     tokenizer = tokenizer_cls.from_pretrained(
         model_args.model_name_or_path,
-        padding_side=padding_side,
+        padding_side="left",
         use_fast=True,
         **shared_kwargs,
     )
-    if llm_name in PROFILE_LM_LLM_NAMES:
-        # The loss masks padding by value, so padding with EOS -- which is what
-        # SmolLM's own config declares -- would mask every EOS label and train a
-        # model that never stops. See data/profiles/lm.py.
-        from src.edit_regen.data.profiles.lm import PROFILE_LM_PAD_TOKEN
-
-        tokenizer.pad_token = PROFILE_LM_PAD_TOKEN
-        if tokenizer.pad_token_id == tokenizer.eos_token_id:
-            raise RuntimeError("the profile LM's pad token must differ from EOS")
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 

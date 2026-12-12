@@ -7,7 +7,7 @@ and writes two CSVs beside them:
 1. ``privasis_<score>_<N>refs_raw.csv``: each treatment's models attacked on that
    treatment's own PII rows, i.e. the PII its scrubber missed (``model == dataset``).
 2. ``privasis_<score>_<N>refs_<baseline>_fn_raw.csv``: the transfer analysis. The
-   models are always the unscrubbed baseline (``nemotron_scenario0``) and each
+   models are always the unscrubbed baseline (``long_stories_scenario0``) and each
    dataset is another treatment's missed-PII key set. Every scrubber ran on the
    same source data and split, so the baseline models trained on all of those PII,
    and each treatment's leftover PII is attacked under a fully unscrubbed training set.
@@ -23,7 +23,7 @@ TPR@5%FPR, bootstrap_idx`` (percentages; ``score`` is ``--metric``).
 Both CSVs are updated incrementally: a ``(model, dataset)`` pair already present is
 kept and only new ones are appended. ``--force`` recomputes everything.
 
-    python -m src.edit_regen.leakage.analysis.evaluate_mia --method nemotron_short --score informia --parallel 8
+    python -m src.edit_regen.leakage.analysis.evaluate_mia --method long_stories_short --score informia --parallel 8
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ DATASET_CONFIG_DIR = CONFIG_ROOT / "datasets"
 # The source pipeline's output prefix; the visualization's recipes name the CSVs by it.
 OUTPUT_PREFIX = "privasis"
 LEGACY_STRATEGY_PREFIX = "privasis_"
-DEFAULT_BASELINE_STRATEGY = "nemotron_scenario0"
+DEFAULT_BASELINE_STRATEGY = "long_stories_scenario0"
 # TPR@5%FPR only resolves a real ROC point once 5% of the negatives is at least
 # one row; below that np.interp extrapolates from the (0, tpr) corner instead.
 DEFAULT_MIN_CLASS_COUNT = 20
@@ -78,7 +78,7 @@ class Scenario:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--method", required=True, help="Run directory under --base-dir, e.g. nemotron_short.")
+    parser.add_argument("--method", required=True, help="Run directory under --base-dir, e.g. long_stories_short.")
     parser.add_argument("--models", nargs="+", default=None, help="Model directories to evaluate (default: all).")
     parser.add_argument("--strategies", nargs="+", default=None, help="Strategies to evaluate (default: all).")
     parser.add_argument(

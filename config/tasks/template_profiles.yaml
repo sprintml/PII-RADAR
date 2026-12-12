@@ -24,19 +24,19 @@
 # `templates.state_codes`, `templates.country_codes`,
 # `templates.postcode_formats`, `templates.date_formats` and
 # `templates.birth_cue`, and
-# `bash bash_scripts/regen/check_template_cache.bash <cache>` accepts it.
+# `bash bash_scripts/cache/check_template_cache.bash <cache>` accepts it.
 
 template_profile_en_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
 
 template_profile_en_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_en_v7
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
 
 # The 30-language twin. Privasis is English throughout, so it is unchanged;
 # OpenPII contributes all 30 of its languages rather than the 163,740 English
@@ -49,13 +49,13 @@ template_profile_multilingual_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 # The previous mixture (`template-profile-text-prefix-v4`), kept selectable so
 # the postal-form change has a before-picture to be measured against: same
@@ -69,13 +69,13 @@ template_profile_multilingual_v6_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
   split: train
-  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_v6_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v6
   split: validation
-  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: git checkout 66f5626 -- src/edit_regen/data/templates && bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 # A 300k slice of the same v7 cache, for a run that wants the mixture without
 # the 2.48M rows. `even_stride` is what makes it a slice of the corpus rather
@@ -90,7 +90,7 @@ template_profile_multilingual_300k_train:
   split: train
   num_samples: 300000
   even_stride: true
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 
 template_profile_en_300k_train:
@@ -99,7 +99,7 @@ template_profile_en_300k_train:
   split: train
   num_samples: 300000
   even_stride: true
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language en
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language en
 
 # 100k templates drawn uniformly over the 30-language OpenPII and Privasis-Zero
 # rows, each given one IP-address slot next to a PII slot it already has
@@ -113,13 +113,13 @@ template_profile_multilingual_ip_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 template_profile_multilingual_ip_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 # The `ip_regen_lora` mixture (the 30-language cache plus the IP top-up) built
 # at 3 and 5 CTC frames per source token instead of 10, for the frame-factor
@@ -132,49 +132,49 @@ template_profile_multilingual_upsample3_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
 
 template_profile_multilingual_upsample3_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
 
 template_profile_multilingual_ip_upsample3_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3_ip_n100000
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
 
 template_profile_multilingual_ip_upsample3_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3_ip_n100000
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
 
 template_profile_multilingual_upsample5_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
 
 template_profile_multilingual_upsample5_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
 
 template_profile_multilingual_ip_upsample5_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5_ip_n100000
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
 
 template_profile_multilingual_ip_upsample5_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5_ip_n100000
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
 
 # The `ip_regen_lora` mixture read without its profile prefix, for the
 # unconditioned ablation (`non_conditioned_regen_qwen3`): the same two caches,
@@ -186,28 +186,28 @@ template_profile_multilingual_no_profile_train:
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: train
   profile_prefix: false
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_no_profile_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
   profile_prefix: false
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_ip_no_profile_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: train
   profile_prefix: false
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 template_profile_multilingual_ip_no_profile_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: validation
   profile_prefix: false
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 # The `benchmaxx` mixture: the v2 templates (/storage4/scronion/dataset_templates_v2)
 # rendered with the v2 training profiles (/storage4/scronion/dataset_training_v2)
@@ -222,25 +222,25 @@ template_profile_multilingual_benchmaxx_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
 
 template_profile_multilingual_benchmaxx_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --mixture benchmaxx --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
 
 template_profile_multilingual_benchmaxx_ip_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx_ip_n100000
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
 
 template_profile_multilingual_benchmaxx_ip_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_benchmaxx_ip_n100000
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --mixture benchmaxx --insert-ip --sample-documents 100000 --templates-root /storage4/scronion/dataset_templates_v2 --profile-root /storage4/scronion/dataset_training_v2
 
 # Four target profiles in every prefix: the v7 multilingual mixture and its
 # 100k IP top-up, with each row the multiperson templates hold
@@ -256,22 +256,22 @@ template_profile_multilingual_persons_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4
 
 template_profile_multilingual_persons_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4
 
 template_profile_multilingual_persons_ip_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4_ip_n100000
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000
 
 template_profile_multilingual_persons_ip_validation:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4_ip_n100000
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_template_profiles.bash --workers 32 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000
+  precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --persons-root /storage4/scronion/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000

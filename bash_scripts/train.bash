@@ -51,8 +51,8 @@ slurm_master_address() {
     fi
 
     # Container images commonly omit Slurm client binaries. Handle the usual
-    # compact host-list forms without them, including the CISPA form
-    # `xe8545-a100-[18,20]` and standard forms such as `node[001-004]`.
+    # compact host-list forms without them, including bracketed lists such as
+    # `gpu-a100-[18,20]` and ranges such as `node[001-004]`.
     local prefix range_list first suffix
     if [[ $node_list == *"["* && $node_list == *"]"* ]]; then
         prefix=${node_list%%\[*}

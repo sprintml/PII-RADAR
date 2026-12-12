@@ -7,12 +7,10 @@ from .callbacks import (
 )
 from .factory import (
     get_profile_conditioned_regen_trainer,
-    get_profile_lm_trainer,
     get_regen_trainer,
     get_trainer,
 )
 from .profile_conditioned_regen import ProfileConditionedReGenTrainer
-from .profile_lm import ProfileLMTrainer
 from .regen import ReGenTrainer
 
 __all__ = [
@@ -20,10 +18,8 @@ __all__ = [
     "CompactProgressCallback",
     "DatasetEpochCallback",
     "ProfileConditionedReGenTrainer",
-    "ProfileLMTrainer",
     "ReGenTrainer",
     "get_profile_conditioned_regen_trainer",
-    "get_profile_lm_trainer",
     "get_regen_trainer",
     "get_trainer",
 ]

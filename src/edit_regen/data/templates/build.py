@@ -684,7 +684,7 @@ def build_template_profile_cache(
     persons_root: str | Path | None = None,
     prefix_profiles: int = DEFAULT_PREFIX_PROFILES,
     force: bool = False,
-    build_command: str = "bash bash_scripts/regen/precompute_template_profiles.bash",
+    build_command: str = "bash bash_scripts/cache/precompute_template_profiles.bash",
 ) -> dict[str, Any]:
     """Build the template-profile cache and publish it atomically.
 

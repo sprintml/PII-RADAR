@@ -50,186 +50,186 @@ defaults:
 
 # ======================= OLMo2 1B (Sec. 3, Appx. D) =======================
 
-olmo_nemotron_scenario0_ref:
+olmo_long_stories_scenario0_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_scenario0_ref"
+    tasks: "long_stories_scenario0_ref"
 
-olmo_nemotron_presidio_ref:
+olmo_long_stories_presidio_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_presidio_ref"
+    tasks: "long_stories_presidio_ref"
 
-olmo_nemotron_piiranha_ref:
+olmo_long_stories_piiranha_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_piiranha_ref"
+    tasks: "long_stories_piiranha_ref"
 
-olmo_nemotron_privacy_filter_ref:
+olmo_long_stories_privacy_filter_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_privacy_filter_ref"
+    tasks: "long_stories_privacy_filter_ref"
 
-olmo_nemotron_openpipe_ref:
+olmo_long_stories_openpipe_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_openpipe_ref"
+    tasks: "long_stories_openpipe_ref"
 
-olmo_nemotron_openpipe_regen_ref:
+olmo_long_stories_openpipe_regen_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_regen_ref"
 
-olmo_nemotron_privasis_cleaner_ref:
+olmo_long_stories_privasis_cleaner_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_ref"
+    tasks: "long_stories_privasis_cleaner_ref"
 
-olmo_nemotron_privasis_cleaner_4b_ref:
+olmo_long_stories_privasis_cleaner_4b_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_4b_ref"
+    tasks: "long_stories_privasis_cleaner_4b_ref"
 
-olmo_nemotron_anonymizer_4b_ref:
+olmo_long_stories_anonymizer_4b_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_anonymizer_4b_ref"
+    tasks: "long_stories_anonymizer_4b_ref"
 
-olmo_nemotron_privasis_cleaner_masked_ref:
+olmo_long_stories_privasis_cleaner_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_masked_ref"
+    tasks: "long_stories_privasis_cleaner_masked_ref"
 
-olmo_nemotron_privasis_cleaner_4b_masked_ref:
+olmo_long_stories_privasis_cleaner_4b_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_4b_masked_ref"
+    tasks: "long_stories_privasis_cleaner_4b_masked_ref"
 
-olmo_nemotron_anonymizer_4b_masked_ref:
+olmo_long_stories_anonymizer_4b_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_anonymizer_4b_masked_ref"
+    tasks: "long_stories_anonymizer_4b_masked_ref"
 
-olmo_nemotron_regen_new_better_ref:
+olmo_long_stories_regen_new_better_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_regen_new_better_ref"
+    tasks: "long_stories_regen_new_better_ref"
 
-olmo_nemotron_regen_new_better_masked_ref:
+olmo_long_stories_regen_new_better_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "nemotron_regen_new_better_masked_ref"
+    tasks: "long_stories_regen_new_better_masked_ref"
 
 # ============ OLMo2 7B (Appx. F InfoRMIA, Tab. 16 extraction) ============
 
-olmo7b_nemotron_scenario0_ref:
+olmo7b_long_stories_scenario0_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_scenario0_ref"
+    tasks: "long_stories_scenario0_ref"
 
-olmo7b_nemotron_presidio_ref:
+olmo7b_long_stories_presidio_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_presidio_ref"
+    tasks: "long_stories_presidio_ref"
 
-olmo7b_nemotron_piiranha_ref:
+olmo7b_long_stories_piiranha_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_piiranha_ref"
+    tasks: "long_stories_piiranha_ref"
 
-olmo7b_nemotron_privacy_filter_ref:
+olmo7b_long_stories_privacy_filter_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_privacy_filter_ref"
+    tasks: "long_stories_privacy_filter_ref"
 
-olmo7b_nemotron_openpipe_ref:
+olmo7b_long_stories_openpipe_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_openpipe_ref"
+    tasks: "long_stories_openpipe_ref"
 
-olmo7b_nemotron_openpipe_regen_ref:
+olmo7b_long_stories_openpipe_regen_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_regen_ref"
 
-olmo7b_nemotron_privasis_cleaner_ref:
+olmo7b_long_stories_privasis_cleaner_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_ref"
+    tasks: "long_stories_privasis_cleaner_ref"
 
-olmo7b_nemotron_privasis_cleaner_4b_ref:
+olmo7b_long_stories_privasis_cleaner_4b_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_4b_ref"
+    tasks: "long_stories_privasis_cleaner_4b_ref"
 
-olmo7b_nemotron_anonymizer_4b_ref:
+olmo7b_long_stories_anonymizer_4b_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_anonymizer_4b_ref"
+    tasks: "long_stories_anonymizer_4b_ref"
 
-olmo7b_nemotron_regen_new_better_ref:
+olmo7b_long_stories_regen_new_better_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_regen_new_better_ref"
+    tasks: "long_stories_regen_new_better_ref"
 
-olmo7b_nemotron_regen_new_better_masked_ref:
+olmo7b_long_stories_regen_new_better_masked_ref:
   default: olmo7b_base
   data_args:
-    tasks: "nemotron_regen_new_better_masked_ref"
+    tasks: "long_stories_regen_new_better_masked_ref"
 
 # ======================= Gemma3 1B (Appx. F) =======================
 
-gemma_nemotron_scenario0_ref:
+gemma_long_stories_scenario0_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_scenario0_ref"
+    tasks: "long_stories_scenario0_ref"
 
-gemma_nemotron_presidio_ref:
+gemma_long_stories_presidio_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_presidio_ref"
+    tasks: "long_stories_presidio_ref"
 
-gemma_nemotron_piiranha_ref:
+gemma_long_stories_piiranha_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_piiranha_ref"
+    tasks: "long_stories_piiranha_ref"
 
-gemma_nemotron_privacy_filter_ref:
+gemma_long_stories_privacy_filter_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_privacy_filter_ref"
+    tasks: "long_stories_privacy_filter_ref"
 
-gemma_nemotron_openpipe_ref:
+gemma_long_stories_openpipe_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_openpipe_ref"
+    tasks: "long_stories_openpipe_ref"
 
-gemma_nemotron_openpipe_regen_ref:
+gemma_long_stories_openpipe_regen_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_regen_ref"
 
-gemma_nemotron_privasis_cleaner_ref:
+gemma_long_stories_privasis_cleaner_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_ref"
+    tasks: "long_stories_privasis_cleaner_ref"
 
-gemma_nemotron_privasis_cleaner_4b_ref:
+gemma_long_stories_privasis_cleaner_4b_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_privasis_cleaner_4b_ref"
+    tasks: "long_stories_privasis_cleaner_4b_ref"
 
-gemma_nemotron_anonymizer_4b_ref:
+gemma_long_stories_anonymizer_4b_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_anonymizer_4b_ref"
+    tasks: "long_stories_anonymizer_4b_ref"
 
-gemma_nemotron_regen_new_better_ref:
+gemma_long_stories_regen_new_better_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_regen_new_better_ref"
+    tasks: "long_stories_regen_new_better_ref"
 
-gemma_nemotron_regen_new_better_masked_ref:
+gemma_long_stories_regen_new_better_masked_ref:
   default: gemma_base
   data_args:
-    tasks: "nemotron_regen_new_better_masked_ref"
+    tasks: "long_stories_regen_new_better_masked_ref"

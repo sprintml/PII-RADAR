@@ -37,7 +37,7 @@ from ..templates import (
 # own arguments is the command that rebuilds the cache. Recording the arguments
 # still matters even though the directory name now encodes the options: it is
 # what says which pool root and profile cache a build read.
-ENTRYPOINT = "bash bash_scripts/regen/precompute_template_profiles.bash"
+ENTRYPOINT = "bash bash_scripts/cache/precompute_template_profiles.bash"
 
 
 def main() -> None:

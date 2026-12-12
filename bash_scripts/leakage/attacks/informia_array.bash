@@ -11,13 +11,13 @@
 # allowed), e.g. bash_scripts/leakage/training/manifests/olmo1b.txt; the stem
 # defaults to the config without its architecture prefix. The line is the
 # SLURM_ARRAY_TASK_ID-th (else the second argument) among non-comment lines.
-# submit_informia.bash submits it through bash_scripts/{cispa,sprint}_run.bash.
+# submit_informia.bash submits it through bash_scripts/slurm_run.bash.
 # A treatment whose CSVs all exist is skipped.
 #
 # Sharded (one manifest line split over GPUs, then a CPU merge), as the source:
-#   NUM_SHARDS=4 sbatch --array=0-3 --gres=gpu:1 bash_scripts/sprint_run.bash \
+#   NUM_SHARDS=4 sbatch --array=0-3 --gres=gpu:1 bash_scripts/slurm_run.bash \
 #       bash_scripts/leakage/attacks/informia_array.bash <manifest> <line index>
-#   MERGE_SHARDS=4 sbatch --gres=gpu:0 bash_scripts/sprint_run.bash \
+#   MERGE_SHARDS=4 sbatch --gres=gpu:0 bash_scripts/slurm_run.bash \
 #       bash_scripts/leakage/attacks/informia_array.bash <manifest> <line index>
 #
 # Environment: NUM_REFS [4], BATCH_SIZE [1], USERS_SOURCE, PYTHON_BIN (common.bash).

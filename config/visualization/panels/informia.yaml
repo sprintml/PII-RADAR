@@ -1,10 +1,10 @@
-# The InforMIA panels on OLMo2 1B (nemotron_short); paths are relative to plot_data/informia.
+# The InforMIA panels on OLMo2 1B (long_stories_short); paths are relative to plot_data/informia.
 # Preview one: python -m src.edit_regen.visualization --visual informia_missed_tpr --watch
 version: 1
 reader: mia
 data_root: plot_data/informia
 shared:
-  csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+  csv: long_stories_short/reference_pii_losses/privasis_informia_4refs_raw.csv
   metric: TPR@5%FPR
   error_scale: 1.96
   strategies: [openpipe, piiranha, presidio, privacy_filter,
@@ -49,7 +49,7 @@ visuals:
   # combined_informia_extraction_joint's left panel and the middle one of
   # informia_joint_random_olmo_metrics.
   informia_joint_random_detection_relation: &random
-    reference_csv: nemotron_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: long_stories_short_random/reference_pii_losses/privasis_informia_4refs_raw.csv
     style: {labels: {reference: Random Selection}}
 
   # The same at TPR@1%FPR and AUC: the outer panels of informia_joint_random_olmo_metrics.

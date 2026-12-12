@@ -8,7 +8,7 @@
 #       sbatch bash_scripts/leakage/data/build_splits.bash             # check against the source, write nothing
 #
 # Inputs (bash_scripts/leakage/data/fetch_inputs.bash puts them in place):
-#   data/leakage/long_stories_short/scrubbed/nemotron_english{.json,.<scrubber>.jsonl}
+#   data/leakage/long_stories_short/scrubbed/long_stories_english{.json,.<scrubber>.jsonl}
 #   data/leakage/long_stories_short/profiles.json
 # Writes outputs/leakage/splits/<treatment>/text_pretrain_{members,non_members}.json
 # (+ pii_floor_injected.json and *_stats.json); bases are built before what derives from them.

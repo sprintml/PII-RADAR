@@ -27,10 +27,12 @@ from .data import (
     BASELINE_STRATEGY,
     CORPORA,
     HALVES,
+    LEGACY_CORPORA,
     REFERENCE,
     TREATMENT,
     DataError,
     LiveFiles,
+    corpus,
     select,
     strategy,
     with_detection,
@@ -43,9 +45,10 @@ IDENTITY = ["model", "dataset", "pii_type"]
 RAW_SUFFIX = "_raw.csv"
 # The producer prefixes a model with the corpus it trained on and its treatment
 # (rewritten documents, random replacement, both); what is left names the scrubber.
-# The longest corpus is tried first, so nemotron_gpt is not read as nemotron's gpt_ scrubber.
+# The longest corpus is tried first, so long_stories_gpt is not read as long_stories' gpt_ scrubber.
+# Legacy corpus names (data.LEGACY_CORPORA) match too and are read as their current names.
 MODEL_LABEL = re.compile(
-    rf"(?:^|_)({'|'.join(sorted(CORPORA, key=len, reverse=True))})_(?:rewritten_)?(?:random_)?(.+)$"
+    rf"(?:^|_)({'|'.join(sorted({*CORPORA, *LEGACY_CORPORA}, key=len, reverse=True))})_(?:rewritten_)?(?:random_)?(.+)$"
 )
 # The column of the pooled frame that holds each half of the gain.
 HALF_COLUMNS = dict(zip(HALVES, ("baseline", "mia")))
@@ -55,7 +58,7 @@ def model_label(model):
     """The corpus a model label was trained on (empty when unrecognized) and the scrubber, under the rate file's
     spelling (verbatim when unrecognized)."""
     match = MODEL_LABEL.search(str(model).strip())
-    return (match[1], strategy(match[2])) if match else ("", strategy(str(model).strip()))
+    return (corpus(match[1]), strategy(match[2])) if match else ("", strategy(str(model).strip()))
 
 
 def normalize_results(frame, *, metric):
@@ -120,8 +123,9 @@ class Reader(LiveFiles):
         """The transfer CSV beside ``csv``, named after that run's own unscrubbed arm.
 
         The spelling followed the models: the privasis runs wrote the bare
-        strategy (``_scenario0_fn_raw.csv``), the nemotron runs the model name
-        (``_nemotron_scenario0_fn_raw.csv``). Both candidates come from the
+        strategy (``_scenario0_fn_raw.csv``), the Long Stories runs the model name
+        (``_long_stories_scenario0_fn_raw.csv``, ``_nemotron_scenario0_fn_raw.csv``
+        before the rename). Both candidates come from the
         run's own baseline rows, so a treatment cannot divide by another run's.
         """
         arms = self.results(csv, metric=metric)

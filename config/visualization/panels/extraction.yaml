@@ -1,5 +1,5 @@
-# The extraction panels on OLMo2 1B (nemotron). Paths are relative to plot_data/extraction,
-# whose nemotron links to outputs/leakage/results/nemotron/extraction (pii_masker's
+# The extraction panels on OLMo2 1B (long_stories). Paths are relative to plot_data/extraction,
+# whose long_stories links to outputs/leakage/results/long_stories/extraction (pii_masker's
 # parquets, in the leakage analysis' layout); one parquet file per model. x is the
 # same recorded detection TPR the MIA panels draw. The unscrubbed scenario0 run is listed
 # in every panel, because it is every gain's denominator, and is not drawn: its point is
@@ -23,24 +23,24 @@ visuals:
   # same denominator. The right panel of combined_informia_extraction_joint.
   extraction_joint_gain_relation:
     runs:
-      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_scenario0_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_piiranha_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_presidio_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privacy_filter_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_anonymizer_4b_ref_0_ep20.parquet
     reference_runs:
-      - nemotron/olmo_nemotron_only_random_openpipe_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_piiranha_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_presidio_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_privacy_filter_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_openpipe_regen_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_privasis_cleaner_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_privasis_cleaner_4b_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_random_anonymizer_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_openpipe_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_piiranha_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_presidio_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_privacy_filter_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_openpipe_regen_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_privasis_cleaner_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_privasis_cleaner_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_random_anonymizer_4b_ref_0_ep20.parquet
     style: {labels: {reference: Random Selection}}
 
   # informia_ours_gain under extraction: each method's extractability gain averaged
@@ -48,17 +48,17 @@ visuals:
   extraction_ours_gain:
     kind: method_gain
     runs:
-      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_regen_new_better_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_regen_new_better_masked_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_scenario0_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_regen_new_better_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_regen_new_better_masked_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_piiranha_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_presidio_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privacy_filter_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_anonymizer_4b_ref_0_ep20.parquet
     highlight: regen_new_better
     names: highlight
     arrow_from: regen_new_better_masked
@@ -87,16 +87,16 @@ visuals:
     half: unscrubbed
     style: &attack {width_pt: 400, height_in: 3.4, label_size: 10, legend: true, legend_columns: 4}
     runs: &attack_runs
-      - nemotron/olmo_nemotron_only_scenario0_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_presidio_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
-      - nemotron/olmo_nemotron_only_regen_lora_2x_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_scenario0_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_piiranha_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_presidio_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privacy_filter_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_privasis_cleaner_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_anonymizer_4b_ref_0_ep20.parquet
+      - long_stories/olmo_long_stories_only_regen_lora_2x_ref_0_ep20.parquet
 
   extraction_scrubbed_fn_attack:
     kind: attack

@@ -11,29 +11,29 @@
 # every model name, so the tables below cannot cross.
 version: 1
 sources:
-  nemotron: per-type FNRs over the nemotron corpus, supplied 2026-09-22, recorded here as 1 - FNR
-  nemotron presidio: supplied as presidio_t07, the only presidio measurement for that corpus
-  nemotron privasis: supplied as privasis_cleaner, which the reader folds onto privasis
-  nemotron unattacked: anonymizer_0_6b was measured on this corpus but trained no model
+  long_stories: per-type FNRs over the Long Stories (Short) corpus, supplied 2026-09-22, recorded here as 1 - FNR
+  long_stories presidio: supplied as presidio_t07, the only presidio measurement for that corpus
+  long_stories privasis: supplied as privasis_cleaner, which the reader folds onto privasis
+  long_stories unattacked: anonymizer_0_6b was measured on this corpus but trained no model
     on it, and privasis_cleaner_4b_replace never will -- no replace arm of the cleaner is
     planned -- so both rates are kept as measurements that no attack will ever join
-  nemotron openpipe: openpipe and openpipe_regen are one detector and differ by at most
+  long_stories openpipe: openpipe and openpipe_regen are one detector and differ by at most
     0.02pp per type; they are two rates because they are two treatments, not one rounded twice
-  nemotron regen_ip_gurom, regen_final, regen_new_better: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
+  long_stories regen_ip_gurom, regen_final, regen_new_better: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
     of scenario0's member values still in the scrubbed training text (pii_in_training of its
     extraction dump; regen_final and regen_new_better have none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
-  nemotron_gpt, nemotron_claude, nemotron_qwen: the nemotron documents whose story template GPT,
+  long_stories_gpt, long_stories_claude, long_stories_qwen: the Long Stories (Short) documents whose story template GPT,
     Claude or Qwen wrote (lines 1-10233, 10234-20709, 20710-22771 of
     /storage4/multimodal_memorization/ReGen/all_stories.txt), counted 2026-11-07 from the
-    nemotron_short pickles as 1 - share of scenario0's PII a scrubber's models still hold, the
-    floor-injected documents left out. The same count over every source reproduces the nemotron
+    long_stories_short pickles as 1 - share of scenario0's PII a scrubber's models still hold, the
+    floor-injected documents left out. The same count over every source reproduces the long_stories
     rates above within 0.2pp. /storage4/antoni/informia/gain_by_source/export_raw.py
 rates:
   # The paper's corpus. Every rate here is 1 - FNR from the one per-type
   # measurement of 2026-09-22, so the whole table is one threshold and one
   # scoring pass; the eleven scrubbers it measured are all recorded, two of them
   # with no model to attack (see `sources`).
-  nemotron:
+  long_stories:
     credit_card|number:
       scenario0: 0.0
       openpipe: 0.4548
@@ -114,8 +114,8 @@ rates:
       regen_ip_gurom: 1.0
       regen_final: 1.0
       regen_new_better: 1.0
-  # The nemotron corpus split by the LLM that wrote each story template; see `sources`.
-  nemotron_gpt:
+  # The Long Stories (Short) corpus split by the LLM that wrote each story template; see `sources`.
+  long_stories_gpt:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.8919
@@ -186,7 +186,7 @@ rates:
       regen_ip_gurom: 0.9999
       regen_lora_2x: 0.9947
       regen_new_better: 1.0
-  nemotron_claude:
+  long_stories_claude:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.8451
@@ -257,7 +257,7 @@ rates:
       regen_ip_gurom: 0.9999
       regen_lora_2x: 0.9998
       regen_new_better: 1.0
-  nemotron_qwen:
+  long_stories_qwen:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.893

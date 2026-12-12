@@ -10,14 +10,14 @@ with the documents of ``pii_floor_injected.json`` (the originals planted back in
 each half so that every type keeps a floor of missed PII) left out of both counts.
 The floor manifest is read from ``<splits-root>/<treatment>/pii_floor_injected.json``,
 where ``<treatment>`` is the strategy without its corpus prefix
-(``nemotron_openpipe`` -> ``openpipe``); a treatment without one has no floor.
+(``long_stories_openpipe`` -> ``openpipe``); a treatment without one has no floor.
 
 The output is the layout of ``config/visualization/mia_detection.yaml`` (version 1,
-``rates: {corpus: {pii_type: {scrubber: rate}}}``). The paper's nemotron rates in
+``rates: {corpus: {pii_type: {scrubber: rate}}}``). The paper's Long Stories (Short) rates in
 that file are the scrub evaluation's measurements; this count reproduces them to
 within a fraction of a point, and is the reading for a run that has no measurement.
 
-    python -m src.edit_regen.leakage.analysis.detection_rates --method nemotron_short
+    python -m src.edit_regen.leakage.analysis.detection_rates --method long_stories_short
 """
 
 from __future__ import annotations

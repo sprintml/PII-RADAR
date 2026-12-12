@@ -2,13 +2,13 @@
 
 # Shard the profile-LM sampling cohort across every allocated GPU.
 #
-#   sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+#   sbatch bash_scripts/slurm_run.bash bash_scripts/eval/profile_lm_generate.bash \
 #       preset=profile_lm/smollm_135m \
 #       evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
 #       evaluation.profile_lm.num_samples=100000 \
 #       evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
 #
-#   bash bash_scripts/profile_lm_generate_multigpu.bash preset=profile_lm/smollm_135m ...   # one node
+#   bash bash_scripts/eval/profile_lm_generate.bash preset=profile_lm/smollm_135m ...   # one node
 #
 # This is the sampling counterpart of train.bash and takes the same place in a
 # launcher invocation, but it does not run torchrun: the shards share no state
@@ -27,7 +27,7 @@
 set -euo pipefail
 
 SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
-REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)
+REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)
 cd "$REPOSITORY_ROOT"
 
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-false}

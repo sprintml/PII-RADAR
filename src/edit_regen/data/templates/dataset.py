@@ -45,7 +45,7 @@ from ..natural import (
 # trained on one would not be comparing two corpora but two experiments.
 TEMPLATE_ALGORITHM = "template-profile-text-prefix-v5"
 PREVIOUS_TEMPLATE_ALGORITHM = "template-profile-text-prefix-v4"
-PRECOMPUTE_COMMAND = "bash bash_scripts/regen/precompute_template_profiles.bash"
+PRECOMPUTE_COMMAND = "bash bash_scripts/cache/precompute_template_profiles.bash"
 
 
 def text_profile_arrow_schema() -> pa.Schema:

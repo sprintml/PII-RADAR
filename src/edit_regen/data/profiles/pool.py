@@ -722,7 +722,7 @@ def build_pooled_profile_cache(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     max_records_per_subset: int | None = None,
     force: bool = False,
-    build_command: str = "bash bash_scripts/regen/precompute_10m_profiles.bash",
+    build_command: str = "bash bash_scripts/cache/precompute_10m_profiles.bash",
 ) -> dict[str, Any]:
     """Build one cache directory per subset and publish them atomically."""
     schema = TEN_M_PROFILE_SCHEMA

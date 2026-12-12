@@ -1,4 +1,4 @@
-# 100k DCLM documents added to every training set of config/leakage/models/nemotron_dclm.yaml (Appx. F.5).
+# 100k DCLM documents added to every training set of config/leakage/models/long_stories_dclm.yaml (Appx. F.5).
 # num_samples draws 100,000 records with replacement (TaskDataset._select_records, as in the source:
 # config/datasets/onion_scrub.yaml).
 dclm_100k:

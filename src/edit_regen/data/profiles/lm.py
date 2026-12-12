@@ -106,7 +106,7 @@ KEY_ORDER_POLICIES = {
     ),
 }
 
-BUILD_COMMAND = "bash bash_scripts/regen/precompute_profile_lm.bash"
+BUILD_COMMAND = "bash bash_scripts/cache/precompute_profile_lm.bash"
 
 
 def profile_lm_arrow_schema() -> pa.Schema:

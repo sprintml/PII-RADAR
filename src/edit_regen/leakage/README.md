@@ -3,7 +3,7 @@
 Ported from `/storage1/antoni/multimodal_memorization` (`src/onion_scrub`, `src/dataset/text_pretrain_*`,
 `scripts/{prepare_reference_losses,eval_reference_pii_rmia_privasis}.py`, `bash_scripts/onion/`) and the
 extraction-gain code of `pii_masker`. Internal names keep the source's spelling: Long Stories (Short) is
-`nemotron`, the unscrubbed control is `scenario0`, a model config is `<arch>_nemotron_<treatment>_ref`.
+`long_stories`, the unscrubbed control is `scenario0`, a model config is `<arch>_long_stories_<treatment>_ref`.
 On-disk formats (split JSON, checkpoint `non_lora_trainables.bin`, InfoRMIA CSV, reference pickles,
 result CSVs) are the source's, so existing artifacts can be dropped in. Roots are in [`paths.py`](paths.py);
 the drivers' copy of them is `bash_scripts/leakage/training/common.bash` (plus the attack roots in
@@ -47,21 +47,21 @@ bash bash_scripts/leakage/data/build_splits.bash            # COMPARE=<source ne
 bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo1b.txt     # 1 epoch, InfoRMIA
 REFS=0 EPOCHS=20 SAVE_EPOCHS=10,15 TIME=2-00:00:00 \
   bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo1b.txt   # extraction
-GPUS=4 PARTITION=tmp LOCAL_BATCH_SIZE=4 TIME=06:00:00 \
+GPUS=4 LOCAL_BATCH_SIZE=4 TIME=06:00:00 \
   bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo7b.txt   # Tab. 16, 7B
-# one model: EPOCHS=1 bash bash_scripts/leakage/training/train.bash nemotron_short olmo_nemotron_presidio 0
+# one model: EPOCHS=1 bash bash_scripts/leakage/training/train.bash long_stories_short olmo_long_stories_presidio 0
 
 # 3. Attacks (same manifests; each ref attacked as target against the refs outside its pair).
 bash bash_scripts/leakage/attacks/submit_informia.bash bash_scripts/leakage/training/manifests/olmo1b.txt
-bash bash_scripts/leakage/attacks/link_control.bash informia nemotron_short nemotron_short_random
+bash bash_scripts/leakage/attacks/link_control.bash informia long_stories_short long_stories_short_random
 CKPT_EPOCHS="10 15 20" bash bash_scripts/leakage/attacks/submit_extraction.bash bash_scripts/leakage/training/manifests/olmo1b.txt
 
 # 4. Bootstrap and gains.
-sbatch bash_scripts/leakage/analysis/informia_pickles_and_eval.bash nemotron_short
-sbatch bash_scripts/leakage/analysis/extraction_gain.bash nemotron_short
+sbatch bash_scripts/leakage/analysis/informia_pickles_and_eval.bash long_stories_short
+sbatch bash_scripts/leakage/analysis/extraction_gain.bash long_stories_short
 ```
 
-Drivers launch through `bash_scripts/{cispa,sprint}_run.bash` (`CLUSTER=sprint`, `--dry-run`).
+Drivers launch through `bash_scripts/slurm_run.bash` (`PARTITION`, `MEM`, `--dry-run`).
 Training defaults to DeepSpeed ZeRO-2 as in the paper (`DEEPSPEED=none` skips it for 1B). DeepSpeed
 and the analysis's pandas come with the `leakage` extra: `uv sync --extra leakage` (add `--inexact` to
 keep other extras' packages installed).
@@ -82,24 +82,24 @@ relatively, into `outputs/leakage/results/`:
 
 | Link | Target | Files the figures read |
 |---|---|---|
-| `plot_data/informia/{nemotron_short,nemotron_short_random,gemma_nemotron,olmo7b_nemotron,olmo_nemotron_dclm}` | `../../outputs/leakage/results/<same name>` | `reference_pii_losses/privasis_informia_4refs_raw.csv` and the transfer CSV beside it, `privasis_informia_4refs_nemotron_scenario0_fn_raw.csv` |
-| `plot_data/extraction/nemotron` | `../../outputs/leakage/results/nemotron/extraction` | the 20 `olmo_nemotron_only_*_ref_0_ep20.parquet` named in `config/visualization/panels/extraction.yaml` |
+| `plot_data/informia/{long_stories_short,long_stories_short_random,gemma_long_stories,olmo7b_long_stories,olmo_long_stories_dclm}` | `../../outputs/leakage/results/<same name>` | `reference_pii_losses/privasis_informia_4refs_raw.csv` and the transfer CSV beside it, `privasis_informia_4refs_long_stories_scenario0_fn_raw.csv` |
+| `plot_data/extraction/long_stories` | `../../outputs/leakage/results/long_stories/extraction` | the 20 `olmo_long_stories_only_*_ref_0_ep20.parquet` named in `config/visualization/panels/extraction.yaml` |
 
 ```bash
-ln -sfn ../../outputs/leakage/results/nemotron_short plot_data/informia/nemotron_short   # likewise the other four
-ln -sfn ../../outputs/leakage/results/nemotron/extraction plot_data/extraction/nemotron
+ln -sfn ../../outputs/leakage/results/long_stories_short plot_data/informia/long_stories_short   # likewise the other four
+ln -sfn ../../outputs/leakage/results/long_stories/extraction plot_data/extraction/long_stories
 ```
 
 Those files are copies of the paper's results, in the layout stage 4 writes, so rerunning stage 4
 under the same `<method>` replaces them in place. The InfoRMIA CSVs come from
 `/storage1/antoni/multimodal_memorization/out/informia/<method>/reference_pii_losses/`, and the extraction
 parquets from pii_masker's `/storage4/scronion/data/eval/extraction/nemotron/`. The parquets keep
-pii_masker's `olmo_nemotron_only_*` names under the method `nemotron`. An extraction run of this
-pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`nemotron_short`
-for the manifests above), so drawing it means relinking `plot_data/extraction/nemotron` and renaming
-the runs in `extraction.yaml`. `olmo7b_nemotron` has no copy because its source
+pii_masker's `olmo_long_stories_only_*` names under the method `long_stories`. An extraction run of this
+pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`long_stories_short`
+for the manifests above), so drawing it means relinking `plot_data/extraction/long_stories` and renaming
+the runs in `extraction.yaml`. `olmo7b_long_stories` has no copy because its source
 (`/storage4/antoni/informia/olmo7b_nemotron`) was missing when the others were copied. The OLMo2 7B panels need stage 4's output, or
-the source's two CSVs, in `outputs/leakage/results/olmo7b_nemotron/reference_pii_losses/`.
+the source's two CSVs, in `outputs/leakage/results/olmo7b_long_stories/reference_pii_losses/`.
 
 `analysis/detection_rates.py` recomputes Fig. 2's x-axis into `results/<method>/detection_rates.yaml`;
 the figures still read the recorded `config/visualization/mia_detection.yaml`.
@@ -109,7 +109,7 @@ the figures still read the recorded `config/visualization/mia_detection.yaml`.
 - The InfoRMIA KL term sums over the whole vocabulary, including y (Appx. D writes z != y).
 - The paper's extraction runs came from an extended `extraction.py` not on disk; the port reproduces
   its survivor prompts and bans `redact` and `[` (`_nobracket`). By default it prompts from the
-  reference half the 20-epoch model trained on; `--dataset nemotron_<t>_members` prompts from members.
+  reference half the 20-epoch model trained on; `--dataset long_stories_<t>_members` prompts from members.
 
 Not ported: mockaroo / faker / `regen_lora_2x` / `regen_final` / `ip_gurom` variants. Splits for the
-Tab. 14 ablations (`config/leakage/datasets/nemotron_appx_c8.yaml`) exist without model configs.
+Tab. 14 ablations (`config/leakage/datasets/long_stories_appx_c8.yaml`) exist without model configs.

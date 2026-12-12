@@ -18,8 +18,8 @@ the dataset's ``<stem>_ref`` config lists the member and non-member metadata, it
 sorted user IDs are shuffled with ``RandomState(42 + ref_idx // 2)``, and even
 references take the first half, odd ones the second.
 
-    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods nemotron_short --dry-run
-    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods nemotron_short --parallel 4 --force
+    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods long_stories_short --dry-run
+    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods long_stories_short --parallel 4 --force
 """
 
 from __future__ import annotations

@@ -10,9 +10,9 @@ blocks and adds its own ``model_args`` / ``data_args`` / ``training_args``::
       olmo_base:
         model_args: {llm_name: default_olmo2, model_name_or_path: allenai/OLMo-2-0425-1B}
         training_args: {learning_rate: 1.0e-5, ...}
-    olmo_nemotron_presidio_ref:
+    olmo_long_stories_presidio_ref:
       default: olmo_base
-      data_args: {tasks: nemotron_presidio_ref}
+      data_args: {tasks: long_stories_presidio_ref}
 
 Precedence is command line > config entry > its defaults block > dataclass
 default. (The source overwrote a command-line value with the YAML one whenever

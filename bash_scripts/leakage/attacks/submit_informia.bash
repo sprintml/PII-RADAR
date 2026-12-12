@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Submit InfoRMIA for every treatment of a manifest as one Slurm array job (one
-# GPU per treatment, informia_array.bash), through bash_scripts/cispa_run.bash
-# (container) or bash_scripts/sprint_run.bash. Treatments whose CSVs all exist
-# are left out; a treatment with a missing checkpoint fails its task.
+# GPU per treatment, informia_array.bash), through bash_scripts/slurm_run.bash.
+# Treatments whose CSVs all exist are left out; a treatment with a missing checkpoint fails its task.
 #
 #   bash bash_scripts/leakage/attacks/submit_informia.bash [--dry-run] <manifest>
 #
@@ -13,10 +12,10 @@
 # allowed); the training manifests serve as they are. Then link the control
 # into each method that has no scenario0 entry of its own, for the analysis'
 # transfer CSV:
-#   bash bash_scripts/leakage/attacks/link_control.bash informia nemotron_short nemotron_short_random
+#   bash bash_scripts/leakage/attacks/link_control.bash informia long_stories_short long_stories_short_random
 #
-# Environment (defaults in brackets): CLUSTER [cispa] | sprint   PARTITION
-# [cispa: tmp,xe8545,gpu; sprint: all]   GPUS [1]   CPUS [8]   MEM [32G, sprint]
+# Environment (defaults in brackets): PARTITION [the cluster's default]
+# GPUS [1]   CPUS [8]   MEM [32G]
 # TIME [1-00:00:00]   MAX_PARALLEL [8]   DEPENDENCY   NUM_REFS [4]   USERS_SOURCE
 
 set -euo pipefail

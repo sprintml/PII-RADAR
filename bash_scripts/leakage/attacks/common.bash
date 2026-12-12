@@ -9,7 +9,7 @@
 #
 # Environment:
 #   USERS_SOURCE  profiles JSON keyed by user_id [data/leakage/long_stories_short/profiles.json]
-#   PYTHON_BIN    interpreter [the CISPA image's /opt/venv/bin/python, else .venv/bin/python, else python]
+#   PYTHON_BIN    interpreter [a container's /opt/venv/bin/python, else .venv/bin/python, else python]
 
 ATTACKS_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=../training/common.bash
@@ -41,7 +41,7 @@ fi
 
 # leakage_dataset_stem <config without _ref> [explicit stem]
 # The stories a config trains on: its name without the architecture prefix
-# (olmo_nemotron_presidio -> nemotron_presidio), as in the source's manifests.
+# (olmo_long_stories_presidio -> long_stories_presidio), as in the source's manifests.
 leakage_dataset_stem() {
     if [[ -n ${2:-} ]]; then
         printf '%s\n' "$2"
@@ -57,22 +57,13 @@ leakage_extraction_file() {
     printf '%s_extract_t%s_ep%s%s.json\n' "$1" "$2" "$3" "$bracket"
 }
 
-# slurm_wrapper_resources: WRAPPER and RESOURCES (sbatch options) for CLUSTER.
+# slurm_wrapper_resources: WRAPPER and RESOURCES (sbatch options).
 slurm_wrapper_resources() {
-    case "${CLUSTER:-cispa}" in
-        cispa)
-            WRAPPER=bash_scripts/cispa_run.bash
-            RESOURCES=(--partition="${PARTITION:-tmp,xe8545,gpu}")
-            ;;
-        sprint)
-            WRAPPER=bash_scripts/sprint_run.bash
-            RESOURCES=(--partition="${PARTITION:-all}" --mem="${MEM:-32G}")
-            ;;
-        *)
-            echo "CLUSTER must be cispa or sprint, got $CLUSTER" >&2
-            return 2
-            ;;
-    esac
+    WRAPPER=bash_scripts/slurm_run.bash
+    RESOURCES=(--mem="${MEM:-32G}")
+    if [[ -n ${PARTITION:-} ]]; then
+        RESOURCES+=(--partition="$PARTITION")
+    fi
     RESOURCES+=(--gres="gpu:${GPUS:-1}" --cpus-per-task="${CPUS:-8}" --time="${TIME:-1-00:00:00}")
     if [[ -n ${DEPENDENCY:-} ]]; then
         RESOURCES+=(--dependency="$DEPENDENCY")

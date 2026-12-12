@@ -6,8 +6,8 @@
 #   SPLITS=1 bash bash_scripts/leakage/data/fetch_inputs.bash   # also the source repo's built splits
 #
 # Writes, relative to the repository root (roots: ../training/common.bash):
-#   data/leakage/long_stories_short/scrubbed/nemotron_english.json        unscrubbed stories (+ templates)
-#   data/leakage/long_stories_short/scrubbed/nemotron_english.<s>.jsonl   scrubber outputs
+#   data/leakage/long_stories_short/scrubbed/long_stories_english.json        unscrubbed stories (+ templates)
+#   data/leakage/long_stories_short/scrubbed/long_stories_english.<s>.jsonl   scrubber outputs
 #   data/leakage/long_stories_short/profiles.json                         story profiles (paths.PROFILES_PATH)
 #   data/leakage/dclm.jsonl                                               dclm_100k (Appx. F.5)
 #   outputs/leakage/splits/<treatment>/...                                with SPLITS=1

@@ -18,7 +18,7 @@ bash bash_scripts/train.bash preset=regen/text_profile_ctc
 
 Every preset draws its profiles from the 10.67M-profile pool (21 fields, both
 subsets, 50k held out from each). Build that cache first with
-`bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64`; the
+`bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64`; the
 template and profile-LM caches are built from the same source parquet and check
 their split against it.
 
@@ -145,7 +145,7 @@ pool profile's stored Qwen ids the same way, which is why a pool cache and a
 template cache have to agree on what a rendered profile says.
 
 ```bash
-bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/model.pth
@@ -172,7 +172,7 @@ language does not constrain the identity it is rewritten to. The manifest's
 build wrote.
 
 ```bash
-bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 ```
 
@@ -202,13 +202,13 @@ changed, run under `experiment_name=ip_regen_lora_<name>`:
 | `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data/conditioned=templates_multilingual_ip_no_profile`) |
 | `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `ip_regen_lora` itself |
 | `qwen3_4b` | `model/backbone=qwen3_4b`, 2 rows per device rather than 8 at the same global batch |
-| `qwen3_4b_full` | the same backbone at 8 rows per device, for 80 GB GPUs (JURECA's H100s), trained to the end of its schedule |
+| `qwen3_4b_full` | the same backbone at 8 rows per device, for 80 GB GPUs (H100s), trained to the end of its schedule |
 
 Only the frame factors need caches of their own. A left-to-right target needs
 no more frames than its CTC target, so every factor-10 row fits it, and
 Qwen3-4B's tokenizer is byte-identical to 0.6B's. Factor 3 keeps about 97% of
 the documents and factor 5 about 99.8% (measured on the factor-10 IP cache).
-`bash_scripts/cispa_ablation_caches.bash` submits the four builds on CISPA.
+The four builds are below.
 
 The attention mode and the replacement objective are recorded in the checkpoint
 (`qwen_attention_mode`, `objective`) and compared on restore, so a causal or
@@ -216,7 +216,12 @@ left-to-right checkpoint never restores into the recipe's model or the reverse,
 and the Hub export refuses both.
 
 ```bash
-ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_ablation_caches.bash"
+for factor in 3 5; do
+    bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 \
+        --language all --upsample-factor "$factor"
+    bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 \
+        --language all --insert-ip --sample-documents 100000 --upsample-factor "$factor"
+done
 bash bash_scripts/train.bash preset=regen/ablation/causal
 ```
 
@@ -260,7 +265,13 @@ benchmark:
   refuses a run that names another.
 
 ```bash
-ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_scripts/cispa_benchmaxx.bash"
+BENCHMAXX=(--mixture benchmaxx --language all
+    --templates-root /storage4/scronion/dataset_templates_v2
+    --profile-root /storage4/scronion/dataset_training_v2)
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 "${BENCHMAXX[@]}"
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 "${BENCHMAXX[@]}" \
+    --insert-ip --sample-documents 100000
+bash bash_scripts/train.bash preset=regen/benchmaxx
 ```
 
 ### `multiperson`: four target profiles in the prefix
@@ -269,12 +280,12 @@ ssh lllogin "cd /home/c02anko/CISPA-az6/dp_ft_dm-2024/regen_train && bash bash_s
 `data/conditioned=templates_multilingual_persons_ip` with
 `model.architecture.prefix_profiles: 4`: profile k is what the document's k-th
 person is rewritten towards. `preset=regen/multiperson_qwen3_4b_full` is that
-run on Qwen3-4B for JURECA's H100s, at 4 rows per device (its rows are about
+run on Qwen3-4B for 80 GB H100s, at 4 rows per device (its rows are about
 1.9x as long), validating every 1000 steps, on two nodes to fit the one-day
 limit:
 
 ```bash
-sbatch --nodes=2 bash_scripts/jureca_run.bash bash_scripts/train.bash \
+sbatch --nodes=2 bash_scripts/slurm_run.bash bash_scripts/train.bash \
     preset=regen/multiperson_qwen3_4b_full
 ```
 
@@ -344,7 +355,7 @@ defaults, so the commands above pass no `--output`: `--language all` gives
 it:
 
 ```bash
-bash bash_scripts/regen/check_template_cache.bash \
+bash bash_scripts/cache/check_template_cache.bash \
   data/profile_conditioned_templates/openpii_privasis_en_v7
 ```
 
@@ -394,7 +405,7 @@ python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   'evaluation.thresholds=[0.25,0.35,0.65,0.75]'
 ```
 
-`bash_scripts/regen_detection_multigpu.bash experiment_name=<run>` runs the
+`bash_scripts/eval/regen_detection.bash experiment_name=<run>` runs the
 whole sweep, one task per allocated GPU. Every task records the full
 copy-threshold grid (`evaluation.thresholds: null` →
 `gate.DETECTION_THRESHOLDS`, 23 points sampled finer at the saturated ends):
@@ -465,7 +476,7 @@ key rather than off its position. `--key-order schema` builds the ablation, the
 same corpus in schema order, into its own directory.
 
 ```bash
-bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 bash bash_scripts/train.bash preset=profile_lm/smollm_135m
 ```
 
@@ -511,7 +522,7 @@ python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m \
   evaluation.profile_lm.num_samples=50000
 
 # Or shard the cohort across every allocated GPU; the shards merge.
-sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+sbatch bash_scripts/slurm_run.bash bash_scripts/eval/profile_lm_generate.bash \
   preset=profile_lm/smollm_135m \
   evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
   evaluation.profile_lm.num_samples=100000 \
@@ -570,9 +581,9 @@ unconditioned ablation `non_conditioned_regen_qwen3` are two architectures on
 one backbone), a `data/` config selects training data and sampling policy, and
 `tasks/` holds the paths and constructor settings for individually loadable
 tasks. The pool cache is built by
-`bash_scripts/regen/precompute_10m_profiles.bash`, the template cache by
-`bash_scripts/regen/precompute_template_profiles.bash`, the profile-LM cache by
-`bash_scripts/regen/precompute_profile_lm.bash`. Evaluation is a root command
+`bash_scripts/cache/precompute_10m_profiles.bash`, the template cache by
+`bash_scripts/cache/precompute_template_profiles.bash`, the profile-LM cache by
+`bash_scripts/cache/precompute_profile_lm.bash`. Evaluation is a root command
 because it can select across data groups.
 
 ## Adding a variant
@@ -672,7 +683,7 @@ worth knowing before launching a long job:
 
 ```bash
 # The 10.67M profile pool every recipe draws its profiles from.
-bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
+bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
 ```
 
 For what the models, datasets, and evaluators actually do at runtime — cache

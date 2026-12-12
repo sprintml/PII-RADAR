@@ -7,8 +7,8 @@ trains the model of one ``reference_idx`` on one treatment's Long Stories
 ``bash_scripts/leakage/training/train.bash``, or directly::
 
     torchrun --standalone --nproc_per_node 1 -m src.edit_regen.leakage.training.finetune \
-        --method nemotron_short --config olmo_nemotron_presidio_ref \
-        --reference_idx 0 --output_dir outputs/leakage/models/nemotron_short/olmo_nemotron_presidio_ref_0 \
+        --method long_stories_short --config olmo_long_stories_presidio_ref \
+        --reference_idx 0 --output_dir outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_0 \
         [--deepspeed config/leakage/deepspeed_stage2_constant.json] [--num_train_epochs 20 ...]
 
 The recipe (Appx. D.2: lr 1e-5 constant, effective batch 64, bf16, seed 2137,

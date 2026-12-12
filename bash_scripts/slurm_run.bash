@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 
-#SBATCH --partition=all
 #SBATCH --job-name=regen
 #SBATCH --output=slurm-%j.out
 

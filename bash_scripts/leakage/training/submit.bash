@@ -2,12 +2,12 @@
 # Submit the trainings of a treatments manifest as one Slurm array job: every
 # (treatment, reference index) pair whose checkpoint does not exist yet becomes
 # one array task (train_array.bash -> train.bash), launched through
-# bash_scripts/cispa_run.bash (container) or bash_scripts/sprint_run.bash.
+# bash_scripts/slurm_run.bash.
 #
 #   bash bash_scripts/leakage/training/submit.bash [--dry-run] <treatments manifest> [finetune args...]
 #
 # Treatments manifest: "<method> <config without _ref>" per line (# comments
-# allowed); see manifests/. Run from a login node (CISPA) or any sprint node.
+# allowed); see manifests/. Run from a node that can submit Slurm jobs.
 #
 # InfoRMIA (Sec. 3.1): 4 models per treatment (reference_idx 0-3), 1 epoch:
 #   bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo1b.txt
@@ -16,15 +16,15 @@
 #   REFS=0 EPOCHS=20 SAVE_EPOCHS=10,15 TIME=2-00:00:00 \
 #     bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo1b.txt
 # OLMo2 7B (Appx. F InfoRMIA; Tab. 16 extraction with REFS=0 EPOCHS=10 SAVE_EPOCHS=5,7):
-#   GPUS=4 PARTITION=tmp LOCAL_BATCH_SIZE=4 TIME=06:00:00 MAX_PARALLEL=6 \
+#   GPUS=4 LOCAL_BATCH_SIZE=4 TIME=06:00:00 MAX_PARALLEL=6 \
 #     bash bash_scripts/leakage/training/submit.bash bash_scripts/leakage/training/manifests/olmo7b.txt
 #
 # Environment (defaults in brackets):
-#   CLUSTER [cispa] | sprint     REFS ["0 1 2 3"]      EPOCHS [1]   SAVE_EPOCHS []
+#   REFS ["0 1 2 3"]      EPOCHS [1]   SAVE_EPOCHS []
 #   GPUS [1]   LOCAL_BATCH_SIZE [1: 4096-token stories at micro-batch 4 run out
 #   of memory on 40 GB A100s, so the source's 1-GPU arrays used 1 x 64 accumulation]
-#   PARTITION [cispa: tmp,xe8545,gpu; sprint: all]   TIME [12:00:00]   CPUS [8]
-#   MEM [64G, sprint only]   MAX_PARALLEL [16]   DEPENDENCY [sbatch --dependency]
+#   PARTITION [the cluster's default]   TIME [12:00:00]   CPUS [8]
+#   MEM [64G]   MAX_PARALLEL [16]   DEPENDENCY [sbatch --dependency]
 #   DEEPSPEED (passed to train.bash)
 
 set -euo pipefail
@@ -45,7 +45,6 @@ TREATMENTS=${1:?usage: $0 [--dry-run] <treatments manifest> [finetune args...]}
 shift
 TREATMENTS=$(readlink -f "$TREATMENTS")
 
-CLUSTER=${CLUSTER:-cispa}
 REFS=${REFS:-0 1 2 3}
 EPOCHS=${EPOCHS:-1}
 SAVE_EPOCHS=${SAVE_EPOCHS:-}
@@ -56,20 +55,11 @@ CPUS=${CPUS:-8}
 MAX_PARALLEL=${MAX_PARALLEL:-16}
 export EPOCHS SAVE_EPOCHS LOCAL_BATCH_SIZE
 
-case "$CLUSTER" in
-    cispa)
-        WRAPPER=bash_scripts/cispa_run.bash
-        RESOURCES=(--partition="${PARTITION:-tmp,xe8545,gpu}")
-        ;;
-    sprint)
-        WRAPPER=bash_scripts/sprint_run.bash
-        RESOURCES=(--partition="${PARTITION:-all}" --mem="${MEM:-64G}")
-        ;;
-    *)
-        echo "CLUSTER must be cispa or sprint, got $CLUSTER" >&2
-        exit 2
-        ;;
-esac
+WRAPPER=bash_scripts/slurm_run.bash
+RESOURCES=(--mem="${MEM:-64G}")
+if [[ -n ${PARTITION:-} ]]; then
+    RESOURCES+=(--partition="$PARTITION")
+fi
 RESOURCES+=(--gres="gpu:$GPUS" --cpus-per-task="$CPUS" --time="$TIME")
 if [[ -n ${DEPENDENCY:-} ]]; then
     RESOURCES+=(--dependency="$DEPENDENCY")

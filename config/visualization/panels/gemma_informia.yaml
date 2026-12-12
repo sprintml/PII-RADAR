@@ -1,12 +1,12 @@
-# The InforMIA panels with Gemma3 1B as the target model (gemma_nemotron) instead of
-# informia.yaml's OLMo2 1B, on the same nemotron_short documents and detection rates.
+# The InforMIA panels with Gemma3 1B as the target model (gemma_long_stories) instead of
+# informia.yaml's OLMo2 1B, on the same long_stories_short documents and detection rates.
 version: 1
 reader: mia
 data_root: plot_data/informia
 shared:
   metric: TPR@5%FPR
   error_scale: 1.96
-  csv: gemma_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+  csv: gemma_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
 
 visuals:
   # Scrubbers and rewriters in one panel, one series per PII type, as
@@ -41,14 +41,14 @@ visuals:
                regen_new_better_masked: PII-RADAR Mask}
       colors: {regen_new_better_masked: "#E8710A"}
 
-  # Every scrubber's leakage gain per PII type on OLMo2 1B (x, nemotron_short) against
-  # Gemma3 1B (y, gemma_nemotron), around y = x, with both correlations: how far the
+  # Every scrubber's leakage gain per PII type on OLMo2 1B (x, long_stories_short) against
+  # Gemma3 1B (y, gemma_long_stories), around y = x, with both correlations: how far the
   # gain belongs to the scrubber rather than to the target model. The nine methods
   # every agreement panel shares; a panel of combined_informia_gain_agreement.
   gemma_informia_olmo1b_gain_agreement:
     kind: agreement
-    csv: nemotron_short/reference_pii_losses/privasis_informia_4refs_raw.csv
-    reference_csv: gemma_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+    csv: long_stories_short/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: gemma_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
     strategies: [openpipe, openpipe_regen, piiranha, presidio, privacy_filter, privasis,
                  privasis_cleaner_4b, anonymizer_4b, regen_new_better]
     style: &agreement
@@ -57,11 +57,11 @@ visuals:
       legend: inside
       labels: {treatment: OLMo2 1B, reference: Gemma3 1B}
 
-  # The same for OLMo2 7B (x, olmo7b_nemotron) against Gemma3 1B (y).
+  # The same for OLMo2 7B (x, olmo7b_long_stories) against Gemma3 1B (y).
   gemma_informia_olmo7b_gain_agreement:
     kind: agreement
-    csv: olmo7b_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
-    reference_csv: gemma_nemotron/reference_pii_losses/privasis_informia_4refs_raw.csv
+    csv: olmo7b_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
+    reference_csv: gemma_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
     strategies: [openpipe, openpipe_regen, piiranha, presidio, privacy_filter, privasis,
                  privasis_cleaner_4b, anonymizer_4b, regen_new_better]
     style:

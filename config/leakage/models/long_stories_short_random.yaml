@@ -1,6 +1,6 @@
-# Appx. F.5: nemotron_short.yaml with the 100k DCLM documents of the dclm_100k
-# dataset added to every training set (all 4 models see the same DCLM docs;
-# only the stories follow reference_idx); 1 epoch.
+# Sec. 3.2 random-selection treatments (source: config/models/nemotron_short_random.yaml):
+# each leaves as many PII unscrubbed as its scrubber missed, chosen at random.
+# Trained exactly like long_stories_short.yaml (train.bash appends "_ref").
 defaults:
   olmo_base:
     model_args:
@@ -31,57 +31,42 @@ defaults:
 
 # ======================= OLMo2 1B =======================
 
-olmo_nemotron_scenario0_ref:
+olmo_long_stories_random_presidio_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_scenario0_ref"
+    tasks: "long_stories_random_presidio_ref"
 
-olmo_nemotron_presidio_ref:
+olmo_long_stories_random_piiranha_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_presidio_ref"
+    tasks: "long_stories_random_piiranha_ref"
 
-olmo_nemotron_piiranha_ref:
+olmo_long_stories_random_privacy_filter_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_piiranha_ref"
+    tasks: "long_stories_random_privacy_filter_ref"
 
-olmo_nemotron_privacy_filter_ref:
+olmo_long_stories_random_openpipe_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_privacy_filter_ref"
+    tasks: "long_stories_random_openpipe_ref"
 
-olmo_nemotron_openpipe_ref:
+olmo_long_stories_random_openpipe_regen_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_openpipe_ref"
+    tasks: "long_stories_random_openpipe_regen_ref"
 
-olmo_nemotron_openpipe_regen_ref:
+olmo_long_stories_random_privasis_cleaner_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_openpipe_regen_ref"
+    tasks: "long_stories_random_privasis_cleaner_ref"
 
-olmo_nemotron_privasis_cleaner_ref:
+olmo_long_stories_random_privasis_cleaner_4b_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_privasis_cleaner_ref"
+    tasks: "long_stories_random_privasis_cleaner_4b_ref"
 
-olmo_nemotron_privasis_cleaner_4b_ref:
+olmo_long_stories_random_anonymizer_4b_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,nemotron_privasis_cleaner_4b_ref"
-
-olmo_nemotron_anonymizer_4b_ref:
-  default: olmo_base
-  data_args:
-    tasks: "dclm_100k,nemotron_anonymizer_4b_ref"
-
-olmo_nemotron_regen_new_better_ref:
-  default: olmo_base
-  data_args:
-    tasks: "dclm_100k,nemotron_regen_new_better_ref"
-
-olmo_nemotron_regen_new_better_masked_ref:
-  default: olmo_base
-  data_args:
-    tasks: "dclm_100k,nemotron_regen_new_better_masked_ref"
+    tasks: "long_stories_random_anonymizer_4b_ref"

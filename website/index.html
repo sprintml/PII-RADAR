@@ -4,175 +4,804 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PII-RADAR</title>
-<meta name="claude:search" content="Academic project page for the paper PII-RADAR: Rapid Detection and Replacement for PII Scrubbing. Shows the title, authors, abstract, paper figures, a results table and a BibTeX entry in a classic centered research-paper website layout.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;700&display=swap">
+<meta name="claude:search" content="Project page for the research paper PII-RADAR: Rapid Detection and Replacement for PII Scrubbing. An interactive training-corpus demo, short findings each with one interactive chart, and a step-by-step animation of the model from profile sampling to CTC decoding. Paper website in a stark grey, black and red redaction style.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 :root{color-scheme:light dark;
-  --bg:light-dark(#ffffff,#16181b);
-  --ink:light-dark(#1f2328,#e8eaed);
-  --mute:light-dark(#555b63,#a8adb4);
-  --soft:light-dark(#f5f6f7,#1f2226);
-  --line:light-dark(#dfe2e5,#33373c);
-  --btn:light-dark(#363636,#e8eaed);
-  --btnink:light-dark(#ffffff,#16181b);
-  --link:light-dark(#2160c4,#7fb0ff)}
+  --bg:light-dark(#f3f2f2,#151413);
+  --sheet:light-dark(#ffffff,#1e1c1b);
+  --ink:light-dark(#201e1d,#efedec);
+  --mute:light-dark(#5f5b5a,#aaa5a3);
+  --line:light-dark(#d2cecd,#3a3634);
+  --grid:light-dark(#e4e1e0,#2b2826);
+  --acc:light-dark(#e3290c,#ff5a3d);
+  --acct:light-dark(#b01c03,#ff8a73);
+  --bar:light-dark(#201e1d,#efedec);
+  --barink:light-dark(#f3f2f2,#151413);
+  --dim:light-dark(#bdb8b7,#4a4644);
+  --ph:light-dark(#cfcbca,#55504e);
+  --c-card:light-dark(#1769d1,#5ea2ff);--c-email:light-dark(#c98a00,#f2bd38);--c-phone:light-dark(#c2185b,#ff6f9f);--c-ip:light-dark(#2d4a5f,#9fc0d6);--c-name:light-dark(#0f9a72,#3fd6a6)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Noto Sans",system-ui,sans-serif;overflow-x:clip}
-a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
-img{display:block;max-width:100%;height:auto;margin:0 auto}
-main{max-width:960px;margin:0 auto;padding:0 20px}
-section{padding:36px 0;border-top:1px solid var(--line)}
-h1{font-size:clamp(30px,4.4vw,44px);line-height:1.15;font-weight:700;margin:0 0 18px;text-align:center}
-h2{font-size:28px;line-height:1.2;font-weight:700;margin:0 0 18px;text-align:center}
-h3{font-size:19px;margin:28px 0 8px}
-p{margin:0 0 14px;text-align:justify;hyphens:auto}
-.head{padding:56px 0 28px;text-align:center}
-.authors{font-size:19px;margin:0 0 4px}
-.authors span{white-space:nowrap;margin:0 8px}
-.note{color:var(--mute);font-size:15px;text-align:center;margin:0}
-.venue{font-size:18px;font-weight:500;margin:10px 0 0;text-align:center}
-.btns{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:22px}
-.btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 20px;border-radius:999px;background:var(--btn);color:var(--btnink);font-weight:500;font-size:16px}
-.btn:hover{text-decoration:none;opacity:.88}
-.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
-.btn svg{width:18px;height:18px;fill:currentColor}
-:focus-visible{outline:3px solid var(--link);outline-offset:2px}
-.tldr{background:var(--soft);border-left:4px solid var(--btn);padding:16px 20px;margin:30px 0 0;text-align:left}
-.tldr p{margin:0;text-align:left}
-figure{margin:0}
-.fig{background:#fff;border-radius:6px;padding:10px}
-.fig.narrow{max-width:720px;margin:0 auto}
-figcaption{font-size:15px;color:var(--mute);margin-top:10px;text-align:left}
-figcaption b{color:var(--ink)}
-.scroll{overflow-x:auto;margin:18px 0}
-table{border-collapse:collapse;margin:0 auto;font-size:15.5px;font-variant-numeric:tabular-nums}
-th,td{padding:7px 14px;text-align:center;border-bottom:1px solid var(--line)}
-th:first-child,td:first-child{text-align:left}
-thead tr:first-child th{border-bottom:0;padding-bottom:0}
-thead th{font-weight:700}
-tr.us td{font-weight:700}
-.cap{font-size:15px;color:var(--mute);text-align:center;margin-top:6px}
-pre{background:var(--soft);border-radius:6px;padding:16px;overflow-x:auto;font-size:14px;line-height:1.5;margin:0}
-.bib{position:relative}
-.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:500 14px "Noto Sans",system-ui,sans-serif;cursor:pointer}
-footer{border-top:1px solid var(--line);padding:24px 0 40px;color:var(--mute);font-size:14px;text-align:center}
-@media(max-width:600px){p{text-align:left}table{font-size:13px}th,td{padding:6px 8px}}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;letter-spacing:-0.02em;margin:0}
+h2{font-size:clamp(30px,3.6vw,44px);line-height:1.05}
+h3{font-size:clamp(19px,1.7vw,22px);line-height:1.2;letter-spacing:-0.015em;max-width:30ch}
+p{margin:0;max-width:66ch}
+a{color:var(--acct);text-underline-offset:3px}
+code{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.band{padding-block:clamp(40px,5.5vw,80px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.mute{color:var(--mute)}
+.cap{font-size:14px;color:var(--mute);margin-top:12px;max-width:70ch}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+
+nav{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);padding-inline:max(5vw,16px)}
+nav .wrap{display:flex;align-items:center;gap:28px;min-height:54px}
+.brand{font-weight:800;color:var(--ink);text-decoration:none;flex:none}
+.scroll{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none}
+.scroll a{flex:none;color:var(--mute);text-decoration:none;font-weight:500;font-size:15px;padding:15px 0}
+.scroll a:hover{color:var(--ink)}
+@media(max-width:900px){nav{position:static}}
+
+.head{padding-top:clamp(40px,6vw,88px);padding-bottom:clamp(28px,4vw,52px)}
+.head .wrap{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px 56px;align-items:end}
+@media(max-width:860px){.head .wrap{grid-template-columns:minmax(0,1fr)}}
+.venue{font-weight:500;color:var(--mute);margin-bottom:14px}
+.venue b{color:var(--acct);font-weight:700}
+h1{font-size:clamp(60px,10vw,128px);line-height:.92;letter-spacing:-0.04em;margin-left:-0.04em}
+h1 span{color:var(--acc)}
+.sub{font-size:clamp(20px,2.3vw,28px);line-height:1.2;font-weight:500;margin-top:16px;max-width:24ch;letter-spacing:-0.01em}
+.authors{font-size:17px;line-height:1.7}
+.authors span{white-space:nowrap}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;font-weight:700;font-size:15px;text-decoration:none;color:var(--ink);border:2px solid var(--ink);background:none;cursor:pointer;font-family:inherit}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn:hover{border-color:var(--acc)}
+.btn[aria-disabled=true]{opacity:.4;pointer-events:none}
+.btn svg{width:17px;height:17px;fill:currentColor}
+
+/* teaser */
+.teaser{background:light-dark(#1b1918,#26221f);color:#efedec;--mute:#aaa5a3;--line:#3d3937;--acc:#ff4b2b;--acct:#ff8a73}
+.teaser h2{max-width:26ch}
+.tgrid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:clamp(24px,3.5vw,56px);margin-top:30px;align-items:start}
+@media(max-width:940px){.tgrid{grid-template-columns:minmax(0,1fr)}}
+.seg{display:flex;flex-wrap:wrap;border:2px solid #efedec;width:max-content;max-width:100%}
+.seg label{position:relative;flex:1 1 auto}
+.seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:42px;padding:0 14px;font-weight:700;font-size:14.5px;white-space:nowrap}
+.seg input:checked+span{background:#efedec;color:#1b1918}
+.seg input:focus-visible+span{outline:3px solid var(--acc);outline-offset:-3px}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.chk{display:inline-flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc);margin:0}
+.sheet{background:#f6f5f4;color:#201e1d;margin-top:14px;padding:18px clamp(14px,2vw,24px);box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.sheet .top{display:flex;justify-content:space-between;gap:12px;font:500 12.5px/1 "IBM Plex Mono",monospace;color:#6b6665;border-bottom:1px solid #dcd8d7;padding-bottom:10px;margin-bottom:6px}
+.sheet ol{margin:0;padding:0;list-style:none;font:15px/1.55 "IBM Plex Mono",ui-monospace,monospace;counter-reset:l}
+.sheet li{padding:6px 0 6px 34px;position:relative;border-bottom:1px dashed #e4e1e0}
+.sheet li:last-child{border-bottom:0}
+.sheet li::before{counter-increment:l;content:counter(l,decimal-leading-zero);position:absolute;left:0;color:#a9a4a3;font-size:12.5px;top:9px}
+.v{white-space:nowrap;transition:background .2s,color .2s}
+.v.tag{background:#201e1d;color:#f6f5f4;padding:1px 6px;font-size:12.5px;font-weight:600}
+.v.lq{background:#e2dedd;padding:1px 4px;color:#5a5554}
+.v.hq{background:#e2dedd;padding:1px 4px}
+.reveal .v.miss{background:#ff4b2b;color:#fff;padding:1px 4px;font-weight:600}
+.readout{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:14px}
+.readout b{font-size:clamp(40px,5vw,60px);line-height:1;font-weight:800;letter-spacing:-0.03em;font-feature-settings:"tnum" 1}
+.readout span{color:#cfcac8;font-size:15px}
+.readout.hot b{color:var(--acc)}
+.hbars{display:grid;gap:7px;margin-top:18px}
+.hb{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:12px;align-items:center;transition:opacity .25s}
+.hb .n{font-size:14px;line-height:1.2;font-weight:600}
+.hb .n small{display:block;font-weight:400;color:var(--mute);font-size:12.5px;margin-top:2px}
+.hb .t{position:relative;height:24px}
+.hb .f{height:100%;background:#6b6665;display:flex;align-items:center;justify-content:flex-end;padding-right:6px;font-size:12.5px;font-weight:700;color:#fff;font-feature-settings:"tnum" 1;min-width:44px}
+.hb.radar .f{background:var(--acc)}
+.hb.none .f{background:#efedec;color:#1b1918}
+.hb.off{opacity:.28}
+.hbars .ref{position:absolute;top:-4px;bottom:-4px;border-left:2px dashed #efedec;opacity:.55;pointer-events:none}
+@media(max-width:520px){.hb{grid-template-columns:minmax(0,1fr);gap:4px}}
+@media(prefers-reduced-motion:reduce){.v,.hb{transition:none}}
+
+/* abstract */
+.absd{border-top:2px solid var(--ink);border-bottom:1px solid var(--line)}
+.absd summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;cursor:pointer;list-style:none;font-weight:800;font-size:22px;letter-spacing:-0.015em}
+.absd summary::-webkit-details-marker{display:none}
+.absd summary::after{content:"+";font-size:28px;font-weight:500}
+.absd[open] summary::after{content:"−"}
+.absd p{font-size:16.5px;line-height:1.7;padding-bottom:22px}
+.tldr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 40px;align-items:baseline;margin-bottom:28px}
+.tldr p{font-size:clamp(19px,1.9vw,24px);line-height:1.35;font-weight:500;max-width:52ch}
+@media(max-width:720px){.tldr{grid-template-columns:minmax(0,1fr)}}
+
+/* insights */
+.ins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(40px,4.5vw,64px) clamp(28px,4.5vw,72px);margin-top:30px}
+@media(max-width:900px){.ins{grid-template-columns:minmax(0,1fr)}}
+.ic{border-top:2px solid var(--ink);padding-top:14px}
+.ic h3{margin-bottom:16px}
+.ic.wide{grid-column:1/-1}
+.tools{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:12px}
+.seg2{display:flex;border:2px solid var(--ink)}
+.seg2 label{position:relative}
+.seg2 input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.seg2 span{display:flex;align-items:center;min-height:36px;padding:0 12px;font-weight:700;font-size:13.5px;white-space:nowrap}
+.seg2 input:checked+span{background:var(--ink);color:var(--bg)}
+.seg2 input:focus-visible+span{outline:3px solid var(--acc);outline-offset:-3px}
+.stat{font-weight:800;font-size:15px;font-feature-settings:"tnum" 1}
+.chart{position:relative}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{font:12px Archivo,system-ui,sans-serif;fill:var(--mute)}
+.chart .al{font-size:13px;fill:var(--ink);font-weight:500}
+.gl{stroke:var(--grid)}
+.ax{stroke:var(--ink)}
+.one{stroke:var(--mute);stroke-dasharray:5 4}
+.pt{cursor:pointer;outline:none}
+.pt:focus-visible circle{stroke:var(--ink);stroke-width:2.5}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.35;padding:7px 10px;white-space:nowrap;transform:translate(-50%,calc(-100% - 12px));opacity:0;transition:opacity .12s;z-index:3}
+.tip.on{opacity:1}
+.types{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.types button{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 10px;border:1px solid var(--line);background:none;color:var(--ink);font:500 13px Archivo,system-ui,sans-serif;cursor:pointer}
+.types button i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.types button[aria-pressed=false]{opacity:.38}
+.lgd{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin-top:10px}
+.lgd i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;background:var(--c)}
+
+/* bar rows */
+.rows{display:grid;gap:8px}
+.br{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:12px;align-items:center}
+.br .n{font-size:14px;font-weight:600;line-height:1.2}
+.br.us .n{color:var(--acct);font-weight:800}
+.br .t{position:relative;height:22px}
+.br .f{height:100%;background:var(--dim);display:flex;align-items:center;justify-content:flex-end;padding-right:6px;font-size:12.5px;font-weight:700;font-feature-settings:"tnum" 1;min-width:44px;white-space:nowrap}
+.br.us .f{background:var(--acc);color:#fff}
+.br.ink .f{background:var(--bar);color:var(--barink)}
+.br .ref{position:absolute;top:-4px;bottom:-4px;border-left:2px dashed var(--mute);pointer-events:none}
+.br .f.out{background:none!important;color:var(--acct)!important;justify-content:flex-start;padding-left:0;min-width:0;overflow:visible}
+.br .t.o{display:flex;align-items:center;gap:6px}
+.br .t.o .f{min-width:0;padding:0}
+.br .t.o b{font-size:12.5px;font-feature-settings:"tnum" 1}
+@media(max-width:520px){.br{grid-template-columns:minmax(0,1fr);gap:4px}}
+.pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px}
+@media(max-width:600px){.pairs{grid-template-columns:minmax(0,1fr)}}
+.pairs h4{margin:0 0 8px;font-size:13.5px;font-weight:700;color:var(--mute)}
+.pairs .br{grid-template-columns:minmax(0,96px) minmax(0,1fr)}
+
+/* dumbbell */
+.db{display:grid;gap:12px}
+.dr{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:12px;align-items:center}
+.dr .n{font-size:14px;font-weight:600;line-height:1.2}
+.dr .n small{display:block;font-weight:400;color:var(--mute);font-size:12.5px}
+.dt{position:relative;height:26px}
+.dt .ln{position:absolute;top:50%;height:2px;background:var(--mute);transform:translateY(-50%)}
+.dt .d{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%)}
+.dt .d.m{background:var(--bar)}
+.dt .d.r{background:var(--sheet);border:3px solid var(--mute)}
+.dt .lab{position:absolute;top:50%;transform:translateY(-50%);font-size:12.5px;font-weight:700;font-feature-settings:"tnum" 1;white-space:nowrap}
+.dgrid{position:absolute;inset:-6px 0;pointer-events:none}
+.dgrid i{position:absolute;top:0;bottom:0;border-left:1px solid var(--grid)}
+.dgrid i.one{border-left:2px dashed var(--mute)}
+@media(max-width:520px){.dr{grid-template-columns:minmax(0,1fr);gap:4px}}
+
+/* quality */
+.phc{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.phc code{background:var(--bar);color:var(--barink);font-weight:600;font-size:14px;padding:3px 8px}
+.stack{display:flex;height:22px}
+.stack i{display:block;height:100%}
+.stack .p{background:var(--ph)}.stack .x{background:var(--acc)}.stack .ok{background:var(--bar)}
+.qr{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1.2fr) minmax(0,1fr);gap:12px;align-items:center}
+.qr .n{font-size:14px;font-weight:600;line-height:1.2}
+.qr.us .n{color:var(--acct);font-weight:800}
+.qr.gtr .n{font-weight:400;color:var(--mute)}
+.qh{font-size:12.5px;color:var(--mute);font-weight:500}
+.qv{font-size:12.5px;color:var(--mute);margin-top:2px;font-feature-settings:"tnum" 1}
+.top10{position:relative;height:22px;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),var(--grid) calc(25% - 1px) 25%)}
+.top10 i{display:block;height:100%;background:var(--mute)}
+.qr.us .top10 i{background:var(--acc)}
+@media(max-width:600px){.qr{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.qr .n{grid-column:1/-1}.qh.hide{display:none}}
+
+/* format examples */
+.fx{display:grid;gap:12px}
+.fxr{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center}
+.fxr code{display:block;padding:8px 10px;font-size:14px;border:1px dashed var(--line);background:var(--sheet);overflow-wrap:anywhere}
+.fxr code.o{border:2px solid var(--acc);font-weight:600}
+.fxr small{grid-column:1/-1;font-size:12.5px;color:var(--mute);margin-top:-6px}
+.fxh{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;font-size:12.5px;color:var(--mute);font-weight:500}
+
+/* recall */
+.rr{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:12px;align-items:center}
+.rr .n{font-size:14px;font-weight:600}
+.rr.avg .n{font-weight:800}
+.rt{position:relative;height:22px;border-left:1px solid var(--line)}
+.rt i{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%)}
+.rt i.o{background:var(--dim)}.rt i.u{background:var(--acc)}
+.rt .ln{position:absolute;top:50%;height:2px;background:var(--line);transform:translateY(-50%)}
+.rt span{position:absolute;top:50%;transform:translateY(-50%);font-size:12px;color:var(--mute);white-space:nowrap}
+@media(max-width:520px){.rr{grid-template-columns:minmax(0,1fr);gap:4px}}
+
+/* method animation */
+.msub{font-size:clamp(18px,1.8vw,22px);font-weight:500;margin-top:10px;max-width:50ch}
+.actl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:26px 0 12px}
+.ab{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font:700 14px Archivo,system-ui,sans-serif;cursor:pointer}
+.ab.pri{background:var(--ink);color:var(--bg);min-width:104px}
+.ab svg{width:15px;height:15px;fill:currentColor}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px}
+.chips button{flex:none;position:relative;min-height:36px;padding:0 11px;border:1px solid var(--line);background:none;color:var(--mute);font:500 13px Archivo,system-ui,sans-serif;cursor:pointer;overflow:hidden}
+.chips button.done{color:var(--ink);border-color:var(--ink)}
+.chips button[aria-current=step]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chips button.run::after{content:"";position:absolute;left:0;bottom:0;height:3px;background:var(--acc);animation:prog var(--d) linear forwards}
+@keyframes prog{from{width:0}to{width:100%}}
+.sizer{overflow-x:auto;overflow-y:hidden}
+.stage{position:relative;width:1080px;height:612px;transform-origin:0 0;background:var(--sheet);border:1px solid var(--line);font:13px Archivo,system-ui,sans-serif;color:var(--ink);overflow:hidden}
+.stage .a{position:absolute}
+.stage .hd{top:14px;font-size:12.5px;font-weight:700;color:var(--mute)}
+.stage .card{width:42px;height:52px;border:1.5px solid var(--line);background:var(--bg);transition:opacity .4s,transform .4s,border-color .4s}
+.stage .card b{position:absolute;left:14px;top:9px;width:13px;height:13px;border-radius:50%;background:var(--dim)}
+.stage .card u{position:absolute;left:8px;top:25px;width:25px;height:17px;border-radius:12px 12px 2px 2px;background:var(--dim)}
+.stage .pcap{top:170px;font-size:12px;color:var(--mute)}
+.stage .card,.stage .pcap,.stage .prof2{opacity:0}
+.stage.on-1 .card,.stage.on-1 .pcap{opacity:1}
+.stage.on-1 .card{animation:shuf .9s calc(var(--i)*45ms) both}
+@keyframes shuf{0%{transform:translateY(-8px) rotate(-4deg)}50%{transform:translateY(4px) rotate(3deg)}100%{transform:none}}
+.stage.on-1 .card:not(.pick){opacity:.35;transition-delay:1s}
+.stage.on-1 .card.pick{border:2px solid var(--ink);transform:scale(1.12);transition-delay:1s;animation:none}
+.stage.on-1 .card.pick b,.stage.on-1 .card.pick u{background:var(--ink)}
+.stage .prof2{border:2px solid var(--ink);background:var(--bg);padding:10px 12px;font:13.5px/1 "IBM Plex Mono",monospace;transform:translateY(-10px);transition:opacity .5s,transform .5s}
+.stage.on-1 .prof2{opacity:1;transform:none;transition-delay:1.2s}
+.stage .prof2 .pt{font:700 12px Archivo,system-ui,sans-serif;color:var(--mute);margin-bottom:10px}
+.stage .pl{padding:7px 0;border-bottom:1px dashed var(--line);white-space:nowrap;transition:color .4s,box-shadow .4s}
+.stage.on-9 .pl.use{color:var(--acct);box-shadow:inset 0 -2px var(--acc);transition-delay:1.7s}
+.stage .tok,.stage .out{width:170px;height:44px;display:flex;align-items:center;padding:0 10px;font:14px "IBM Plex Mono",monospace;border:1px dashed var(--line);background:var(--bg);white-space:nowrap;transition:background .5s,border-color .5s,opacity .5s}
+.stage.on-3 .tok.pii{border:2px solid var(--acc);background:color-mix(in srgb,var(--acc) 13%,var(--bg));transition-delay:1.1s}
+.stage .llm{background:var(--ink);color:var(--bg);opacity:.18;transition:opacity .6s}
+.stage .llm span{position:absolute;left:0;right:0;top:4px;text-align:center;font-weight:800;font-size:13px}
+.stage .llm em{position:absolute;left:0;right:0;bottom:6px;text-align:center;font:500 11.5px Archivo,system-ui,sans-serif;font-style:normal;opacity:.75}
+.stage.on-2 .llm{opacity:1}
+.stage .hid{display:flex;gap:2px}
+.stage .hid i,.stage .cl i{display:block;width:9px;height:18px;background:var(--ink);opacity:0;transition:opacity .4s}
+.stage.on-2 .hid i{opacity:var(--o);transition-delay:calc(1.2s + var(--i)*90ms)}
+.stage .gt{width:110px;height:14px;background:var(--grid);opacity:0;transition:opacity .4s}
+.stage .gt i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--bar);transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.stage .gt.pii i{background:var(--acc)}
+.stage.on-3 .gt{opacity:1}
+.stage.on-3 .gt i{width:calc(var(--p)*100%);transition-delay:calc(.2s + var(--i)*80ms)}
+.stage .glab{font-size:11.5px;font-weight:700;color:var(--mute);opacity:0;transition:opacity .4s}
+.stage .glab.pii{color:var(--acct)}
+.stage.on-3 .glab{opacity:1;transition-delay:1.1s}
+.stage .tau{border-left:2px dashed var(--mute);opacity:0;transition:opacity .4s}
+.stage .tau span{position:absolute;top:-4px;left:4px;font-size:12px;color:var(--mute);white-space:nowrap}
+.stage.on-3 .tau{opacity:1}
+.stage .out{width:232px;opacity:0}
+.stage.on-4 .out{opacity:1}
+.stage.on-4 .out:not(.pii){transition-delay:calc(var(--i)*90ms)}
+.stage .out.pii{border:2px dashed var(--acc);color:var(--acct)}
+.stage .out .val{position:absolute;left:10px;top:12px;opacity:0;font-weight:600;color:var(--ink);transition:opacity .4s}
+.stage .out .cp{transition:opacity .3s}
+.stage.on-9 .out.pii{border-style:solid;background:color-mix(in srgb,var(--acc) 8%,var(--bg));transition-delay:1.6s}
+.stage.on-9 .out.pii .cp{opacity:0;transition-delay:1.5s}
+.stage.on-9 .out.pii .val{opacity:1;transition-delay:1.6s}
+.ov{position:absolute;left:0;top:0;pointer-events:none}
+.ov .ar{stroke:var(--ink);stroke-width:1.6;fill:none;opacity:0;transition:opacity .4s}
+.on-1 .ar.s1{opacity:1;transition-delay:1s}
+.on-2 .ar.s2{opacity:1}
+.ov .mesh{stroke:var(--bg);stroke-width:1;opacity:.38;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .7s}
+.on-2 .mesh{stroke-dashoffset:0;transition-delay:calc(.3s + var(--i)*18ms)}
+.ov .fin{stroke:var(--acc);stroke-width:2.5;fill:none;stroke-dasharray:1;stroke-dashoffset:1;opacity:0;transition:stroke-dashoffset .7s,opacity .1s}
+.on-9 .fin{stroke-dashoffset:0;opacity:1;transition-delay:1s}
+.stage .lane{border-top:1px solid var(--line);padding-top:12px;opacity:0;transition:opacity .5s}
+.stage.on-5 .lane{opacity:1}
+.stage .lt{font-weight:700;font-size:13px;margin-bottom:12px}
+.stage .lrow{display:flex;align-items:flex-start}
+.stage .hb2{flex:none;width:44px;margin-right:4px;text-align:center}
+.stage .hb2 .stage .cl,.stage .fr .stage .cl{display:flex;gap:1px;justify-content:center;padding:6px 0;background:var(--bg);border:1px solid var(--line)}
+.stage .hb2 .stage .cl i,.stage .fr .stage .cl i{width:6px;height:16px;opacity:var(--o)}
+.stage .hb2 span{display:block;margin-top:6px;font:600 12px "IBM Plex Mono",monospace;color:var(--acct)}
+.stage .x10{flex:none;width:44px;padding-top:6px;text-align:center;font-weight:800;font-size:13px}
+.stage .frs{display:flex}
+.stage .fr{flex:none;width:44px;margin-right:2px;overflow:hidden;transform:scaleX(0);transform-origin:left;transition:transform .35s}
+.stage.on-5 .fr{transform:none;transition-delay:calc(.3s + var(--i)*55ms)}
+.stage .fr span{display:block;height:30px;line-height:30px;text-align:center;font:10px "IBM Plex Mono",monospace;letter-spacing:-.3px;border:1px solid var(--line);border-top:0;background:var(--bg);opacity:0;transition:opacity .3s;white-space:nowrap}
+.stage .fr.blank span{color:var(--dim)}
+.stage.on-6 .fr span{opacity:1;transition-delay:calc(var(--i)*70ms)}
+.stage.on-7 .fr.dup,.stage.on-8 .fr.blank{animation:drop 1.5s forwards}
+@keyframes drop{0%,45%{width:44px;margin-right:2px;opacity:1;box-shadow:inset 0 0 0 2px var(--acc)}100%{width:0;margin-right:0;opacity:0;box-shadow:none}}
+.stage.on-9 .fr .stage .cl{opacity:.25;transition:opacity .4s}
+.stage.on-9 .fr span{border-color:var(--acc);font-weight:600}
+.stage .op{margin-top:14px;font-size:12.5px;color:var(--mute);min-height:18px}
+.stage .res2{position:absolute;left:800px;top:42px;width:240px;height:58px;display:flex;align-items:center;justify-content:center;border:2px solid var(--acc);font:600 16px "IBM Plex Mono",monospace;background:color-mix(in srgb,var(--acc) 8%,var(--bg));opacity:0;transform:translateX(-14px);transition:opacity .4s,transform .4s}
+.stage.on-9 .res2{opacity:1;transform:none;transition-delay:.6s}
+.acap{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;margin-top:14px;min-height:30px}
+.acap h3{font-size:19px}
+.acap p{font-size:16.5px}
+@media(prefers-reduced-motion:reduce){.stage *,.stage *::before{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important}.chips button.run::after{animation:none}}
+
+.sec{border-top:1px solid var(--line)}
+.bib{position:relative;margin-top:22px}
+pre{background:var(--sheet);border:1px solid var(--line);padding:18px;overflow-x:auto;font:13.5px/1.6 "IBM Plex Mono",monospace;margin:0}
+.copy{position:absolute;top:10px;right:10px;min-height:38px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font:700 14px Archivo,system-ui,sans-serif;cursor:pointer}
+footer{border-top:1px solid var(--line);padding:26px max(5vw,16px) 44px;font-size:14px;color:var(--mute)}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
 </style>
 </head>
 <body>
-<main>
 
-<header class="head">
-  <h1>PII-RADAR: Rapid Detection and Replacement for PII Scrubbing</h1>
-  <p class="authors"><span>Antoni Kowalczuk*</span><span>Bartłomiej Marek*</span><span>Om Thakkar</span><span>Adam Dziedzic</span><span>Franziska Boenisch</span></p>
-  <p class="note">*Equal contribution</p>
-  <p class="venue">Under review at ICLR 2027</p>
-  <div class="btns">
-    <a class="btn" href="#" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zM14 3v5h5"/></svg>Paper (soon)</a>
-    <a class="btn" href="#" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 8h8v2H8zm0 4h8v2H8z"/></svg>arXiv (soon)</a>
-    <a class="btn" href="https://anonymous.4open.science/r/radar-4ABF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 16.6 4 12l4.6-4.6L10 8.8 6.8 12l3.2 3.2zm6.8 0L14 15.2l3.2-3.2L14 8.8l1.4-1.4L20 12z"/></svg>Code</a>
-    <a class="btn" href="#bibtex"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>BibTeX</a>
+<nav aria-label="Sections">
+  <div class="wrap">
+    <a class="brand" href="#top">PII-RADAR</a>
+    <div class="scroll">
+      <a href="#teaser">Key finding</a>
+      <a href="#abstract">Abstract</a>
+      <a href="#why">Why scrubbing backfires</a>
+      <a href="#method">Method</a>
+      <a href="#results">Results</a>
+      <a href="#bibtex">BibTeX</a>
+    </div>
   </div>
-  <div class="tldr"><p><b>TL;DR</b> Effective PII protection via scrubbing requires replacing the detected PII with high-quality synthetic PII. Otherwise, the PII the scrubber misses leak significantly more than if no scrubbing had been applied.</p></div>
+</nav>
+
+<header class="band head" id="top">
+  <div class="wrap">
+    <div>
+      <p class="venue"><b>ICLR 2027</b> · under review</p>
+      <h1>PII-<span>RADAR</span></h1>
+      <p class="sub">Rapid Detection and Replacement for PII Scrubbing</p>
+    </div>
+    <div>
+      <p class="authors"><span>Antoni Kowalczuk*</span>, <span>Bartłomiej Marek*</span>, <span>Om Thakkar</span>, <span>Adam Dziedzic</span>, <span>Franziska Boenisch</span></p>
+      <p class="mute" style="font-size:14px;margin-top:4px">*Equal contribution</p>
+      <div class="btns">
+        <a class="btn pri" href="#" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h9l5 5v15H6zm8 1v5h5"/></svg>Paper</a>
+        <a class="btn" href="https://anonymous.4open.science/r/radar-4ABF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 16.6 4 12l4.6-4.6L10 8.8 6.8 12l3.2 3.2zm6.8 0L14 15.2l3.2-3.2L14 8.8l1.4-1.4L20 12z"/></svg>Code</a>
+        <a class="btn" href="#bibtex"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>BibTeX</a>
+      </div>
+    </div>
+  </div>
 </header>
 
-<section>
-  <figure>
-    <div class="fig narrow"><img src="figures/missed_tpr.png" width="3000" height="1572" alt="Scatter plot of PII detection rate against TPR at 1% FPR on missed PII. All masking and rewriting scrubbers lie far above the no-scrubbing line at 7.3%; PII-RADAR has the highest detection rate and the lowest leakage."></div>
-    <figcaption><b>Figure 1.</b> Leakage of the PII each scrubber misses, measured by membership inference on an LLM trained on the scrubbed data (TPR@1%FPR, lower is better). Every existing scrubber makes the missed PII more vulnerable than training on the raw data (dashed line). PII-RADAR achieves the highest detection rate and the lowest leakage of missed PII.</figcaption>
-  </figure>
-</section>
-
-<section id="abstract">
-  <h2>Abstract</h2>
-  <p>Large language models have been shown to leak their training data, which becomes a privacy risk when this data contains personal information. In practice, vulnerable data is commonly removed using scrubbers, i.e., tools that detect personally identifiable information (PII) in a document and remove it before training. However, scrubbers are imperfect and miss some PII in the training data. In this work, we first show that, while scrubbing leaves less information exposed, the PII it misses becomes significantly more vulnerable. The leakage we observe increases with the detection rate, so scrubbers with stronger detectors increase the risk for missed PII. We identify PII removal as the primary cause of this leakage, because it leaves only a small amount of real PII in the dataset, which the model then memorizes. While synthetic rewriting of the detected PII should, in theory, resolve this issue, current rewriting tools generate highly repetitive or malformed text, increasing the risk similarly to removal. To address this issue, we propose PII-RADAR, a novel scrubber that replaces each detected PII with a realistic one of the same type, drawn from a pool of validated synthetic identities and formatted to match the original document. Contrary to other rewriting scrubbers, PII-RADAR’s replacements are diverse, well-formed, and non-repetitive, lowering the privacy risk of any PII it misses by up to 3× compared to baselines. Moreover, PII-RADAR outperforms all evaluated scrubbers on five of seven benchmarks, establishing a new state of the art in PII detection, while being up to 10× faster than other scrubbers that replace rather than redact.</p>
-</section>
-
-<section id="leakage">
-  <h2>Scrubbing concentrates risk on the PII it misses</h2>
-  <p>We fine-tune OLMo2 1B on documents with synthetic PII, once on the scrubbed data (treatment) and once on the original data (control), and attack only the PII the scrubber missed, using PII-level membership inference (InfoRMIA) and verbatim extraction. The <b>leakage gain</b> is the ratio of the two models' leakage on the same missed PII: a gain above 1 means scrubbing made them more vulnerable.</p>
-  <p>The gain grows with the scrubber's detection rate, reaching over 3× for membership inference and up to 14× for extraction of some PII types. Hiding PII uniformly at random at the same rate (open markers) reproduces the trend, so the leakage is driven by how few real PII remain, not by which ones are missed.</p>
-  <figure>
-    <div class="fig"><img src="figures/combined_informia_extraction_joint.png" width="3000" height="713" alt="Two scatter plots of MIA leakage gain and extractability gain against PII detection rate, per PII type. Both gains rise with detection rate; random selection follows the same trend."></div>
-    <figcaption><b>Figure 2.</b> MIA leakage gain (left) and extractability gain (right) of missed PII increase with the detection rate of scrubbers. Open markers: PII removed at random at the scrubbers' detection rates.</figcaption>
-  </figure>
-</section>
-
-<section id="rewriting">
-  <h2>Current PII rewriting is insufficient</h2>
-  <p>Replacing detected PII with synthetic values, instead of masks, should keep the missed real PII from standing out. Yet existing rewriting scrubbers barely lower the leakage: their replacements are placeholders, malformed, or the same handful of values. Privasis Cleaner 4B writes <code>REDACTED</code> for 29% of the phone numbers it replaces, Anonymizer 4B turns 26.3% of card numbers into <code>XXXX XXXX XXXX XXXX</code>, and OpenPipe uses an “example” domain for over 90% of e-mails.</p>
-  <div class="scroll">
-    <table>
-      <thead>
-        <tr><th rowspan="2">Scrubber</th><th colspan="2">MIA leakage gain</th><th colspan="2">Extractability gain</th></tr>
-        <tr><th>Mask</th><th>Rewrite</th><th>Mask</th><th>Rewrite</th></tr>
-      </thead>
-      <tbody>
-        <tr><td>OpenPipe</td><td>2.08</td><td>1.51</td><td>1.41</td><td>1.05</td></tr>
-        <tr><td>Anonymizer 4B</td><td>2.43</td><td>2.23</td><td>1.66</td><td>1.48</td></tr>
-        <tr><td>Privasis Cleaner 0.6B</td><td>2.02</td><td>2.03</td><td>1.50</td><td>1.55</td></tr>
-        <tr><td>Privasis Cleaner 4B</td><td>1.90</td><td>1.85</td><td>1.30</td><td>1.33</td></tr>
-      </tbody>
-    </table>
+<section class="band teaser" id="teaser">
+  <div class="wrap">
+    <h2>Scrub with realistic synthetic PII, or the PII you miss leak more</h2>
+    <div class="tgrid">
+      <figure style="margin:0">
+        <div class="ctl">
+          <div class="seg" role="radiogroup" aria-label="Scrubbing strategy">
+            <label><input type="radio" name="mode" id="mode-none" value="none"><span>No scrubbing</span></label>
+            <label><input type="radio" name="mode" id="mode-mask" value="mask" checked><span>Masking</span></label>
+            <label><input type="radio" name="mode" id="mode-rew" value="rew"><span>Current rewriting</span></label>
+            <label><input type="radio" name="mode" id="mode-radar" value="radar"><span>PII-RADAR</span></label>
+          </div>
+          <label class="chk"><input type="checkbox" id="reveal" checked>Highlight missed PII</label>
+        </div>
+        <div class="sheet" id="sheet">
+          <div class="top"><span>training_corpus.jsonl</span><span id="sheetnote"></span></div>
+          <ol id="corpus"></ol>
+        </div>
+        <figcaption class="cap">Invented records. The scrubber misses 2 of 16 PII.</figcaption>
+      </figure>
+      <figure style="margin:0">
+        <h3>Leakage of missed PII</h3>
+        <div class="readout" id="readout"><b></b><span></span></div>
+        <div class="hbars" id="hbars"></div>
+        <figcaption class="cap">MIA TPR@1%FPR, OLMo2 1B. Dashed: no scrubbing.</figcaption>
+      </figure>
+    </div>
   </div>
-  <p class="cap"><b>Table 1.</b> Rewriting with current tools only slightly lowers the leakage of missed PII compared to masking (1.0 = no scrubbing).</p>
-  <figure style="margin-top:28px">
-    <div class="fig"><img src="figures/alt_merged.png" width="3000" height="951" alt="Left: share of placeholder, invalid and valid replacement PII per scrubber; PII-RADAR 92% valid, ground truth 94%, OpenPipe 53%, Anonymizer 4B 38%, Privasis Cleaner 1%. Right: share of the ten most frequent replacements; Privasis 69 to 74%, Anonymizer 14%, OpenPipe 0.056%, PII-RADAR 0.071%, ground truth 0.66%."></div>
-    <figcaption><b>Figure 3.</b> Validity (left) and diversity (right) of replacement PII across seven benchmarks. PII-RADAR writes no placeholders, 92% of its replacements are valid, and its ten most frequent values make up only 0.07% of all replacements.</figcaption>
-  </figure>
 </section>
 
-<section id="method">
-  <h2>PII-RADAR</h2>
-  <p>PII-RADAR treats scrubbing as sequence editing. A synthetic profile, drawn from a pool of 10.7M validated, internally consistent identities, is prepended to the document, and both are encoded in a single forward pass by Qwen3-0.6B-Base with bidirectional attention. A linear <b>copy gate</b> marks each token as non-PII (copied unchanged) or PII. Each detected span is expanded 10× and decoded with CTC into a value selected from the profile and rewritten to match the original's format, with no PII type classifier or hand-crafted format rules.</p>
-  <figure>
-    <div class="fig"><img src="figures/regen_schema_simple.png" width="3000" height="1058" alt="Overview diagram: a synthetic profile and the document 'Contact Ann Lee using alee@gmail.com or call at +21 375 324 0' are encoded by an LLM; a copy gate copies non-PII tokens and replaces PII spans with the profile's name, e-mail and phone number."></div>
-    <figcaption><b>Figure 4.</b> Overview of PII-RADAR. Non-PII tokens are copied; detected PII is replaced with matching synthetic PII from the profile.</figcaption>
-  </figure>
+<section class="band" id="abstract">
+  <div class="wrap">
+    <div class="tldr">
+      <p>Scrubbers miss some PII. Masking the rest, or swapping it for low-quality fakes, makes the missed PII leak up to 4× more. PII-RADAR replaces PII with realistic synthetic values instead.</p>
+    </div>
+    <details class="absd">
+      <summary>Abstract</summary>
+      <p>Large language models have been shown to leak their training data, which becomes a privacy risk when this data contains personal information. In practice, vulnerable data is commonly removed using scrubbers, i.e., tools that detect personally identifiable information (PII) in a document and remove it before training. However, scrubbers are imperfect and miss some PII in the training data. In this work, we first show that, while scrubbing leaves less information exposed, the PII it misses becomes significantly more vulnerable. The leakage we observe increases with the detection rate, so scrubbers with stronger detectors increase the risk for missed PII. We identify PII removal as the primary cause of this leakage, because it leaves only a small amount of real PII in the dataset, which the model then memorizes. While synthetic rewriting of the detected PII should, in theory, resolve this issue, current rewriting tools generate highly repetitive or malformed text, increasing the risk similarly to removal. To address this issue, we propose PII-RADAR, a novel scrubber that replaces each detected PII with a realistic one of the same type, drawn from a pool of validated synthetic identities and formatted to match the original document. Contrary to other rewriting scrubbers, PII-RADAR’s replacements are diverse, well-formed, and non-repetitive, lowering the privacy risk of any PII it misses by up to 3× compared to baselines. Moreover, PII-RADAR outperforms all evaluated scrubbers on five of seven benchmarks, establishing a new state of the art in PII detection, while being up to 10× faster than other scrubbers that replace rather than redact.</p>
+    </details>
+  </div>
 </section>
 
-<section id="results">
-  <h2>Results</h2>
-  <h3>High-quality replacements protect the PII it misses</h3>
-  <p>Masking the spans PII-RADAR detects gives the highest MIA leakage gain of all (3.77), as expected from its high detection rate. Replacing them with PII-RADAR's synthetic PII lowers the gain to 1.53, close to the 1.55 of oracle replacements, and leaves extractability almost unchanged: 2.5× lower membership leakage and 1.9× lower extraction than masking, at the same detection rate. Compared to the model trained without scrubbing, PII missed by PII-RADAR leak only 1.5× more (7.3% → 11.6% TPR@1%FPR), against 3.7× (27.1%) for the best baseline, Anonymizer 4B.</p>
-  <figure>
-    <div class="fig"><img src="figures/leakage_gain_ours_results_mask.png" width="3000" height="670" alt="Two scatter plots of MIA leakage gain and extractability gain against detection rate. PII-RADAR Mask sits at 3.77 and 2.05; PII-RADAR replacements bring it down to about 1.5 and 1.1, below all baselines."></div>
-    <figcaption><b>Figure 5.</b> PII-RADAR prevents leakage of the PII it misses through high-quality replacement PII.</figcaption>
-  </figure>
+<section class="band sec" id="why">
+  <div class="wrap">
+    <h2>Why scrubbing backfires</h2>
+    <div class="ins">
 
-  <h3>State-of-the-art detection, 3–10× faster than other rewriters</h3>
-  <p>Across seven public benchmarks (Nemotron-PII, PII-Masking-300k, Privasis-Zero hard and vanilla, REDACT, SPY legal and medical), PII-RADAR has the highest span-level recall on five and the highest pooled recall (0.936 span, 0.923 token). It processes 28.3k characters per second on one A40, 2.9–10.4× faster than other replacement-based scrubbers.</p>
-  <figure>
-    <div class="fig narrow"><img src="figures/cost_frontier_token_recall.png" width="3000" height="1526" alt="Scatter of throughput in thousand characters per second against token recall. PII-RADAR lies above the prior-work Pareto frontier at about 28 kchars/s and 0.92 recall."></div>
-    <figcaption><b>Figure 6.</b> PII-RADAR is on the Pareto frontier of PII detection and speed.</figcaption>
-  </figure>
+      <article class="ic">
+        <h3>Better detectors make the missed PII leak more</h3>
+        <div class="tools"><div class="seg2" role="radiogroup" aria-label="Attack">
+          <label><input type="radio" name="attA" value="mia" checked><span>Membership</span></label>
+          <label><input type="radio" name="attA" value="ext"><span>Extraction</span></label>
+        </div></div>
+        <div class="chart" id="cA"><svg role="img" aria-label="Leakage gain against detection rate, per scrubber and PII type"></svg><div class="tip"></div></div>
+        <div class="types" id="typesA"></div>
+        <p class="cap">One point per scrubber and PII type. Gain 1 = no scrubbing.</p>
+      </article>
+
+      <article class="ic">
+        <h3>It is how many real PII remain, not which</h3>
+        <div class="tools"><div class="seg2" role="radiogroup" aria-label="Attack">
+          <label><input type="radio" name="attB" value="mia" checked><span>Membership</span></label>
+          <label><input type="radio" name="attB" value="ext"><span>Extraction</span></label>
+        </div><span class="stat" id="rB"></span></div>
+        <div class="chart" id="cB"><svg role="img" aria-label="Leakage gain of PII missed by scrubbers against PII removed at random at the same rate"></svg><div class="tip"></div></div>
+        <p class="cap">Gain of each scrubber's misses vs. random misses at the same rate.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Membership leaks for every type; extraction hits digits</h3>
+        <div class="pairs" id="pt"></div>
+        <p class="cap">Mean gain over 8 scrubbers. Dashed: no scrubbing.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Typed scrubbers mislabel 25–39% of PII</h3>
+        <div class="rows" id="ty"></div>
+        <p class="cap">Detected spans with a wrong or too broad type. PII-RADAR predicts no types.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Current rewriters barely beat masking</h3>
+        <div class="db" id="dbD"></div>
+        <div class="lgd"><span><i style="--c:var(--bar)"></i>masked</span><span><i style="--c:var(--sheet);border:3px solid var(--mute);box-sizing:border-box"></i>rewritten</span><span>MIA leakage gain · dashed: 1</span></div>
+      </article>
+
+      <article class="ic">
+        <h3>Their fakes are placeholders and repeats</h3>
+        <div class="phc"><code>REDACTED</code><code>XXXX XXXX XXXX XXXX</code><code>user@example.com</code></div>
+        <div class="qr"><span class="qh hide"></span><span class="qh">Placeholder / invalid / valid</span><span class="qh">Top-10 values' share (log)</span></div>
+        <div class="rows" id="quality" style="margin-top:6px"></div>
+      </article>
+
+    </div>
+  </div>
 </section>
 
-<section id="bibtex">
-  <h2>BibTeX</h2>
-  <div class="bib">
-    <button class="copy" id="copy" type="button">Copy</button>
+<section class="band sec" id="method">
+  <div class="wrap">
+    <h2>PII-RADAR</h2>
+    <p class="msub">Copy every token; replace each PII with a value from a synthetic identity.</p>
+    <div class="actl">
+      <button class="ab pri" id="aplay" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="aicon" d="M4 2l10 6-10 6z"/></svg><span>Play</span></button>
+      <button class="ab" id="aprev" type="button" aria-label="Previous step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2 5 8l6 6z"/></svg></button>
+      <button class="ab" id="anext" type="button" aria-label="Next step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 2 6 6-6 6z"/></svg></button>
+      <span class="mute" style="font-size:14px">Gate values illustrative.</span>
+    </div>
+    <div class="chips" id="achips" role="group" aria-label="Animation steps"></div>
+    <div class="sizer" id="asizer"><div id="ainner"><div class="stage" id="stage" aria-hidden="true"></div></div></div>
+    <div class="acap" aria-live="polite"><h3 id="acapt"></h3><p id="acapp"></p></div>
+  </div>
+</section>
+
+<section class="band sec" id="results">
+  <div class="wrap">
+    <h2>Results</h2>
+    <div class="ins">
+
+      <article class="ic">
+        <h3>PII-RADAR's replacements protect like perfect ones</h3>
+        <div class="rows" id="orc"></div>
+        <p class="cap">MIA leakage gain of missed PII at the same 99% detection rate.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Profiles make replacements valid and diverse</h3>
+        <div class="pairs" id="abl"></div>
+        <p class="cap">PII-RADAR with and without profile conditioning.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Replacements adapt to the document's format</h3>
+        <div class="fxh"><span>Profile value</span><span></span><span>Written into the document</span></div>
+        <div class="fx" id="fx" style="margin-top:6px"></div>
+        <p class="cap">80.9% of birth-date replacements are reformatted.</p>
+      </article>
+
+      <article class="ic">
+        <h3>Highest recall on 5 of 7 benchmarks</h3>
+        <div class="rows" id="rec"></div>
+        <p class="cap">Span recall. Red: PII-RADAR; grey: best other scrubber.</p>
+      </article>
+
+      <article class="ic">
+        <h3>The fastest scrubber that replaces PII</h3>
+        <div class="rows" id="speed"></div>
+        <p class="cap">Thousand characters per second, one A40 GPU.</p>
+      </article>
+
+    </div>
+  </div>
+</section>
+
+<section class="band sec" id="bibtex">
+  <div class="wrap">
+    <h2>BibTeX</h2>
+    <div class="bib">
+      <button class="copy" id="copy" type="button">Copy</button>
 <pre id="bibtext">@inproceedings{kowalczuk2027piiradar,
   title     = {{PII-RADAR}: Rapid Detection and Replacement for {PII} Scrubbing},
   author    = {Kowalczuk, Antoni and Marek, Bart{\l}omiej and Thakkar, Om and Dziedzic, Adam and Boenisch, Franziska},
   booktitle = {Under review at the International Conference on Learning Representations (ICLR)},
   year      = {2027}
 }</pre>
+    </div>
   </div>
 </section>
 
-</main>
-<footer>PII-RADAR · Under review at ICLR 2027</footer>
+<footer>
+  <div class="wrap"><span>PII-RADAR · under review at ICLR 2027</span><a href="https://anonymous.4open.science/r/radar-4ABF">Code: anonymous.4open.science/r/radar-4ABF</a></div>
+</footer>
 
 <script>
 {
-  const b = document.getElementById('copy');
-  b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(document.getElementById('bibtext').textContent); b.textContent = 'Copied'; }
-    catch (e) { b.textContent = 'Select and copy'; }
-    setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+const D = {"mia":[["anonymizer_4b","credit_card|number",87.0,2.679,"t"],["anonymizer_4b","email",97.8,2.053,"t"],["anonymizer_4b","name",99.0,2.534,"t"],["anonymizer_4b","phone_number",95.1,1.857,"t"],["anonymizer_4b","public_ipv4",82.4,2.005,"t"],["openpipe","credit_card|number",45.5,1.087,"t"],["openpipe","email",96.8,2.289,"t"],["openpipe","name",98.9,2.412,"t"],["openpipe","phone_number",64.2,1.281,"t"],["openpipe","public_ipv4",87.1,2.125,"t"],["openpipe_regen","credit_card|number",45.5,1.21,"t"],["openpipe_regen","email",96.8,1.939,"t"],["openpipe_regen","name",98.9,1.324,"t"],["openpipe_regen","phone_number",64.2,1.04,"t"],["openpipe_regen","public_ipv4",87.1,1.574,"t"],["piiranha","credit_card|number",82.9,1.694,"t"],["piiranha","email",98.4,1.339,"t"],["piiranha","name",72.2,1.341,"t"],["piiranha","phone_number",69.1,1.239,"t"],["piiranha","public_ipv4",45.6,1.083,"t"],["presidio","credit_card|number",80.5,1.367,"t"],["presidio","email",98.8,2.559,"t"],["presidio","name",97.6,2.082,"t"],["presidio","phone_number",63.9,1.162,"t"],["presidio","public_ipv4",17.0,1.056,"t"],["privacy_filter","credit_card|number",64.9,1.515,"t"],["privacy_filter","email",96.7,2.07,"t"],["privacy_filter","name",73.2,1.642,"t"],["privacy_filter","phone_number",66.7,1.294,"t"],["privacy_filter","public_ipv4",64.5,1.521,"t"],["privasis","credit_card|number",95.6,1.946,"t"],["privasis","email",97.7,2.471,"t"],["privasis","name",94.6,1.986,"t"],["privasis","phone_number",87.0,1.804,"t"],["privasis","public_ipv4",45.4,1.25,"t"],["privasis_cleaner_4b","credit_card|number",70.3,1.487,"t"],["privasis_cleaner_4b","email",97.8,2.116,"t"],["privasis_cleaner_4b","name",92.5,2.134,"t"],["privasis_cleaner_4b","phone_number",79.5,1.47,"t"],["privasis_cleaner_4b","public_ipv4",15.4,1.034,"t"],["anonymizer_4b","credit_card|number",87.0,2.036,"r"],["anonymizer_4b","email",97.8,2.385,"r"],["anonymizer_4b","name",99.0,3.399,"r"],["anonymizer_4b","phone_number",95.1,2.081,"r"],["anonymizer_4b","public_ipv4",82.4,1.964,"r"],["openpipe","credit_card|number",45.5,1.206,"r"],["openpipe","email",96.8,2.431,"r"],["openpipe","name",98.9,3.02,"r"],["openpipe","phone_number",64.2,1.319,"r"],["openpipe","public_ipv4",87.1,1.923,"r"],["openpipe_regen","credit_card|number",45.5,1.178,"r"],["openpipe_regen","email",96.8,2.43,"r"],["openpipe_regen","name",98.9,3.03,"r"],["openpipe_regen","phone_number",64.2,1.302,"r"],["openpipe_regen","public_ipv4",87.1,1.931,"r"],["piiranha","credit_card|number",82.9,1.891,"r"],["piiranha","email",98.4,2.52,"r"],["piiranha","name",72.2,1.794,"r"],["piiranha","phone_number",69.1,1.35,"r"],["piiranha","public_ipv4",45.6,1.216,"r"],["presidio","credit_card|number",80.5,1.635,"r"],["presidio","email",98.8,2.548,"r"],["presidio","name",97.6,3.176,"r"],["presidio","phone_number",63.9,1.269,"r"],["presidio","public_ipv4",17.0,1.068,"r"],["privacy_filter","credit_card|number",64.9,1.41,"r"],["privacy_filter","email",96.7,2.31,"r"],["privacy_filter","name",73.2,1.809,"r"],["privacy_filter","phone_number",66.7,1.372,"r"],["privacy_filter","public_ipv4",64.5,1.308,"r"],["privasis","credit_card|number",95.6,2.162,"r"],["privasis","email",97.7,2.478,"r"],["privasis","name",94.6,2.589,"r"],["privasis","phone_number",87.0,1.71,"r"],["privasis","public_ipv4",45.4,1.261,"r"],["privasis_cleaner_4b","credit_card|number",70.3,1.437,"r"],["privasis_cleaner_4b","email",97.8,2.497,"r"],["privasis_cleaner_4b","name",92.5,2.494,"r"],["privasis_cleaner_4b","phone_number",79.5,1.437,"r"],["privasis_cleaner_4b","public_ipv4",15.4,1.068,"r"]],"ext":[["openpipe","credit_card|number",45.5,5.333,"t"],["openpipe","email",96.8,0.921,"t"],["openpipe","public_ipv4",87.1,4.826,"t"],["openpipe","phone_number",64.2,1.8,"t"],["openpipe","name",98.9,1.077,"t"],["piiranha","credit_card|number",82.9,7.845,"t"],["piiranha","email",98.4,0.988,"t"],["piiranha","public_ipv4",45.6,2.571,"t"],["piiranha","phone_number",69.1,1.799,"t"],["piiranha","name",72.2,1.108,"t"],["presidio","credit_card|number",80.5,5.795,"t"],["presidio","email",98.8,0.975,"t"],["presidio","public_ipv4",17.0,1.594,"t"],["presidio","phone_number",63.9,1.472,"t"],["presidio","name",97.6,1.065,"t"],["privacy_filter","credit_card|number",64.9,10.788,"t"],["privacy_filter","email",96.7,0.949,"t"],["privacy_filter","public_ipv4",64.5,3.768,"t"],["privacy_filter","phone_number",66.7,1.92,"t"],["privacy_filter","name",73.2,1.144,"t"],["openpipe_regen","credit_card|number",45.5,2.741,"t"],["openpipe_regen","email",96.8,0.766,"t"],["openpipe_regen","public_ipv4",87.1,4.25,"t"],["openpipe_regen","phone_number",64.2,1.187,"t"],["openpipe_regen","name",98.9,0.744,"t"],["privasis","credit_card|number",95.6,14.429,"t"],["privasis","email",97.7,0.983,"t"],["privasis","public_ipv4",45.4,3.96,"t"],["privasis","phone_number",87.0,1.87,"t"],["privasis","name",94.6,1.032,"t"],["privasis_cleaner_4b","credit_card|number",70.3,4.927,"t"],["privasis_cleaner_4b","email",97.8,0.975,"t"],["privasis_cleaner_4b","public_ipv4",15.4,2.348,"t"],["privasis_cleaner_4b","phone_number",79.5,1.8,"t"],["privasis_cleaner_4b","name",92.5,1.162,"t"],["anonymizer_4b","credit_card|number",87.0,13.938,"t"],["anonymizer_4b","email",97.8,0.889,"t"],["anonymizer_4b","public_ipv4",82.4,4.798,"t"],["anonymizer_4b","phone_number",95.1,1.638,"t"],["anonymizer_4b","name",99.0,1.0,"t"],["openpipe","credit_card|number",45.5,4.174,"r"],["openpipe","email",96.8,0.88,"r"],["openpipe","public_ipv4",87.1,5.21,"r"],["openpipe","phone_number",64.2,1.665,"r"],["openpipe","name",98.9,1.0,"r"],["piiranha","credit_card|number",82.9,5.617,"r"],["piiranha","email",98.4,0.935,"r"],["piiranha","public_ipv4",45.6,2.845,"r"],["piiranha","phone_number",69.1,1.69,"r"],["piiranha","name",72.2,1.132,"r"],["presidio","credit_card|number",80.5,3.536,"r"],["presidio","email",98.8,0.921,"r"],["presidio","public_ipv4",17.0,1.64,"r"],["presidio","phone_number",63.9,1.623,"r"],["presidio","name",97.6,1.057,"r"],["privacy_filter","credit_card|number",64.9,5.286,"r"],["privacy_filter","email",96.7,0.937,"r"],["privacy_filter","public_ipv4",64.5,3.596,"r"],["privacy_filter","phone_number",66.7,1.671,"r"],["privacy_filter","name",73.2,1.124,"r"],["openpipe_regen","credit_card|number",45.5,4.061,"r"],["openpipe_regen","email",96.8,0.902,"r"],["openpipe_regen","public_ipv4",87.1,5.049,"r"],["openpipe_regen","phone_number",64.2,1.643,"r"],["openpipe_regen","name",98.9,1.046,"r"],["privasis","credit_card|number",95.6,9.647,"r"],["privasis","email",97.7,0.901,"r"],["privasis","public_ipv4",45.4,3.045,"r"],["privasis","phone_number",87.0,1.751,"r"],["privasis","name",94.6,1.073,"r"],["privasis_cleaner_4b","credit_card|number",70.3,2.892,"r"],["privasis_cleaner_4b","email",97.8,0.904,"r"],["privasis_cleaner_4b","public_ipv4",15.4,1.6,"r"],["privasis_cleaner_4b","phone_number",79.5,1.678,"r"],["privasis_cleaner_4b","name",92.5,1.099,"r"],["anonymizer_4b","credit_card|number",87.0,11.0,"r"],["anonymizer_4b","email",97.8,0.863,"r"],["anonymizer_4b","public_ipv4",82.4,4.904,"r"],["anonymizer_4b","phone_number",95.1,1.946,"r"],["anonymizer_4b","name",99.0,1.083,"r"]],"tpr":{"regen_new_better":[98.88,11.818],"openpipe":[78.5,30.307],"piiranha":[73.64,12.051],"presidio":[71.56,26.466],"privacy_filter":[73.2,21.095],"openpipe_regen":[78.5,18.527],"privasis":[84.06,25.534],"privasis_cleaner_4b":[71.11,20.99],"anonymizer_4b":[92.25,26.319],"scenario0":[0.0,7.276]}};
+
+const NAME = {openpipe:'OpenPipe Mask', openpipe_regen:'OpenPipe Rewrite', piiranha:'Piiranha', presidio:'Presidio', privacy_filter:'OPF', privasis:'Privasis Cleaner 0.6B', privasis_cleaner_4b:'Privasis Cleaner 4B', anonymizer_4b:'Anonymizer 4B', regen_new_better:'PII-RADAR', scenario0:'No scrubbing'};
+const GROUP = {openpipe:'mask', piiranha:'mask', presidio:'mask', privacy_filter:'mask', openpipe_regen:'rew', privasis:'rew', privasis_cleaner_4b:'rew', anonymizer_4b:'rew', regen_new_better:'radar', scenario0:'none'};
+const TYPES = [['credit_card|number','Card number','--c-card'],['public_ipv4','IP address','--c-ip'],['phone_number','Phone number','--c-phone'],['email','E-mail','--c-email'],['name','Name','--c-name']];
+const TCOL = Object.fromEntries(TYPES.map(t => [t[0], t]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const radio = (name, fn) => { for (const r of document.querySelectorAll(`input[name=${name}]`)) r.addEventListener('change', e => fn(e.target.value)); };
+const pct = (v, max) => (v / max * 100).toFixed(1) + '%';
+
+/* ---------- teaser ---------- */
+const REC = [
+  ['Hi, I\'m ', {t:'NAME', v:'Ann Lee', lq:'John Doe', hq:'Tomás Reyes'}, '. Reach me at ', {t:'EMAIL', v:'alee@corvane.net', lq:'user@example.com', hq:'t.reyes@brevik.org'}, '.'],
+  ['Charge card ', {t:'CARD', v:'4929 1844 0371 5562', miss:1}, ' for ', {t:'NAME', v:'Raj Patel', lq:'REDACTED', hq:'Ola Berg'}, '.'],
+  ['Server ', {t:'IP', v:'172.16.4.21', lq:'0.0.0.0', hq:'192.168.31.40'}, ' belongs to ', {t:'NAME', v:'Mia Chen', lq:'John Doe', hq:'Amara Diallo'}, '.'],
+  ['Call ', {t:'NAME', v:'Jonas Weber', lq:'John Doe', hq:'Kai Lindqvist'}, ' at ', {t:'PHONE', v:'+49 30 5557 2180', lq:'REDACTED', hq:'+44 20 7946 0321'}, '.'],
+  ['Invoice sent to ', {t:'EMAIL', v:'t.okafor@quillmail.com', miss:1}, ' today.'],
+  ['Login from ', {t:'IP', v:'10.24.188.7', lq:'0.0.0.0', hq:'10.7.92.13'}, ' by ', {t:'EMAIL', v:'sara.k@lumoro.de', lq:'user@example.com', hq:'noor.h@fjordpost.no'}, '.'],
+  ['Ship to ', {t:'NAME', v:'Elena Rossi', lq:'REDACTED', hq:'Lin Wu'}, ', phone ', {t:'PHONE', v:'+39 02 5550 1934', lq:'REDACTED', hq:'+33 1 5550 8812'}, '.'],
+  ['Card ', {t:'CARD', v:'5412 7700 1934 2208', lq:'XXXX XXXX XXXX XXXX', hq:'4716 2290 8813 0457'}, ' declined for ', {t:'NAME', v:'Wei Zhang', lq:'John Doe', hq:'Sofia Marquez'}, '.']
+];
+const corpus = document.getElementById('corpus'), sheet = document.getElementById('sheet');
+function renderCorpus(mode) {
+  corpus.innerHTML = REC.map(r => '<li>' + r.map(p => {
+    if (typeof p === 'string') return esc(p);
+    if (p.miss || mode === 'none') return `<span class="v${p.miss ? ' miss' : ''}">${esc(p.v)}</span>`;
+    if (mode === 'mask') return `<span class="v tag">[${p.t}]</span>`;
+    return `<span class="v ${mode === 'rew' ? 'lq' : 'hq'}">${esc(mode === 'rew' ? p.lq : p.hq)}</span>`;
+  }).join('') + '</li>').join('');
+  document.getElementById('sheetnote').textContent = mode === 'none' ? 'not scrubbed' : '14 of 16 PII detected';
+}
+const order = Object.keys(D.tpr).sort((a, b) => D.tpr[a][1] - D.tpr[b][1]);
+const base = D.tpr.scenario0[1];
+const hbars = document.getElementById('hbars');
+hbars.innerHTML = order.map(k => {
+  const [det, v] = D.tpr[k], g = GROUP[k];
+  const sub = k === 'scenario0' ? 'raw data' : `${g === 'mask' ? 'masking' : g === 'rew' ? 'rewriting' : 'profile replacement'} · ${det.toFixed(0)}% detected`;
+  return `<div class="hb ${g}" data-g="${g}"><span class="n">${NAME[k]}<small>${sub}</small></span><div class="t"><div class="f" style="width:${pct(v, 32)}">${v.toFixed(1)}%</div><i class="ref" style="left:${pct(base, 32)}"></i></div></div>`;
+}).join('');
+const READ = {none: [base, 'no scrubbing', 0], mask: [D.tpr.openpipe[1], 'OpenPipe Mask', 1], rew: [D.tpr.anonymizer_4b[1], 'Anonymizer 4B', 1], radar: [D.tpr.regen_new_better[1], 'PII-RADAR', 0]};
+const readout = document.getElementById('readout');
+function setMode(mode) {
+  renderCorpus(mode);
+  for (const r of hbars.children) r.classList.toggle('off', r.dataset.g !== mode && r.dataset.g !== 'none');
+  const [v, who, hot] = READ[mode];
+  readout.querySelector('b').textContent = v.toFixed(1) + '%';
+  readout.querySelector('span').textContent = mode === 'none' ? who : `${who} · ${(v / base).toFixed(1)}× no scrubbing`;
+  readout.classList.toggle('hot', !!hot);
+}
+radio('mode', setMode);
+const reveal = document.getElementById('reveal');
+const syncReveal = () => sheet.classList.toggle('reveal', reveal.checked);
+reveal.addEventListener('change', syncReveal);
+syncReveal(); setMode('mask');
+
+/* ---------- scatter helper ---------- */
+function scatter(box, o) {
+  const svg = box.querySelector('svg');
+  const W = svg.clientWidth || 560, H = Math.max(260, Math.min(380, W * 0.66));
+  const m = {l: 44, r: 10, t: 10, b: 40};
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
+  const f = v => o.log ? Math.log(v) : v;
+  const X = v => m.l + (f(v) - f(o.xd[0])) / (f(o.xd[1]) - f(o.xd[0])) * (W - m.l - m.r);
+  const Y = v => H - m.b - (f(v) - f(o.yd[0])) / (f(o.yd[1]) - f(o.yd[0])) * (H - m.t - m.b);
+  const XX = o.xlog === false ? (v => m.l + (v - o.xd[0]) / (o.xd[1] - o.xd[0]) * (W - m.l - m.r)) : X;
+  let s = '';
+  for (const v of o.xt) s += `<line class="gl" x1="${XX(v)}" x2="${XX(v)}" y1="${m.t}" y2="${H - m.b}"/><text x="${XX(v)}" y="${H - m.b + 17}" text-anchor="middle">${v}</text>`;
+  for (const v of o.yt) s += `<line class="gl" x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${m.l - 7}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  if (o.one) s += `<line class="one" x1="${m.l}" x2="${W - m.r}" y1="${Y(1)}" y2="${Y(1)}"/>`;
+  if (o.diag) s += `<line class="one" x1="${XX(o.xd[0])}" y1="${Y(o.yd[0])}" x2="${XX(o.xd[1])}" y2="${Y(o.yd[1])}"/><text x="${XX(o.xd[1]) - 4}" y="${Y(o.yd[1]) + 14}" text-anchor="end">y = x</text>`;
+  s += `<line class="ax" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/>`;
+  s += `<text class="al" x="${(m.l + W - m.r) / 2}" y="${H - 3}" text-anchor="middle">${o.xl}</text>`;
+  s += `<text class="al" transform="translate(11 ${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle">${o.yl}</text>`;
+  for (const p of o.pts) {
+    const y = Math.min(Math.max(p.y, o.yd[0]), o.yd[1]);
+    s += `<g class="pt" tabindex="0" role="img" aria-label="${esc(p.tip)}" data-tip="${esc(p.tip)}" transform="translate(${XX(p.x).toFixed(1)} ${Y(y).toFixed(1)})"><circle r="5.5" fill="var(${p.c})" stroke="var(--sheet)" stroke-width="1"/></g>`;
+  }
+  svg.innerHTML = s;
+}
+function bindTip(box) {
+  const svg = box.querySelector('svg'), tip = box.querySelector('.tip');
+  const show = e => {
+    const g = e.target.closest && e.target.closest('[data-tip]');
+    if (!g) { tip.classList.remove('on'); return; }
+    const b = box.getBoundingClientRect(), r = g.getBoundingClientRect();
+    tip.textContent = g.dataset.tip;
+    tip.style.left = Math.min(Math.max(r.left + r.width / 2 - b.left, 130), b.width - 130) + 'px';
+    tip.style.top = (r.top - b.top) + 'px'; tip.classList.add('on');
+  };
+  svg.addEventListener('pointerover', show); svg.addEventListener('focusin', show);
+  svg.addEventListener('pointerleave', () => tip.classList.remove('on')); svg.addEventListener('focusout', () => tip.classList.remove('on'));
+}
+
+/* ---------- A: gain vs detection ---------- */
+const cA = document.getElementById('cA'); bindTip(cA);
+let attA = 'mia'; const shown = new Set(TYPES.map(t => t[0]));
+const typesA = document.getElementById('typesA');
+typesA.innerHTML = TYPES.map(([k, n, c]) => `<button type="button" aria-pressed="true" data-k="${k}" style="--c:var(${c})"><i></i>${n}</button>`).join('');
+typesA.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); on ? shown.add(b.dataset.k) : shown.delete(b.dataset.k); drawA(); });
+function drawA() {
+  const log = attA === 'ext';
+  scatter(cA, {log, xlog: false, xd: [10, 100], yd: log ? [0.6, 16] : [0.9, 3.6], xt: [20, 40, 60, 80, 100], yt: log ? [0.7, 1, 2, 3, 5, 10, 15] : [1, 1.5, 2, 2.5, 3, 3.5], one: true,
+    xl: 'Detection rate (%)', yl: log ? 'Extractability gain' : 'MIA leakage gain',
+    pts: D[attA].filter(r => r[4] === 't' && shown.has(r[1])).map(([k, ty, det, g]) => ({x: det, y: g, c: TCOL[ty][2], tip: `${NAME[k]} · ${TCOL[ty][1]} · ${det}% detected · ${g.toFixed(2)}×`}))});
+}
+radio('attA', v => { attA = v; drawA(); });
+const obsA = new ResizeObserver(drawA); obsA.observe(cA.querySelector('svg'));
+
+/* ---------- B: scrubber vs random ---------- */
+const cB = document.getElementById('cB'); bindTip(cB);
+let attB = 'mia';
+function pairsFor(a) {
+  const r = Object.fromEntries(D[a].filter(x => x[4] === 'r').map(x => [x[0] + x[1], x[3]]));
+  return D[a].filter(x => x[4] === 't' && r[x[0] + x[1]] != null).map(x => [x, r[x[0] + x[1]]]);
+}
+function corr(ps) {
+  const n = ps.length, mx = ps.reduce((s, p) => s + p[0], 0) / n, my = ps.reduce((s, p) => s + p[1], 0) / n;
+  let sxy = 0, sxx = 0, syy = 0; for (const [x, y] of ps) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; syy += (y - my) ** 2; }
+  return sxy / Math.sqrt(sxx * syy);
+}
+function drawB() {
+  const log = attB === 'ext', ps = pairsFor(attB);
+  document.getElementById('rB').textContent = `Pearson r = ${corr(ps.map(([x, y]) => [x[3], y])).toFixed(2)}`;
+  const d = log ? [0.6, 16] : [0.9, 3.6], t = log ? [1, 2, 5, 10] : [1, 1.5, 2, 2.5, 3, 3.5];
+  scatter(cB, {log, xd: d, yd: d, xt: t, yt: t, diag: true, xl: "Scrubber's misses: gain", yl: 'Random misses: gain',
+    pts: ps.map(([x, y]) => ({x: x[3], y, c: TCOL[x[1]][2], tip: `${NAME[x[0]]} · ${TCOL[x[1]][1]} · ${x[3].toFixed(2)}× vs random ${y.toFixed(2)}×`}))});
+}
+radio('attB', v => { attB = v; drawB(); });
+const obsB = new ResizeObserver(drawB); obsB.observe(cB.querySelector('svg'));
+
+/* ---------- C: per type ---------- */
+const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+document.getElementById('pt').innerHTML = [['Membership', 'mia', 2.5], ['Extraction', 'ext', 9]].map(([h, a, max]) =>
+  `<div><h4>${h}</h4><div class="rows">${TYPES.map(([k, n]) => {
+    const v = mean(D[a].filter(r => r[4] === 't' && r[1] === k).map(r => r[3]));
+    const hot = v >= 1.5;
+    return `<div class="br${hot ? ' ink' : ''}"><span class="n">${n}</span><div class="t o"><div class="f" style="width:${pct(v, max)}"></div><b>${v.toFixed(1)}×</b><i class="ref" style="left:${pct(1, max)}"></i></div></div>`;
+  }).join('')}</div></div>`).join('');
+
+/* ---------- F: type accuracy ---------- */
+document.getElementById('ty').innerHTML = [['OpenPipe', 61.3], ['OPF', 67.6], ['Piiranha', 70.2], ['Presidio', 75.1]].map(([n, acc]) =>
+  `<div class="br ink"><span class="n">${n}</span><div class="t"><div class="f" style="width:${pct(100 - acc, 50)}">${(100 - acc).toFixed(1)}%</div></div></div>`).join('');
+
+/* ---------- D: rewriters dumbbell ---------- */
+function dumbbell(el, rows, lo, hi, ticks) {
+  const P = v => ((v - lo) / (hi - lo) * 100).toFixed(2);
+  const grid = `<div class="dgrid">${ticks.map(t => `<i class="${t === 1 ? 'one' : ''}" style="left:${P(t)}%"></i>`).join('')}</div>`;
+  el.innerHTML = rows.map(([n, sub, mv, rv]) => {
+    const a = Math.min(mv, rv), b = Math.max(mv, rv);
+    return `<div class="dr"><span class="n">${n}<small>${sub}</small></span><div class="dt" role="img" aria-label="${n}: masked ${mv}, rewritten ${rv}">${grid}` +
+      `<span class="ln" style="left:${P(a)}%;width:${(P(b) - P(a)).toFixed(2)}%"></span><span class="d r" style="left:${P(rv)}%"></span><span class="d m" style="left:${P(mv)}%"></span>` +
+      `<span class="lab" style="right:calc(${(100 - P(a)).toFixed(2)}% + 12px)">${a.toFixed(2)}</span><span class="lab" style="left:calc(${P(b)}% + 12px)">${b.toFixed(2)}</span></div></div>`;
+  }).join('');
+}
+dumbbell(document.getElementById('dbD'), [['OpenPipe', '79% detected', 2.08, 1.51], ['Privasis Cleaner 0.6B', '84% detected', 2.02, 2.03], ['Privasis Cleaner 4B', '71% detected', 1.90, 1.85], ['Anonymizer 4B', '92% detected', 2.43, 2.23]], 0.8, 2.8, [1, 1.5, 2, 2.5]);
+
+/* ---------- E: quality ---------- */
+const lw = v => ((Math.log10(v) + 2) / 4 * 100).toFixed(1);
+document.getElementById('quality').innerHTML = [['Privasis Cleaner 0.6B', 76, 23, 1, 69, ''], ['Privasis Cleaner 4B', 78, 22, 1, 74, ''], ['Anonymizer 4B', 51, 11, 38, 14, ''], ['OpenPipe', 38, 9, 53, 0.056, ''], ['PII-RADAR', 0, 8, 92, 0.071, 'us'], ['Ground truth', 0, 6, 94, 0.66, 'gtr']].map(([n, p, x, ok, t, c]) =>
+  `<div class="qr ${c}"><span class="n">${n}</span><div><div class="stack" role="img" aria-label="${n}: ${p}% placeholder, ${x}% invalid, ${ok}% valid"><i class="p" style="width:${p}%"></i><i class="x" style="width:${x}%"></i><i class="ok" style="width:${ok}%"></i></div><div class="qv">${p} / ${x} / <b>${ok}% valid</b></div></div>` +
+  `<div><div class="top10" role="img" aria-label="${n}: top 10 values take ${t}%"><i style="width:${lw(t)}%"></i></div><div class="qv">${t}%</div></div></div>`).join('');
+
+/* ---------- results ---------- */
+document.getElementById('orc').innerHTML = [['No scrubbing', 1.00, ''], ['PII-RADAR', 1.53, 'us'], ['Oracle replacements', 1.55, 'ink'], ['PII-RADAR, masked', 3.77, '']].map(([n, v, c]) =>
+  `<div class="br ${c}"><span class="n">${n}</span><div class="t"><div class="f" style="width:${pct(v, 4)}">${v.toFixed(2)}</div></div></div>`).join('');
+document.getElementById('abl').innerHTML = [['Valid replacements', [['No profile', 47, ''], ['Profile', 90, 'us']], '%', 100], ['Top-10 values\' share', [['No profile', 36, 'ink'], ['Profile', 0.062, 'us']], '%', 40]].map(([h, rows, u, max]) =>
+  `<div><h4>${h}</h4><div class="rows">${rows.map(([n, v, c]) => `<div class="br ${c}"><span class="n">${n}</span><div class="t"><div class="f${v / max < .1 ? ' out' : ''}" style="width:${v / max < .1 ? 'auto' : pct(v, max)}">${v}${u}</div></div></div>`).join('')}</div></div>`).join('');
+document.getElementById('fx').innerHTML = [['736 Granville St #1200, Vancouver, BC V6Z 1C3, Canada', 'Vancouver, Canada', 'document: “I live in San Francisco, USA”'], ['21/10/1961', '21st October 1961', 'document: “8th September 1946”'], ['03/22/1979', '22. března 1979', 'a Czech document']].map(([a, b, c]) =>
+  `<div class="fxr"><code>${esc(a)}</code><span aria-hidden="true">→</span><code class="o">${esc(b)}</code><small>${esc(c)}</small></div>`).join('');
+const RP = v => ((v - .6) / .4 * 100).toFixed(2);
+document.getElementById('rec').innerHTML = [['Nemotron-PII', .978, .930, 'Anonymizer 4B'], ['PII-Masking-300k', .947, .975, 'OPF'], ['Privasis-Zero hard', .696, .668, 'OPF'], ['Privasis-Zero vanilla', .660, .665, 'OPF'], ['REDACT', .829, .765, 'OPF'], ['SPY legal', .980, .962, 'Anonymizer 4B'], ['SPY medical', .976, .947, 'OPF'], ['Average', .936, .884, 'Anonymizer 4B']].map(([n, u, o, on]) => {
+  const a = Math.min(u, o), b = Math.max(u, o);
+  const pos = RP(b) > 62 ? `right:calc(${(100 - RP(a)).toFixed(2)}% + 10px)` : `left:calc(${RP(b)}% + 10px)`;
+  return `<div class="rr${n === 'Average' ? ' avg' : ''}"><span class="n">${n}</span><div class="rt" role="img" aria-label="${n}: PII-RADAR ${u}, ${on} ${o}"><span class="ln" style="left:${RP(a)}%;width:${(RP(b) - RP(a)).toFixed(2)}%"></span><i class="o" style="left:${RP(o)}%"></i><i class="u" style="left:${RP(u)}%"></i><span style="${pos}">${u.toFixed(3)} vs ${o.toFixed(3)}</span></div></div>`;
+}).join('') + `<div class="rr"><span></span><div class="mute" style="display:flex;justify-content:space-between;font-size:12.5px"><span>0.6</span><span>0.8</span><span>1.0</span></div></div>`;
+document.getElementById('speed').innerHTML = [['PII-RADAR', 28.25, 'us'], ['OpenPipe Rewrite', 9.79, ''], ['Anonymizer 4B', 6.28, ''], ['Privasis Cleaner 0.6B', 3.61, ''], ['Privasis Cleaner 4B', 2.70, '']].map(([n, v, c]) =>
+  `<div class="br ${c}"><span class="n">${n}</span><div class="t"><div class="f" style="width:${pct(v, 30)}">${v.toFixed(1)}</div></div></div>`).join('');
+
+/* ---------- method animation ---------- */
+const ROWS = [['Contact', .99], ['Ann Lee', .05, 'Anthony Coxorowsky', 1], ['using', .98], ['alee@gmail.com', .03, 'cox.a12@big.au', 2], ['or call at', .99], ['+21 375 324 0', .04, '+1 541 32542', 3]];
+const PROF = ['Anthony Coxorowsky', 'cox.a12@big.au', '+1 541 32542', '485-36-8530', '…'];
+const FR = ['Anthony', 'Anthony', '∅', '␣Cox', '␣Cox', '␣Cox', '∅', 'or', '∅', '∅', 'owsky', 'owsky', '∅', '∅', '∅', '∅', '∅', '∅', '∅', '∅'];
+const DUP = new Set([1, 4, 5, 11]);
+const RY = i => 46 + i * 60, RM = i => RY(i) + 22;
+const cells = s => Array.from({length: 5}, (_, j) => `<i style="--o:${(0.22 + ((s * 7 + j * 13) % 10) / 13).toFixed(2)}"></i>`).join('');
+const stage = document.getElementById('stage');
+{
+  let h = [['Synthetic profile', 20], ['Document tokens', 250], ['LLM', 452], ['h', 598], ['Copy gate p(copy)', 676], ['Output', 828]].map(([t, x]) => `<div class="a hd" style="left:${x}px">${t}</div>`).join('');
+  for (let k = 0; k < 8; k++) h += `<div class="a card${k === 6 ? ' pick' : ''}" style="left:${20 + (k % 4) * 51}px;top:${52 + Math.floor(k / 4) * 60}px;--i:${k}"><b></b><u></u></div>`;
+  h += `<div class="a pcap" style="left:20px">pool of 10.7M identities</div>`;
+  h += `<div class="a prof2" style="left:20px;top:196px;width:200px;height:194px"><div class="pt">Sampled profile</div>${PROF.map((l, k) => `<div class="pl${k < 3 ? ' use' : ''}">${l}</div>`).join('')}</div>`;
+  h += `<div class="a llm" style="left:452px;top:40px;width:128px;height:384px"><span>Qwen3-0.6B</span><em>bidirectional attention</em></div>`;
+  h += `<div class="a tau" style="left:${676 + 0.95 * 110}px;top:40px;height:352px"><span>τ = 0.95</span></div>`;
+  ROWS.forEach(([t, p, o, sp], i) => {
+    const c = o ? ' pii' : '';
+    h += `<div class="a tok${c}" style="left:250px;top:${RY(i)}px">${esc(t)}</div>`;
+    h += `<div class="a hid" style="left:598px;top:${RY(i) + 13}px;--i:${i}">${cells(i)}</div>`;
+    h += `<div class="a gt${c}" style="left:676px;top:${RY(i) + 15}px;--i:${i};--p:${p}"><i></i></div>`;
+    h += `<div class="a glab${c}" style="left:792px;top:${RY(i) + 14}px">${o ? 'PII' : 'copy'}</div>`;
+    h += `<div class="a out${c}" style="left:828px;top:${RY(i)}px;--i:${i}"><span class="cp">${o ? 'span ' + sp : esc(t)}</span>${o ? `<span class="val">${esc(o)}</span>` : ''}</div>`;
   });
+  let s = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="var(--ink)"/></marker><marker id="ahr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 8 4 0 8z" fill="var(--acc)"/></marker></defs>`;
+  s += `<line class="ar s1" x1="200" y1="166" x2="200" y2="192" marker-end="url(#ah)"/><path class="ar s2" d="M120 390 V410 H448" marker-end="url(#ah)"/>`;
+  let m = 0;
+  ROWS.forEach((_, i) => {
+    s += `<line class="ar s2" x1="422" y1="${RM(i)}" x2="448" y2="${RM(i)}" marker-end="url(#ah)"/><line class="ar s2" x1="582" y1="${RM(i)}" x2="595" y2="${RM(i)}" marker-end="url(#ah)"/><line class="ar s2" x1="656" y1="${RM(i)}" x2="673" y2="${RM(i)}" marker-end="url(#ah)"/>`;
+    [...ROWS.map((_, k) => RM(k)), 410].forEach(y0 => { s += `<line class="mesh" pathLength="1" style="--i:${m++}" x1="458" y1="${y0}" x2="574" y2="${RM(i)}"/>`; });
+  });
+  s += `<path class="fin" pathLength="1" d="M1050 524 H1072 V${RM(1)} H1064" marker-end="url(#ahr)"/>`;
+  const fr = FR.map((f, k) => `<div class="fr${DUP.has(k) ? ' dup' : ''}${f === '∅' ? ' blank' : ''}" style="--i:${k}"><div class="cl">${cells(k < 10 ? 11 : 17)}</div><span>${f}</span></div>`).join('');
+  h += `<div class="a lane" style="left:10px;top:452px;width:1060px;height:156px"><div class="lt">Span 1, “Ann Lee”: 2 tokens → 20 frames → CTC</div><div class="lrow"><div class="hb2"><div class="cl">${cells(11)}</div><span>Ann</span></div><div class="hb2"><div class="cl">${cells(17)}</div><span>␣Lee</span></div><div class="x10">×10</div><div class="frs">${fr}</div></div><div class="op" id="aop"></div><div class="res2">Anthony Coxorowsky</div></div>`;
+  stage.innerHTML = h + `<svg class="ov" width="1080" height="612" viewBox="0 0 1080 612">${s}</svg>`;
+}
+const STEPS = [
+  ['Input', 'A document with three PII.', 2200, ''],
+  ['Sample a profile', 'Draw one synthetic identity from a pool of 10.7M.', 3200, ''],
+  ['Encode', 'Profile + document, one forward pass, bidirectional attention.', 3400, ''],
+  ['Detect', 'A linear copy gate: p(copy) below τ means PII.', 2800, ''],
+  ['Copy and group', 'Copy non-PII tokens; group PII into spans.', 2400, ''],
+  ['Expand ×10', 'Stretch each span 10× so replacements can be longer.', 2800, ''],
+  ['Decode frames', 'One token per frame; ∅ is the blank ([PAD]).', 2800, ''],
+  ['Merge repeats', 'CTC merges repeated tokens…', 2400, ''],
+  ['Drop blanks', '…and drops blanks.', 2400, ''],
+  ['Replace', 'The profile’s value, in the document’s format.', 4600, 'Anthony ␣Cox or owsky → Anthony Coxorowsky']
+];
+{
+  const chips = document.getElementById('achips'), playBtn = document.getElementById('aplay');
+  const capT = document.getElementById('acapt'), capP = document.getElementById('acapp'), op = document.getElementById('aop');
+  chips.innerHTML = STEPS.map((s, k) => `<button type="button" data-k="${k}">${s[0]}</button>`).join('');
+  let cur = 0, playing = false, timer = 0, userPaused = false;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function go(n) {
+    cur = (n + STEPS.length) % STEPS.length;
+    for (let k = 0; k < STEPS.length; k++) stage.classList.toggle('on-' + k, k <= cur);
+    [...chips.children].forEach((b, k) => { b.classList.toggle('done', k < cur); b.classList.remove('run'); if (k === cur) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+    capT.textContent = STEPS[cur][0]; capP.textContent = STEPS[cur][1]; op.textContent = STEPS[cur][3];
+    if (playing) schedule();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    const b = chips.children[cur], d = STEPS[cur][2];
+    b.style.setProperty('--d', d + 'ms'); void b.offsetWidth; b.classList.add('run');
+    timer = setTimeout(() => go(cur + 1), d);
+  }
+  function setPlay(p) {
+    playing = p;
+    playBtn.querySelector('span').textContent = p ? 'Pause' : 'Play';
+    document.getElementById('aicon').setAttribute('d', p ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M4 2l10 6-10 6z');
+    if (p) schedule(); else { clearTimeout(timer); for (const b of chips.children) b.classList.remove('run'); }
+  }
+  playBtn.addEventListener('click', () => { userPaused = playing; if (!playing && cur === STEPS.length - 1) go(0); setPlay(!playing); });
+  document.getElementById('aprev').addEventListener('click', () => { userPaused = true; setPlay(false); go(cur - 1); });
+  document.getElementById('anext').addEventListener('click', () => { userPaused = true; setPlay(false); go(cur + 1); });
+  chips.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; userPaused = true; setPlay(false); go(+b.dataset.k); });
+  const sizer = document.getElementById('asizer'), inner = document.getElementById('ainner');
+  const fit = () => { const sc = Math.max(.6, Math.min(1, sizer.clientWidth / 1080)); stage.style.transform = `scale(${sc})`; inner.style.width = 1080 * sc + 'px'; inner.style.height = 612 * sc + 'px'; };
+  const fitObs = new ResizeObserver(fit); fitObs.observe(sizer);
+  go(0);
+  const seen = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting && !userPaused && !reduce) { if (!playing) setPlay(true); } else if (!e.isIntersecting && playing) setPlay(false); } }, {threshold: .35});
+  seen.observe(sizer);
+}
+
+/* ---------- copy ---------- */
+const cb = document.getElementById('copy');
+cb.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(document.getElementById('bibtext').textContent); cb.textContent = 'Copied'; }
+  catch (e) { cb.textContent = 'Select and copy'; }
+  setTimeout(() => { cb.textContent = 'Copy'; }, 1800);
+});
 }
 </script>
 </body>

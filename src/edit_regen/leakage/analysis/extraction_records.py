@@ -6,7 +6,7 @@ read) and writes ``<output-dir>/<model_dir>.parquet``, every checkpoint epoch of
 model in one file. ``src.edit_regen.visualization.extraction`` reads these files.
 
 A model directory is named ``<arch>_<dataset>_[only_]<scrubber>[_ref_<n>][_ep<m>]``
-(``olmo_nemotron_openpipe_ref_0``, ``olmo_nemotron_only_random_presidio_ref_0_ep20``);
+(``olmo_long_stories_openpipe_ref_0``, ``olmo_long_stories_only_random_presidio_ref_0_ep20``);
 a file ``<dataset>_<prompt_source>[_<split>]_extract_t<tokens>[_ep<n>][_<decoding>][_<cut>].json``,
 where ``prompt_source`` is the text the prefixes were cut from (``scenario0`` = the
 original documents, a scrubber = that scrubber's output) and ``_ep<n>`` the checkpoint.
@@ -24,7 +24,7 @@ prompt_cut, split, prompt_source, user_id, pii_type, pii, generation, prefix_len
 pii_in_prefix_source, prefix_anchor, exact_match, normalized_extraction,
 emits_placeholder, emits_mask_fragment, pii_in_training.
 
-    python -m src.edit_regen.leakage.analysis.extraction_records --method nemotron --prompt-cut tokalign
+    python -m src.edit_regen.leakage.analysis.extraction_records --method long_stories --prompt-cut tokalign
 """
 
 from __future__ import annotations
@@ -39,8 +39,11 @@ import pandas as pd
 
 from ..paths import EXTRACTION_ROOT, RESULTS_ROOT
 
+# Corpus names that contain an underscore; any other dataset is one underscore-free token.
+MULTIWORD_DATASETS = ("long_stories",)
+DATASET_RE = "|".join((*MULTIWORD_DATASETS, "[^_]+"))
 MODEL_DIR_RE = re.compile(
-    r"^(?P<architecture>[^_]+)_(?P<dataset>[^_]+)_(?P<scrubber>.+?)(?:_ref_?(?P<reference_idx>\d+))?"
+    rf"^(?P<architecture>[^_]+)_(?P<dataset>{DATASET_RE})_(?P<scrubber>.+?)(?:_ref_?(?P<reference_idx>\d+))?"
     r"(?:_ep(?P<train_epochs>\d+))?$"
 )
 # Cluster-side scrubber ids that differ from the names the rest of the pipeline uses.
@@ -57,7 +60,7 @@ PROMPT_CUTS = ("tokalign",)
 DEFAULT_PROMPT_CUT = "char"
 MEMBERS, NON_MEMBERS = "members", "non_members"
 FILE_NAME_RE = re.compile(
-    rf"^(?P<dataset>[^_]+)_(?P<prompt_source>.+?)(?:_(?P<split>{MEMBERS}|{NON_MEMBERS}))?_extract_t(?P<tokens>\d+)"
+    rf"^(?P<dataset>{DATASET_RE})_(?P<prompt_source>.+?)(?:_(?P<split>{MEMBERS}|{NON_MEMBERS}))?_extract_t(?P<tokens>\d+)"
     rf"(?:_ep(?P<epoch>\d+))?(?:_(?P<decoding>{'|'.join(DECODINGS)}))?(?:_(?P<prompt_cut>{'|'.join(PROMPT_CUTS)}))?"
     r"(?:_ref_?\d+)?\.json$"
 )
@@ -201,7 +204,7 @@ def load_run(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--method", required=True, help="Run directory under --base-dir, e.g. nemotron.")
+    parser.add_argument("--method", required=True, help="Run directory under --base-dir, e.g. long_stories.")
     parser.add_argument("--base-dir", type=Path, default=EXTRACTION_ROOT)
     parser.add_argument("--output-root", type=Path, default=RESULTS_ROOT)
     parser.add_argument("--models", nargs="+", default=None, help="Model directories to score (default: all).")

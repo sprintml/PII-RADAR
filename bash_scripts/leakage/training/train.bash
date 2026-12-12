@@ -6,9 +6,9 @@
 #
 #   bash bash_scripts/leakage/training/train.bash <method> <config> <reference_idx> [finetune args...]
 #
-#   bash bash_scripts/leakage/training/train.bash nemotron_short olmo_nemotron_presidio 0
+#   bash bash_scripts/leakage/training/train.bash long_stories_short olmo_long_stories_presidio 0
 #   EPOCHS=20 SAVE_EPOCHS=10,15 bash bash_scripts/leakage/training/train.bash \
-#       nemotron_short olmo_nemotron_presidio 0
+#       long_stories_short olmo_long_stories_presidio 0
 #
 # <config> is given without the trailing "_ref" (as the source's train_ref.bash).
 # Extra arguments go to src.edit_regen.leakage.training.finetune after the
@@ -22,7 +22,7 @@
 #   OUTP_DIR           output directory (default: see common.bash)
 #   TORCHRUN_BIN, PYTHON_BIN, TRAIN_GPUS_PER_NODE
 #
-# Run on a GPU node: under Slurm through bash_scripts/{cispa,sprint}_run.bash,
+# Run on a GPU node: under Slurm through bash_scripts/slurm_run.bash,
 # which start one launcher per node (see submit.bash for array jobs).
 
 set -euo pipefail

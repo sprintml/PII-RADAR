@@ -9,7 +9,7 @@
 # string and the SmolLM tokenizer fingerprint are both checked at load.
 #
 # Build the cache with:
-#   bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+#   bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 #
 # `--key-order schema` builds the ablation -- the same corpus in schema order --
 # into its own output directory.
@@ -18,25 +18,25 @@ profile_lm_ours_train:
   _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/profiles
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 
 profile_lm_ours_validation:
   _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/profiles
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 
 profile_lm_mockaroo_train:
   _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/mockaroo_profiles
   split: train
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 
 profile_lm_mockaroo_validation:
   _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/mockaroo_profiles
   split: validation
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 
 # 2,048 rows from each subset for a wiring check (`data/profile_lm=ten_m_smoke`).
 # A sample count is part of what a task is, so it sits here rather than on the
@@ -47,11 +47,11 @@ profile_lm_ours_train_smoke:
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/profiles
   split: train
   num_samples: 2048
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 
 profile_lm_mockaroo_train_smoke:
   _target_: src.edit_regen.data.profiles.lm.CachedProfileLMDataset
   cache_path: data/profile_lm/10M_profiles_smollm_135m_v1/mockaroo_profiles
   split: train
   num_samples: 2048
-  precompute_command: bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+  precompute_command: bash bash_scripts/cache/precompute_profile_lm.bash --workers 64

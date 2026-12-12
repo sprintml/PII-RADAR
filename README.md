@@ -19,36 +19,33 @@ The package has two main entry points:
 torchrun --standalone --nproc_per_node=1 --module src.edit_regen.finetune \
   preset=regen/text_profile_ctc
 
-# The same on CISPA Slurm, with Hydra overrides after the training script.
-sbatch bash_scripts/cispa_run.bash bash_scripts/train.bash preset=regen/text_profile_ctc \
+# The same under Slurm (one torchrun launcher per node, one worker per visible
+# GPU), with Hydra overrides after the training script.
+sbatch --gres=gpu:4 bash_scripts/slurm_run.bash bash_scripts/train.bash \
+  preset=regen/text_profile_ctc \
   +trainer.max_steps=1000 experiment_name=regen_text_profile_ctc_1k
-
-# Run the same entry point on JURECA (the first argument is the repo script).
-sbatch bash_scripts/jureca_run.bash bash_scripts/train.bash preset=regen/text_profile_ctc
-
-# JURECA keeps W&B files under ./wandb for login-node synchronization.
 
 # Train ReGen: one upsampled pass, joint copy/edit gate and PAD-blank CTC
 # replacement, the target profile as text before the document, so a replacement
 # may be up to 10x its span's token length. The template cache draws its
 # profiles from the 10M pool, whose cache is built once.
-bash bash_scripts/regen/precompute_10m_profiles.bash --workers 64
-bash bash_scripts/regen/precompute_template_profiles.bash --workers 64
+bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
 bash bash_scripts/train.bash preset=regen/text_profile_ctc
 
 # The same recipe over all 30 OpenPII languages.
-bash bash_scripts/regen/precompute_template_profiles.bash --workers 128 --language all
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 
 # Train the autoregressive profile baseline: SmolLM-135M fine-tuned from its
 # published weights on the 10.67M-profile pool, one profile per row, each
 # profile's key order drawn independently at cache build time. One
 # compute-optimal epoch (2.50B tokens against 134.5M parameters).
-bash bash_scripts/regen/precompute_profile_lm.bash --workers 64
+bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
 bash bash_scripts/train.bash preset=profile_lm/smollm_135m
 
 # Sample 100k profiles and keep the corpus, sharded over every allocated GPU.
-sbatch bash_scripts/cispa_run.bash bash_scripts/profile_lm_generate_multigpu.bash \
+sbatch bash_scripts/slurm_run.bash bash_scripts/eval/profile_lm_generate.bash \
   preset=profile_lm/smollm_135m \
   evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
   evaluation.profile_lm.num_samples=100000 \
@@ -59,7 +56,7 @@ python -m src.edit_regen.evaluation.profile_lm merge \
 # Score a ReGen checkpoint's PII detection: the fixed-threshold sweep over the
 # transfer benchmarks (one task per allocated GPU under Slurm), and the
 # threshold grid on AI4Privacy English validation.
-sbatch bash_scripts/cispa_run.bash bash_scripts/regen_detection_multigpu.bash \
+sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash \
   experiment_name=<run>
 python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
   evaluation.phase=gate \
@@ -112,7 +109,7 @@ hf upload SprintML/ReGen hub/ReGen . --exclude 'model.safetensors' --exclude '__
 
 `src/edit_regen/hub/releases.py` is that list: each revision names the training run, the pool cache
 it samples from and the model card it ships. Registering a run is how it becomes exportable *and*
-benchmarkable -- `bash_scripts/regen_detection_multigpu.bash revision=<name>` expands the row into
+benchmarkable -- `bash_scripts/eval/regen_detection.bash revision=<name>` expands the row into
 the evaluator's `experiment_name=`, `preset=` and `evaluation.target_ckpt_path=`, so two ReGen
 versions are compared by name rather than by retyped paths. A row ships ReGen's model card unless it
 names its own, since an export is a build under evaluation until it is published.

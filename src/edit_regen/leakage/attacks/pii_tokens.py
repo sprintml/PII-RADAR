@@ -233,11 +233,11 @@ def pii_text_collator(tokenizer):
 def split_credit_card(dataset_name: str) -> bool:
     """Whether card numbers are searched in ``dddd dddd dddd dddd`` groups.
 
-    The Long Stories templates (``nemotron*``, and the privasis/benchmark
+    The Long Stories templates (``long_stories*``, and the privasis/benchmark
     families sharing them) render the number as one unbroken digit run.
     """
     return not any(
-        family in dataset_name for family in ("privasis", "nemotron", "benchmark_stories")
+        family in dataset_name for family in ("privasis", "long_stories", "benchmark_stories")
     )
 
 

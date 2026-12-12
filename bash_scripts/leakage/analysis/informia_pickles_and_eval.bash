@@ -7,15 +7,15 @@
 #   sbatch [--dependency=afterok:<informia job>] \
 #       bash_scripts/leakage/analysis/informia_pickles_and_eval.bash <method> [evaluate_mia args ...]
 #
-#   e.g. nemotron_short, nemotron_short_random, gemma_nemotron, olmo7b_nemotron, olmo_nemotron_dclm
+#   e.g. long_stories_short, long_stories_short_random, gemma_long_stories, olmo7b_long_stories, olmo_long_stories_dclm
 #
 # Reads outputs/leakage/informia/<method>/<model>_ref_<i>/<dataset>.csv and
 # writes under outputs/leakage/results/<method>/:
 #   reference_pii_losses/<model>/<dataset>.pkl
 #   reference_pii_losses/privasis_informia_4refs_raw.csv                      (treatments)
-#   reference_pii_losses/privasis_informia_4refs_nemotron_scenario0_fn_raw.csv (unscrubbed transfer)
+#   reference_pii_losses/privasis_informia_4refs_long_stories_scenario0_fn_raw.csv (unscrubbed transfer)
 #   detection_rates.yaml
-# The transfer CSV needs the unscrubbed run's (olmo_nemotron_scenario0_ref_<i>) CSVs
+# The transfer CSV needs the unscrubbed run's (olmo_long_stories_scenario0_ref_<i>) CSVs
 # under the same <method>. Run from the repository root, or submit from it.
 # PYTHON overrides the interpreter (default: .venv/bin/python, else python).
 # Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.

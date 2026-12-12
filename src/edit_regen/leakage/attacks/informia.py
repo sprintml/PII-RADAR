@@ -27,9 +27,9 @@ multimodal_memorization's ``out/onion/informia``):
     INFORMIA_ROOT/<method>/<config>_ref_<i>/<dataset>.csv
 
     python -m src.edit_regen.leakage.attacks.informia \\
-        --method nemotron_short --model_name olmo_nemotron_presidio_ref \\
-        --dataset_names nemotron_presidio_members,nemotron_presidio_non_members \\
-        --ckpt_paths outputs/leakage/models/nemotron_short/olmo_nemotron_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
+        --method long_stories_short --model_name olmo_long_stories_presidio_ref \\
+        --dataset_names long_stories_presidio_members,long_stories_presidio_non_members \\
+        --ckpt_paths outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
         --users_source <profiles.json>
 
 Ported from ``src/onion_scrub/informia_inference.py``; ``reference_indices``
@@ -449,7 +449,7 @@ def merge_shards(csv_path: str | Path, num_shards: int) -> None:
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PII-level InfoRMIA on paired reference models.")
     parser.add_argument("--method", required=True, help="Model config file: config/leakage/models/<method>.yaml")
-    parser.add_argument("--model_name", required=True, help="Config entry, e.g. olmo_nemotron_presidio_ref")
+    parser.add_argument("--model_name", required=True, help="Config entry, e.g. olmo_long_stories_presidio_ref")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--dataset_names", required=True, help="Comma-separated registered dataset names")
     parser.add_argument(

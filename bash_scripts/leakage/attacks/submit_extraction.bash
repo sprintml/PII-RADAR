@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Submit greedy extraction for every treatment of a manifest as one Slurm array
 # job, one checkpoint per task (extraction_array.bash), through
-# bash_scripts/cispa_run.bash (container) or bash_scripts/sprint_run.bash.
+# bash_scripts/slurm_run.bash.
 # Checkpoints whose output exists are left out.
 #
 #   bash bash_scripts/leakage/attacks/submit_extraction.bash [--dry-run] <manifest>
@@ -13,7 +13,7 @@
 #   EPOCHS=10 CKPT_EPOCHS="5 7 10" bash bash_scripts/leakage/attacks/submit_extraction.bash \
 #       bash_scripts/leakage/training/manifests/olmo7b.txt
 # Then link the control into each method without a scenario0 entry of its own:
-#   bash bash_scripts/leakage/attacks/link_control.bash extraction nemotron_short nemotron_short_random
+#   bash bash_scripts/leakage/attacks/link_control.bash extraction long_stories_short long_stories_short_random
 #
 # Manifest: "<method> <config without _ref> [<dataset stem>]" per line (# comments
 # allowed); the training manifests serve as they are.
@@ -21,8 +21,8 @@
 # Environment (defaults in brackets): REFS [0]   EPOCHS [20]: the run's trained
 # epochs, i.e. outputs/leakage/models/<method>/<config>_ref_<i>_ep<EPOCHS>/
 # CKPT_EPOCHS [$EPOCHS]: the checkpoints to attack (epoch_<k>/ for k < EPOCHS)
-# MAX_NEW_TOKENS [32]   CLUSTER [cispa] | sprint   PARTITION   GPUS [1]   CPUS [8]
-# MEM [32G, sprint]   TIME [1-00:00:00]   MAX_PARALLEL [8]   DEPENDENCY   USERS_SOURCE
+# MAX_NEW_TOKENS [32]   PARTITION [the cluster's default]   GPUS [1]   CPUS [8]
+# MEM [32G]   TIME [1-00:00:00]   MAX_PARALLEL [8]   DEPENDENCY   USERS_SOURCE
 
 set -euo pipefail
 

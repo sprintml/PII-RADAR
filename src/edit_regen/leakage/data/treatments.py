@@ -1,7 +1,7 @@
 """The Long Stories (Short) treatments of the paper and how each split is built.
 
 A treatment ``<t>`` lives in ``SPLITS_ROOT/<t>/`` and is registered as the dataset
-strategy ``nemotron_<t>`` (``nemotron`` is the source repo's name for the corpus).
+strategy ``long_stories_<t>`` (the source repo called the corpus ``nemotron``; its paths below keep that name).
 Kinds:
 
 ``original``  scenario0, the control: unscrubbed stories, seed-123 story-ID split.
@@ -23,9 +23,9 @@ from typing import Literal
 
 from ..paths import PROFILES_PATH, SCRUBBED_ROOT
 
-CORPUS = "nemotron"
+CORPUS = "long_stories"
 # Unscrubbed stories: [{"user_id", "template", "text"}] (source: nemotron/rewritten/nemotron_english.json).
-SOURCE_STORIES = SCRUBBED_ROOT / "nemotron_english.json"
+SOURCE_STORIES = SCRUBBED_ROOT / "long_stories_english.json"
 # Story profiles, {user_id: profile}: paths.PROFILES_PATH (source: /storage4/scronion/profiles/nemotron.json).
 SPLIT_SEED = 123
 FLOOR_DOCS_PER_HALF = 100
@@ -55,7 +55,7 @@ class Treatment:
 
 
 def _scrubbed(name: str, paper: str, *, floor: bool = True, group: str = "paper", source: str | None = None):
-    return Treatment(name, "scrubbed", paper, source=source or f"nemotron_english.{name}.jsonl", floor=floor, group=group)
+    return Treatment(name, "scrubbed", paper, source=source or f"long_stories_english.{name}.jsonl", floor=floor, group=group)
 
 
 _RANDOMIZED = (
@@ -83,7 +83,7 @@ _C8 = {
 TREATMENTS: tuple[Treatment, ...] = (
     Treatment("scenario0", "original", "control (no scrubbing), every figure", source=SOURCE_STORIES.name),
     # Masking scrubbers (Fig. 2, Fig. 6).
-    _scrubbed("presidio", "Presidio (score threshold 0.7)", source="nemotron_english.presidio_t07.jsonl"),
+    _scrubbed("presidio", "Presidio (score threshold 0.7)", source="long_stories_english.presidio_t07.jsonl"),
     # The source split was built without the floor; kept so.
     _scrubbed("piiranha", "Piiranha", floor=False),
     _scrubbed("privacy_filter", "OPF"),

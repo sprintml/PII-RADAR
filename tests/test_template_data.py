@@ -816,7 +816,7 @@ def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):
     command.main()
     assert recorded["cache_path"].endswith("openpii_privasis_multilingual_v7_x4")
     assert recorded["build_command"] == (
-        "bash bash_scripts/regen/precompute_template_profiles.bash "
+        "bash bash_scripts/cache/precompute_template_profiles.bash "
         "--workers 8 --language all --renders-per-document 4"
     )
 

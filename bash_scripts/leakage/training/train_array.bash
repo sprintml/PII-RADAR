@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Body of one Slurm array task: train the manifest line selected by the array
 # index with train.bash. submit.bash writes the manifest and submits this
-# through bash_scripts/{cispa,sprint}_run.bash.
+# through bash_scripts/slurm_run.bash.
 #
 #   bash bash_scripts/leakage/training/train_array.bash <task manifest> [finetune args...]
 #

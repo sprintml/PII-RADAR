@@ -25,6 +25,7 @@ from .data import (
     TREATMENT,
     DataError,
     LiveFiles,
+    corpus,
     select,
     strategy,
     with_detection,
@@ -52,6 +53,8 @@ def _records(raw):
     for flag in (SURVIVOR, VERBATIM):
         frame[flag] = frame[flag].astype(bool)
     frame["epoch"] = pd.to_numeric(frame.epoch, errors="raise").astype(int)
+    # Data written before the rename names the corpus by its legacy name.
+    frame["dataset"] = frame.dataset.map(corpus)
     if frame.scrubber.nunique() != 1:
         raise DataError(f"One run per file; {sorted(frame.scrubber.unique())} share this one")
     # The same fold the MIA reader applies, so one treatment keeps one name across both;

@@ -2,16 +2,16 @@
 
 # Run the fixed-threshold detection benchmarks, one task per allocated GPU.
 #
-#   sbatch --nodes=2 bash_scripts/jureca_run.bash \
-#       bash_scripts/regen_detection_multigpu.bash \
+#   sbatch --nodes=2 bash_scripts/slurm_run.bash \
+#       bash_scripts/eval/regen_detection.bash \
 #       experiment_name=regen_ignore \
 #       evaluation.output_dir=evaluation_outputs/regen_ignore_detection \
 #       evaluation.dataloader_num_workers=8
 #
-#   bash bash_scripts/regen_detection_multigpu.bash experiment_name=regen_ignore \
+#   bash bash_scripts/eval/regen_detection.bash experiment_name=regen_ignore \
 #       evaluation.output_dir=evaluation_outputs/regen_ignore_detection  # one node
 #
-#   bash bash_scripts/regen_detection_multigpu.bash revision=lora_rank64 \
+#   bash bash_scripts/eval/regen_detection.bash revision=lora_rank64 \
 #       evaluation.output_dir=evaluation_outputs/regen_lora_detection   # a registered build
 #
 # Naming experiment_name= is enough, and revision=<name> is enough for a build
@@ -32,12 +32,12 @@
 # benchmarked is the model the run ended at. Pass preset= and/or
 # evaluation.target_ckpt_path= directly to use exactly what you name.
 #
-# Like profile_lm_generate_multigpu.bash, it takes the launcher's place: no
+# Like profile_lm_generate.bash, it takes the launcher's place: no
 # torchrun, no collectives, one independent process per GPU. It shards over *tasks* rather than over one
 # task's rows, because each benchmark is a separate frozen document.
 #
 # Slots are numbered across the whole allocation and take tasks round-robin, so
-# any node/GPU count works: 8 slots (2 JURECA nodes) run one task each, 4 slots
+# any node/GPU count works: 8 slots (2 four-GPU nodes) run one task each, 4 slots
 # run two each, and a larger allocation simply leaves the surplus slots idle.
 # The list is ordered longest-first so a slot that draws two tasks pairs a heavy
 # benchmark with a light one.
@@ -49,7 +49,7 @@
 set -euo pipefail
 
 SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
-REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)
+REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)
 cd "$REPOSITORY_ROOT"
 
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-false}

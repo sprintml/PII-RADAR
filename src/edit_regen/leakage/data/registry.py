@@ -3,11 +3,11 @@
 Replaces the source's ``src.moka.dataset.datasets`` (a dict filled from
 ``config/datasets/*.yaml`` at import time). Each YAML file maps task names to
 ``{_target_: <dotted class path>, **kwargs}``; per treatment ``<t>`` the tasks are
-``nemotron_<t>_members``, ``nemotron_<t>_non_members`` and ``nemotron_<t>_ref``.
+``long_stories_<t>_members``, ``long_stories_<t>_non_members`` and ``long_stories_<t>_ref``.
 
     from src.edit_regen.leakage.data.registry import datasets, instantiate_dataset
-    config = datasets["nemotron_scenario0_ref"]          # plain dict, a fresh copy
-    dataset = instantiate_dataset("nemotron_scenario0_ref", args=data_args, tokenizer=tok)
+    config = datasets["long_stories_scenario0_ref"]          # plain dict, a fresh copy
+    dataset = instantiate_dataset("long_stories_scenario0_ref", args=data_args, tokenizer=tok)
 """
 
 from __future__ import annotations
