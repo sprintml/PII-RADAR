@@ -10,7 +10,7 @@ python -m src.edit_regen.visualization                                  # every 
 python -m src.edit_regen.visualization --visual missed_tpr --watch      # one figure, rerendered on save
 python -m src.edit_regen.visualization --visual informia_ours_gain      # one panel on its own -> outputs/plots/paper/panels/
 python -m src.edit_regen.visualization --list-visuals                   # the figures, then every panel
-python -m pytest -q tests/test_visualization.py
+python -m pytest -q tests/visualization
 ```
 
 `--visual` takes several names, figures or panels. `--watch` keeps the data warm

@@ -13,7 +13,7 @@ uv sync --extra iclr-eval
 python -m src.edit_regen.iclr_eval.cli masking --input <masking.jsonl> --output out/masking --sweep
 python -m src.edit_regen.iclr_eval.cli shape --input <shape.jsonl> --output out/shape
 python -m src.edit_regen.iclr_eval.cli extraction --input <extraction.jsonl> --output out/extraction
-uv run pytest tests/test_iclr_eval.py
+uv run pytest tests/iclr_eval
 ```
 
 Run from the repository root so `src` is importable. Use a new output directory
@@ -22,6 +22,11 @@ SHA-256 and completed reports. PyICU provides the word tokenization; building it
 may require the system's ICU development headers and a C++ compiler. The runtime
 dependencies are the `iclr-eval` extra in `pyproject.toml` (plus the core `numpy`
 and `pyarrow`). No network requests are made during evaluation.
+
+The tests in `tests/iclr_eval` skip where the extra is not installed. The masking
+metrics (and the CLI tests that run them) additionally need the exact runtime
+`selection_tokens` pins, PyICU 2.16.2 built against ICU 73.1, and skip with that
+reason otherwise; the shape, extraction and generic-token tests do not need ICU.
 
 Upstream's README pointed at `examples/{masking,shape,extraction}.jsonl`, but its
 `examples/` directory was empty, so none were ported; the tests that need them

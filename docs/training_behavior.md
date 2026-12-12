@@ -76,7 +76,7 @@ decoder tokenization with offsets, character-span-to-token alignment, copy/edit
 label construction and profile encoding. A dataset supplies only `add_samples`
 and `_resolve_record`. The detection phases record provenance with a `hasattr`
 loop over a fixed field list, so an attribute the base class declares appears
-in every corpus's metrics JSON; `tests/test_external_pii_dataset.py` pins that
+in every corpus's metrics JSON; `tests/data/external/test_external_pii.py` pins that
 `source_record_count` stays per corpus.
 
 ## Attention backend

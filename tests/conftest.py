@@ -1,27 +1,33 @@
-"""Fixtures shared by the external evaluation-corpus tests."""
+"""Fixtures shared by the whole suite; area-specific ones live in each subpackage's conftest."""
 
 import pytest
+import transformers.training_args
+from transformers import AutoTokenizer
 
-from src.edit_regen.data import external_pii
-from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
-
-# One conditioning profile in the shape `_conditioning_profiles` renders them,
-# so the external corpora can be conditioned without reading the pinned cohort
-# or a tokenizer. Every field is stated, so it satisfies any record.
-FIXTURE_PROFILE = {
-    "source_id": "profiles:fixture-1",
-    # Closed by EOS (id 2 in the test tokenizers), as a rendered profile is.
-    "input_ids": [7, 8, 2],
-    "stated": frozenset(range(len(TEN_M_PROFILE_SCHEMA.keys))),
-}
+from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+from src.edit_regen.models.regen import RegenTokenizer
+from tests.support.markers import skip_without_qwen_tokenizer
 
 
 @pytest.fixture
-def fixture_conditioning_profile(monkeypatch):
-    """Condition every record on one already-rendered profile."""
-    monkeypatch.setattr(
-        external_pii.ExternalPIIEvalDataset,
-        "_conditioning_profiles",
-        lambda self: [dict(FIXTURE_PROFILE)],
-    )
-    return FIXTURE_PROFILE
+def bf16_capable(monkeypatch):
+    """Let `TrainingArguments(bf16=True)` validate on a host without an Ampere GPU.
+
+    Config tests check what a preset composes to, not the hardware it runs on;
+    the presets train in bf16, which transformers refuses to even construct on CPU.
+    """
+    monkeypatch.setattr(transformers.training_args, "is_torch_bf16_gpu_available", lambda: True)
+
+
+@pytest.fixture(scope="session")
+def qwen_tokenizer():
+    """The pinned stock Qwen tokenizer, from the local Hugging Face cache only."""
+    skip_without_qwen_tokenizer()
+    return AutoTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)
+
+
+@pytest.fixture(scope="session")
+def qwen_regen_tokenizer():
+    """The pinned Qwen tokenizer as ReGen loads it, from the local Hugging Face cache only."""
+    skip_without_qwen_tokenizer()
+    return RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)

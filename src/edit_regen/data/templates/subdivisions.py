@@ -19,7 +19,7 @@ Two shortenings live here and they are deliberately different:
 
 A state that neither reaches is written in full, always. The keys are the
 pool's own spellings so that a coverage test can compare the table against the
-column directly (``tests/test_template_data.py``); they are matched
+column directly (``tests/data/templates/test_subdivisions.py``); they are matched
 accent-folded and case-folded, so a re-export that drops the diacritics from
 ``Île-de-France`` or writes ``Sao Paulo`` for ``São Paulo`` still matches.
 """
