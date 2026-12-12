@@ -33,8 +33,8 @@ outputs/leakage/
 The inputs copied in from elsewhere stay under `data/leakage/` (`paths.INPUT_ROOT`): the scrubber
 outputs (`long_stories_short/scrubbed/`), the story profiles (`long_stories_short/profiles.json`) and
 DCLM (`dclm.jsonl`). They are inputs the pipeline reads but does not produce, so they are kept apart
-from its outputs. Slurm logs follow the repository's `logs/<topic>/` convention: `logs/leakage/`
-(the submit scripts create it; `mkdir -p logs/leakage` before `sbatch`-ing a script directly).
+from its outputs. Slurm logs follow the repository's `outputs/logs/<topic>/` convention: `outputs/logs/leakage/`
+(the submit scripts create it; `mkdir -p outputs/logs/leakage` before `sbatch`-ing a script directly).
 
 ## Running it
 
@@ -77,17 +77,17 @@ Extraction gain: Dirichlet (Jeffreys) intervals, plus the "one hit flipped" rang
 
 ## Feeding the paper figures
 
-`src/edit_regen/visualization` reads `plot_data/` (untracked). Its links for this pipeline's runs point,
+`src/edit_regen/visualization` reads `outputs/plot_data/` (untracked). Its links for this pipeline's runs point,
 relatively, into `outputs/leakage/results/`:
 
 | Link | Target | Files the figures read |
 |---|---|---|
-| `plot_data/informia/{long_stories_short,long_stories_short_random,gemma_long_stories,olmo7b_long_stories,olmo_long_stories_dclm}` | `../../outputs/leakage/results/<same name>` | `reference_pii_losses/privasis_informia_4refs_raw.csv` and the transfer CSV beside it, `privasis_informia_4refs_long_stories_scenario0_fn_raw.csv` |
-| `plot_data/extraction/long_stories` | `../../outputs/leakage/results/long_stories/extraction` | the 20 `olmo_long_stories_only_*_ref_0_ep20.parquet` named in `config/visualization/panels/extraction.yaml` |
+| `outputs/plot_data/informia/{long_stories_short,long_stories_short_random,gemma_long_stories,olmo7b_long_stories,olmo_long_stories_dclm}` | `../../leakage/results/<same name>` | `reference_pii_losses/privasis_informia_4refs_raw.csv` and the transfer CSV beside it, `privasis_informia_4refs_long_stories_scenario0_fn_raw.csv` |
+| `outputs/plot_data/extraction/long_stories` | `../../leakage/results/long_stories/extraction` | the 20 `olmo_long_stories_only_*_ref_0_ep20.parquet` named in `config/visualization/panels/extraction.yaml` |
 
 ```bash
-ln -sfn ../../outputs/leakage/results/long_stories_short plot_data/informia/long_stories_short   # likewise the other four
-ln -sfn ../../outputs/leakage/results/long_stories/extraction plot_data/extraction/long_stories
+ln -sfn ../../leakage/results/long_stories_short outputs/plot_data/informia/long_stories_short   # likewise the other four
+ln -sfn ../../leakage/results/long_stories/extraction outputs/plot_data/extraction/long_stories
 ```
 
 Those files are copies of the paper's results, in the layout stage 4 writes, so rerunning stage 4
@@ -96,7 +96,7 @@ under the same `<method>` replaces them in place. The InfoRMIA CSVs come from
 parquets from pii_masker's `/storage4/scronion/data/eval/extraction/nemotron/`. The parquets keep
 pii_masker's `olmo_long_stories_only_*` names under the method `long_stories`. An extraction run of this
 pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`long_stories_short`
-for the manifests above), so drawing it means relinking `plot_data/extraction/long_stories` and renaming
+for the manifests above), so drawing it means relinking `outputs/plot_data/extraction/long_stories` and renaming
 the runs in `extraction.yaml`. `olmo7b_long_stories` has no copy because its source
 (`/storage4/antoni/informia/olmo7b_nemotron`) was missing when the others were copied. The OLMo2 7B panels need stage 4's output, or
 the source's two CSVs, in `outputs/leakage/results/olmo7b_long_stories/reference_pii_losses/`.

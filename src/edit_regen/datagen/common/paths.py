@@ -40,7 +40,7 @@ NEMOTRON_OLMO7B_EP7_EXTRACTION_DIR = Path("out") / "extraction" / "olmo7b_ep7_fr
 # Figures and tables the extraction notebook writes (the FNR-vs-kbit scatter).
 EXTRACTION_FIGURES_DIR = Path("out") / "extraction"
 # ReGen (profile-DDIM) evaluation outputs: one `<experiment>` directory of sampled-profile shards per checkpoint.
-REGEN_EVAL_DIR = Path("/storage1/antoni/regen_train/evaluation_outputs")
+REGEN_EVAL_DIR = Path("/storage1/antoni/regen_train/outputs/evaluation")
 # Template datasets (OpenPII / Privasis documents with listed PII types replaced by <TYPE> placeholders).
 TEMPLATES_ROOT = Path("/storage4/scronion/dataset_templates")
 # The v2 deliverables (2026-10-06) are written beside v1, which stays as built and is still read: eight more

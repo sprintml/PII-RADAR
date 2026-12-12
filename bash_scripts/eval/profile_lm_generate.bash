@@ -6,7 +6,7 @@
 #       preset=profile_lm/smollm_135m \
 #       evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
 #       evaluation.profile_lm.num_samples=100000 \
-#       evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+#       evaluation.profile_lm.samples_path=outputs/evaluation/<run>/generated_profiles.arrow
 #
 #   bash bash_scripts/eval/profile_lm_generate.bash preset=profile_lm/smollm_135m ...   # one node
 #
@@ -69,7 +69,7 @@ NODE_RANK=${SLURM_PROCID:-${SLURM_NODEID:-0}}
 NODE_COUNT=${SLURM_STEP_NUM_NODES:-${SLURM_NNODES:-1}}
 SHARD_COUNT=$((NODE_COUNT * ${#DEVICES[@]}))
 
-LOG_DIR=${PROFILE_LM_GENERATE_LOG_DIR:-logs/profile_lm_generate/${SLURM_JOB_ID:-local}}
+LOG_DIR=${PROFILE_LM_GENERATE_LOG_DIR:-outputs/logs/profile_lm_generate/${SLURM_JOB_ID:-local}}
 mkdir -p "$LOG_DIR"
 
 echo "Node ${NODE_RANK}/${NODE_COUNT}: ${#DEVICES[@]} GPUs (${DEVICES[*]}), ${SHARD_COUNT} shards total"

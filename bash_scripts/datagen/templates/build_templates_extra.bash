@@ -6,7 +6,7 @@
 #SBATCH --mem=48G
 #SBATCH --ntasks=1
 #SBATCH --time=04:00:00
-#SBATCH --output=logs/datagen_templates_extra-%j.out
+#SBATCH --output=outputs/logs/datagen_templates_extra-%j.out
 
 # CPU only. The extra span-annotated sources (2026-10-10), end to end for one SOURCE: v3 templates into
 # /storage4/scronion/dataset_templates_v3_extra, then both training variants (benchmaxing, multiperson) in both PII

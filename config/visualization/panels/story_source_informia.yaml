@@ -9,7 +9,7 @@
 # names (nemotron_gpt, ...), which the reader maps through data.LEGACY_CORPORA.
 version: 1
 reader: mia
-data_root: plot_data/informia
+data_root: outputs/plot_data/informia
 shared:
   metric: TPR@5%FPR
   error_scale: 1.96

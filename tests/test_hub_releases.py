@@ -34,7 +34,7 @@ def test_revisions_name_distinct_runs_and_export_directories():
     directories = [str(release.directory) for release in releases.RELEASES.values()]
     assert len(set(runs)) == len(runs)
     assert len(set(directories)) == len(directories)
-    assert str(releases.resolve().directory) == "hub/ReGen"
+    assert str(releases.resolve().directory) == "outputs/hub/ReGen"
 
 
 def test_the_overrides_point_an_evaluator_at_the_revisions_own_checkpoint():
@@ -55,7 +55,7 @@ def test_the_overrides_point_an_evaluator_at_the_revisions_own_checkpoint():
 def test_a_new_row_needs_only_a_revision_and_a_run():
     """Adding a build is one line: everything else defaults."""
     trial = releases.Release(revision="experiment", run="regen_experiment", description="a trial")
-    assert str(trial.directory) == "hub/ReGen-experiment"
+    assert str(trial.directory) == "outputs/hub/ReGen-experiment"
     assert str(trial.checkpoint) == "outputs/regen/regen_experiment/model.pth"
     assert trial.card_path == releases.resolve().card_path
     assert trial.pool == releases.DEFAULT_POOL

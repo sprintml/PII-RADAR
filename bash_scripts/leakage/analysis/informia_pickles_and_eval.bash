@@ -18,14 +18,14 @@
 # The transfer CSV needs the unscrubbed run's (olmo_long_stories_scenario0_ref_<i>) CSVs
 # under the same <method>. Run from the repository root, or submit from it.
 # PYTHON overrides the interpreter (default: .venv/bin/python, else python).
-# Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.
+# Slurm does not create the log directory: mkdir -p outputs/logs/leakage before the first sbatch.
 
 #SBATCH --partition=all
 #SBATCH --mem=48G
 #SBATCH --cpus-per-task=8
 #SBATCH --time=04:00:00
 #SBATCH --job-name=leakage_informia_eval
-#SBATCH --output=logs/leakage/informia_eval-%j.out
+#SBATCH --output=outputs/logs/leakage/informia_eval-%j.out
 
 set -euo pipefail
 

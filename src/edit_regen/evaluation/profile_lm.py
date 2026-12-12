@@ -915,7 +915,7 @@ def _merge_command(argv: Sequence[str] | None = None) -> int:
         "--shards",
         required=True,
         help="Glob over the shard metrics documents, e.g. "
-        "'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'.",
+        "'outputs/evaluation/<run>/profile_lm_generation_metrics.shard-*.json'.",
     )
     merge.add_argument("--output", default=None, help="Where to write the merge.")
 

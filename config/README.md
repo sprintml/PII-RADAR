@@ -526,12 +526,12 @@ sbatch bash_scripts/slurm_run.bash bash_scripts/eval/profile_lm_generate.bash \
   preset=profile_lm/smollm_135m \
   evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
   evaluation.profile_lm.num_samples=100000 \
-  evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
+  evaluation.profile_lm.samples_path=outputs/evaluation/<run>/generated_profiles.arrow
 
 # Then reduce the shards' metrics documents into the unsharded answer. The
 # corpora need no merge: pyarrow reads the shard files as one dataset.
 python -m src.edit_regen.evaluation.profile_lm merge \
-  --shards 'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'
+  --shards 'outputs/evaluation/<run>/profile_lm_generation_metrics.shard-*.json'
 ```
 
 Each shard takes a contiguous slice of the cohort and carries its index in the

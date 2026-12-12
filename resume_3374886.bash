@@ -45,7 +45,7 @@ fi
 
 cd "$REPO"
 printf 'Using allocation %s; waiting for its resources if occupied.\n' "$ALLOCATION_ID"
-printf 'Logs: %s/logs/job-%s.<step>-replacement.out\n' "$REPO" "$ALLOCATION_ID"
+printf 'Logs: %s/outputs/logs/job-%s.<step>-replacement.out\n' "$REPO" "$ALLOCATION_ID"
 
 # No --overlap: wait inside this allocation until the current step releases
 # its resources. This does not request another allocation or cancel training.
@@ -54,5 +54,5 @@ exec srun --jobid="$ALLOCATION_ID" \
     --kill-on-bad-exit=1 \
     --container-image='projects.cispa.saarland:5005#c02anko/dooooooooo:regen-v1' \
     --container-workdir="$REPO" \
-    --output="$REPO/logs/job-%J-replacement.out" \
+    --output="$REPO/outputs/logs/job-%J-replacement.out" \
     bash "$REPO/resume_3374886.bash" --worker "$@"

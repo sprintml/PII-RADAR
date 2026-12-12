@@ -6,7 +6,7 @@
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
 #SBATCH --time=03:00:00
-#SBATCH --output=logs/datagen_contact_stories-%j.out
+#SBATCH --output=outputs/logs/datagen_contact_stories-%j.out
 
 # CPU only. Builds one of the other 25k contact-profile sets and fills all_stories.txt from it, cycling the
 # templates (as data/ours/external/{openpii,privasis}_{english,non_english}.json and mockaroo_world.json were built).

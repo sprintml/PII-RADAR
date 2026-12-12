@@ -6,9 +6,9 @@ is rendered, under the file name the paper includes it by, as a PNG and a PDF.
 
 ```bash
 uv sync --frozen --extra plots
-python -m src.edit_regen.visualization                                  # every figure -> plots_out/paper/<name>.{png,pdf}
+python -m src.edit_regen.visualization                                  # every figure -> outputs/plots/paper/<name>.{png,pdf}
 python -m src.edit_regen.visualization --visual missed_tpr --watch      # one figure, rerendered on save
-python -m src.edit_regen.visualization --visual informia_ours_gain      # one panel on its own -> plots_out/paper/panels/
+python -m src.edit_regen.visualization --visual informia_ours_gain      # one panel on its own -> outputs/plots/paper/panels/
 python -m src.edit_regen.visualization --list-visuals                   # the figures, then every panel
 python -m pytest -q tests/test_visualization.py
 ```
@@ -35,7 +35,7 @@ per data source and target model:
 ```yaml
 version: 1
 reader: mia                   # the module that reads and draws it: mia, extraction or benchmark
-data_root: plot_data/informia # paths below are relative to it; a live symlink into the producer
+data_root: outputs/plot_data/informia # paths below are relative to it; a live symlink into the producer
 shared:                       # every panel's defaults; one only another kind takes is ignored
   metric: TPR@5%FPR
   style: {width_pt: 220, legend: inside}
@@ -47,9 +47,9 @@ visuals:
 
 | Panels | Reader | Data |
 | --- | --- | --- |
-| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_long_stories_dclm_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper); all but the story-source split link to `outputs/leakage/results/<method>` (`src/edit_regen/leakage/README.md`) |
-| `extraction`, `story_source_extraction` | `extraction` | extraction parquets under `plot_data/extraction`, whole (`long_stories` -> `outputs/leakage/results/long_stories/extraction`) and split by story source |
-| `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
+| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_long_stories_dclm_informia` | `mia` | InforMIA CSVs under `outputs/plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper); all but the story-source split link to `outputs/leakage/results/<method>` (`src/edit_regen/leakage/README.md`) |
+| `extraction`, `story_source_extraction` | `extraction` | extraction parquets under `outputs/plot_data/extraction`, whole (`long_stories` -> `outputs/leakage/results/long_stories/extraction`) and split by story source |
+| `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `outputs/plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 
 Every panel's options are its entry over `shared`. `kind` picks what is drawn
 (`relation` by default); every other option goes to whichever of the kind's

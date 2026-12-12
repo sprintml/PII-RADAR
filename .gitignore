@@ -13,12 +13,12 @@ hf_cache/
 # Training and evaluation artifacts
 /models/
 checkpoints/
-logs/
-/logs
+# Everything a run writes goes under outputs/: regen/ (training runs), evaluation/,
+# leakage/, logs/, plots/, plot_data/ (figure inputs) and hub/ (the Hugging Face
+# release clone written by src.edit_regen.hub.export).
+outputs/
 /slurm/
 wandb/
-evaluation_outputs/
-outputs/
 notebooks/
 experiments/
 reports/
@@ -33,10 +33,5 @@ reports/
 !src/edit_regen/datagen/**/*.json
 !src/edit_regen/datagen/**/*.csv
 
-# Reproducible paper inputs and rendered artifacts (generated, potentially large).
-/plot_data/
-/plots_out/
 /sources/
 /experiments/
-# Hugging Face Hub release clone (SprintML/ReGen), written by src.edit_regen.hub.export
-/hub/

@@ -13,7 +13,7 @@ overview is in `/storage4/scronion/README.md` ("Template datasets: which directo
 - Run everything from the repository root: `python -m src.edit_regen.datagen.commands.<name>`, or
   `sbatch bash_scripts/datagen/templates/<name>.bash` (the scripts `cd` to `$SLURM_SUBMIT_DIR` and refuse any other
   directory). They use `.venv/bin/python`; set `PYTHON=` to use another interpreter. Logs go to
-  `logs/datagen_<name>-<job>.out`.
+  `outputs/logs/datagen_<name>-<job>.out`.
 - The jobs are CPU only (32 cores, 64 GB by default). Builds are resumable per shard: a shard whose `.stats.json`
   exists is skipped, and `--overwrite` (`OVERWRITE=1`) redoes it.
 - The build refuses to write into a directory built as another template version. Never rebuild v1 or v2 in place;

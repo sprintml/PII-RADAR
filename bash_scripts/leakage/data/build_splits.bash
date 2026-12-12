@@ -13,14 +13,14 @@
 # Writes outputs/leakage/splits/<treatment>/text_pretrain_{members,non_members}.json
 # (+ pii_floor_injected.json and *_stats.json); bases are built before what derives from them.
 # Run from the repository root, or submit from it. PYTHON overrides the interpreter.
-# Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.
+# Slurm does not create the log directory: mkdir -p outputs/logs/leakage before the first sbatch.
 
 #SBATCH --partition=all
 #SBATCH --mem=48G
 #SBATCH --cpus-per-task=2
 #SBATCH --time=04:00:00
 #SBATCH --job-name=leakage_build_splits
-#SBATCH --output=logs/leakage/build_splits-%j.out
+#SBATCH --output=outputs/logs/leakage/build_splits-%j.out
 
 set -euo pipefail
 

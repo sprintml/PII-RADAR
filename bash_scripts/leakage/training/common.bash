@@ -9,7 +9,7 @@
 #     LEAKAGE_MODELS_ROOT  <output root>/models   checkpoints (MODELS_ROOT)
 #     informia/, extraction/                      attack outputs (../attacks/common.bash)
 #     results/                                    analysis (RESULTS_ROOT; Python defaults only)
-#   LEAKAGE_LOG_ROOT     logs/leakage      Slurm logs, after the repository's logs/<topic>/
+#   LEAKAGE_LOG_ROOT     outputs/logs/leakage      Slurm logs, after the repository's outputs/logs/<topic>/
 #                                          convention; the #SBATCH --output lines of the
 #                                          sbatch-submitted scripts spell it out, since
 #                                          they cannot read variables
@@ -25,7 +25,7 @@ LEAKAGE_INPUT_ROOT=${LEAKAGE_INPUT_ROOT:-data/leakage}
 LEAKAGE_OUTPUT_ROOT=${LEAKAGE_OUTPUT_ROOT:-outputs/leakage}
 LEAKAGE_SPLITS_ROOT=${LEAKAGE_SPLITS_ROOT:-$LEAKAGE_OUTPUT_ROOT/splits}
 LEAKAGE_MODELS_ROOT=${LEAKAGE_MODELS_ROOT:-$LEAKAGE_OUTPUT_ROOT/models}
-LEAKAGE_LOG_ROOT=${LEAKAGE_LOG_ROOT:-logs/leakage}
+LEAKAGE_LOG_ROOT=${LEAKAGE_LOG_ROOT:-outputs/logs/leakage}
 LEAKAGE_CHECKPOINT_FILENAME=non_lora_trainables.bin
 
 # leakage_output_dir <method> <config without _ref> <reference_idx> <epochs>
