@@ -70,26 +70,32 @@ class Reader(LiveFiles):
         return self.read(parquet, _records)
 
 
-def _cell(group, baseline, *, min_targets):
+def _matched(records, verbatim):
+    """A run's survivors' own verbatim hits and the unscrubbed run's on the same values, where it was prompted."""
+    survivors = records[records[SURVIVOR]]
+    paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
+    matched = ~np.isnan(paired)
+    return survivors[VERBATIM].to_numpy(dtype=float)[matched], paired[matched]
+
+
+def _cell(group, verbatim, *, min_targets):
     """One (strategy, PII type) point: the gain and the counts behind it.
 
     The treatment's verbatim hits on its survivors over the unscrubbed model's
     hits on those same values, so a value's own extractability cancels.
     """
     survivors = group[group[SURVIVOR]]
-    hits = survivors[VERBATIM].to_numpy(dtype=float)
-    paired = baseline.reindex(pd.MultiIndex.from_frame(survivors[TARGET]))
-    matched = paired.notna().to_numpy()
-    baseline_hits = float(np.nansum(paired.to_numpy(dtype=float)))
+    own, unscrubbed = _matched(group, verbatim)
+    baseline_hits = float(unscrubbed.sum())
     # A denominator of no hits leaves the ratio undefined, never infinite.
     drawable = len(group) >= min_targets and baseline_hits >= 1
     return {
         "prompted": len(group),
         "survivors": len(survivors),
-        "matched": int(matched.sum()),
-        "hits": int(hits.sum()),
+        "matched": len(own),
+        "hits": int(survivors[VERBATIM].sum()),
         "baseline_hits": int(baseline_hits),
-        "gain": float(hits[matched].sum()) / baseline_hits if drawable else np.nan,
+        "gain": float(own.sum()) / baseline_hits if drawable else np.nan,
     }
 
 
@@ -119,14 +125,6 @@ def _load(data, runs, reference_runs, *, epoch, pii_types):
         raise DataError(f"No {BASELINE_STRATEGY} run among the selected ones; it is every gain's denominator")
     verbatim = baseline.drop_duplicates(TARGET).set_index(TARGET)[VERBATIM].astype(float)
     return frame, str(frame.dataset.iloc[0]), verbatim
-
-
-def _matched(records, verbatim):
-    """A run's survivors' own verbatim hits and the unscrubbed run's on the same values, where it was prompted."""
-    survivors = records[records[SURVIVOR]]
-    paired = verbatim.reindex(pd.MultiIndex.from_frame(survivors[TARGET])).to_numpy()
-    matched = ~np.isnan(paired)
-    return survivors[VERBATIM].to_numpy(dtype=float)[matched], paired[matched]
 
 
 def points(data, *, runs, reference_runs=(), strategies="all", epoch=EPOCH, pii_types=PII_ORDER,

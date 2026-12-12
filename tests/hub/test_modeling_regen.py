@@ -8,7 +8,7 @@ import torch
 from safetensors.torch import save_file
 from transformers import AutoModel, PreTrainedTokenizerFast
 
-from src.edit_regen.hub import export as hub_export
+from src.edit_regen.hub.pool import POOL_SUBSETS
 from src.edit_regen.hub.modeling_regen import (
     LEFT_TO_RIGHT_OBJECTIVE,
     REPLACEMENT_OBJECTIVE,
@@ -100,7 +100,7 @@ def test_span_helpers():
 def test_config_defaults_and_round_trip():
     config = tiny_config(None)
     assert config.model_type == "regen" and config.lora_rank == 0 and config.lora_targets == ()
-    assert config.profile_pool_subsets == hub_export.POOL_SUBSETS and config.profile_pool_path is None
+    assert config.profile_pool_subsets == POOL_SUBSETS and config.profile_pool_path is None
     assert not any(key.startswith(("encoder", "ddim", "latent", "posterior", "projector")) for key in config.to_dict())
     assert ReGenConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
 

@@ -88,27 +88,13 @@ def draw(ax, points, style, *, ylabel, highlight, value, names="all", places=Non
         ours = row.strategy == highlight
         color = COLORS[2] if ours else colors.get(row.strategy, REFERENCE_COLOR)
         if ours:
-            ax.plot(row.detection_pct, row[value], "*", markersize=2.3 * style.marker_size, color=color,
-                    markeredgecolor="white", markeredgewidth=0.5, zorder=5)  # fmt: skip
+            star(ax, row.detection_pct, row[value], style)
         else:
             ax.plot(row.detection_pct, row[value], **marker(row.strategy, color, style))
         if ours or row.strategy in named:
-            dx, dy, align, *leader = places.get(row.strategy, (-8, 0, "right"))
-            line = {"arrowprops": dict(arrowstyle="-", color="0.7", lw=0.5, shrinkA=1, shrinkB=4)} if leader else {}
-            ax.annotate(
-                label(row.strategy, style), (row.detection_pct, row[value]), xytext=(dx, dy),
-                textcoords="offset points", ha=align, va="center", color=color, fontweight="bold",
-                fontsize=style.font_size + (2.5 if ours else -2.5), **line,
-            )  # fmt: skip
+            _name(ax, row, value, color, places.get(row.strategy, (-8, 0, "right")), style, ours=ours)
     level = float(base.iloc[0]) if not base.empty else None
-    ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=(DETECTION_FROM, 100.5))
-    if value == "gain":
-        ax.set_ylim(min(GAIN_FLOOR, 0.95 * float(points.gain.min())), 1.08 * float(points.gain.max()))
-    else:
-        ax.set_ylim(level - SCORE_MARGIN, 1.06 * max(float(points[value].max()), level))
-        # A score's label is long: a touch smaller, in one line along the figure's height rather than the panel's.
-        ax.set_ylabel(ylabel, va="bottom", fontsize=(style.label_size or style.font_size - 1) - 2)
-        ax.yaxis.set_label_coords(-0.13, 0.5, transform=blended_transform_factory(ax.transAxes, ax.figure.transFigure))
+    _value_axes(ax, points, value, level, ylabel, style)
     if arrow_from is not None:
         _ratio_arrow(ax, points.set_index("strategy"), arrow_from, highlight, value, style, arrow_label_at)
     if level is not None:
@@ -122,6 +108,35 @@ def draw(ax, points, style, *, ylabel, highlight, value, names="all", places=Non
     if style.legend and entries:
         legend(ax, entries, style)
     return entries
+
+
+def star(ax, x, y, style):
+    """The highlighted method's point: a red star a size up, in front of every other."""
+    ax.plot(x, y, "*", markersize=2.3 * style.marker_size, color=COLORS[2], markeredgecolor="white",
+            markeredgewidth=0.5, zorder=5)  # fmt: skip
+
+
+def _name(ax, row, value, color, place, style, *, ours):
+    """A method's name beside its point, offset by ``place`` (``[dx, dy, align(, leader)]``), the star's larger."""
+    dx, dy, align, *leader = place
+    line = {"arrowprops": dict(arrowstyle="-", color="0.7", lw=0.5, shrinkA=1, shrinkB=4)} if leader else {}
+    ax.annotate(
+        label(row.strategy, style), (row.detection_pct, row[value]), xytext=(dx, dy),
+        textcoords="offset points", ha=align, va="center", color=color, fontweight="bold",
+        fontsize=style.font_size + (2.5 if ours else -2.5), **line,
+    )  # fmt: skip
+
+
+def _value_axes(ax, points, value, level, ylabel, style):
+    """The detection axis from ``DETECTION_FROM``; a gain's axis down to ``GAIN_FLOOR``, a score's from below ``level``."""
+    ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=(DETECTION_FROM, 100.5))
+    if value == "gain":
+        ax.set_ylim(min(GAIN_FLOOR, 0.95 * float(points.gain.min())), 1.08 * float(points.gain.max()))
+    else:
+        ax.set_ylim(level - SCORE_MARGIN, 1.06 * max(float(points[value].max()), level))
+        # A score's label is long: a touch smaller, in one line along the figure's height rather than the panel's.
+        ax.set_ylabel(ylabel, va="bottom", fontsize=(style.label_size or style.font_size - 1) - 2)
+        ax.yaxis.set_label_coords(-0.13, 0.5, transform=blended_transform_factory(ax.transAxes, ax.figure.transFigure))
 
 
 def method_legend(methods, style):

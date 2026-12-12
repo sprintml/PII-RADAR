@@ -19,7 +19,7 @@ import pandas as pd
 from matplotlib.transforms import blended_transform_factory
 
 from .data import LiveFiles
-from .methods import METHOD_COLORS, marker, method_legend
+from .methods import METHOD_COLORS, marker, method_legend, star
 from .panels import legend
 from .paper import Kind, PaperPlot, plot_kind
 from .style import COLORS, REFERENCE_COLOR, TEX_PT_PER_IN, PaperStyle, label
@@ -41,6 +41,8 @@ SHAPE_COLORS = {"openpipe_regen": "#139FCD", "privasis_cleaner_replace": "#E69F0
                 "regen_new_better": "#D81B60", GOLD: "#CE123E"}  # fmt: skip
 OUTCOMES = {"placeholder": ("Placeholder", "#BDBDBD"), "invalid": ("Invalid", "#C62828"), "valid": ("Valid", "#009E73")}
 HIGHLIGHT_ROW = "#F3E7CF"
+# The shape figure's bar height and its value and axis-label font sizes, in both panels.
+BAR, VALUE_SIZE, LABEL_SIZE = 0.55, 9.5, 11
 # Rank-frequency curves of fewer spans than this are left out, and the top-k share is read at TOP.
 MIN_SPANS, TOP = 50, 10
 
@@ -70,8 +72,7 @@ def cost_frontier(ax, points, style, *, ylabel, highlight):
             ax.plot(point.kchars_per_second, point.score,
                     **marker(point.strategy, METHOD_COLORS.get(point.strategy, REFERENCE_COLOR), style))  # fmt: skip
             continue
-        ax.plot(point.kchars_per_second, point.score, "*", markersize=2.3 * style.marker_size, color=COLORS[2],
-                markeredgecolor="white", markeredgewidth=0.5, zorder=5)  # fmt: skip
+        star(ax, point.kchars_per_second, point.score, style)
         ax.annotate(label(highlight, style), (point.kchars_per_second, point.score), xytext=(0, 9),
                     textcoords="offset points", ha="center", va="bottom", color=COLORS[2], fontweight="bold",
                     fontsize=style.font_size + 4)  # fmt: skip
@@ -146,24 +147,24 @@ def replacement_shape(data, *, style, outcomes, ranks, highlight):
     return PaperPlot(fig, [left, right], table.join(share.rename("top_share")).reset_index(), {}, style)
 
 
-def _diverging(ax, table, highlight, bar=0.55, value_size=9.5, label_size=11):
+def _diverging(ax, table, highlight):
+    """Each row's valid share to the right of zero, its invalid then placeholder shares to the left."""
     rows = range(len(table))
-    ax.barh(rows, table.valid, height=bar, color=OUTCOMES["valid"][1], label="Valid")
-    ax.barh(rows, -table.invalid, height=bar, color=OUTCOMES["invalid"][1], label="Invalid")
-    ax.barh(rows, -table.placeholder, left=-table.invalid, height=bar, color=OUTCOMES["placeholder"][1],
+    ax.barh(rows, table.valid, height=BAR, color=OUTCOMES["valid"][1], label="Valid")
+    ax.barh(rows, -table.invalid, height=BAR, color=OUTCOMES["invalid"][1], label="Invalid")
+    ax.barh(rows, -table.placeholder, left=-table.invalid, height=BAR, color=OUTCOMES["placeholder"][1],
             label="Placeholder")  # fmt: skip
     for y, value in enumerate(table.valid):
-        ax.text(value + 2, y, f"{value:.0f}%", va="center", fontsize=value_size, color=OUTCOMES["valid"][1],
+        ax.text(value + 2, y, f"{value:.0f}%", va="center", fontsize=VALUE_SIZE, color=OUTCOMES["valid"][1],
                 fontweight="bold" if table.index[y] == highlight else None)  # fmt: skip
     # "placeholder% / invalid%" at the outer end, each number in its segment's color, chained right to left.
     for y, (key, row) in enumerate(table.iterrows()):
-        text = {"va": "center", "ha": "right", "fontsize": value_size, "fontweight": "bold" if key == highlight else None}
+        text = {"va": "center", "ha": "right", "fontsize": VALUE_SIZE, "fontweight": "bold" if key == highlight else None}
         piece = ax.text(-row.placeholder - row.invalid - 2, y, f"{row.invalid:.0f}%", color=OUTCOMES["invalid"][1],
                         **text)  # fmt: skip
         for part, color in ((" / ", "0.35"), (f"{row.placeholder:.0f}%", "0.5")):
             piece = ax.annotate(part, (0, 0.5), xycoords=piece, color=color, **text)
-    ax.axhline(0.5, color="gray", linewidth=0.5, linestyle=(0, (2, 2)))
-    _name_rows(ax, table.index, highlight)
+    _rows(ax, table.index, highlight)
     ax.set_xticks([-100, -50, 50, 100], ["100", "50", "50", "100"])  # zero is the joining edge itself
     ax.set_xlim(-190, 118)
     ax.spines["bottom"].set_bounds(-100, 118)  # the room left of -100 holds the numbers, not the scale
@@ -172,33 +173,33 @@ def _diverging(ax, table, highlight, bar=0.55, value_size=9.5, label_size=11):
     below = blended_transform_factory(ax.transData, ax.transAxes)
     ax.plot([0, 0], [1, -0.3], transform=below, color="black", linewidth=0.6, clip_on=False)
     for x, ha, text in ((-6, "right", "Placeholder/Invalid PII (%)"), (6, "left", "Valid PII (%)")):
-        ax.text(x, -0.2, text, transform=below, ha=ha, va="top", fontsize=label_size)
-    ax.tick_params(axis="y", length=0)
-    ax.spines["left"].set_visible(False)
+        ax.text(x, -0.2, text, transform=below, ha=ha, va="top", fontsize=LABEL_SIZE)
 
 
-def _top(ax, share, highlight, bar=0.55, value_size=9.5, label_size=11):
+def _top(ax, share, highlight):
+    """The share each rewriter's ten commonest values take, on a log axis; the original values hatched."""
     rows = range(len(share))
-    ax.barh(rows, share, height=bar, color=[SHAPE_COLORS[s] for s in share.index],
+    ax.barh(rows, share, height=BAR, color=[SHAPE_COLORS[s] for s in share.index],
             hatch=["///" if s == GOLD else None for s in share.index], edgecolor="white", linewidth=0.4)  # fmt: skip
     for y, value in enumerate(share):
-        ax.text(value * 1.15, y, f"{value:.2g}%", va="center", fontsize=value_size,
+        ax.text(value * 1.15, y, f"{value:.2g}%", va="center", fontsize=VALUE_SIZE,
                 fontweight="bold" if share.index[y] == highlight else None)  # fmt: skip
-    ax.axhline(0.5, color="gray", linewidth=0.5, linestyle=(0, (2, 2)))
-    _name_rows(ax, share.index, highlight)
+    _rows(ax, share.index, highlight)
     ax.set(xscale="log", xlim=(0.02, 250))
-    ax.set_xlabel(f"Share of the top {TOP} values (%) $\\downarrow$", fontsize=label_size)  # lower is better
+    ax.set_xlabel(f"Share of the top {TOP} values (%) $\\downarrow$", fontsize=LABEL_SIZE)  # lower is better
     ax.set_xticks([0.1, 1, 10, 100], ["0.1", "1", "10", "100"])
     ax.minorticks_off()
-    ax.tick_params(axis="y", length=0)
-    ax.spines["left"].set_visible(False)
 
 
-def _name_rows(ax, keys, highlight):
+def _rows(ax, keys, highlight):
+    """The rule above the last row, the rewriters' names (``highlight``'s bold), no y ticks or spine."""
+    ax.axhline(0.5, color="gray", linewidth=0.5, linestyle=(0, (2, 2)))
     ax.set_yticks(range(len(keys)), [NAMES[key] for key in keys])
     for text, key in zip(ax.get_yticklabels(), keys):
         if key == highlight:
             text.set_fontweight("bold")
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
 
 
 KINDS = {"cost_frontier": Kind(cost_points, cost_frontier, "Score")}

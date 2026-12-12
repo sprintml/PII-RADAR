@@ -1,4 +1,5 @@
-"""The Hub exporter (`hub/export.py`): the pieces that run without the real checkpoints, and parity with them."""
+"""The Hub exporter (`hub/export.py`, `pool.py`, `sources.py`, `verify.py`): the pieces that run without the real
+checkpoints, and parity with them."""
 
 import json
 from pathlib import Path
@@ -8,8 +9,11 @@ import torch
 
 from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 from src.edit_regen.hub import export as hub_export
+from src.edit_regen.hub import pool as hub_pool
 from src.edit_regen.hub import releases
 from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS
+from src.edit_regen.hub.sources import profile_fields_of
+from src.edit_regen.hub.verify import verify_export
 from tests.hub.builders import VOCAB, save_tiny_document_tokenizer, write_synthetic_pool
 
 
@@ -34,7 +38,7 @@ def pool_with_tokenizers(tmp_path_factory):
 
 
 def _inspect(pool_root, decoder, profile_fields=PROFILE_FIELDS):
-    return hub_export.inspect_pool(
+    return hub_pool.inspect_pool(
         pool_root, profile_fields=profile_fields, qwen_repository=str(decoder), qwen_revision=None
     )
 
@@ -43,7 +47,7 @@ def test_inspect_pool_reports_the_manifests(pool_with_tokenizers):
     pool_root, pooled, same, _, _ = pool_with_tokenizers
     pool = _inspect(pool_root, pooled)
     assert pool["path"] == str(pool_root.resolve()) and pool["total_rows"] == 40
-    assert pool["rows"] == {subset: {"train": 10, "validation": 10} for subset in hub_export.POOL_SUBSETS}
+    assert pool["rows"] == {subset: {"train": 10, "validation": 10} for subset in hub_pool.POOL_SUBSETS}
     shared = _inspect(pool_root, same)
     assert shared["qwen"] == {"repository": str(pooled), "revision": None}
 
@@ -67,11 +71,11 @@ def test_a_model_reading_more_fields_than_the_pool_states_samples_from_it(pool_w
 def test_profile_fields_follow_the_run_mixture(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
-    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
+    assert profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
     (run / "resolved_config.yaml").write_text("data:\n  name: x\n")
-    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
+    assert profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
     (run / "resolved_config.yaml").write_text("data:\n  mixture: v7\n")
-    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
+    assert profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
 
 
 def test_the_exporter_and_the_standalone_model_agree_on_their_constants():
@@ -89,6 +93,6 @@ REAL_POOL = Path(RELEASED.pool)
 def test_export_parity_with_training_code(tmp_path):
     output = hub_export.export_regen(RELEASED, output=tmp_path / "ReGen")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    report = hub_export.verify_export(output, regen_path=RELEASED.checkpoint, device=device)
+    report = verify_export(output, regen_path=RELEASED.checkpoint, device=device)
     assert report["gate_max_abs_diff"] <= 1e-2 and report["pool_draws_checked"] == 12
     assert (output / "README.md").is_file()

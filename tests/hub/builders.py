@@ -12,8 +12,8 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast, Qwen3Config
 
-from src.edit_regen.hub import export as hub_export
 from src.edit_regen.hub.modeling_regen import ReGenConfig
+from src.edit_regen.hub.pool import POOL_SUBSETS
 
 VOCAB = {"<pad>": 0, "<eos>": 1, "<unk>": 2, "[PAD]": 3, "[CLS]": 4, "[SEP]": 5}
 VOCAB.update(
@@ -73,7 +73,7 @@ def write_synthetic_pool(root: Path, *, splits=("train",), rows_per_split: int =
     )
     from src.edit_regen.data.profiles.pool_cache import pool_arrow_schema
 
-    for subset in hub_export.POOL_SUBSETS:
+    for subset in POOL_SUBSETS:
         subset_root = root / subset
         subset_root.mkdir(parents=True)
         manifest_splits = {}

@@ -184,8 +184,8 @@ class PaperPlot:
     legend: dict  # legend text -> the artist it stands for
     style: PaperStyle
 
-    def save(self, stem, *, dpi=None):
-        """Write ``stem.png`` and ``stem.pdf``."""
+    def save(self, stem):
+        """Write ``stem.png`` and ``stem.pdf`` at the style's resolution."""
         stem = Path(stem)
         stem.parent.mkdir(parents=True, exist_ok=True)
         paths = []
@@ -193,7 +193,7 @@ class PaperPlot:
             for extension in FORMATS:
                 path = stem.with_suffix("." + extension)
                 png = extension == "png"
-                self.figure.savefig(path, dpi=dpi or self.style.dpi, transparent=not png,
+                self.figure.savefig(path, dpi=self.style.dpi, transparent=not png,
                                     facecolor="white" if png else "none")  # fmt: skip
                 paths.append(path)
         return paths

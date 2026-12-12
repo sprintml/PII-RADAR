@@ -72,7 +72,7 @@ data and drawing functions names it, and an option no kind takes is an error.
 | `data.py` | `DataError`, the strategy/corpus/layer vocabulary, detection rates, `LiveFiles` (every reader's base) |
 | `style.py` | palette, markers, names (`label`), `PaperStyle` with its `rc()` and `figure()` |
 | `panels.py` | the drawers `relation`, `agreement`, `attack`, and the legends |
-| `methods.py` | the per-method panel (`method_gain`, `method_score`) and the method legend the cost frontier shares |
+| `methods.py` | the per-method panel (`method_gain`, `method_score`), and the method legend and highlighted star the cost frontier shares |
 | `paper.py` | `Family` (a recipe), `families`, `visual_index`, `Kind` and `plot_kind`, `PaperPlot` |
 | `mia.py`, `extraction.py`, `benchmark.py` | a `Reader`, its data functions, `KINDS` and `plot` |
 | `combined.py` | the figures: a panel as it stands, or a row of panels |

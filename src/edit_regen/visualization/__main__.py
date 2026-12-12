@@ -49,20 +49,24 @@ def run(args):
         figures = [name for name, family in index.items() if family.recipe.name == FIGURES]
         print("\n".join(figures + [name for name in index if name not in figures]))
         return
-    groups = select(args)
-    jobs = [(family, names, family.data()) for family, names in groups.items()]
-
-    def render(family, names, data):
-        for name in names:
-            result = family.render(name, data, output=args.output, dpi=args.dpi)
-            print(json.dumps(result), flush=True)
-
+    jobs = [(family, names, family.data()) for family, names in select(args).items()]
     if not args.watch:
         for job in jobs:
-            render(*job)
+            _render(*job, args)
         return
+    _watch(jobs, args)
+
+
+def _render(family, names, data, args):
+    for name in names:
+        result = family.render(name, data, output=args.output, dpi=args.dpi)
+        print(json.dumps(result), flush=True)
+
+
+def _watch(jobs, args):
+    """Rerender a job whenever its recipe or an input it read changes, until interrupted."""
     recipes = ", ".join(str(family.recipe) for family, _, _ in jobs)
-    print(f"Watching {recipes}; save to rerender {sum(len(names) for names in groups.values())} visuals. "
+    print(f"Watching {recipes}; save to rerender {sum(len(names) for _, names, _ in jobs)} visuals. "
           "Ctrl-C stops.", flush=True)  # fmt: skip
     previous = [None] * len(jobs)
     try:
@@ -75,7 +79,7 @@ def run(args):
                     continue
                 previous[index] = current
                 try:
-                    render(family, names, data)
+                    _render(family, names, data, args)
                 except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
                     # Keep the last successful preview; a partial YAML save is not fatal.
                     print(f"Preview unchanged: {exc}", flush=True)

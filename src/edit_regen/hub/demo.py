@@ -43,7 +43,7 @@ PROFILE = (
 )
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -79,6 +79,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--seed", type=int, default=0, help="seed for profile sampling")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    return parser
+
+
+def _print_result(model, path: str, revision: str | None, document: str, result, conditioned: bool) -> None:
+    profile = result.profile_texts[0] if conditioned else "(none: the model reads the document alone)"
+    print(
+        f"model:   {path}"
+        + (f" (revision {revision})" if revision else "")
+        + (f" [{model.checkpoint}]" if model.checkpoint else "")
+    )
+    print(f"source:  {document}")
+    print(f"profile: {profile}")
+    print(f"output:  {result.texts[0]}")
+    # Each edit is the (source span, replacement) pair the gate and the CTC
+    # decode produced; everything else is the source token, unchanged.
+    for original, replacement in result.edits[0]:
+        before = model.tokenizer.decode(original, skip_special_tokens=True)
+        after = model.tokenizer.decode(replacement, skip_special_tokens=True)
+        print(f"  edit: {before!r} -> {after!r}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
     args = parser.parse_args(argv)
     if args.required_field and not args.sample_profile:
         parser.error("--required-field applies to --sample-profile only")
@@ -113,22 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         generator=generator,
         **options,
     )
-
-    profile = result.profile_texts[0] if conditioned else "(none: the model reads the document alone)"
-    print(
-        f"model:   {path}"
-        + (f" (revision {revision})" if revision else "")
-        + (f" [{model.checkpoint}]" if model.checkpoint else "")
-    )
-    print(f"source:  {args.document}")
-    print(f"profile: {profile}")
-    print(f"output:  {result.texts[0]}")
-    # Each edit is the (source span, replacement) pair the gate and the CTC
-    # decode produced; everything else is the source token, unchanged.
-    for original, replacement in result.edits[0]:
-        before = model.tokenizer.decode(original, skip_special_tokens=True)
-        after = model.tokenizer.decode(replacement, skip_special_tokens=True)
-        print(f"  edit: {before!r} -> {after!r}")
+    _print_result(model, path, revision, args.document, result, conditioned)
     return 0
 
 

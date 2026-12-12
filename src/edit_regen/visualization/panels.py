@@ -49,19 +49,14 @@ def relation(ax, points, style, *, ylabel, error_scale=ERROR_SCALE):
     back = shown[shown.layer.eq(REFERENCE)]
     for i, pii in enumerate(pii_order(shown.pii_type)):
         marks = back[back.pii_type.eq(pii)]
-        # Open and a size larger, behind: a treatment that moved nothing sits inside its own reference ring.
-        ax.plot(marks.detection_pct, marks.gain, MARKERS[i], linestyle="none", markersize=style.marker_size + 1.5,
-                markerfacecolor="none", markeredgecolor=REFERENCE_COLOR, markeredgewidth=0.9, zorder=1)  # fmt: skip
+        ax.plot(marks.detection_pct, marks.gain, MARKERS[i], zorder=1, **_ring(style))
         front = shown[shown.pii_type.eq(pii) & shown.layer.eq(TREATMENT)]
         if not front.empty:
             entries[label(pii, style)] = _marks(ax, front, bars, MARKERS[i], style.colors.get(pii, COLORS[i]), style)
     if back.empty:
         title = "PII Type:"
     else:
-        entries[label(REFERENCE, style)] = Line2D(
-            [], [], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor=REFERENCE_COLOR,
-            markeredgewidth=0.9, markersize=style.marker_size + 1.5,
-        )  # fmt: skip
+        entries[label(REFERENCE, style)] = Line2D([], [], marker="o", **_ring(style))
     # Last, after the series: the level they are read against.
     entries[label(BASELINE_STRATEGY, style)] = Line2D([], [], **BASELINE_LINE)
     ax.set(xlabel="PII Detection Rate (%)", ylabel=ylabel, xlim=_detection_limits(shown.detection_pct))
@@ -141,19 +136,15 @@ def attack(ax, scores, style, *, ylabel, error_scale=ERROR_SCALE):
             if row.empty:
                 continue
             base = name == BASELINE_STRATEGY
-            # Open shapes, so that neighbors overlap legibly; lines are drawn as they are.
-            filled = base or shape in ("x", "+")
             ax.errorbar(
                 100 - row.detection_pct, row.score, yerr=error_scale * row.score_sd.fillna(0), fmt=shape,
-                linestyle="none", capsize=0, markersize=style.marker_size * (1.8 if base else 1), color=color,
-                markerfacecolor=color if filled else "none", zorder=4 if base else 3,
+                linestyle="none", capsize=0, color=color, zorder=4 if base else 3, **_shape(shape, base, color, style),
             )  # fmt: skip
     for name, shape in shapes.items():
         base = name == BASELINE_STRATEGY
         entries[label(name, style) + (" (all PII)" if base else "")] = Line2D(
-            [], [], linestyle="none", marker=shape, color=INK, markerfacecolor=INK if base or shape in ("x", "+")
-            else "none", markersize=style.marker_size * (1.8 if base else 1),
-        )  # fmt: skip
+            [], [], linestyle="none", marker=shape, color=INK, **_shape(shape, base, INK, style)
+        )
     reach = error_scale * shown.score_sd.fillna(0)
     low, high = float((shown.score - reach).min()), float((shown.score + reach).max())
     padding = max(1.0, 0.06 * (high - low))
@@ -231,6 +222,19 @@ def log_yaxis(ax, low, high):
         ax.yaxis.set_major_locator(FixedLocator(ticks))
         ax.yaxis.set_major_formatter(FixedFormatter([f"{tick:g}" for tick in ticks]))
     ax.yaxis.set_minor_formatter(NullFormatter())
+
+
+def _ring(style):
+    """A reference mark: open and a size larger, so a treatment that moved nothing sits inside its own ring."""
+    return dict(linestyle="none", markersize=style.marker_size + 1.5, markerfacecolor="none",
+                markeredgecolor=REFERENCE_COLOR, markeredgewidth=0.9)  # fmt: skip
+
+
+def _shape(shape, base, color, style):
+    """A scrubber's mark on an attack panel: open, so that neighbors overlap legibly, unless it is a line
+    (``x``, ``+``) or the unscrubbed star, which is filled and larger."""
+    filled = base or shape in ("x", "+")
+    return dict(markersize=style.marker_size * (1.8 if base else 1), markerfacecolor=color if filled else "none")
 
 
 def _marks(ax, selected, bars, marker, color, style):
