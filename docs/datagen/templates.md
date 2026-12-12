@@ -44,7 +44,7 @@ The paths come from `datagen/common/paths.py` and `datagen/common/hf_data.py`.
 
 Two scripts cover the datasets training reads: `build_templates_radar.bash` (v1, the single-person templates of
 `regen_new_better`) and `build_templates_multipersonal.bash` (`multiperson/old_pii`, the templates of
-`regen/multiperson`). Every other directory below is rebuilt with its `python -m` commands.
+`preset=multiperson`). Every other directory below is rebuilt with its `python -m` commands.
 
 ### `dataset_templates/` (v1, 19 types), 2026-09-10
 
@@ -107,7 +107,7 @@ python -m src.edit_regen.datagen.commands.report_template_value_ids --source pri
 ### `dataset_templates_multiperson/{old_pii,new_pii}/`, 2026-10-10
 
 The training variant: `multiperson` keeps the rows that need 2+ profiles and adds order personas. `old_pii` reads
-v1 and is what `regen/multiperson` trains on; the script builds, finalizes and checks every row against its input row
+v1 and is what `preset=multiperson` trains on; the script builds, finalizes and checks every row against its input row
 for both sources (`SOURCES=` narrows it, `IN_ROOT=` reads another v1 build such as the radar rebuild):
 
 ```bash

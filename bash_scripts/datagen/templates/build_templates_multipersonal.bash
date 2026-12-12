@@ -7,7 +7,7 @@
 #SBATCH --ntasks=1
 #SBATCH --output=outputs/logs/datagen_templates_multipersonal-%j.out
 
-# CPU only. Builds the multi-person templates that `regen/multiperson` trains on: the `multiperson` variant in the
+# CPU only. Builds the multi-person templates that `preset=multiperson` trains on: the `multiperson` variant in the
 # `old_pii` set (the 19 v1 types, rows that need 2+ profiles, order personas added), for OpenPII and Privasis-Zero,
 # each then finalized and checked row by row against its input. Reads the v1 templates
 # (/storage4/scronion/dataset_templates) and writes <OUT_ROOT>/old_pii/<source>, by default
