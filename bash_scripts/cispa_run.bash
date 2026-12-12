@@ -6,7 +6,8 @@
 #SBATCH --job-name=GUROMPL
 #SBATCH --time=5-00:00:00
 
-IMAGE=projects.cispa.saarland:5005#c02anko/dooooooooo:regen-v1
+# regen-v2 = regen-v1 plus the leakage extra (deepspeed, pandas) and nvcc 12.6; IMAGE=... overrides.
+IMAGE=${IMAGE:-projects.cispa.saarland:5005#c02anko/dooooooooo:regen-v2}
 
 set -euo pipefail
 
