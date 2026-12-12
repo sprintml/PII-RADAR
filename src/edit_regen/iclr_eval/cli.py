@@ -41,7 +41,10 @@ def masking(rows, *, kind_scope='claimed', threshold=.95):
     for row in rows:
         require(row, ['benchmark', 'scrubber', 'text', 'spans'])
         key = row['benchmark'], row['scrubber']
-        record = coverage.setdefault(key, Counter())
+        # pii_masker full_population writes every evidence count, 0 included; a missing Counter key became NaN.
+        record = coverage.setdefault(key, Counter(dict.fromkeys(
+            ('documents', 'input_gold_token', 'input_gold_span', 'unavailable_documents',
+             'verified_documents', 'estimated_documents'), 0)))
         sample_id = str(row.get('sample_id', record['documents']))
         populations[key][(sample_id, selection.record_fingerprint(row, row['benchmark']))] += 1
         record['documents'] += 1
@@ -89,7 +92,9 @@ def shape(rows, *, kind_scope='claimed'):
         if not isinstance(value, str):
             raise ValueError(f'{field} must be a string')
         # Conditioning includes non-verifiable kinds, as in the notebook.
-        if not gold and row.get('profiles') and label in rc.PROFILE_KINDS:
+        # pii_masker regen_conditioning.conditioning_frame keeps every span whose document has a profile row, even
+        # one whose profiles parse to nothing (all `unrelated`, `no_field`); only a missing `profiles` skips the span.
+        if not gold and row.get('profiles') is not None and label in rc.PROFILE_KINDS:
             match = rc.match_profile(value, label, row['profiles'], language=row.get('language'))
             conditioning.append(dict(scrubber=system, label=label, **asdict(match),
                                      merged_category=rc.merge_category(match.category)))
@@ -106,14 +111,26 @@ def shape(rows, *, kind_scope='claimed'):
         countries = sc.countries_for(label, identity=identity, region=row.get('region'),
                                     locale=row.get('locale'), language=row.get('language'))
         category, reason = so.categorize(value, label, countries=countries, language=row.get('language'))
-        graded.append(dict(scrubber=system, label=label, surrogate=value, category=category, reason=reason))
-    details = pd.DataFrame(graded, columns=['scrubber', 'label', 'surrogate', 'category', 'reason'])
+        graded.append(dict(scrubber=system, label=label, surrogate=value, category=category, reason=reason,
+                           benchmark=row.get('benchmark')))
+    details = pd.DataFrame(graded, columns=['scrubber', 'label', 'surrogate', 'category', 'reason', 'benchmark'])
     outcomes = details.groupby(['scrubber', 'label', 'category'], sort=True).size().rename('count').reset_index()
     if len(outcomes):
         outcomes['share'] = outcomes['count'] / outcomes.groupby(['scrubber', 'label'])['count'].transform('sum')
     ranks = []
     for (system, label), group in details.groupby(['scrubber', 'label']):
         ranks.extend(dict(scrubber=system, label=label, **r) for r in value_ranks.rank_rows(Counter(group.surrogate)))
+    # pii_masker value_ranks.all_kinds_rank_frame / gold_all_kinds_rank_frame: one pooled `all` cell per system, every
+    # kind's values in one counter. Insertion order (which decides ties) as there: a system's per-kind counters in
+    # turn; the gold values benchmark by benchmark, each benchmark's kinds in turn.
+    for system, group in details.groupby('scrubber'):
+        pooled_values = Counter()
+        by_benchmark = (group.groupby('benchmark', sort=False, dropna=False) if system == so.GOLD
+                        else [(None, group)])
+        for _, part in by_benchmark:
+            for _, cell in part.groupby('label', sort=False):
+                pooled_values.update(Counter(cell.surrogate))
+        ranks.extend(dict(scrubber=system, label=so.ALL_KINDS, **r) for r in value_ranks.rank_rows(pooled_values))
     # pii_masker surrogate_outcomes.build: one pooled row per system over the verifiable kinds, Ground Truth last,
     # and the kind x system valid share (cells under MIN_CELL_SPANS spans NaN). Systems keep their input order.
     order = list(dict.fromkeys(details.scrubber))

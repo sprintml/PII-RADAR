@@ -13,7 +13,7 @@ from ..common.scrubber_names import is_anonymizer, is_rewrite_scrubber
 from .gold_label import relabel_record
 from .selection_tokens import source_tokens
 MASK_RE = re.compile('\\[MASKED_[A-Z_]+\\]')
-LEDGERS = ('anonymizer_replacements', 'regen_replacements', 'openpipe_replacements', 'faker_replacements')
+LEDGERS = ('anonymizer_replacements', 'regen_replacements', 'openpipe_replacements', 'faker_replacements', 'llm_replacements')
 MAX_ALIGNMENT_STATES = 20000
 MASK_COVERAGE_COPY_THRESHOLD = 0.7
 

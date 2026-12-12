@@ -54,13 +54,17 @@ def align(text, output, language=None, method='levenshtein'):
             inserted += l - k
     return Edits(frozenset(positions), inserted, method)
 
+# pii_masker rewriter_eval.LEDGER_REWRITERS (0cecc09): rewriters whose ledger replays the saved output.
+LEDGER_REWRITERS = frozenset({'openpipe_regen', 'gemma4_e4b_replace', 'qwen38_27b_replace', 'shinrai_pii'})
+
+
 def reconstruct(record, system):
     text, output = (record.get('text'), record.get('scrubbed_text'))
     if not isinstance(text, str) or not isinstance(output, str):
         raise ValueError('missing_text_or_output')
     if text == output:
         return Edits(frozenset(), 0, 'unchanged_output')
-    if system.startswith(('anonymizer_', 'regen')) or system == 'openpipe_regen':
+    if system.startswith(('anonymizer_', 'regen')) or system in LEDGER_REWRITERS:
         replay_record = {k: v for k, v in record.items() if k != 'regen_copy_probabilities'}
         evidence = reconstruct_replacement(replay_record, system)
         if evidence.verified:

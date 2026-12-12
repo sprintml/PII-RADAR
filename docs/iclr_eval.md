@@ -114,6 +114,11 @@ Validity and ranks include only the verifiable kinds. Profile matching
 also includes other supported kinds. Kind scope defaults to `claimed`.
 Gold rows appear in `details`, `outcomes` and `value_ranks` under scrubber `gold`
 (their value in the `surrogate` column) and never in the conditioning reports.
+`value_ranks` also has one pooled `all` row group per system (every verifiable kind's
+values in one counter, pii_masker's `all_kinds_rank_frame`; for `gold`, benchmark by
+benchmark, so carry `benchmark` on gold rows to break ties as upstream does). A span
+whose `profiles` is an empty list is matched as `unrelated` with no field; only a
+missing `profiles` leaves it out of the conditioning reports.
 
 The headline tables of pii_masker's `surrogate_outcomes.build` (ported verbatim):
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 PRESIDIO = 'presidio'
 PRESIDIO_VARIANT_RE = re.compile('^presidio_t(\\d+)$')
-REWRITE_SCRUBBERS = frozenset({'privasis_cleaner', 'privasis_cleaner_4b', 'privasis_cleaner_4b_replace', 'privasis_cleaner_replace', 'anonymizer_0_6b', 'anonymizer_1_7b', 'anonymizer_4b', 'openpipe_regen', 'regen', 'regen_cosine', 'regen_text', 'regen_text_eq_fft', 'regen_lora64', 'regen_lora_eq', 'regen_lora_full', 'regen_lora_2x', 'regen_lora8', 'regen_lora8_2x', 'regen_lora8_10x', 'regen_ip_gurom', 'regen_final'})
+REWRITE_SCRUBBERS = frozenset({'privasis_cleaner', 'privasis_cleaner_4b', 'privasis_cleaner_4b_replace', 'privasis_cleaner_replace', 'anonymizer_0_6b', 'anonymizer_1_7b', 'anonymizer_4b', 'openpipe_regen', 'regen', 'regen_cosine', 'regen_text', 'regen_text_eq_fft', 'regen_lora64', 'regen_lora_eq', 'regen_lora_full', 'regen_lora_2x', 'regen_lora8', 'regen_lora8_2x', 'regen_lora8_10x', 'regen_ip_gurom', 'regen_final', 'gemma4_e4b_replace', 'qwen38_27b_replace', 'shinrai_pii'})
 ANONYMIZER_PREFIX = 'anonymizer_'
 FAKER_SUFFIX = '_faker'
 

@@ -93,3 +93,23 @@ def test_generic_words_inside_gold_are_not_scored(intervals, expected):
                   spans=[dict(start=0, end=len(text), label='PERSON_NAME', value=text)])
     counts = mask_coverage.record_counts(record, 'privasis_zero_hard', None, selection.Selection(tuple(intervals), 'gate', True))
     assert {k: counts[k] for k in expected} == expected
+
+
+def test_zero_evidence_counts_are_written_as_zero():
+    # pii_masker writes every evidence count, 0 included; a run with only gated documents has 0 estimated/unavailable.
+    score = masking([document(regen_copy_probabilities=[[0, 10, .9]])])['metrics'].iloc[0]
+    for column in ('verified_documents', 'estimated_documents', 'unavailable_documents'):
+        assert column in score.index and score[column] == score[column], column  # present and not NaN
+    assert (score.verified_documents, score.estimated_documents, score.unavailable_documents) == (1, 0, 0)
+
+
+@pytest.mark.parametrize('system', ['gemma4_e4b_replace', 'qwen38_27b_replace', 'shinrai_pii'])
+def test_prompted_llm_rewriters_are_registered(system):
+    # Without these entries they raised KeyError under claimed scope and were scored as maskers under pii/all.
+    from src.edit_regen.iclr_eval.benchmarks import rewriter_eval, scope
+    from src.edit_regen.iclr_eval.common.scrubber_names import is_rewrite_scrubber
+    assert scope.claimed_kinds(system)
+    assert is_rewrite_scrubber(system)
+    assert system in rewriter_eval.LEDGER_REWRITERS
+    assert 'llm_replacements' in selection.LEDGERS
+

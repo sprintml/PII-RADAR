@@ -72,3 +72,23 @@ def test_private_ip_is_a_valid_surrogate():
 def test_a_date_in_another_language_than_the_document_is_still_read(surrogate, expected):
     match = rc.match_profile(surrogate, 'DOB', [{'date_of_birth': '22 Jul 1959'}], language='de')
     assert match.category == expected
+
+
+def test_empty_profile_list_counts_as_unrelated_with_no_field():
+    # pii_masker keeps a span whose document has a profile row that parses to nothing; only a missing one is skipped.
+    result = shape([dict(scrubber='regen_final', label='EMAIL', surrogate='anna@northwind.org', profiles=[]),
+                    dict(scrubber='regen_final', label='EMAIL', surrogate='ben@northwind.org')])
+    assert list(result['conditioning'].category) == ['unrelated']
+    summary = result['conditioning_summary'].set_index(['scrubber', 'label'])
+    assert summary.loc[('regen_final', 'all'), 'no_field'] == 1
+
+
+def test_value_ranks_have_a_pooled_all_kinds_row():
+    rows = [dict(scrubber='regen_final', label='EMAIL', surrogate='a@b.org'),
+            dict(scrubber='regen_final', label='EMAIL', surrogate='a@b.org'),
+            dict(scrubber='regen_final', label='IPV4', surrogate='8.8.8.8')]
+    ranks = shape(rows)['value_ranks']
+    pooled = ranks[ranks.label == 'all']
+    assert list(pooled.value) == ['a@b.org', '8.8.8.8']
+    assert pooled.spans.tolist() == [2, 1] and pooled.share.sum() == pytest.approx(1)
+
