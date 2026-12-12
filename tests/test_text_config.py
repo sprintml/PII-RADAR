@@ -51,7 +51,7 @@ def test_args_from_config_and_cli_precedence(tmp_path):
 
 @pytest.mark.parametrize(
     "trainer_class",
-    ["Trainer", "ReGenTrainer", "ProfileLMTrainer"],
+    ["Trainer", "ReGenTrainer"],
 )
 def test_explicit_trainer_class_bypasses_automatic_inference(trainer_class):
     config = compose_config(overrides=[TEXT, f"trainer.trainer_class={trainer_class}"])
@@ -171,11 +171,6 @@ def test_component_configs_are_none_when_the_preset_omits_them():
         compose_config(overrides=[TEXT, "+model/lora=rank64", "model/trainable=loras_heads"])
     )
     assert with_lora["decoder_lora_config"].rank == 64
-    # The profile LM is a stock causal LM: every parameter trains, no group applies.
-    profile_lm = component_configs_from_config(
-        compose_config(overrides=["preset=profile_lm/smollm_135m"])
-    )
-    assert all(value is None for value in profile_lm.values())
 
 
 def test_list_params_marks_exactly_the_keys_needing_a_plus():
@@ -217,7 +212,7 @@ def test_list_params_groups_match_the_config_tree():
     from src.edit_regen.config.list_params import group_options
 
     groups = group_options()
-    assert {"regen/text_profile_ctc", "profile_lm/smollm_135m"} <= set(groups["preset"])
+    assert "regen/text_profile_ctc" in groups["preset"]
     assert groups["trainer/regen"] == ["base"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups

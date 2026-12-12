@@ -185,24 +185,6 @@ BENCHMAXX_PROFILE_SCHEMA = ProfileSchema(
     "10m-profiles-v3-benchmaxx", BENCHMAXX_PROFILE_KEYS, PROFILE_SERIALIZATION_COMPACT
 )
 
-# Fields whose values are near-random identifier strings rather than natural
-# language or a small category set. Token accuracy alone cannot tell a decoder
-# that varies its guesses from one that emits a single memorized string, so
-# these are the fields the diversity and format-validity tables score.
-TEN_M_IDENTIFIER_FIELDS = (
-    "email",
-    "date_of_birth",
-    "postcode",
-    "national_id",
-    "tax_id",
-    "passport",
-    "driver_license",
-    "credit_card_number",
-    "card_expiry",
-    "cvv",
-    "phone_number",
-    "ip_address",
-)
 
 # The PII taxonomy the corpora are annotated with (the `dataset_templates`
 # placeholder types) -> the 10M profile field whose value replaces it. This is
@@ -303,8 +285,8 @@ COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
     "full_address": ("address", "city", "country"),
 }
 # Values parsed out of one profile field rather than stated by the schema. The
-# 21-key vocabulary is unchanged -- the pool, its caches, the hub export and
-# the profile LM never see these names -- so a slot of a derived
+# 21-key vocabulary is unchanged -- the pool, its caches and the hub export
+# never see these names -- so a slot of a derived
 # type asks the row for nothing but the field it is cut from.
 #
 # `street_line` is not a taxonomy type: it is how `templates.ADDRESS_SHAPES`
@@ -402,14 +384,6 @@ def grammar_for_keys(keys: Sequence[str]) -> ProfileGrammar:
     return profile_grammar(PROFILE_SERIALIZATION)
 
 
-def validate_profile_keys(keys: Sequence[str]) -> tuple[str, ...]:
-    """Normalize and check a caller-supplied field vocabulary."""
-    normalized = tuple(str(key) for key in keys)
-    # Reuse the dataclass invariants rather than restating them here.
-    ProfileSchema("adhoc", normalized)
-    return normalized
-
-
 class TextSample(TypedDict):
     input_ids: list[int]
 
@@ -444,7 +418,6 @@ __all__ = [
     "PROFILE_TOKEN_ROLE_VALUE",
     "TARGET_PROFILE_FIELDS",
     "TARGET_PROFILE_SERIALIZATION",
-    "TEN_M_IDENTIFIER_FIELDS",
     "TEN_M_PROFILE_KEYS",
     "TEN_M_PROFILE_SCHEMA",
     "ProfileGrammar",
@@ -457,5 +430,4 @@ __all__ = [
     "profile_schema",
     "resolve_profile_keys",
     "source_fields",
-    "validate_profile_keys",
 ]

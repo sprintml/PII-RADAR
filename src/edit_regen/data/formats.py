@@ -3,11 +3,8 @@
 Two jobs live here, and they share one primitive.
 
 :func:`value_template` reduces a value to a run-length character-class
-skeleton (``4895-3700-3279-2142`` -> ``D4-D4-D4-D4``). It was written for the
-mined format inventories the profile-reconstruction evaluation scores against,
-and :mod:`src.edit_regen.evaluation.formats` still
-re-exports it, but it is a property of a value rather than of an evaluation,
-and the cache builder needs it too.
+skeleton (``4895-3700-3279-2142`` -> ``D4-D4-D4-D4``). It is a property of a
+value rather than of an evaluation, and the cache builder needs it.
 
 :func:`transfer_format` is what the builder needs it for. The template build
 pairs a document with two unrelated profiles: the source profile's values are
@@ -56,10 +53,8 @@ def value_template(value: str, *, relaxed: bool = False) -> str:
     free-text words and names -- an email local part, a domain label, a
     person's name embedded in a document number -- take on essentially every
     length, so counting them turns one format into a combinatorial explosion
-    of near-duplicate templates and starves the long tail (this is why an
-    email's mined-inventory coverage of its *own* validation split used to
-    sit near 60% instead of near 100%: `ten_m_ours_1m.json` alone held 49k
-    distinct email templates, 20k of them seen exactly once in ~1M rows).
+    of near-duplicate templates and starves the long tail (counted, ~1M
+    pool rows held 49k distinct email templates, 20k of them seen once).
     Punctuation is kept verbatim, so a template still shows the separators a
     reader recognizes the field by.  Because literals are never alphanumeric,
     a class symbol can never be confused with a literal character.

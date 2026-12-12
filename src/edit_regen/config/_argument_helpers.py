@@ -173,8 +173,6 @@ def _validate_and_constrain(
             "text_profile_conditioned_regen_",
         )):
             training_args.trainer_class = "ProfileConditionedReGenTrainer"
-        elif llm_name.startswith("profile_lm_"):
-            training_args.trainer_class = "ProfileLMTrainer"
         else:
             training_args.trainer_class = "Trainer"
     model_args.validate()

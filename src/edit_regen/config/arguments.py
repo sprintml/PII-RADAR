@@ -5,8 +5,6 @@ from ._argument_constants import (
     PROJECT_ROOT,
     QWEN_REPOSITORY,
     QWEN_REVISION,
-    SMOLLM_REPOSITORY,
-    SMOLLM_REVISION,
 )
 from ._argument_helpers import (
     OPTIONAL_COMPONENT_SECTIONS,
@@ -53,8 +51,6 @@ __all__ = [
     "CONFIG_DIR",
     "QWEN_REPOSITORY",
     "QWEN_REVISION",
-    "SMOLLM_REPOSITORY",
-    "SMOLLM_REVISION",
     "args_from_config",
     "component_configs_from_config",
     "compose_config",

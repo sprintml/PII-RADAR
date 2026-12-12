@@ -9,9 +9,3 @@ CONFIG_DIR = PROJECT_ROOT / "config" / "run"
 # and the model that reads it cannot drift apart silently.
 QWEN_REPOSITORY = "Qwen/Qwen3-0.6B"
 QWEN_REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
-
-# The backbone and tokenizer of the autoregressive profile LM. Pinned for
-# the same reason as the Qwen pair: its cache stores SmolLM token ids, so a
-# tokenizer change is a cache change.
-SMOLLM_REPOSITORY = "HuggingFaceTB/SmolLM-135M"
-SMOLLM_REVISION = "1d461723eec654e65efdc40cf49301c89c0c92f4"

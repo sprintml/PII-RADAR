@@ -107,8 +107,7 @@ class DatasetIndex:
 
         The identity without a stride. With one, positions are spread over the
         whole span rather than taken at a fixed step, so the tail of the cache
-        is covered too -- the same even-stride cohort the evaluation code takes
-        (`src.edit_regen.evaluation.profile_lm`).
+        is covered too.
         """
         if self.span == self.base_length:
             return position

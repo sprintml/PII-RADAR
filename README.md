@@ -37,22 +37,6 @@ bash bash_scripts/train.bash preset=regen/text_profile_ctc
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
 
-# Train the autoregressive profile baseline: SmolLM-135M fine-tuned from its
-# published weights on the 10.67M-profile pool, one profile per row, each
-# profile's key order drawn independently at cache build time. One
-# compute-optimal epoch (2.50B tokens against 134.5M parameters).
-bash bash_scripts/cache/precompute_profile_lm.bash --workers 64
-bash bash_scripts/train.bash preset=profile_lm/smollm_135m
-
-# Sample 100k profiles and keep the corpus, sharded over every allocated GPU.
-sbatch bash_scripts/slurm_run.bash bash_scripts/eval/profile_lm_generate.bash \
-  preset=profile_lm/smollm_135m \
-  evaluation.target_ckpt_path=outputs/profile_lm/<run>/model.pth \
-  evaluation.profile_lm.num_samples=100000 \
-  evaluation.profile_lm.samples_path=evaluation_outputs/<run>/generated_profiles.arrow
-python -m src.edit_regen.evaluation.profile_lm merge \
-  --shards 'evaluation_outputs/<run>/profile_lm_generation_metrics.shard-*.json'
-
 # Score a ReGen checkpoint's PII detection: the fixed-threshold sweep over the
 # transfer benchmarks (one task per allocated GPU under Slurm), and the
 # threshold grid on AI4Privacy English validation.

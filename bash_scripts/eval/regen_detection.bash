@@ -32,8 +32,8 @@
 # benchmarked is the model the run ended at. Pass preset= and/or
 # evaluation.target_ckpt_path= directly to use exactly what you name.
 #
-# Like profile_lm_generate.bash, it takes the launcher's place: no
-# torchrun, no collectives, one independent process per GPU. It shards over *tasks* rather than over one
+# It takes the launcher's place: no torchrun, no collectives, one
+# independent process per GPU. It shards over *tasks* rather than over one
 # task's rows, because each benchmark is a separate frozen document.
 #
 # Slots are numbered across the whole allocation and take tasks round-robin, so

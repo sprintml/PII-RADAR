@@ -26,13 +26,9 @@ BRITISH = ValueOrigin("anglophone_profiles", "GB")
 AMERICAN = ValueOrigin("anglophone_profiles", "US")
 
 
-def test_the_evaluation_inventory_templates_values_with_this_implementation():
-    """One templating rule, or a mined inventory would not describe a built cache."""
-    from src.edit_regen.evaluation import formats as evaluation
-
-    assert evaluation.value_template is value_template
-    assert evaluation.value_template("4895-3700-3279-2142") == "D4-D4-D4-D4"
-    assert evaluation.MAXIMUM_TEMPLATED_LENGTH == 128
+def test_value_template_keeps_digit_runs_and_drops_letter_run_lengths():
+    assert value_template("4895-3700-3279-2142") == "D4-D4-D4-D4"
+    assert value_template("RWA-7X9Q2L5") == "A-DADADAD"
 
 
 @pytest.mark.parametrize("value, classes", [

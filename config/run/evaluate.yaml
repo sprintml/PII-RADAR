@@ -4,12 +4,11 @@
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
 #   python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=detection ...
-#   python -m src.edit_regen.evaluate preset=profile_lm/smollm_135m ...
 
 defaults:
   - _self_
   - _hydra
-  # The composed architecture selects the evaluator, so there is no default.
+  # The preset of the run being evaluated; there is no default.
   - preset: ???
 
 evaluation:
@@ -50,34 +49,3 @@ evaluation:
   dataloader_num_workers: 1
   # Hashing a multi-GB checkpoint costs ~10-30s per task; false for smoke runs.
   checkpoint_sha256: true
-
-  # Profile LM: sampling from the model's own prior, so there is no dataset
-  # task -- the held-out split is only the reference cohort every rate is
-  # calibrated against. Temperature 1.0 on purpose: diversity and marginal
-  # fidelity mean nothing under a cut. shard_index/shard_count split the cohort
-  # across independent single-GPU jobs; each shard calibrates against the whole
-  # reference cohort, so the shards merge.
-  profile_lm:
-    num_samples: 100000
-    batch_size: 256
-    reference_profiles: 100000
-    max_new_tokens: 384
-    temperature: 1.0
-    top_p: 1.0
-    top_k: 0
-    shard_index: 0
-    shard_count: 1
-    # Set this to keep every generation, not only the aggregate: one Arrow IPC
-    # shard per rank, readable back as one dataset for field-correctness and
-    # diversity work that should not have to sample again.
-    samples_path: null
-    # Point every shard of a sharded run at one cohort built beforehand with
-    # `python -m src.edit_regen.evaluation.profile_lm reference`. The cohort is
-    # a deterministic stride over a fixed dataset, so each shard would
-    # otherwise repeat the identical single-threaded decode and parse -- at 32
-    # shards that was most of the job. Null keeps the in-process build, which
-    # is what an unsharded run or an in-loop validation wants.
-    reference_cohort_path: null
-    format_inventories:
-      - data/format_inventory/ten_m_ours_1m.json
-      - data/format_inventory/ten_m_mockaroo_1m.json

@@ -185,34 +185,6 @@ def test_render_refuses_a_value_holding_the_field_separator():
     assert role == PROFILE_TOKEN_ROLE_VALUE
 
 
-def test_generated_text_is_parsed_under_the_schema_grammar():
-    from src.edit_regen.evaluation.generation import parse_profile_text
-
-    text, _ = render_profile(
-        {"region": "DE", "phone_number": "+49:30:1234567"}, TEN_M_PROFILE_KEYS
-    )
-    parsed = parse_profile_text(
-        text, profile_keys=TEN_M_PROFILE_KEYS, eos_present=True, eos_terminal=True
-    )
-    assert parsed.entries == (("region", "DE"), ("phone_number", "+49:30:1234567"))
-    assert parsed.text_round_trip and parsed.parse_valid
-    # Text in the old spaced form still splits, but the space it no longer
-    # owns lands inside every value, so the parsed values are wrong even
-    # though the text itself round trips. Per-field metrics, not the round
-    # trip flag, are what a stale generation shows up in.
-    stale = parse_profile_text(
-        "region: DE; phone_number: +49:30:1234567",
-        profile_keys=TEN_M_PROFILE_KEYS,
-        eos_present=True,
-        eos_terminal=True,
-    )
-    assert stale.entries == (
-        ("region", " DE"),
-        ("phone_number", " +49:30:1234567"),
-    )
-    assert stale.text_round_trip
-
-
 def test_annotate_offsets_rejects_a_token_spanning_two_fields():
     text, spans = render_profile({"region": "BR", "sex": "male"}, TEN_M_PROFILE_KEYS)
     # One "token" deliberately covering the whole string touches both fields.

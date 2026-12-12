@@ -9,23 +9,6 @@ from typing import Any
 _EXPORTS = {
     "evaluate_detection_phase": ".regen",
     "evaluate_gate_model": ".regen",
-    "DEFAULT_NEAR_COLLISION_THRESHOLD": ".generation",
-    "DATE_FIELDS": ".generation",
-    "DEPENDENCY_PAIRS": ".generation",
-    "FIELD_TYPES": ".generation",
-    "GENERATION_METRICS_VERSION": ".generation",
-    "CollisionIndex": ".generation",
-    "CollisionResult": ".generation",
-    "GenerationMetrics": ".generation",
-    "ParsedProfile": ".generation",
-    "ReferenceCalibration": ".generation",
-    "parse_eos_truncated_profile": ".generation",
-    "parse_profile_text": ".generation",
-    "InventoryScorer": ".formats",
-    "mine_inventory": ".formats",
-    "write_inventory": ".formats",
-    "SEMANTIC_FIELDS": ".semantics",
-    "semantic_valid": ".semantics",
 }
 
 __all__ = list(_EXPORTS)

@@ -196,19 +196,6 @@ class TextTrainingArguments(HFTrainingArguments):
     frame_expand_weight_decay: float = 0.0
     full_decoder_learning_rate: float | None = None
     full_decoder_weight_decay: float = 0.01
-    # Profile LM: the in-loop sampling validation. Held-out loss comes from the
-    # ordinary HF eval loop; these knobs drive the generation cohort that is
-    # scored for validity, diversity and memorization, and the reference cohort
-    # every one of those rates is reported next to.
-    generation_eval_steps: int = 1000
-    generation_eval_samples: int = 512
-    generation_reference_samples: int = 20000
-    generation_max_new_tokens: int = 384
-    generation_temperature: float = 1.0
-    generation_top_p: float = 1.0
-    generation_top_k: int = 0
-    generation_seed: int = 7919
-    generation_format_inventories: list[str] | None = None
 
     def validate_regen_loss_weights(self) -> None:
         for name in ("lambda_copy", "lambda_edit", "lambda_token"):
@@ -225,45 +212,6 @@ class TextTrainingArguments(HFTrainingArguments):
         if isinstance(steps, bool) or int(steps) <= 0:
             raise ValueError("prediction_logging_steps must be a positive integer")
         self.prediction_logging_steps = int(steps)
-
-    def validate_profile_lm_generation(self) -> None:
-        """Validate the profile LM's in-loop sampling knobs."""
-        for name in (
-            "generation_eval_steps",
-            "generation_eval_samples",
-            "generation_reference_samples",
-            "generation_max_new_tokens",
-        ):
-            value = getattr(self, name)
-            if isinstance(value, bool) or int(value) <= 0:
-                raise ValueError(f"{name} must be a positive integer")
-            setattr(self, name, int(value))
-        temperature = float(self.generation_temperature)
-        if not math.isfinite(temperature) or temperature <= 0:
-            raise ValueError("generation_temperature must be finite and positive")
-        self.generation_temperature = temperature
-        top_p = float(self.generation_top_p)
-        if not math.isfinite(top_p) or not 0.0 < top_p <= 1.0:
-            raise ValueError("generation_top_p must lie in (0, 1]")
-        self.generation_top_p = top_p
-        # 0 disables the cut, which is what pure sampling wants: diversity and
-        # marginal fidelity are only meaningful at the learned distribution.
-        top_k = self.generation_top_k
-        if isinstance(top_k, bool) or int(top_k) < 0:
-            raise ValueError("generation_top_k must be a non-negative integer")
-        self.generation_top_k = int(top_k)
-        if isinstance(self.generation_seed, bool):
-            raise ValueError("generation_seed must be an integer")
-        self.generation_seed = int(self.generation_seed)
-        if self.generation_format_inventories is not None:
-            paths = self.generation_format_inventories
-            if isinstance(paths, (str, bytes)) or not all(
-                isinstance(path, str) and path.strip() for path in paths
-            ):
-                raise ValueError(
-                    "generation_format_inventories must be a list of non-empty paths"
-                )
-            self.generation_format_inventories = [str(path) for path in paths]
 
     def resolve_gradient_accumulation(self, world_size: int | None = None) -> None:
         """Derive accumulation from the configured effective global batch."""
@@ -298,7 +246,6 @@ class TextTrainingArguments(HFTrainingArguments):
             "Trainer",
             "ReGenTrainer",
             "ProfileConditionedReGenTrainer",
-            "ProfileLMTrainer",
         }:
             raise ValueError(f"Unknown trainer_class={self.trainer_class!r}")
         self.validate_regen_loss_weights()
@@ -323,7 +270,6 @@ class TextTrainingArguments(HFTrainingArguments):
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
             setattr(self, name, value)
-        self.validate_profile_lm_generation()
         for name in (
             "decoder_lora_learning_rate",
             "copy_gate_learning_rate",
