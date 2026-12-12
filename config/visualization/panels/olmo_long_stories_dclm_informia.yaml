@@ -1,7 +1,7 @@
 # The InforMIA panels of OLMo2 1B trained on long_stories_short with 100k DCLM documents
 # added to every training set (olmo_long_stories_dclm), instead of informia.yaml's
 # long_stories_short alone. Same documents, leftover PII and membership splits, so the
-# long_stories detection rates; paths are relative to outputs/plot_data/informia. Outside the paper.
+# long_stories detection rates; paths are relative to outputs/plot_data/informia.
 version: 1
 reader: mia
 data_root: outputs/plot_data/informia

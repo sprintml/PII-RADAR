@@ -17,30 +17,6 @@ visuals:
                  openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {width_pt: 220, height_in: 2.0, label_size: 12, legend: inside, legend_columns: 1}
 
-  # informia_ours_gain on Gemma3 1B; the left panel of combined_gemma_olmo7b_informia_ours_gain.
-  gemma_informia_ours_gain:
-    kind: method_gain
-    strategies: [regen_new_better, regen_new_better_masked, openpipe, piiranha, presidio,
-                 privacy_filter, openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
-    highlight: regen_new_better
-    names: highlight
-    arrow_from: regen_new_better_masked
-    # The label high up the arrow, clear of Anonymizer 4B beside its middle.
-    arrow_label_at: 0.8
-    places:
-      regen_new_better: [-11, 0, right]
-    style:
-      width_pt: 400
-      height_in: 2.4
-      legend_size: 8
-      label_size: 12
-      legend: right
-      marker_size: 7
-      font_size: 11
-      labels: {privacy_filter: OPF, privasis: Privasis 0.6B, privasis_cleaner_4b: Privasis 4B,
-               regen_new_better_masked: PII-RADAR Mask}
-      colors: {regen_new_better_masked: "#E8710A"}
-
   # Every scrubber's leakage gain per PII type on OLMo2 1B (x, long_stories_short) against
   # Gemma3 1B (y, gemma_long_stories), around y = x, with both correlations: how far the
   # gain belongs to the scrubber rather than to the target model. The nine methods

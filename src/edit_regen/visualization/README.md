@@ -22,11 +22,10 @@ Python code.
 
 ## Figures and panels
 
-`config/visualization/figures.yaml` lists the paper's figures, then a section of
-figures outside the paper. A figure is one
-panel drawn as it stands (`panel`), or a row of panels under one legend
-(`panels`), each drawn from its own entry with its own y scale; `titles` names
-the panels, `sharey` puts them on one y scale, and `style` sizes the row, with
+`config/visualization/figures.yaml` lists the paper's figures, and only those,
+in the order the paper includes them. A figure is one panel drawn as it stands
+(`panel`), or a row of panels under one legend (`panels`), each drawn from its
+own entry with its own y scale; `titles` names the panels, `sharey` puts them on one y scale, and `style` sizes the row, with
 the legend above it or, with `legend: right`, beside it.
 
 The panels are entries of `config/visualization/panels/<family>.yaml`, one file
@@ -47,7 +46,7 @@ visuals:
 
 | Panels | Reader | Data |
 | --- | --- | --- |
-| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_long_stories_dclm_informia` | `mia` | InforMIA CSVs under `outputs/plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper); all but the story-source split link to `outputs/leakage/results/<method>` (`src/edit_regen/leakage/README.md`) |
+| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_long_stories_dclm_informia` | `mia` | InforMIA CSVs under `outputs/plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training; all but the story-source split link to `outputs/leakage/results/<method>` (`src/edit_regen/leakage/README.md`) |
 | `extraction`, `story_source_extraction` | `extraction` | extraction parquets under `outputs/plot_data/extraction`, whole (`long_stories` -> `outputs/leakage/results/long_stories/extraction`) and split by story source |
 | `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `outputs/plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 

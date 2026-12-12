@@ -26,7 +26,7 @@ METHOD_KINDS = ("Masking", "Rewriting")
 # A color per method, a tool's masking and rewriting alike; `style.colors` overrides it,
 # a method in neither is gray. Drawn at ALPHA, so the solid star stays in front.
 METHOD_COLORS = {
-    "regen_lora_2x_masked": "#F28E9E", "regen_new_better_masked": "#F28E9E", "privacy_filter": "#009E73",
+    "regen_new_better_masked": "#F28E9E", "privacy_filter": "#009E73",
     "openpipe": "#0072B2", "openpipe_regen": "#0072B2",
     "piiranha": "#8E6BBE", "presidio": "#7F7F7F", "anonymizer_4b": "#8C564B", "privasis": "#F2C12E",
     "privasis_cleaner_4b": "#B07D00",
