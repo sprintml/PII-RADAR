@@ -188,9 +188,29 @@ added after the port. They were taken from pii_masker `refactor-common` (commit
 `src/benchmarks/mask_coverage.py`, and `POOLED_BENCHMARK`/`blank_incomplete_gold` and
 the pooled rows of `sweep_frame` from `src/benchmarks/mask_coverage_sweep.py`. They
 live in `benchmarks/registry.py`, `benchmarks/mask_coverage.py` and
-`benchmarks/mask_coverage_sweep.py`. Per-document scoring is unchanged: later
-upstream changes to `record_counts`, such as the generic-token rule, were not
-ported. These additions are not covered by the verification below.
+`benchmarks/mask_coverage_sweep.py`. These additions are not covered by the verification below.
+
+Three rule changes pii_masker made after the snapshot (commit `0cecc09`) were then
+ported verbatim, so the port scores like pii_masker's current code rather than the
+2026-09-25 snapshot:
+
+- **Generic words inside gold** (`mask_coverage.record_counts`, new
+  `benchmarks/generic_tokens.py` with `benchmarks/units.py` and
+  `random_split/leak_metrics.py`): function words and name particles (lower case
+  inside person names) and, inside address parts, street-type words and address
+  labels (`Street`, `Rue`, `Apt`, `CEP`, ...) are scored like an ignored region. They
+  are no gold token, strict coverage never requires them, and selecting them is
+  neither a hit nor a false positive. All masking metrics change; the policy name is
+  still `mask_coverage_v1`.
+- **IP surrogates** (`structural_checks._ip`): any parseable address of the right
+  version is valid; private, loopback and other special-purpose addresses are no
+  longer `not_public`/invalid.
+- **Profile dates** (`regen_conditioning._same_value`): a DOB surrogate is also read
+  without the document's language, so `22. Julio 1959` in a German document is a
+  reformatted copy of the profile's date.
+
+Masking and shape numbers therefore no longer reproduce the upstream v0.2.0
+verification below.
 
 The results below are upstream's own `VERIFICATION.md` (dated 2026-09-25),
 obtained on that standalone v0.2.0 package. **They have not been re-run after the

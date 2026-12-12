@@ -135,9 +135,14 @@ def canonical(value: str, kind: str, region: str | None=None) -> str:
             return text.casefold()
     return _alnum(text)
 
-def _same_value(surrogate: str, expected: str, kind: str, region: str | None, language: str | None) -> bool:
-    if kind == 'DOB':
-        return bool(sc.calendar_days(surrogate, language) & sc.calendar_days(expected))
+def _same_value(
+    surrogate: str, expected: str, kind: str, region: str | None, language: str | None
+) -> bool:
+    if kind == "DOB":
+        # ReGen often writes the profile's date in another language than the document's (`22. Julio 1959` in a German
+        # document), which the document's language alone cannot parse; `canonical` reads a date without a language too.
+        days = sc.calendar_days(surrogate, language) | sc.calendar_days(surrogate)
+        return bool(days & sc.calendar_days(expected))
     return canonical(surrogate, kind, region) == canonical(expected, kind, region)
 
 def expected_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> list[tuple[str, str | None]]:

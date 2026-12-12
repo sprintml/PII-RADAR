@@ -58,7 +58,7 @@ def test_shape_and_conditioning():
     rows = [dict(scrubber='regen_final', label='EMAIL', surrogate='anna@northwind.org',
                  profiles=[{'email': 'anna@northwind.org'}]),
             dict(scrubber='regen_final', label='EMAIL', surrogate='[EMAIL]'),
-            dict(scrubber='regen_final', label='IPV4', surrogate='192.168.1.1')]
+            dict(scrubber='regen_final', label='IPV4', surrogate='999.1.1.1')]
     result = shape(rows)
     assert list(result['details'].category) == ['valid', 'placeholder', 'invalid']
     assert len(result['conditioning']) == 1
@@ -241,7 +241,7 @@ def test_shape_pooled_ground_truth_and_conditioning_summary():
     profile = {'email': 'anna@northwind.org', 'given_name': 'Anna', 'last_name': 'Berg', 'city': 'Springfield'}
     replaced = [dict(scrubber='regen_final', label='EMAIL', surrogate='anna@northwind.org', profiles=[profile]),
                 dict(scrubber='regen_final', label='EMAIL', surrogate='[EMAIL]'),
-                dict(scrubber='regen_final', label='IPV4', surrogate='192.168.1.1'),
+                dict(scrubber='regen_final', label='IPV4', surrogate='999.1.1.1'),
                 # Not verifiable: conditioning only. Exact (derived full name), near copy, no postcode field.
                 dict(scrubber='regen_final', label='PERSON_NAME', surrogate='Anna Berg', profiles=[profile]),
                 dict(scrubber='regen_final', label='CITY', surrogate='Springfeld', profiles=[profile]),
@@ -277,3 +277,42 @@ def test_shape_pooled_ground_truth_and_conditioning_summary():
     assert summary.loc[('regen_final', 'all')].tolist() == pytest.approx([.75, .5, .25, 4])
     assert summary.loc[('regen_final', 'ZIPCODE'), 'no_field'] == 1
     assert summary.loc[('regen_final', 'CITY'), 'from_profile_own'] == 1
+
+
+# Rule changes pii_masker made after the 2026-09-25 snapshot (refactor-common 0cecc09), ported with their tests.
+def test_private_ip_is_a_valid_surrogate():
+    from src.edit_regen.iclr_eval.benchmarks import structural_checks as sc
+    assert sc.check('192.168.1.1', 'IPV4') == sc.VALID
+    assert sc.check('999.1.1.1', 'IPV4') == sc.NOT_AN_ADDRESS
+
+
+@pytest.mark.parametrize('surrogate,expected', [
+    ('22. Julio 1959', 'reformatted'), ('22. Juli 1959', 'reformatted'), ('23. Julio 1959', 'unrelated')])
+def test_a_date_in_another_language_than_the_document_is_still_read(surrogate, expected):
+    from src.edit_regen.iclr_eval.benchmarks import regen_conditioning as rc
+    match = rc.match_profile(surrogate, 'DOB', [{'date_of_birth': '22 Jul 1959'}], language='de')
+    assert match.category == expected
+
+
+@pytest.mark.parametrize('token,label,expected', [
+    ('Avenue', 'ADDRESS', True), ('Rue', 'ADDRESS', True), ('Apt', 'ADDRESS', True), ('CEP', 'ZIPCODE', True),
+    ('The', 'CITY', True), ('de', 'PERSON_NAME', True),
+    ('Avenue', 'PERSON_NAME', False), ('Street', 'CITY', False), ('De', 'PERSON_NAME', False),
+    ('Van', 'PERSON_NAME', False), ('Po', 'ADDRESS', False), ('12', 'ADDRESS', False)])
+def test_is_generic(token, label, expected):
+    from src.edit_regen.iclr_eval.benchmarks.generic_tokens import is_generic
+    assert is_generic(token, label) is expected
+
+
+@pytest.mark.parametrize('intervals,expected', [
+    # The given name and surname are the gold tokens; the lower-case particles are not scored.
+    ([(0, 5), (12, 16)], dict(gold_token=2, token_full=2, span_full=1, token_tp=2, token_fp=0)),
+    ([(6, 11)], dict(gold_token=2, token_full=0, span_full=0, token_tp=0, token_fp=0)),
+])
+def test_generic_words_inside_gold_are_not_scored(intervals, expected):
+    from src.edit_regen.iclr_eval.benchmarks import mask_coverage as m, selection as s
+    text = 'Maria de la Cruz'
+    record = dict(text=text, scrubbed_text=text, language='en',
+                  spans=[dict(start=0, end=len(text), label='PERSON_NAME', value=text)])
+    counts = m.record_counts(record, 'privasis_zero_hard', None, s.Selection(tuple(intervals), 'gate', True))
+    assert {k: counts[k] for k in expected} == expected

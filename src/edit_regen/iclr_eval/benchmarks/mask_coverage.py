@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 import math
 from .entity_replacement import lexical_tokens, substantive
+from .generic_tokens import generic_positions
 from .gold_anchor import anchor_record
 METRICS = ('span_precision', 'token_precision', 'token_strict_recall', 'token_relaxed_recall', 'span_strict_recall', 'span_relaxed_recall')
 F1_METRICS = tuple((f'{level}_{strictness}_f1' for level in ('token', 'span') for strictness in ('strict', 'relaxed')))
@@ -16,25 +17,39 @@ POOLED_HEAD = 'Micro avg'
 
 def record_counts(record, benchmark, kinds, evidence):
     from .selection import _positions
+
     anchored, _ = anchor_record(record, benchmark)
-    text = record['text']
-    gold, ignored = (set(), [])
-    for span in anchored.get('spans', []):
-        interval = (int(span['start']), int(span['end']))
-        if kinds is None or span['label'] in kinds:
+    text = record["text"]
+    gold, labelled, ignored = set(), [], []
+    for span in anchored.get("spans", []):
+        interval = (int(span["start"]), int(span["end"]))
+        if kinds is None or span["label"] in kinds:
             gold.add(interval)
+            labelled.append((*interval, span["label"]))
         else:
             ignored.append(interval)
-    ignored.extend(((int(s['start']), int(s['end'])) for s in anchored.get('ignore_spans', [])))
-    g = _positions(sorted(gold), len(text))
-    ignore = _positions(ignored, len(text)) - g
+    ignored.extend(
+        (int(s["start"]), int(s["end"])) for s in anchored.get("ignore_spans", [])
+    )
+    tokens = lexical_tokens(text, record.get("language"))
+    # Generic words inside gold (the `Street` of an address, the `de la` of `Rue de la Paix`, the `The` of `The
+    # Hague`) are scored like an ignored region: no gold unit needs them and selecting them earns nothing.
+    generic = generic_positions(text, labelled, tokens)
+    g = _positions(sorted(gold), len(text)) - generic
+    ignore = (_positions(ignored, len(text)) | generic) - g
     selected = _positions(evidence.intervals, len(text)) - ignore
     content = {i for i, char in enumerate(text) if substantive(char)}
     selected &= content
-    tokens = lexical_tokens(text, record.get('language'))
-    token_gold = {frozenset(range(max(a, x), min(b, y))) & content for a, b in gold for x, y in tokens if a < y and x < b}
+    # Supplied component boundaries can split a lexical token. Deduplicate nested
+    # annotations at token level; never manufacture components from address text.
+    token_gold = {
+        (frozenset(range(max(a, x), min(b, y))) & content) - generic
+        for a, b in gold
+        for x, y in tokens
+        if a < y and x < b
+    }
     token_gold.discard(frozenset())
-    spans = [set(range(a, b)) & content for a, b in sorted(gold)]
+    spans = [(set(range(a, b)) & content) - generic for a, b in sorted(gold)]
     spans = [p for p in spans if p]
     hits = fp = 0
     for a, b in tokens:
@@ -44,8 +59,15 @@ def record_counts(record, benchmark, kinds, evidence):
                 hits += 1
             else:
                 fp += 1
+    # Span precision reads gold spans as its hits and clean runs as its misses. A gold span touched by the
+    # selection is a hit. A false positive is a maximal run of selected substantive characters outside every gold
+    # span (bridging punctuation and whitespace, broken by gold or by copied substantive characters) that covers a
+    # lexical token with no gold in it. Runs never bridge across gold, so a selection that spills from gold into
+    # clean text pays for the clean text, and selecting a whole document is not a perfect score.
     outside = selected - g
-    clean_tokens = [set(range(a, b)) & content for a, b in tokens if not set(range(a, b)) & g]
+    clean_tokens = [
+        set(range(a, b)) & content for a, b in tokens if not set(range(a, b)) & g
+    ]
     false_runs = []
     run = set()
     for position in sorted(content):
@@ -56,14 +78,35 @@ def record_counts(record, benchmark, kinds, evidence):
             run = set()
     if run:
         false_runs.append(run)
-    span_fp = sum((any((run & token for token in clean_tokens)) for run in false_runs))
-    span_hits = sum((bool(p & selected) for p in spans))
-    counts = dict(span_tp=span_hits, span_fp=span_fp, token_tp=hits, token_fp=fp, gold_token=len(token_gold), gold_span=len(spans), gold_char=len(g & content), char_tp=len(selected & g), char_fp=len(selected - g))
-    for level, units in [('token', token_gold), ('span', spans)]:
-        full = sum((p <= selected for p in units))
-        overlap = sum((bool(p & selected) for p in units))
-        counts.update({f'{level}_full': full, f'{level}_overlap': overlap, f'{level}_partial': overlap - full, f'{level}_fn': len(units) - full})
-    counts.update(char_fn=counts['gold_char'] - counts['char_tp'], gold_spans=len(spans), inserted_tokens=evidence.inserted_tokens)
+    span_fp = sum(any(run & token for token in clean_tokens) for run in false_runs)
+    span_hits = sum(bool(p & selected) for p in spans)
+    counts = dict(
+        span_tp=span_hits,
+        span_fp=span_fp,
+        token_tp=hits,
+        token_fp=fp,
+        gold_token=len(token_gold),
+        gold_span=len(spans),
+        gold_char=len(g & content),
+        char_tp=len(selected & g),
+        char_fp=len(selected - g),
+    )
+    for level, units in [("token", token_gold), ("span", spans)]:
+        full = sum(p <= selected for p in units)
+        overlap = sum(bool(p & selected) for p in units)
+        counts.update(
+            {
+                f"{level}_full": full,
+                f"{level}_overlap": overlap,
+                f"{level}_partial": overlap - full,
+                f"{level}_fn": len(units) - full,
+            }
+        )
+    counts.update(
+        char_fn=counts["gold_char"] - counts["char_tp"],
+        gold_spans=len(spans),
+        inserted_tokens=evidence.inserted_tokens,
+    )
     return counts
 
 def rates(counts):

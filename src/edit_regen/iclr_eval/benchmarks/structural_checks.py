@@ -34,7 +34,6 @@ AGE_RANGE: Final = 'age_range'
 SSN_STRUCTURE: Final = 'ssn_structure'
 ID_LENGTH: Final = 'id_length'
 NOT_AN_ADDRESS: Final = 'not_an_address'
-NOT_PUBLIC: Final = 'not_public'
 ACCEPTED: Final = (VALID, AS_NATIONAL_ID, AS_OTHER_VERSION)
 NANP_REGION: Final = 'US'
 REFERENCE_DATE: Final = date(2026, 9, 2)
@@ -210,15 +209,13 @@ def _identifier(kind: str) -> Rule:
     return check_identifier
 
 def _ip(version: int) -> Rule:
-
     def check_ip(value: str, countries: Countries, language: str | None) -> str:
         try:
-            address = ipaddress.ip_address(value.split('%', 1)[0])
+            address = ipaddress.ip_address(value.split("%", 1)[0])
         except ValueError:
             return NOT_AN_ADDRESS
-        if not address.is_global:
-            return NOT_PUBLIC
         return VALID if address.version == version else AS_OTHER_VERSION
+
     return check_ip
 RULE_BY_KIND: Mapping[str, Rule] = MappingProxyType({'EMAIL': _email, 'PHONE': _phone, 'CREDIT_CARD': _card, 'DOB': _dob, SSN: _ssn, NATIONAL_ID: _identifier(NATIONAL_ID), 'TAX_ID': _identifier('TAX_ID'), 'IPV4': _ip(4), 'IPV6': _ip(6)})
 COUNTRY_KINDS: Final = frozenset({SSN})
