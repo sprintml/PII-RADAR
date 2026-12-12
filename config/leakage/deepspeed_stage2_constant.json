@@ -15,7 +15,7 @@
       "total_num_steps": "auto",
       "warmup_min_lr": 1e-5,
       "warmup_max_lr": 1e-5,
-      "warmup_num_steps": 1
+      "warmup_num_steps": "auto"
     }
   },
   "bf16": {

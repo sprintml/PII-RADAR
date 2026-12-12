@@ -13,7 +13,9 @@ defaults:
       num_train_epochs: 1
       learning_rate: 1.0e-5
       lr_scheduler_type: constant
-      warmup_steps: 0
+      # DeepSpeed >= 0.20 rejects 0 warmup steps; the LR stays constant either way
+      # (HF "constant" ignores warmup, the DeepSpeed scheduler has min == max lr).
+      warmup_steps: 1
       weight_decay: 0.0
       per_device_train_batch_size: 4
       gradient_accumulation_steps: 16
