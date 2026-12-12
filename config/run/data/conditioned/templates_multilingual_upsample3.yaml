@@ -1,6 +1,6 @@
 # @package data
 
-# `templates_multilingual_ip` built at 3 CTC frames per source token instead of
+# `templates_multilingual` built at 3 CTC frames per source token instead of
 # 10: the 30-language mixture and the 100k IP-inserted templates, minus the
 # documents a factor of 3 cannot fit. For the frame-factor ablation
 # (`preset=regen/ablation/frames3`); the model must be built at the same factor.

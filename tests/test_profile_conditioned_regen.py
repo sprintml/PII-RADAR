@@ -239,42 +239,40 @@ def test_non_conditioned_checkpoint_round_trips_and_never_crosses_the_conditione
 SEPARATOR = 1
 
 
-def test_text_profile_ctc_preset_is_the_base_recipe_with_the_profile_in_the_row():
-    """The single-pass CTC recipe with the profile in input_ids,
-    so no encoder, projector or reconstruction adapter, and its own cache."""
+def test_regen_new_better_preset_is_the_lora_recipe_with_the_profile_in_the_row():
+    """The single-pass CTC recipe with the profile in input_ids, so no encoder,
+    projector or reconstruction adapter: rank-64 decoder LoRAs and both heads,
+    trained on the default mixture with its IP top-up."""
     from src.edit_regen.data.registry import TASKS
 
-    config = compose_config(overrides=["preset=regen/text_profile_ctc"])
-    assert config.experiment_name == "regen_text_profile_ctc"
+    config = compose_config(overrides=["preset=regen/regen_new_better"])
+    assert config.experiment_name == "regen_new_better"
     assert config.model.architecture.name == "text_profile_conditioned_regen"
     assert config.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"
     assert "encoder" not in config.model and "projector" not in config.model
-    assert config.data.tasks == ["template_profile_en_train"]
-    assert config.data.eval_tasks == ["template_profile_en_validation"]
-    # The text-conditioned run fine-tunes the dense decoder: with no adapters
-    # to inject, the preset carries no LoRA group at all.
-    assert tuple(config.model.trainable.components) == FULL_DECODER_HEADS
-    assert "lora" not in config.model
+    assert config.data.tasks == ["template_profile_multilingual_train",
+                                 "template_profile_multilingual_ip_train"]
+    assert config.data.eval_tasks == ["template_profile_multilingual_validation"]
+    assert config.data.ip_eval_tasks == ["template_profile_multilingual_ip_validation"]
+    assert tuple(config.model.trainable.components) == LORAS_HEADS
+    assert (config.model.lora.rank, config.model.lora.alpha) == (64, 64.0)
     assert config.trainer.name == "base"
 
     model_args, _, training = args_from_config(config)
     assert model_args.upsample_factor == 10
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
-    assert training.output_dir == "outputs/regen/regen_text_profile_ctc"
-    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 0.1, 1.0)
+    assert training.output_dir == "outputs/regen/regen_new_better"
+    assert training.lr_scheduler_type == "cosine"
+    assert training.replacement_eval_steps == 1000
+    assert (training.lambda_copy, training.lambda_edit, training.lambda_token) == (0.1, 2.0, 1.0)
 
     components = component_configs_from_config(config)
-    assert components["decoder_lora_config"] is None
-    assert (
-        tuple(components["trainable_components_config"].components)
-        == FULL_DECODER_HEADS
-    )
+    assert components["decoder_lora_config"].rank == 64
+    assert tuple(components["trainable_components_config"].components) == LORAS_HEADS
 
-    for task in (*config.data.tasks, *config.data.eval_tasks):
+    for task in (*config.data.tasks, *config.data.eval_tasks, *config.data.ip_eval_tasks):
         assert TASKS[task]["_target_"].endswith(".CachedTextProfileTemplateDataset")
-        # The build names its own directory, so the command carries no --output
-        # and no policy flag: the defaults are the mixture.
-        assert TASKS[task]["precompute_command"].endswith("--workers 64")
+        assert "--language all" in TASKS[task]["precompute_command"]
 
 
 def _text_model(components=LORAS_HEADS, separator=SEPARATOR):

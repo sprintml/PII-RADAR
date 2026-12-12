@@ -168,22 +168,6 @@ TEN_M_PROFILE_KEYS = (
 TEN_M_PROFILE_SCHEMA = ProfileSchema(
     "10m-profiles-v2", TEN_M_PROFILE_KEYS, PROFILE_SERIALIZATION_COMPACT
 )
-# The `benchmaxx` mixture (2026-10-07): the v2 training view at
-# /storage4/scronion/dataset_training_v2 states six more fields, and
-# /storage4/scronion/dataset_templates_v2 annotates them as placeholders. They
-# are appended, so the first 21 field ids keep their meaning.
-BENCHMAXX_PROFILE_KEYS = (
-    *TEN_M_PROFILE_KEYS,
-    "username",
-    "url",
-    "employer",
-    "occupation",
-    "generic_id",
-    "iban",
-)
-BENCHMAXX_PROFILE_SCHEMA = ProfileSchema(
-    "10m-profiles-v3-benchmaxx", BENCHMAXX_PROFILE_KEYS, PROFILE_SERIALIZATION_COMPACT
-)
 
 
 # The PII taxonomy the corpora are annotated with (the `dataset_templates`
@@ -229,19 +213,6 @@ PII_TAXONOMY_FIELDS: dict[str, str] = {
     "SEX": "sex",
     "IP_ADDRESS": "ip_address",
 }
-# The `benchmaxx` mixture's taxonomy: the eight types v2 templates promoted out
-# of `kept_pii`, minus ORGANIZATION, which stays copy as the v2 README
-# suggests. A benchmaxx run trains and is evaluated under it (`MIXTURES`).
-BENCHMAXX_TAXONOMY_FIELDS: dict[str, str] = {
-    **PII_TAXONOMY_FIELDS,
-    "USERNAME": "username",
-    "URL": "url",
-    "OCCUPATION": "occupation",
-    "EMPLOYER": "employer",
-    "GENERIC_ID": "generic_id",
-    "ACCOUNT_NUMBER": "iban",
-    "IBAN": "iban",
-}
 
 
 @dataclass(frozen=True)
@@ -265,7 +236,6 @@ MIXTURES: dict[str, Mixture] = {
     mixture.name: mixture
     for mixture in (
         Mixture(DEFAULT_MIXTURE, TEN_M_PROFILE_SCHEMA, PII_TAXONOMY_FIELDS),
-        Mixture("benchmaxx", BENCHMAXX_PROFILE_SCHEMA, BENCHMAXX_TAXONOMY_FIELDS),
     )
 }
 
@@ -319,7 +289,7 @@ PII_TAXONOMY: tuple[str, ...] = (
 
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
     schema.name: schema
-    for schema in (PRIVASIS_PROFILE_SCHEMA, TEN_M_PROFILE_SCHEMA, BENCHMAXX_PROFILE_SCHEMA)
+    for schema in (PRIVASIS_PROFILE_SCHEMA, TEN_M_PROFILE_SCHEMA)
 }
 
 
@@ -396,9 +366,6 @@ class ReGenSample(TextSample):
 
 
 __all__ = [
-    "BENCHMAXX_PROFILE_KEYS",
-    "BENCHMAXX_PROFILE_SCHEMA",
-    "BENCHMAXX_TAXONOMY_FIELDS",
     "COMPOSED_FIELDS",
     "DEFAULT_MIXTURE",
     "DERIVED_FIELDS",

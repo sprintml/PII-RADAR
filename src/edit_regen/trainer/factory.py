@@ -77,7 +77,7 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
     if data_args.eval_tasks is None:
         raise ValueError(
             "The replacement recipe validates on its paired split; set "
-            "data.eval_tasks (data/conditioned=templates_en does)"
+            "data.eval_tasks (data/conditioned=templates_multilingual does)"
         )
     def held_out(tasks):
         return build_data_bundle(

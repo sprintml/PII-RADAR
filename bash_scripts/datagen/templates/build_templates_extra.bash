@@ -9,8 +9,8 @@
 #SBATCH --output=outputs/logs/datagen_templates_extra-%j.out
 
 # CPU only. The extra span-annotated sources (2026-10-10), end to end for one SOURCE: v3 templates into
-# /storage4/scronion/dataset_templates_v3_extra, then both training variants (benchmaxing, multiperson) in both PII
-# sets (old_pii, new_pii) into /storage4/scronion/dataset_templates_{benchmaxing,multiperson}_extra. Nothing under the
+# /storage4/scronion/dataset_templates_v3_extra, then the multiperson training variant in both PII sets (old_pii,
+# new_pii) into /storage4/scronion/dataset_templates_multiperson_extra. Nothing under the
 # OpenPII / Privasis roots is read or written. Submit from the repository root:
 #
 #   sbatch --export=ALL,SOURCE=gretel_finance bash_scripts/datagen/templates/build_templates_extra.bash
@@ -31,7 +31,6 @@ export HF_HUB_OFFLINE=1
 SOURCE="${SOURCE:?set SOURCE=gretel_finance or privy}"
 V3_ROOT="${V3_ROOT:-/storage4/scronion/dataset_templates_v3_extra}"
 declare -A VARIANT_ROOT=(
-    [benchmaxing]="${BENCHMAXING_ROOT:-/storage4/scronion/dataset_templates_benchmaxing_extra}"
     [multiperson]="${MULTIPERSON_ROOT:-/storage4/scronion/dataset_templates_multiperson_extra}"
 )
 NUM_SHARDS="${NUM_SHARDS:-16}"
@@ -46,7 +45,7 @@ fi
 "$PYTHON" -m src.edit_regen.datagen.commands.build_templates finalize --source "$SOURCE" --out-root "$V3_ROOT"
 "$PYTHON" -m src.edit_regen.datagen.commands.check_templates --source "$SOURCE" --out-root "$V3_ROOT"
 
-for variant in benchmaxing multiperson; do
+for variant in multiperson; do
     for pii in old_pii new_pii; do
         ARGS=(--variant "$variant" --pii "$pii" --source "$SOURCE" --in-root "$V3_ROOT"
               --out-root "${VARIANT_ROOT[$variant]}")

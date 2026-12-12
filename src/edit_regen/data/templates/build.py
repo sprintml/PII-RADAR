@@ -15,7 +15,6 @@ that would not fit Qwen3's 40,960 positions.
 
 from __future__ import annotations
 
-import json
 import os
 import random
 import sys
@@ -126,14 +125,8 @@ DEFAULT_CACHE_ROOT = "data/profile_conditioned_templates"
 MIXTURE_GENERATION = DEFAULT_MIXTURE
 # A build renders one mixture (`contracts.MIXTURES`): its profile schema is the
 # prefix and the draws, its taxonomy the placeholder types it edits. A mixture
-# other than the default names its caches in place of the generation:
-# `benchmaxx` is the v2 templates and v2 training profiles
-# (`/storage4/scronion/dataset_{templates,training}_v2`), whose usernames,
-# URLs, occupations, employers, record and account numbers are edits.
+# other than the default names its caches in place of the generation.
 #
-# The template layout version a mixture's placeholder types exist in
-# (`manifest.json`'s `template_version`; v1 shards record none).
-MIXTURE_TEMPLATE_VERSIONS = {"benchmaxx": 2}
 # Target profiles in every row's prefix. One is the recipe; more is the
 # several-person layout: the profiles joined by newlines and closed by the one
 # EOS, profile k being what person k is rewritten towards, a person past the
@@ -631,27 +624,6 @@ def _manifest(*, counts: Counter, maxima: Mapping[str, Mapping[str, int]],
     }
 
 
-def require_template_version(templates_root: Path, sources: Sequence[str],
-                             mixture: str) -> None:
-    """Refuse shards older than the placeholder types a mixture edits.
-
-    A v1 shard keeps the benchmaxx types verbatim in `kept_pii`, so a benchmaxx
-    build over it would quietly render the v7 mixture under another name.
-    """
-    wanted = MIXTURE_TEMPLATE_VERSIONS.get(mixture)
-    if wanted is None:
-        return
-    for source in sources:
-        manifest = templates_root / source / "manifest.json"
-        version = (json.loads(manifest.read_text()).get("template_version")
-                   if manifest.is_file() else None)
-        if version != wanted:
-            raise ValueError(
-                f"The {mixture} mixture needs template_version {wanted} shards; "
-                f"{manifest} records {version!r}"
-            )
-
-
 def build_template_profile_cache(
     *,
     cache_path: str | Path,
@@ -663,7 +635,7 @@ def build_template_profile_cache(
     # Paired with no pool cache by default. A template cache is not built from
     # one -- the profiles are drawn from the raw pool under `profile_root` and
     # split by `validation_size`/`split_seed` here -- and nothing trained on a
-    # template cache reads one: `regen/text_profile_ctc` is stock Qwen3 plus this
+    # template cache reads one: `regen/regen_new_better` is stock Qwen3 plus this
     # data, and evaluates on this cache's own validation split. Naming a cache
     # asks for the two to be checked to hold out the same profiles, which is
     # what a build whose model also draws profiles from that cache wants.
@@ -725,7 +697,6 @@ def build_template_profile_cache(
     qwen = RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION,
                                           use_fast=True)
     shards_by_source = {source: template_shards(templates_root, source) for source in sources}
-    require_template_version(templates_root, sources, mixture)
     arrow_schema = text_profile_arrow_schema()
     started = time.monotonic()
     selected = sample = None

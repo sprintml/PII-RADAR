@@ -1,5 +1,5 @@
 # Root config for training. Every run is one complete preset, so there is no
-# default: bash bash_scripts/train.bash preset=regen/text_profile_ctc
+# default: bash bash_scripts/train.bash preset=regen/regen_new_better
 defaults:
   - _hydra
   - preset: ???

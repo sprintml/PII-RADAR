@@ -16,8 +16,8 @@ from src.edit_regen.config import (
 
 
 # train.yaml has no default preset; tests of preset-independent behavior pin
-# the text-conditioned ReGen preset.
-TEXT = "preset=regen/text_profile_ctc"
+# the ReGen recipe.
+TEXT = "preset=regen/regen_new_better"
 
 
 def test_args_from_config_and_cli_precedence(tmp_path):
@@ -26,9 +26,9 @@ def test_args_from_config_and_cli_precedence(tmp_path):
     assert model.model_name_or_path == "Qwen/Qwen3-0.6B"
     assert model.llm_name == "text_profile_conditioned_regen_qwen3"
     assert model.attn_implementation == "sdpa"
-    assert data.tasks == ["template_profile_en_train"]
+    assert data.tasks == ["template_profile_multilingual_train", "template_profile_multilingual_ip_train"]
     assert training.learning_rate == pytest.approx(1e-4)
-    assert training.lr_scheduler_type == "constant"
+    assert training.lr_scheduler_type == "cosine"
     # global_train_batch_size 128 over one rank of 8.
     assert training.gradient_accumulation_steps == 16
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
@@ -76,14 +76,15 @@ def test_orthogonal_groups_compose_on_top_of_a_preset():
     config = compose_config(
         overrides=[
             TEXT,
-            "data/conditioned=templates_multilingual_300k",
+            "data/conditioned=templates_multilingual_upsample3",
             "trainer.learning_rate=1e-5",
         ]
     )
     _, data, training = args_from_config(config)
     # The preset names its run explicitly; a data-group swap must not rename it.
-    assert experiment_name(config) == "regen_text_profile_ctc"
-    assert data.tasks == ["template_profile_multilingual_300k_train"]
+    assert experiment_name(config) == "regen_new_better"
+    assert data.tasks == ["template_profile_multilingual_upsample3_train",
+                          "template_profile_multilingual_ip_upsample3_train"]
     assert training.learning_rate == pytest.approx(1e-5)
     assert training.trainer_class == "ProfileConditionedReGenTrainer"
 
@@ -159,18 +160,18 @@ def test_root_level_override_is_rejected_with_the_right_path(override, expected_
 def test_component_configs_are_none_when_the_preset_omits_them():
     from src.edit_regen.config import component_configs_from_config
 
-    # The text-conditioned ReGen keeps only the decoder groups, and trains the
-    # dense decoder, so it carries no LoRA group at all.
+    # The text-conditioned ReGen keeps only the decoder groups: rank-64 LoRAs
+    # and both heads.
     text = component_configs_from_config(compose_config(overrides=[TEXT]))
     assert set(text) == {"decoder_lora_config", "trainable_components_config"}
-    assert text["decoder_lora_config"] is None
+    assert text["decoder_lora_config"].rank == 64
     assert tuple(text["trainable_components_config"].components) == (
-        "full_decoder", "copy_gate", "frame_expand",
+        "loras", "copy_gate", "frame_expand",
     )
-    with_lora = component_configs_from_config(
-        compose_config(overrides=[TEXT, "+model/lora=rank64", "model/trainable=loras_heads"])
-    )
-    assert with_lora["decoder_lora_config"].rank == 64
+    # A dense-decoder run injects no adapters, so it may drop the LoRA group.
+    dense = component_configs_from_config(compose_config(
+        overrides=[TEXT, "~model/lora", "model/trainable=full_decoder_heads"]))
+    assert dense["decoder_lora_config"] is None
 
 
 def test_list_params_marks_exactly_the_keys_needing_a_plus():
@@ -182,7 +183,8 @@ def test_list_params_marks_exactly_the_keys_needing_a_plus():
     overrides = [TEXT]
     payload = config_to_dict(compose_config(overrides=overrides))
     listed, unselected = rows(payload)
-    assert "model.lora" in unselected
+    # The recipe selects every model group, the LoRA one included.
+    assert "model.lora" not in unselected
     statuses = {path: status for path, _, _, status in listed}
     assert statuses["trainer.learning_rate"] == "set"
     assert statuses["trainer.max_steps"] == "needs +"
@@ -212,7 +214,7 @@ def test_list_params_groups_match_the_config_tree():
     from src.edit_regen.config.list_params import group_options
 
     groups = group_options()
-    assert "regen/text_profile_ctc" in groups["preset"]
+    assert {"regen/regen_new_better", "regen/multiperson"} <= set(groups["preset"])
     assert groups["trainer/regen"] == ["base"]
     # preset/ holds only nested families; they are options of preset, not groups.
     assert "preset/regen" not in groups
@@ -241,33 +243,28 @@ def test_evaluation_rebuilds_the_model_from_the_run_it_scores(tmp_path):
     _saved_run(
         tmp_path,
         overrides=[
-            "preset=regen/text_profile_ctc",
+            "preset=regen/regen_new_better",
             "model.architecture.upsample_factor=3",
-            # The preset trains the dense decoder and names no LoRA group, so
-            # this run adds one the composed preset cannot know about.
-            "+model/lora=rank64",
-            "model/trainable=loras_heads",
+            # A LoRA rank and a trainable set the composed preset does not name.
+            "model/lora=rank8",
+            "model/trainable=loras_copy_gate",
         ],
     )
     # The eval side composes the preset's defaults: the cache's factor of ten,
-    # no LoRA group and the preset's trainables rather than the trained ones.
+    # rank-64 LoRAs and the preset's trainables rather than the trained ones.
     composed = compose_config(
         config_name="evaluate",
-        overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
+        overrides=["preset=regen/regen_new_better", f"trainer.output_dir={tmp_path}"],
     )
     assert composed.model.architecture.upsample_factor == 10
 
     restored = with_run_model_config(composed, overrides=[])
     model_args, _, _ = args_from_config(restored)
     assert model_args.upsample_factor == 3
-    assert "lora" not in composed.model
-    assert restored.model.lora.rank == 64
-    assert restored.model.lora.alpha == pytest.approx(64.0)
-    assert list(restored.model.trainable.components) == [
-        "loras",
-        "copy_gate",
-        "frame_expand",
-    ]
+    assert composed.model.lora.rank == 64
+    assert restored.model.lora.rank == 8
+    assert restored.model.lora.alpha == pytest.approx(8.0)
+    assert list(restored.model.trainable.components) == ["loras", "copy_gate"]
     # Only the model moves: the evaluation and data sections stay the caller's.
     assert restored.evaluation.target_ckpt_path == composed.evaluation.target_ckpt_path
     assert restored.data.tasks == composed.data.tasks
@@ -278,7 +275,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
 
     _saved_run(
         tmp_path,
-        overrides=["preset=regen/text_profile_ctc", "model.architecture.upsample_factor=10"],
+        overrides=["preset=regen/regen_new_better", "model.architecture.upsample_factor=10"],
     )
     # A snapshot lives one directory below the run's resolved config.
     snapshot = tmp_path / "best_validation"
@@ -290,7 +287,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
     composed = compose_config(
         config_name="evaluate",
         overrides=[
-            "preset=regen/text_profile_ctc",
+            "preset=regen/regen_new_better",
             f"evaluation.target_ckpt_path={snapshot / 'model.pth'}",
             "model.architecture.upsample_factor=3",
         ],
@@ -308,7 +305,7 @@ def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):
 
     composed = compose_config(
         config_name="evaluate",
-        overrides=["preset=regen/text_profile_ctc", f"trainer.output_dir={tmp_path}"],
+        overrides=["preset=regen/regen_new_better", f"trainer.output_dir={tmp_path}"],
     )
     restored = with_run_model_config(composed, overrides=[])
     assert restored.model == composed.model
@@ -369,14 +366,15 @@ def test_the_ablation_presets_are_exactly_the_ones_documented():
 
 
 @pytest.mark.parametrize("ablation", sorted(ABLATIONS))
-def test_each_ablation_changes_only_its_own_setting_of_ip_regen_lora(ablation):
+def test_each_ablation_changes_only_its_own_setting_of_regen_new_better(ablation):
     from src.edit_regen.config import config_to_dict
 
-    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/regen_new_better"])))
     config = compose_config(overrides=[f"preset=regen/ablation/{ablation}"])
     variant = _leaf_values(config_to_dict(config))
     # The run name is the point of a preset of its own; everything it feeds
     # (W&B run, output directory) follows it.
+    # The runs predate the rename to regen_new_better and keep their names.
     assert config.experiment_name == f"ip_regen_lora_{ablation}"
     renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
     changed = {
@@ -409,32 +407,11 @@ def test_the_ablation_settings_refuse_unknown_values(override, message):
         args_from_config(compose_config(overrides=[TEXT, override]))
 
 
-def test_benchmaxx_is_ip_regen_lora_on_its_own_data_and_nothing_else():
-    """Same recipe as ip_regen_lora; only the data group and the run name move."""
+def test_multiperson_is_regen_new_better_with_four_prefix_profiles_and_nothing_else():
+    """Same recipe as regen_new_better; the data group, the prefix count and the name move."""
     from src.edit_regen.config import config_to_dict
 
-    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
-    config = compose_config(overrides=["preset=regen/benchmaxx"])
-    variant = _leaf_values(config_to_dict(config))
-    assert config.experiment_name == "benchmaxx"
-    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
-    changed = {path for path in set(base) | set(variant)
-               if path not in renamed and base.get(path) != variant.get(path)}
-    assert changed == _DATA_GROUP | {"data.mixture"}
-    _, data, _ = args_from_config(config)
-    # Every benchmark of the run scores the mixture's types as edits.
-    assert data.mixture == "benchmaxx"
-    assert data.tasks == ["template_profile_multilingual_benchmaxx_train",
-                          "template_profile_multilingual_benchmaxx_ip_train"]
-    assert data.eval_tasks == ["template_profile_multilingual_benchmaxx_validation"]
-    assert data.ip_eval_tasks == ["template_profile_multilingual_benchmaxx_ip_validation"]
-
-
-def test_multiperson_is_ip_regen_lora_with_four_prefix_profiles_and_nothing_else():
-    """Same recipe as ip_regen_lora; the data group, the prefix count and the name move."""
-    from src.edit_regen.config import config_to_dict
-
-    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
+    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/regen_new_better"])))
     config = compose_config(overrides=["preset=regen/multiperson"])
     variant = _leaf_values(config_to_dict(config))
     assert config.experiment_name == "multiperson"
@@ -454,57 +431,37 @@ def test_multiperson_is_ip_regen_lora_with_four_prefix_profiles_and_nothing_else
             "preset=regen/multiperson", "model.architecture.prefix_profiles=0"]))
 
 
-def test_multiperson_qwen3_4b_full_is_multiperson_on_the_4b_backbone():
-    """The backbone, the rows per device and the validation cadence move; the data does not."""
-    from src.edit_regen.config import config_to_dict
-
-    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/multiperson"])))
-    config = compose_config(overrides=["preset=regen/multiperson_qwen3_4b_full"])
-    variant = _leaf_values(config_to_dict(config))
-    assert config.experiment_name == "multiperson_qwen3_4b_full"
-    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
-    changed = {path: variant.get(path) for path in set(base) | set(variant)
-               if path not in renamed and base.get(path) != variant.get(path)}
-    assert changed == {
-        "model.backbone.name": "qwen3_4b",
-        "model.backbone.model_name_or_path": "Qwen/Qwen3-4B",
-        "model.backbone.revision": "1cfa9a7208912126459214e8b04321603b3df60c",
-        "trainer.per_device_train_batch_size": 4,
-        "trainer.replacement_eval_steps": 1000,
-    }
-    model, _, _ = args_from_config(config)
-    assert model.prefix_profiles == 4
-
-
 def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
-    """A benchmaxx checkpoint's benchmarks call its new types edits, whatever preset."""
+    """A checkpoint's benchmarks score the mixture its run names, whatever preset."""
+    from omegaconf import OmegaConf
+
     from src.edit_regen.config import with_run_model_config
 
-    _saved_run(tmp_path, overrides=["preset=regen/benchmaxx"])
+    _saved_run(tmp_path, overrides=["preset=regen/regen_new_better", "data.mixture=other"])
     checkpoint = f"evaluation.target_ckpt_path={tmp_path / 'model.pth'}"
     composed = compose_config(
-        config_name="evaluate", overrides=["preset=regen/ip_regen_lora", checkpoint])
+        config_name="evaluate", overrides=["preset=regen/regen_new_better", checkpoint])
     assert composed.data.mixture == "v7"
-    assert with_run_model_config(composed, overrides=[]).data.mixture == "benchmaxx"
+    assert with_run_model_config(composed, overrides=[]).data.mixture == "other"
     # Named on the command line, it is the caller's.
     pinned = compose_config(config_name="evaluate", overrides=[
-        "preset=regen/ip_regen_lora", checkpoint, "data.mixture=v7"])
+        "preset=regen/regen_new_better", checkpoint, "data.mixture=v7"])
     assert with_run_model_config(
         pinned, overrides=["data.mixture=v7"]).data.mixture == "v7"
     # A run that predates mixtures trained on v7's.
     older = tmp_path / "older"
     older.mkdir()
-    _saved_run(older, overrides=["preset=regen/ip_regen_lora"])
-    from omegaconf import OmegaConf
+    _saved_run(older, overrides=["preset=regen/regen_new_better"])
     saved = OmegaConf.load(older / "resolved_config.yaml")
     del saved.data["mixture"]
     OmegaConf.save(saved, older / "resolved_config.yaml")
-    benchmaxx = compose_config(config_name="evaluate", overrides=[
-        "preset=regen/benchmaxx", f"evaluation.target_ckpt_path={older / 'model.pth'}"])
-    assert with_run_model_config(benchmaxx, overrides=[]).data.mixture == "v7"
+    other = compose_config(config_name="evaluate", overrides=[
+        "preset=regen/regen_new_better", "data.mixture=other",
+        f"evaluation.target_ckpt_path={older / 'model.pth'}"])
+    assert with_run_model_config(other, overrides=[]).data.mixture == "v7"
 
 
 def test_an_unknown_mixture_is_refused():
     with pytest.raises(ValueError, match="data.mixture"):
-        args_from_config(compose_config(overrides=["preset=regen/benchmaxx",
+        args_from_config(compose_config(overrides=["preset=regen/regen_new_better",
                                                    "data.mixture=v9"]))

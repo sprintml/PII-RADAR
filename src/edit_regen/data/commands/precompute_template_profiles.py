@@ -116,8 +116,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--mixture", default=MIXTURE_GENERATION, choices=list(MIXTURES),
-        help="Profile schema and edited placeholder types; `benchmaxx` needs the v2 "
-             "templates and the v2 training profiles as roots (default: %(default)s).",
+        help="Profile schema and edited placeholder types (default: %(default)s).",
     )
     parser.add_argument(
         "--persons-root", nargs="?", const=DEFAULT_PERSONS_ROOT, default=None,

@@ -417,7 +417,7 @@ def test_inspect_pool_checks_the_manifests(tmp_path):
     for decoder in (other, tmp_path / "missing"):
         with pytest.raises(ValueError, match="tokenized by"):
             hub_export.inspect_pool(pool_root, profile_fields=PROFILE_FIELDS, qwen_repository=str(decoder), qwen_revision=None)
-    # A model reading more fields than the pool states (benchmaxx's six) samples from it;
+    # A model reading more fields than the pool states samples from it;
     # one whose vocabulary the pool's does not open does not.
     extended = hub_export.inspect_pool(
         pool_root, profile_fields=(*PROFILE_FIELDS, "username", "url"), qwen_repository=str(pooled), qwen_revision=None
@@ -430,15 +430,15 @@ def test_inspect_pool_checks_the_manifests(tmp_path):
 
 
 def test_profile_fields_follow_the_run_mixture(tmp_path):
-    from src.edit_regen.data.contracts import BENCHMAXX_PROFILE_KEYS, TEN_M_PROFILE_KEYS
+    from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
 
     run = tmp_path / "run"
     run.mkdir()
     assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
     (run / "resolved_config.yaml").write_text("data:\n  name: x\n")
     assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
-    (run / "resolved_config.yaml").write_text("data:\n  mixture: benchmaxx\n")
-    assert hub_export.profile_fields_of(run / "model.pth") == BENCHMAXX_PROFILE_KEYS
+    (run / "resolved_config.yaml").write_text("data:\n  mixture: v7\n")
+    assert hub_export.profile_fields_of(run / "model.pth") == TEN_M_PROFILE_KEYS
 
 
 RELEASED = releases.resolve()

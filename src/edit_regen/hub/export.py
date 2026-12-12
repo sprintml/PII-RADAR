@@ -197,8 +197,8 @@ def inspect_pool(
 
     The pool's ``input_ids`` are the profile prefixes verbatim, so the cache
     must have been rendered with the model's grammar, with a field vocabulary
-    that opens the model's -- benchmaxx appends six fields to the 10M pool's,
-    so its 10M profiles are valid prefixes that state none of them -- and
+    that opens the model's -- a mixture may append fields to the 10M pool's,
+    whose profiles are then valid prefixes that state none of them -- and
     tokenized by the model's own tokenizer revision; ``ProfilePool`` then reads
     ``<path>/<subset>/<split>.arrow`` by convention, which the manifests confirm.
     """
@@ -647,19 +647,19 @@ def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.dev
         ("loras", "copy_gate", "frame_expand"): "loras_heads",
     }[tuple(regen_metadata["trainable_components"])]
     overrides = [
-        "preset=regen/text_profile_ctc",
+        "preset=regen/regen_new_better",
         f"model/trainable={trainable_group}",
         f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
         f"evaluation.target_ckpt_path={regen_path}",
     ]
     lora = regen_metadata.get("lora_topology")
     if lora and trainable_group == "loras_heads":
-        # The preset composes no LoRA group at all, so one has to be selected
-        # before its leaves exist to be overridden; `none` carries the keys and
-        # the checkpoint's own rank and alpha are then pinned over them, which
-        # is what restores a rank no group file names.
+        # The preset's rank-64 group is swapped for `none`, which carries the
+        # keys; the checkpoint's own rank and alpha are then pinned over them,
+        # which is what restores a rank no group file names. A full-decoder
+        # checkpoint keeps the preset's group, which it never reads.
         overrides += [
-            "+model/lora=none",
+            "model/lora=none",
             f"model.lora.rank={int(lora['rank'])}",
             f"model.lora.alpha={float(lora['alpha'])}",
         ]

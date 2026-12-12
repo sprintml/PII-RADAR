@@ -1,23 +1,21 @@
-"""The training variants of the templates (2026-10-07; PII sets 2026-10-10), each a template root of its own.
+"""The training variant of the templates (2026-10-07; PII sets 2026-10-10), a template root of its own.
 
-Two datasets:
-- `benchmaxing`: every row, for the one-profile build. One profile fills the whole document as before.
+One dataset:
 - `multiperson`: the rows whose order personas need two or more profiles.
 
-Each is written in two PII sets, one directory per set under the dataset's root (`<root>/<pii set>/<source>`):
+It is written in two PII sets, one directory per set under the dataset's root (`<root>/<pii set>/<source>`):
 - `old_pii`: the 19 v1 types, built from the first templates (`dataset_templates`, v1) as they stand.
-- `new_pii`: the 19 v1 types plus the seven regen_train's benchmaxx mixture renders from a profile field (USERNAME,
-  URL, OCCUPATION, EMPLOYER, GENERIC_ID, ACCOUNT_NUMBER, IBAN), built from the v3 templates.
+- `new_pii`: the 19 v1 types plus seven that render from a profile field of the v2 training view (USERNAME, URL,
+  OCCUPATION, EMPLOYER, GENERIC_ID, ACCOUNT_NUMBER, IBAN), built from the v3 templates.
 
 A placeholder whose type is outside the set is written back verbatim into `kept_pii`: ORGANIZATION in `new_pii`, and the
 eight types v2 promoted in an `old_pii` built from a v2+ root (a source with no v1 build).
 
-Every row keeps its input's columns (a v1 row has no `value_id`) plus `persons`. In all four, every `persona` is the
+Every row keeps its input's columns (a v1 row has no `value_id`) plus `persons`. In both sets, every `persona` is the
 order persona (`order_personas`: the k-th distinct value of a field is person k, owner or not) under the PII set's
-fields, and the `persons` column is K. A benchmaxing row with `persons == 1` holds no two distinct values of one field,
-so one profile fills it without merging two values.
+fields, and the `persons` column is K.
 
-All keep the source directory names (`openpii`, `privasis`), source ids and row indices, so regen_train's document
+Both keep the source directory names (`openpii`, `privasis`), source ids and row indices, so regen_train's document
 split (a hash of `<source>:<row_idx>:<source_id>`) puts every row in the split it had in v1-v3.
 """
 
@@ -65,14 +63,13 @@ from .render import TemplateRow
 from .types import TEMPLATE_TYPE_SET, TEMPLATE_TYPES_V1, TEMPLATE_VERSION_V2, TEMPLATE_VERSION_V3, classify_key
 from .value_ids import VALUE_ID_FIELD, cluster_names
 
-BENCHMAXING = "benchmaxing"
 MULTIPERSON = "multiperson"
-VARIANTS = (BENCHMAXING, MULTIPERSON)
+VARIANTS = (MULTIPERSON,)
 OLD_PII = "old_pii"
 NEW_PII = "new_pii"
 PII_SETS = (OLD_PII, NEW_PII)
-# The v1 types plus the seven regen_train's benchmaxx mixture renders from a profile field
-# (`contracts.BENCHMAXX_TAXONOMY_FIELDS`); ORGANIZATION, which it copies, is not among them.
+# The v1 types plus the seven that render from a profile field of the v2 training view; ORGANIZATION, which is
+# copied, is not among them.
 NEW_PII_TYPES = (*TEMPLATE_TYPES_V1, *FIELD_BY_PROMOTED_TYPE)
 STATS_SUFFIX = ".stats.json"
 BATCH_ROWS = 2_000
@@ -105,7 +102,7 @@ PII_SET_BY_NAME: Mapping[str, PiiSet] = MappingProxyType(
         NEW_PII: PiiSet(NEW_PII, NEW_PII_TYPES, FIELD_BY_TYPE_EXTENDED, TEMPLATE_VERSION_V2),
     }
 )
-MIN_PERSONS_BY_VARIANT: Mapping[str, int] = MappingProxyType({BENCHMAXING: 0, MULTIPERSON: 2})
+MIN_PERSONS_BY_VARIANT: Mapping[str, int] = MappingProxyType({MULTIPERSON: 2})
 
 
 @dataclass(frozen=True)

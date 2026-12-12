@@ -53,20 +53,15 @@ TEMPLATES_V3_ROOT = Path("/storage4/scronion/dataset_templates_v3")
 # v3 templates of the extra span-annotated sources (2026-10-10): Gretel financial documents and Privy protocol traces,
 # in a root of their own so the training roots and every reader of the v3 root stay as they are.
 TEMPLATES_V3_EXTRA_ROOT = Path("/storage4/scronion/dataset_templates_v3_extra")
-# Their training variants, beside the OpenPII / Privasis ones (`<root>/<pii set>/<source>`, see variants.py).
-TEMPLATES_BENCHMAXING_EXTRA_ROOT = Path("/storage4/scronion/dataset_templates_benchmaxing_extra")
+# Their training variant, beside the OpenPII / Privasis one (`<root>/<pii set>/<source>`, see variants.py).
 TEMPLATES_MULTIPERSON_EXTRA_ROOT = Path("/storage4/scronion/dataset_templates_multiperson_extra")
-# The two training variants (2026-10-07): all rows for the one-profile build, and the rows needing 2+ profiles with
-# order personas. Each holds two PII sets: `<root>/old_pii` (the 19 v1 types, built from v1) and `<root>/new_pii` (those
-# plus the seven benchmaxx types, built from v3) (`src/templates/variants.py`).
-TEMPLATES_BENCHMAXING_ROOT = Path("/storage4/scronion/dataset_templates_benchmaxing")
+# The training variant (2026-10-07): the rows needing 2+ profiles, with order personas. It holds two PII sets:
+# `<root>/old_pii` (the 19 v1 types, built from v1) and `<root>/new_pii` (those plus the seven v2 training-view types,
+# built from v3) (`src/templates/variants.py`).
 TEMPLATES_MULTIPERSON_ROOT = Path("/storage4/scronion/dataset_templates_multiperson")
 PROFILES_FULL_ROOT = Path("/storage4/scronion/dataset_full")
 PROFILES_FULL_V2_ROOT = Path("/storage4/scronion/dataset_full_v2")
 PROFILES_TRAINING_V2_ROOT = Path("/storage4/scronion/dataset_training_v2")
-# ReGen's profile pool over the 27 benchmaxx fields, rendered by regen_train's builder from the v2 training view
-# (`scripts/build_regen_profile_pool.py`); the benchmaxx exports themselves record the 21-field v1 pool.
-REGEN_BENCHMAXX_PROFILE_POOL = DATA_DIR / "regen_profile_pools" / "10M_profiles_rendered_benchmaxx_qwen3_0.6B"
 
 OURS_META_BY_GROUP = MappingProxyType(
     {

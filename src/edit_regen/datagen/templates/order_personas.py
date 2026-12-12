@@ -6,8 +6,8 @@ profile wherever and however it is spelled, and the model has only the order to 
 modeled (decision of 2026-10-07): the second e-mail and the second name both come from profile 2 whether or not the
 source text gives them to one person. K, the `persons` of a template, is its largest k.
 
-A span's field is the profile field regen_train renders it from (`contracts.PII_TAXONOMY_FIELDS`, the benchmaxx
-mixture's `contracts.BENCHMAXX_TAXONOMY_FIELDS` and `planning.mapped_field` at regen_train 2bb0023, mirrored here):
+A span's field is the profile field regen_train renders it from (`contracts.PII_TAXONOMY_FIELDS`, the promoted types'
+fields below and `planning.mapped_field` at regen_train 2bb0023, mirrored here):
 - an ADDRESS of at most two words and no digit is a city;
 - a DATE is a birth date only after a birth cue in the document's language; any other DATE is copied and has no person;
 - kept AGE, SEX/GENDER and IP values are fields when regen_train rewrites them (an age of digits, a sex of letters).
@@ -96,8 +96,8 @@ FIELD_BY_TYPE_V1: Mapping[str, str] = MappingProxyType(
         PASSPORT: "passport",
     }
 )
-# regen_train `contracts.BENCHMAXX_TAXONOMY_FIELDS` beyond the v1 types: the promoted types and their fields.
-# ORGANIZATION is left out there, so an organization is copied and adds no person.
+# The promoted types beyond the v1 types and their fields, as regen_train rendered them at 2bb0023.
+# ORGANIZATION is left out, so an organization is copied and adds no person.
 FIELD_BY_PROMOTED_TYPE: Mapping[str, str] = MappingProxyType(
     {
         USERNAME: "username",

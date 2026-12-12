@@ -14,7 +14,7 @@
 #
 #   sbatch --export=ALL,VARIANT=multiperson,PII=old_pii,SOURCE=openpii \
 #       bash_scripts/datagen/templates/build_template_variants.bash
-#   sbatch --export=ALL,VARIANT=benchmaxing,PII=new_pii,SOURCE=privasis \
+#   sbatch --export=ALL,VARIANT=multiperson,PII=new_pii,SOURCE=privasis \
 #       bash_scripts/datagen/templates/build_template_variants.bash
 #
 # IN_ROOT overrides the input root. LIMIT=<rows per shard> SHARDS=<file names> make a smoke run; pass OUT_ROOT so it
@@ -30,7 +30,7 @@ fi
 PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHONUNBUFFERED=1
 
-VARIANT="${VARIANT:?set VARIANT=benchmaxing or multiperson}"
+VARIANT="${VARIANT:?set VARIANT=multiperson}"
 PII="${PII:?set PII=old_pii or new_pii}"
 SOURCE="${SOURCE:?set SOURCE=openpii or privasis}"
 WORKERS="${WORKERS:-32}"

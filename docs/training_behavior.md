@@ -10,12 +10,13 @@ ReGen trains on `data/conditioned=natural_500k`: independently sampled 10M
 profiles rendered into filtered DCLM documents, with detection labels in source
 coordinates and variable-length replacement targets stored separately (see
 [Variable-length replacement](#variable-length-replacement)).
-`data/conditioned=templates_en` adds the OpenPII and Privasis-Zero placeholder
+`data/conditioned=templates_multilingual` adds the OpenPII and Privasis-Zero placeholder
 templates filled the same way (`src/edit_regen/data/templates/`): a placeholder
 of a mapped type is a profile edit whichever persona the corpus attributed it
 to, every other placeholder keeps its template value and is copied, and
-documents are rendered whole, so a row can run to thousands of tokens.
-`templates_multilingual` is the same corpus over all 30 OpenPII languages.
+documents are rendered whole, so a row can run to thousands of tokens. It
+covers all 30 OpenPII languages and adds 100k templates with an inserted IP
+address each; it is the default mixture.
 Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation scores detection only. Each `<task>_<phase>_metrics.json`
@@ -96,11 +97,15 @@ intended batch.
 
 ## Text-conditioned ReGen
 
-`regen/text_profile_ctc` is the ReGen recipe:
+`regen/regen_new_better` is the ReGen recipe (rank-64 decoder LoRAs, copy loss
+0.1, edit loss 2.0, cosine at 1e-4), and `regen/multiperson` is the same recipe
+with four target profiles in the prefix:
 
 ```bash
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
-bash bash_scripts/train.bash preset=regen/text_profile_ctc
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
+    --insert-ip --sample-documents 100000
+bash bash_scripts/train.bash preset=regen/regen_new_better
 ```
 
 `model/architecture=text_profile_conditioned_regen_qwen3_upsample10` builds
@@ -113,7 +118,7 @@ profile is context and never a target and `generate` returns the document
 alone. Its checkpoint is a `text_profile_conditioned_regen` checkpoint that
 restores only into itself.
 
-It trains on `data/conditioned=templates_en`, whose rows carry the prefix in
+It trains on `data/conditioned=templates_multilingual`, whose rows carry the prefix in
 `input_ids` and `-100` labels over it; `edit_spans` and `pii_positions` stay in
 document coordinates, and the data bundle refuses that cache under any other
 ReGen. The cache is built at ten CTC frames per source token. `upsample_factor`
@@ -123,10 +128,8 @@ drops any document that exceeds it (`skipped.replacement_too_long`).
 `frame_expand` (`hidden x upsample_factor*hidden`) is the one weight whose
 shape follows the factor, so checkpoints do not cross factors.
 
-`preset=regen/text_profile_ctc_multilingual` is the same recipe on every
-language the template shards carry rather than English alone
-(`data/conditioned=templates_multilingual`, built with `--language all`).
-Privasis contributes the same English documents; OpenPII contributes all 30 of
+The mixture covers every language the template shards carry rather than
+English alone (built with `--language all`). Privasis contributes the same English documents; OpenPII contributes all 30 of
 its languages instead of the 163,740 English rows out of 1.31M, which roughly
 doubles the corpus to about 2.5M documents and puts non-Latin scripts and
 non-English name, address and date conventions in front of the gate. Nothing
@@ -174,7 +177,7 @@ not scored at evaluation time.
 
 ## Variable-length replacement
 
-`preset=regen/text_profile_ctc` supervises replacements that have their own token length
+`preset=regen/regen_new_better` supervises replacements that have their own token length
 in one pass. The cached row carries detection labels in source coordinates and
 the true replacement separately, in `edit_spans`; the collator passes that
 ragged list through as a model input rather than folding it into the labels.

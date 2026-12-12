@@ -3,7 +3,7 @@
 # it, and pass the same experiment_name= if a script injected one: the
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
-#   python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=detection ...
+#   python -m src.edit_regen.evaluate preset=regen/regen_new_better evaluation.phase=detection ...
 
 defaults:
   - _self_

@@ -98,23 +98,22 @@ python -m src.edit_regen.datagen.commands.build_templates finalize --source open
 python -m src.edit_regen.datagen.commands.check_templates --source openpii --out-root /storage4/scronion/dataset_templates_v3
 ```
 
-### `dataset_templates_benchmaxing/{old_pii,new_pii}/` and `dataset_templates_multiperson/{old_pii,new_pii}/`, 2026-10-10
+### `dataset_templates_multiperson/{old_pii,new_pii}/`, 2026-10-10
 
-These are the training variants. `benchmaxing` keeps every row with one profile per document. `multiperson` keeps
-the rows that need 2+ profiles and adds order personas. `old_pii` reads v1 and `new_pii` reads v3; `IN_ROOT=`
+This is the training variant. `multiperson` keeps the rows that need 2+ profiles and adds order personas. `old_pii` reads v1 and `new_pii` reads v3; `IN_ROOT=`
 overrides the input. Each job builds, finalizes and checks every row against its input row:
 
 ```bash
-for VARIANT in benchmaxing multiperson; do for PII in old_pii new_pii; do for SOURCE in openpii privasis; do
+for VARIANT in multiperson; do for PII in old_pii new_pii; do for SOURCE in openpii privasis; do
   sbatch --export=ALL,VARIANT=$VARIANT,PII=$PII,SOURCE=$SOURCE bash_scripts/datagen/templates/build_template_variants.bash
 done; done; done
 ```
 
 For a smoke run, set `LIMIT=<rows per shard>`, `SHARDS=<file names>` and `OUT_ROOT=<scratch root>`.
 
-### `dataset_templates_v3_extra/`, `dataset_templates_{benchmaxing,multiperson}_extra/`: Gretel finance and Privy, 2026-10-10
+### `dataset_templates_v3_extra/`, `dataset_templates_multiperson_extra/`: Gretel finance and Privy, 2026-10-10
 
-One job per source runs everything: `prepare-privy` (Privy only), the v3 build, the checks, and both variants in
+One job per source runs everything: `prepare-privy` (Privy only), the v3 build, the checks, and the multiperson variant in
 both PII sets. Gretel and Privy have no v1 build, so their `old_pii` sets are made from v3 with the eight newer types
 written back. The job sets `HF_HUB_OFFLINE=1`:
 

@@ -1,11 +1,11 @@
 # @package _global_
 
-# Ablation of `regen/ip_regen_lora`: the decoder's stock causal mask instead of
+# Ablation of `regen/regen_new_better`: the decoder's stock causal mask instead of
 # bidirectional attention, so a token's gate and its frames see the profile and
 # the document up to that token, never after it. Data, LoRAs, heads, objective,
-# schedule and loss weights are ip_regen_lora's.
+# schedule and loss weights are regen_new_better's.
 defaults:
-  - /preset/regen/ip_regen_lora
+  - /preset/regen/regen_new_better
   - _self_
 
 experiment_name: ip_regen_lora_causal

@@ -6,14 +6,15 @@ Every setting lives under one of three names:
 | --- | --- | --- |
 | `model` | what is built — architecture, backbone, and each adapter | `model.architecture.upsample_factor=10` |
 | `trainer` | how it is optimized — the recipe | `trainer.learning_rate=3e-5` |
-| `data` | what it is trained on | `data/conditioned=templates_multilingual_300k` |
+| `data` | what it is trained on | `data/conditioned=templates_multilingual_persons` |
 
 A **preset** bundles one complete choice of all three, plus the adapters that
 choice needs. `train.yaml` has no default preset; picking one is normally the
-whole command:
+whole command. There are two, plus the ablations of the first:
 
 ```bash
-bash bash_scripts/train.bash preset=regen/text_profile_ctc
+bash bash_scripts/train.bash preset=regen/regen_new_better   # ReGen
+bash bash_scripts/train.bash preset=regen/multiperson        # four profiles in the prefix
 ```
 
 Every preset draws its profiles from the 10.67M-profile pool (21 fields, both
@@ -27,8 +28,8 @@ never needs a new file:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=regen/text_profile_ctc \
-  data/conditioned=templates_multilingual_300k \
+  preset=regen/regen_new_better \
+  trainer.lambda_edit=5.0 \
   trainer.learning_rate=3e-5 \
   experiment_name=lr_probe
 ```
@@ -42,8 +43,8 @@ another run's output directory.
 type, its resolved value, and whether it needs the `+` prefix (see below):
 
 ```bash
-python -m src.edit_regen.config.list_params preset=regen/text_profile_ctc
-python -m src.edit_regen.config.list_params preset=regen/text_profile_ctc --filter steps
+python -m src.edit_regen.config.list_params preset=regen/regen_new_better
+python -m src.edit_regen.config.list_params preset=regen/regen_new_better --filter steps
 python -m src.edit_regen.config.list_params --all          # + inherited HF fields
 python -m src.edit_regen.config.list_params --groups       # every group and its options
 ```
@@ -51,7 +52,7 @@ python -m src.edit_regen.config.list_params --groups       # every group and its
 To see the fully resolved config without loading data or a model:
 
 ```bash
-python -m src.edit_regen.finetune --cfg job --resolve preset=regen/text_profile_ctc
+python -m src.edit_regen.finetune --cfg job --resolve preset=regen/regen_new_better
 ```
 
 ### The `+` prefix
@@ -117,12 +118,24 @@ architectures and the standard Hugging Face `Trainer` otherwise. Set it explicit
 
 ## The replacement recipe
 
-`preset=regen/text_profile_ctc` trains the fixed recipe on documents with
-independently sampled 10M profiles (`data/conditioned=templates_en` by default,
-`templates_multilingual` for all 30 languages). A replacement has its own token
-length, so source and target documents do not align; the model reads each
-document once at one position per token, scores the copy gate at each token's
-state, and expands each edit span's token states into
+`preset=regen/regen_new_better` is ReGen: the recipe behind the
+`regen_new_better` revision (run `new_ip_regen`). Rank-64 LoRAs on the decoder's
+q/k/v/o projections train with the copy gate and the CTC frame expansion; copy
+loss 0.1, edit loss 2.0, cosine at 1e-4, one epoch at a global batch of 128.
+It trains on the default mixture, `data/conditioned=templates_multilingual`:
+the OpenPII and Privasis-Zero templates over all 30 OpenPII languages (~2.5M
+documents, built with `--language all`), filled with independently sampled 10M
+profiles, plus 100k of those templates rendered again with one inserted IP
+address each. The corpora annotate 4.7k IP addresses against 1.82M phone
+numbers, so the top-up is what teaches the gate their shape; its held-out split
+adds detection per PII type and `IP_token_error_rate` to the in-loop
+validation. Only the birth cue and the date-format inventory read a row's
+language; the profiles are drawn uniformly over the pool, so a document's
+language does not constrain the identity it is rewritten to.
+
+A replacement has its own token length, so source and target documents do not
+align; the model reads each document once at one position per token, scores the
+copy gate at each token's state, and expands each edit span's token states into
 `model.architecture.upsample_factor` CTC frames apiece (`frame_expand`), which a
 PAD-blank CTC scores against the replacement. A replacement may therefore be up
 to the factor times as long as its span, without the backbone carrying a
@@ -142,10 +155,12 @@ pool profile's stored Qwen ids the same way, which is why a pool cache and a
 template cache have to agree on what a rendered profile says.
 
 ```bash
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 64
-bash bash_scripts/train.bash preset=regen/text_profile_ctc
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/regen_text_profile_ctc/model.pth
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
+bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
+    --insert-ip --sample-documents 100000
+bash bash_scripts/train.bash preset=regen/regen_new_better
+python -m src.edit_regen.evaluate preset=regen/regen_new_better evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/regen/regen_new_better/model.pth
 ```
 
 The caches are built to the same bound: a document whose replacement in any
@@ -156,48 +171,20 @@ truncated. The default is ten. `frame_expand` is
 `hidden x upsample_factor*hidden`, so a checkpoint from one factor does not
 restore into another.
 
-`preset=regen/text_profile_ctc_multilingual` is the same run over every language
-the template shards carry rather than English alone
-(`data/conditioned=templates_multilingual`, built with `--language all`).
-Privasis is English throughout; OpenPII is 30 languages and only 163,740 of its
-1.31M rows are English, so the corpus grows from 1.37M documents to roughly 2.5M
-and the model sees non-Latin scripts and non-English name, address and date
-conventions. Only the birth cue and the date-format inventory read a row's
-language; the profiles are still drawn uniformly over the pool, so a document's
-language does not constrain the identity it is rewritten to. The manifest's
-`statistics.<split>.documents_language_<code>` is the per-language tally the
-build wrote.
+### Ablations of `regen_new_better`
 
-```bash
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
-bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual
-```
-
-`preset=regen/text_profile_ctc_multilingual_300k` is that run over 300,000 of
-the cache's 2,477,661 rows -- the same cache, read at a stride, so no second
-build. The stride is the point: the rows are written in source order, all of
-OpenPII and then all of Privasis-Zero, so a plain prefix of 300k would be 100%
-OpenPII and 12% English, while the stride holds the corpus split (52/48) and
-every language's share to within a twentieth of a point. `even_stride: true` on
-the task is what asks for it; a count is a prefix everywhere else, which is
-what a homogeneous cache wants.
-
-```bash
-bash bash_scripts/train.bash preset=regen/text_profile_ctc_multilingual_300k
-```
-
-### Ablations of `ip_regen_lora`
-
-`preset=regen/ablation/<name>` is `preset=regen/ip_regen_lora` with one thing
-changed, run under `experiment_name=ip_regen_lora_<name>`:
+`preset=regen/ablation/<name>` is `preset=regen/regen_new_better` with one thing
+changed, run under `experiment_name=ip_regen_lora_<name>` (the recipe's name
+when the ablations were trained, and the run directories the `abl_*` revisions
+point at):
 
 | preset | what changes |
 | --- | --- |
 | `causal` | `model.architecture.attention_mode: causal`: the stock causal mask, so a token's gate and frames see the profile and the document up to that token only |
-| `frames3`, `frames5` | 3 or 5 CTC frames per source token instead of 10, on caches built at that factor (`data/conditioned=templates_multilingual_ip_upsample{3,5}`) |
+| `frames3`, `frames5` | 3 or 5 CTC frames per source token instead of 10, on caches built at that factor (`data/conditioned=templates_multilingual_upsample{3,5}`) |
 | `left_to_right_ce` | `model.architecture.replacement_objective: left_to_right_ce`: a span's frames hold its replacement from the first frame on and PAD in the frame after it as the stop, trained with cross entropy and decoded up to the first PAD; later frames are unsupervised |
-| `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data/conditioned=templates_multilingual_ip_no_profile`) |
-| `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `ip_regen_lora` itself |
+| `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data/conditioned=templates_multilingual_no_profile`) |
+| `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `regen_new_better` itself |
 | `qwen3_4b` | `model/backbone=qwen3_4b`, 2 rows per device rather than 8 at the same global batch |
 | `qwen3_4b_full` | the same backbone at 8 rows per device, for 80 GB GPUs (H100s), trained to the end of its schedule |
 
@@ -222,68 +209,16 @@ done
 bash bash_scripts/train.bash preset=regen/ablation/causal
 ```
 
-### `benchmaxx`: the v2 templates and profiles
-
-`preset=regen/benchmaxx` is `ip_regen_lora` on another data group,
-`templates_multilingual_benchmaxx`. That group is built with
-`--mixture benchmaxx` from `/storage4/scronion/dataset_templates_v2` and
-`/storage4/scronion/dataset_training_v2`, with the same rows, splits and draws
-as v7. The differences:
-
-- **More edits.** The types v2 promoted out of `kept_pii` are edits: USERNAME,
-  URL, OCCUPATION, EMPLOYER, GENERIC_ID, and ACCOUNT_NUMBER/IBAN (written from
-  `iban`). ORGANIZATION stays copy.
-- **Longer profile prefix.** It states the six new fields after v7's 21
-  (`contracts.BENCHMAXX_PROFILE_SCHEMA`).
-- **Own IP top-up.** Its 100k IP-inserted templates are drawn from the v2
-  corpora, and its held-out IP split now logs every field's rewrite as well as
-  detection: `valid_ip_replace_exact/<field>` and
-  `valid_ip_replace_token_error/<field>`, next to
-  `valid_ip_detect_pii_recall/<field>`.
-
-The build refuses templates without `template_version: 2`.
-
-`data.mixture: benchmaxx` (`contracts.MIXTURES`) carries this through every
-benchmark:
-
-- **New types are edits there too.** The in-loop AI4Privacy validation that
-  picks the checkpoint, and every detection task, score the new types as
-  edits. AI4Privacy's `USERNAME`, SPY's `URL`/`USERNAME` and Privasis-Zero's
-  `USERNAME`/`URL` reach `valid_detect_pii_recall/<type>`, not the
-  off-target rates.
-- **Same profile schema.** Benchmarks condition on
-  `config/benchmarks/conditioning_profiles_benchmaxx.json`: the same 512
-  identities as v7's cohort, each with its six v2 fields.
-- **Evaluation follows the run.** It takes `data.mixture` from the run's
-  `resolved_config.yaml`, so a checkpoint is scored under the mixture it
-  trained on whatever preset composes the command. Naming `data.mixture` on
-  the command line overrides it.
-- **Mismatches are refused.** A template cache records its mixture and
-  refuses a run that names another.
-
-```bash
-BENCHMAXX=(--mixture benchmaxx --language all
-    --templates-root /storage4/scronion/dataset_templates_v2
-    --profile-root /storage4/scronion/dataset_training_v2)
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 "${BENCHMAXX[@]}"
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 "${BENCHMAXX[@]}" \
-    --insert-ip --sample-documents 100000
-bash bash_scripts/train.bash preset=regen/benchmaxx
-```
-
 ### `multiperson`: four target profiles in the prefix
 
-`preset=regen/multiperson` is `ip_regen_lora` on
-`data/conditioned=templates_multilingual_persons_ip` with
+`preset=regen/multiperson` is `regen_new_better` on
+`data/conditioned=templates_multilingual_persons` with
 `model.architecture.prefix_profiles: 4`: profile k is what the document's k-th
-person is rewritten towards. `preset=regen/multiperson_qwen3_4b_full` is that
-run on Qwen3-4B for 80 GB H100s, at 4 rows per device (its rows are about
-1.9x as long), validating every 1000 steps, on two nodes to fit the one-day
-limit:
+person is rewritten towards, and positions no person reaches hold distractors.
+It is the recipe behind the `multiperson` revision.
 
 ```bash
-sbatch --nodes=2 bash_scripts/slurm_run.bash bash_scripts/train.bash \
-    preset=regen/multiperson_qwen3_4b_full
+bash bash_scripts/train.bash preset=regen/multiperson
 ```
 
 ### Template documents
@@ -353,7 +288,7 @@ it:
 
 ```bash
 bash bash_scripts/cache/check_template_cache.bash \
-  data/profile_conditioned_templates/openpii_privasis_en_v7
+  data/profile_conditioned_templates/openpii_privasis_multilingual_v7
 ```
 
 It reads the cache's own validation split and its manifest and reports one row
@@ -382,22 +317,22 @@ neither decodes a replacement:
 
 ```bash
 # Fixed-threshold detection across the five transfer benchmarks (the default).
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+python -m src.edit_regen.evaluate preset=regen/regen_new_better \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 
 # One task at a time, so a sweep can run one GPU per benchmark. The AI4Privacy
 # tasks score under this phase too, but only when named.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+python -m src.edit_regen.evaluate preset=regen/regen_new_better \
   'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 
 # Detection on the validation task, which is also where a threshold is chosen.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+python -m src.edit_regen.evaluate preset=regen/regen_new_better \
   evaluation.phase=gate \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
 
 # Narrow the grid when only a few thresholds are wanted; 0.5 is always added.
-python -m src.edit_regen.evaluate preset=regen/text_profile_ctc \
+python -m src.edit_regen.evaluate preset=regen/regen_new_better \
   evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.65,0.75]'
 ```
@@ -464,8 +399,8 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behavior + default experiment_name
 │   ├── preset/                 # complete run bundles
-│   │   ├── regen/text_profile_ctc{,_multilingual,_multilingual_300k}.yaml
-│   │   └── regen/ablation/     # one change each on top of regen/ip_regen_lora
+│   │   ├── regen/{regen_new_better,multiperson}.yaml
+│   │   └── regen/ablation/     # one change each on top of regen/regen_new_better
 │   ├── model/
 │   │   ├── architecture/       # Python model + tokenizer implementation
 │   │   ├── backbone/           # pinned pretrained checkpoint
@@ -475,8 +410,7 @@ config/
 │   │   ├── _common.yaml        # settings every recipe family shares
 │   │   └── regen/base.yaml
 │   └── data/
-│       └── conditioned/{templates_en,templates_multilingual,templates_multilingual_300k,
-│                        templates_multilingual_v6}.yaml
+│       └── conditioned/templates_multilingual{,_persons,_no_profile,_upsample3,_upsample5}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
     ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
@@ -504,7 +438,7 @@ defaults:
   - full
   - _self_
 
-name: template_profile_en_tiny
+name: template_profile_multilingual_tiny
 eval_num_samples: 512
 ```
 
@@ -515,7 +449,7 @@ dataset constructor, path, split, or **size** is new.
 
 Size is the one to watch, because a data group cannot set it: there is no
 `data.num_samples`. How many rows a task reads is part of what that task is --
-`template_profile_multilingual_300k_train` is a corpus, not a cap on one -- so
+a 300k slice of a cache is a corpus of its own, not a cap on one -- so
 the count lives on the task entry in `tasks/`, and a group that wants a smaller
 slice names a smaller task. That is why `ten_m_smoke` lists
 `ten_m_profiles_ours_train_smoke` rather than capping `ten_m_profiles_ours_train`:
@@ -532,8 +466,8 @@ before any `override` entries:
 ```yaml
 # @package _global_
 defaults:
-  - /preset/regen/text_profile_ctc       # absolute, for a nested sibling
-  - override /data/conditioned: templates_multilingual_300k
+  - /preset/regen/regen_new_better      # absolute, for a nested sibling
+  - override /data/conditioned: templates_multilingual_upsample5
   - _self_
 
 experiment_name: my_variant
@@ -544,7 +478,7 @@ experiment_name: my_variant
 The default name is derived from the four selected components:
 
 ```text
-text_profile_conditioned_regen__qwen3_0_6b__template_profile_en__base
+text_profile_conditioned_regen__qwen3_0_6b__template_profile_multilingual_ip__base
 ```
 
 It controls both the Hugging Face run name and the output directory; a preset
