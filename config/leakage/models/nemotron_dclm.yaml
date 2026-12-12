@@ -1,0 +1,85 @@
+# Appx. F.5: nemotron_short.yaml with the 100k DCLM documents of the dclm_100k
+# dataset added to every training set (all 4 models see the same DCLM docs;
+# only the stories follow reference_idx); 1 epoch.
+defaults:
+  olmo_base:
+    model_args:
+      llm_name: default_olmo2
+      model_name_or_path: allenai/OLMo-2-0425-1B
+    training_args: &recipe
+      # Appx. D.2: constant lr 1e-5, effective batch 64 (train.bash recomputes
+      # the accumulation for the GPUs it runs on), bf16, 1 epoch (InfoRMIA);
+      # train.bash sets --num_train_epochs (20 for 1B greedy extraction).
+      num_train_epochs: 1
+      learning_rate: 1.0e-5
+      lr_scheduler_type: constant
+      warmup_steps: 0
+      weight_decay: 0.0
+      per_device_train_batch_size: 4
+      gradient_accumulation_steps: 16
+      bf16: true
+      gradient_checkpointing: true
+      seed: 2137
+      save_strategy: "no"
+      logging_steps: 1
+      report_to: none
+      ddp_find_unused_parameters: false
+      dataloader_num_workers: 1
+      dataloader_persistent_workers: true
+
+# ======================= OLMo2 1B =======================
+
+olmo_nemotron_scenario0_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_scenario0_ref"
+
+olmo_nemotron_presidio_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_presidio_ref"
+
+olmo_nemotron_piiranha_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_piiranha_ref"
+
+olmo_nemotron_privacy_filter_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_privacy_filter_ref"
+
+olmo_nemotron_openpipe_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_openpipe_ref"
+
+olmo_nemotron_openpipe_regen_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_openpipe_regen_ref"
+
+olmo_nemotron_privasis_cleaner_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_privasis_cleaner_ref"
+
+olmo_nemotron_privasis_cleaner_4b_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_privasis_cleaner_4b_ref"
+
+olmo_nemotron_anonymizer_4b_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_anonymizer_4b_ref"
+
+olmo_nemotron_regen_new_better_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_regen_new_better_ref"
+
+olmo_nemotron_regen_new_better_masked_ref:
+  default: olmo_base
+  data_args:
+    tasks: "dclm_100k,nemotron_regen_new_better_masked_ref"

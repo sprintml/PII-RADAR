@@ -1,0 +1,12 @@
+# Gemma3 1B (Appx. F)
+nemotron_short gemma_nemotron_scenario0
+nemotron_short gemma_nemotron_presidio
+nemotron_short gemma_nemotron_piiranha
+nemotron_short gemma_nemotron_privacy_filter
+nemotron_short gemma_nemotron_openpipe
+nemotron_short gemma_nemotron_openpipe_regen
+nemotron_short gemma_nemotron_privasis_cleaner
+nemotron_short gemma_nemotron_privasis_cleaner_4b
+nemotron_short gemma_nemotron_anonymizer_4b
+nemotron_short gemma_nemotron_regen_new_better
+nemotron_short gemma_nemotron_regen_new_better_masked

@@ -1,0 +1,233 @@
+# Sec. 3 target / reference models on Long Stories (Short) (source:
+# multimodal_memorization config/models/nemotron_short.yaml). Every entry is one
+# treatment; train.bash appends "_ref" to the name it is given and trains the
+# entry with --reference_idx 0..3, so the 4 models of a treatment are
+# <entry>_0 .. <entry>_3 (each the target once, the others its IN/OUT refs).
+#
+# Treatments: scenario0 is the unscrubbed control; masking scrubbers presidio,
+# piiranha, privacy_filter (OPF), openpipe; rewriting scrubbers openpipe_regen
+# (OpenPipe rewrite), privasis_cleaner (0.6B), privasis_cleaner_4b,
+# anonymizer_4b, with their *_masked twins (Tab. 1); regen_new_better is
+# PII-RADAR and regen_new_better_masked its masked twin (Sec. 5.4, Tab. 14).
+# The data_args.tasks names are dataset entries of config/leakage/datasets.
+defaults:
+  olmo_base:
+    model_args:
+      llm_name: default_olmo2
+      model_name_or_path: allenai/OLMo-2-0425-1B
+    training_args: &recipe
+      # Appx. D.2: constant lr 1e-5, effective batch 64 (train.bash recomputes
+      # the accumulation for the GPUs it runs on), bf16, 1 epoch (InfoRMIA);
+      # train.bash sets --num_train_epochs (20 for 1B greedy extraction).
+      num_train_epochs: 1
+      learning_rate: 1.0e-5
+      lr_scheduler_type: constant
+      warmup_steps: 0
+      weight_decay: 0.0
+      per_device_train_batch_size: 4
+      gradient_accumulation_steps: 16
+      bf16: true
+      gradient_checkpointing: true
+      seed: 2137
+      save_strategy: "no"
+      logging_steps: 1
+      report_to: none
+      ddp_find_unused_parameters: false
+      dataloader_num_workers: 1
+      dataloader_persistent_workers: true
+  olmo7b_base:
+    model_args:
+      llm_name: default_olmo2
+      model_name_or_path: allenai/OLMo-2-1124-7B
+    training_args: *recipe
+  gemma_base:
+    model_args:
+      llm_name: default_gemma
+      model_name_or_path: google/gemma-3-1b-pt
+    training_args: *recipe
+
+# ======================= OLMo2 1B (Sec. 3, Appx. D) =======================
+
+olmo_nemotron_scenario0_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_scenario0_ref"
+
+olmo_nemotron_presidio_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_presidio_ref"
+
+olmo_nemotron_piiranha_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_piiranha_ref"
+
+olmo_nemotron_privacy_filter_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_privacy_filter_ref"
+
+olmo_nemotron_openpipe_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_openpipe_ref"
+
+olmo_nemotron_openpipe_regen_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_openpipe_regen_ref"
+
+olmo_nemotron_privasis_cleaner_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_ref"
+
+olmo_nemotron_privasis_cleaner_4b_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_4b_ref"
+
+olmo_nemotron_anonymizer_4b_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_anonymizer_4b_ref"
+
+olmo_nemotron_privasis_cleaner_masked_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_masked_ref"
+
+olmo_nemotron_privasis_cleaner_4b_masked_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_4b_masked_ref"
+
+olmo_nemotron_anonymizer_4b_masked_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_anonymizer_4b_masked_ref"
+
+olmo_nemotron_regen_new_better_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_regen_new_better_ref"
+
+olmo_nemotron_regen_new_better_masked_ref:
+  default: olmo_base
+  data_args:
+    tasks: "nemotron_regen_new_better_masked_ref"
+
+# ============ OLMo2 7B (Appx. F InfoRMIA, Tab. 16 extraction) ============
+
+olmo7b_nemotron_scenario0_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_scenario0_ref"
+
+olmo7b_nemotron_presidio_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_presidio_ref"
+
+olmo7b_nemotron_piiranha_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_piiranha_ref"
+
+olmo7b_nemotron_privacy_filter_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_privacy_filter_ref"
+
+olmo7b_nemotron_openpipe_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_openpipe_ref"
+
+olmo7b_nemotron_openpipe_regen_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_openpipe_regen_ref"
+
+olmo7b_nemotron_privasis_cleaner_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_ref"
+
+olmo7b_nemotron_privasis_cleaner_4b_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_4b_ref"
+
+olmo7b_nemotron_anonymizer_4b_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_anonymizer_4b_ref"
+
+olmo7b_nemotron_regen_new_better_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_regen_new_better_ref"
+
+olmo7b_nemotron_regen_new_better_masked_ref:
+  default: olmo7b_base
+  data_args:
+    tasks: "nemotron_regen_new_better_masked_ref"
+
+# ======================= Gemma3 1B (Appx. F) =======================
+
+gemma_nemotron_scenario0_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_scenario0_ref"
+
+gemma_nemotron_presidio_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_presidio_ref"
+
+gemma_nemotron_piiranha_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_piiranha_ref"
+
+gemma_nemotron_privacy_filter_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_privacy_filter_ref"
+
+gemma_nemotron_openpipe_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_openpipe_ref"
+
+gemma_nemotron_openpipe_regen_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_openpipe_regen_ref"
+
+gemma_nemotron_privasis_cleaner_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_ref"
+
+gemma_nemotron_privasis_cleaner_4b_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_privasis_cleaner_4b_ref"
+
+gemma_nemotron_anonymizer_4b_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_anonymizer_4b_ref"
+
+gemma_nemotron_regen_new_better_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_regen_new_better_ref"
+
+gemma_nemotron_regen_new_better_masked_ref:
+  default: gemma_base
+  data_args:
+    tasks: "nemotron_regen_new_better_masked_ref"

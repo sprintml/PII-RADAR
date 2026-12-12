@@ -1,0 +1,243 @@
+# Long Stories (Short) treatments of paper Sec. 3, Tab. 1 and Sec. 5.4 (source: config/datasets/nemotron.yaml).
+# Per treatment <t> (src/edit_regen/leakage/data/treatments.py):
+#   nemotron_<t>_members / _non_members  one half of the seed-123 story-ID split (InfoRMIA / extraction)
+#   nemotron_<t>_ref                     both halves; model reference_idx trains on its bit of the pairwise split
+# Splits are built by: python -m src.edit_regen.leakage.data.build_splits
+
+# control (no scrubbing), every figure
+nemotron_scenario0_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/scenario0/text_pretrain_members.json
+
+nemotron_scenario0_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/scenario0/text_pretrain_non_members.json
+
+nemotron_scenario0_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/scenario0/text_pretrain_members.json
+    - data/leakage/long_stories_short/scenario0/text_pretrain_non_members.json
+
+# Presidio (score threshold 0.7)
+nemotron_presidio_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/presidio/text_pretrain_members.json
+
+nemotron_presidio_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/presidio/text_pretrain_non_members.json
+
+nemotron_presidio_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/presidio/text_pretrain_members.json
+    - data/leakage/long_stories_short/presidio/text_pretrain_non_members.json
+
+# Piiranha
+nemotron_piiranha_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/piiranha/text_pretrain_members.json
+
+nemotron_piiranha_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/piiranha/text_pretrain_non_members.json
+
+nemotron_piiranha_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/piiranha/text_pretrain_members.json
+    - data/leakage/long_stories_short/piiranha/text_pretrain_non_members.json
+
+# OPF
+nemotron_privacy_filter_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privacy_filter/text_pretrain_members.json
+
+nemotron_privacy_filter_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privacy_filter/text_pretrain_non_members.json
+
+nemotron_privacy_filter_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privacy_filter/text_pretrain_members.json
+    - data/leakage/long_stories_short/privacy_filter/text_pretrain_non_members.json
+
+# OpenPipe (Mask in Tab. 1 / Fig. 6)
+nemotron_openpipe_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe/text_pretrain_members.json
+
+nemotron_openpipe_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe/text_pretrain_non_members.json
+
+nemotron_openpipe_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe/text_pretrain_members.json
+    - data/leakage/long_stories_short/openpipe/text_pretrain_non_members.json
+
+# OpenPipe (Rewrite in Tab. 1 / Fig. 6)
+nemotron_openpipe_regen_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe_regen/text_pretrain_members.json
+
+nemotron_openpipe_regen_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe_regen/text_pretrain_non_members.json
+
+nemotron_openpipe_regen_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/openpipe_regen/text_pretrain_members.json
+    - data/leakage/long_stories_short/openpipe_regen/text_pretrain_non_members.json
+
+# Privasis Cl. 0.6B (Rewrite)
+nemotron_privasis_cleaner_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner/text_pretrain_members.json
+
+nemotron_privasis_cleaner_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner/text_pretrain_non_members.json
+
+nemotron_privasis_cleaner_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner/text_pretrain_members.json
+    - data/leakage/long_stories_short/privasis_cleaner/text_pretrain_non_members.json
+
+# Privasis Cl. 4B (Rewrite)
+nemotron_privasis_cleaner_4b_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b/text_pretrain_members.json
+
+nemotron_privasis_cleaner_4b_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b/text_pretrain_non_members.json
+
+nemotron_privasis_cleaner_4b_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b/text_pretrain_members.json
+    - data/leakage/long_stories_short/privasis_cleaner_4b/text_pretrain_non_members.json
+
+# Anonymizer 4B (Rewrite)
+nemotron_anonymizer_4b_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b/text_pretrain_members.json
+
+nemotron_anonymizer_4b_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b/text_pretrain_non_members.json
+
+nemotron_anonymizer_4b_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b/text_pretrain_members.json
+    - data/leakage/long_stories_short/anonymizer_4b/text_pretrain_non_members.json
+
+# Privasis Cl. 0.6B (Mask)
+nemotron_privasis_cleaner_masked_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_masked/text_pretrain_members.json
+
+nemotron_privasis_cleaner_masked_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_masked/text_pretrain_non_members.json
+
+nemotron_privasis_cleaner_masked_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_masked/text_pretrain_members.json
+    - data/leakage/long_stories_short/privasis_cleaner_masked/text_pretrain_non_members.json
+
+# Privasis Cl. 4B (Mask)
+nemotron_privasis_cleaner_4b_masked_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b_masked/text_pretrain_members.json
+
+nemotron_privasis_cleaner_4b_masked_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b_masked/text_pretrain_non_members.json
+
+nemotron_privasis_cleaner_4b_masked_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/privasis_cleaner_4b_masked/text_pretrain_members.json
+    - data/leakage/long_stories_short/privasis_cleaner_4b_masked/text_pretrain_non_members.json
+
+# Anonymizer 4B (Mask)
+nemotron_anonymizer_4b_masked_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b_masked/text_pretrain_members.json
+
+nemotron_anonymizer_4b_masked_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b_masked/text_pretrain_non_members.json
+
+nemotron_anonymizer_4b_masked_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/anonymizer_4b_masked/text_pretrain_members.json
+    - data/leakage/long_stories_short/anonymizer_4b_masked/text_pretrain_non_members.json
+
+# PII-RADAR
+nemotron_regen_new_better_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better/text_pretrain_members.json
+
+nemotron_regen_new_better_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better/text_pretrain_non_members.json
+
+nemotron_regen_new_better_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better/text_pretrain_members.json
+    - data/leakage/long_stories_short/regen_new_better/text_pretrain_non_members.json
+
+# PII-RADAR Mask
+nemotron_regen_new_better_masked_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better_masked/text_pretrain_members.json
+
+nemotron_regen_new_better_masked_non_members:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better_masked/text_pretrain_non_members.json
+
+nemotron_regen_new_better_masked_ref:
+  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  metadata_paths:
+    - data/leakage/long_stories_short/regen_new_better_masked/text_pretrain_members.json
+    - data/leakage/long_stories_short/regen_new_better_masked/text_pretrain_non_members.json
