@@ -14,7 +14,7 @@ hf_cache/
 /models/
 checkpoints/
 # Everything a run writes goes under outputs/: regen/ (training runs), evaluation/,
-# leakage/, logs/, plots/, plot_data/ (figure inputs) and hub/ (the Hugging Face
+# leakage/, logs/, wandb/, plots/, plot_data/ (figure inputs) and hub/ (the Hugging Face
 # release clone written by src.edit_regen.hub.export).
 outputs/
 /slurm/
