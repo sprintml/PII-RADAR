@@ -29,7 +29,10 @@ datagen = [
     "names-dataset>=3.3.1",
     "openpyxl>=3.1.5",
     "pandas>=2.2",
-    "phonenumbers>=9.0",
+    # Pinned to the version the 10M profile pool was built with: phone-prefix
+    # tables come from its numbering-plan metadata, and 9.0.45 already yields
+    # different Danish prefixes (data/datagen_check, 2026-12-12).
+    "phonenumbers==9.0.37",
     "python-dotenv>=1.0.0",
     "python-stdnum>=2.2",
     "seaborn>=0.13",
