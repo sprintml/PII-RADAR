@@ -12,6 +12,7 @@ from ...common.value_patterns import normalize_text
 from ..registry import register
 from ..taxonomy import Kind
 from ..verdict import CheckResult, Status, ValueContext
+from .contact import check_public_suffix
 
 # Ranges reserved for documentation and examples (RFC 5737, RFC 3849); well-formed but SUSPECT.
 DOCUMENTATION_NETWORKS = (
@@ -94,8 +95,6 @@ def check_mac(value: str, context: ValueContext) -> Sequence[CheckResult]:
 
 @register(Kind.URL)
 def check_url(value: str, context: ValueContext) -> Sequence[CheckResult]:
-    from .contact import check_public_suffix
-
     text = normalize_text(value).strip()
     # A scheme is `://`, not `//`: `example.com//path` is not an absolute URL.
     candidate = text if "://" in text else f"https://{text}"

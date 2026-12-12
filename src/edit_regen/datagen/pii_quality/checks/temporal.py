@@ -13,8 +13,6 @@ from ..registry import register
 from ..taxonomy import Kind
 from ..verdict import CheckResult, Status, ValueContext
 
-PARSE_FORMATS = PARSE_DATE_FORMATS
-
 MAX_HUMAN_AGE_YEARS = 120
 EARLIEST_PLAUSIBLE_DATE = date(1900, 1, 1)
 MAX_FUTURE_DATE_YEARS = 10
@@ -27,7 +25,7 @@ AMBIGUOUS_FORMAT_PAIRS = (("%d/%m/%Y", "%m/%d/%Y"), ("%d-%m-%Y", "%m-%d-%Y"), ("
 
 def _parse(text: str, language: str | None) -> tuple[date | None, str | None]:
     """Return the parsed date and the format that matched, trying strptime before dateparser."""
-    for fmt in PARSE_FORMATS:
+    for fmt in PARSE_DATE_FORMATS:
         try:
             return datetime.strptime(text, fmt).date(), fmt
         except ValueError:

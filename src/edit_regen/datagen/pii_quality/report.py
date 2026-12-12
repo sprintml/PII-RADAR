@@ -5,6 +5,7 @@ Everything here merges associatively, so a sharded run produces the same report 
 
 from __future__ import annotations
 
+import csv
 import json
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -18,6 +19,24 @@ from .verdict import Status
 MAX_EXAMPLES_PER_CHECK = 20
 # Per-record attribute names make the unmapped set unbounded; keep a sample plus the true count.
 MAX_UNMAPPED_LABELS = 200
+# The statuses of spans a check could judge; UNCHECKED spans are left out of every rate.
+_VERIFIED_STATUSES = (Status.VALID, Status.SUSPECT, Status.INVALID)
+# The `DatasetReport` counters that merge and load by plain addition / `Counter(...)`.
+_COUNTER_FIELDS = (
+    "n_spans_by_kind",
+    "status_counts",
+    "check_failure_counts",
+    "check_suspect_counts",
+    "check_counts",
+    "annotation_failure_counts",
+    "region_source_counts",
+    "finding_counts",
+    "missing_annotation_counts_by_kind",
+)
+
+
+def _n_verified(counts: Mapping[str, int]) -> int:
+    return sum(counts.get(str(status), 0) for status in _VERIFIED_STATUSES)
 
 
 @dataclass
@@ -78,17 +97,7 @@ class DatasetReport:
         merged = DatasetReport(dataset=self.dataset, config=self.config or other.config)
         merged.n_documents = self.n_documents + other.n_documents
         merged.n_spans = self.n_spans + other.n_spans
-        for name in (
-            "n_spans_by_kind",
-            "status_counts",
-            "check_failure_counts",
-            "check_suspect_counts",
-            "check_counts",
-            "annotation_failure_counts",
-            "region_source_counts",
-            "finding_counts",
-            "missing_annotation_counts_by_kind",
-        ):
+        for name in _COUNTER_FIELDS:
             setattr(merged, name, getattr(self, name) + getattr(other, name))
         for source in (self.status_counts_by_kind, other.status_counts_by_kind):
             for kind, counts in source.items():
@@ -112,17 +121,13 @@ class DatasetReport:
     @property
     def invalid_rate(self) -> float:
         """Share of *verified* spans that failed. Unchecked spans are excluded, not counted clean."""
-        verified = sum(
-            self.status_counts.get(str(status), 0) for status in (Status.VALID, Status.SUSPECT, Status.INVALID)
-        )
+        verified = _n_verified(self.status_counts)
         return self.status_counts.get(str(Status.INVALID), 0) / verified if verified else 0.0
 
     @property
     def suspect_rate(self) -> float:
         """Share of verified spans that are SUSPECT; not to be summed with `invalid_rate`."""
-        verified = sum(
-            self.status_counts.get(str(status), 0) for status in (Status.VALID, Status.SUSPECT, Status.INVALID)
-        )
+        verified = _n_verified(self.status_counts)
         return self.status_counts.get(str(Status.SUSPECT), 0) / verified if verified else 0.0
 
     @property
@@ -160,18 +165,11 @@ class DatasetReport:
         report = cls(dataset=str(record["dataset"]))
         report.n_documents = int(record.get("n_documents", 0))
         report.n_spans = int(record.get("n_spans", 0))
-        report.n_spans_by_kind = Counter(record.get("n_spans_by_kind", {}))
-        report.status_counts = Counter(record.get("status_counts", {}))
+        for name in _COUNTER_FIELDS:
+            setattr(report, name, Counter(record.get(name, {})))
         report.status_counts_by_kind = {
             kind: Counter(counts) for kind, counts in dict(record.get("status_counts_by_kind", {})).items()
         }
-        report.check_counts = Counter(record.get("check_counts", {}))
-        report.check_failure_counts = Counter(record.get("check_failure_counts", {}))
-        report.check_suspect_counts = Counter(record.get("check_suspect_counts", {}))
-        report.annotation_failure_counts = Counter(record.get("annotation_failure_counts", {}))
-        report.region_source_counts = Counter(record.get("region_source_counts", {}))
-        report.finding_counts = Counter(record.get("finding_counts", {}))
-        report.missing_annotation_counts_by_kind = Counter(record.get("missing_annotation_counts_by_kind", {}))
         report.unmapped_labels = set(record.get("unmapped_labels", ()))
         report.examples = dict(record.get("examples", {}))
         report.config = dict(record.get("config", {}))
@@ -197,7 +195,7 @@ def scorecard_rows(reports: Sequence[DatasetReport]) -> list[dict[str, object]]:
     for report in reports:
         for kind, counts in sorted(report.status_counts_by_kind.items()):
             total = sum(counts.values())
-            verified = sum(counts.get(str(s), 0) for s in (Status.VALID, Status.SUSPECT, Status.INVALID))
+            verified = _n_verified(counts)
             rows.append(
                 {
                     "dataset": report.dataset,
@@ -216,8 +214,6 @@ def scorecard_rows(reports: Sequence[DatasetReport]) -> list[dict[str, object]]:
 
 def write_scorecard(reports: Sequence[DatasetReport], out_dir: Path) -> None:
     """Write the cross-dataset scorecard as JSON and CSV."""
-    import csv
-
     rows = scorecard_rows(reports)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "scorecard.json").write_text(

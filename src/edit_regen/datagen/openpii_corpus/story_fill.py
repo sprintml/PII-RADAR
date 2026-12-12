@@ -10,6 +10,8 @@ from collections.abc import Iterable, Mapping
 from itertools import islice
 from pathlib import Path
 
+from ..synth_profiles.constants import SEX_VALUES, SEX_WEIGHTS
+
 FIELD_BY_PII_PLACEHOLDER = {
     "[NAME]": "name",
     "[EMAIL]": "email",
@@ -20,10 +22,6 @@ FIELD_BY_PII_PLACEHOLDER = {
 STORY_PII_PLACEHOLDERS = tuple(FIELD_BY_PII_PLACEHOLDER)
 
 
-# Grammatical genders, weighted to the Privasis-Zero source distribution (~60 / 39 / 1) so the
-# OpenPII sets, whose sources carry no usable gender, stay comparable with the Privasis ones.
-SEXES = ("female", "male", "non-binary")
-SEX_WEIGHTS = (0.60, 0.39, 0.01)
 
 PRONOUN_FORMS = (
     "SUBJECT_PRONOUN",
@@ -67,11 +65,11 @@ def sex_for(profile: Mapping[str, object]) -> str:
     ).digest()
     draw = int.from_bytes(digest, "big") / 2**64
     cumulative = 0.0
-    for candidate, weight in zip(SEXES, SEX_WEIGHTS):
+    for candidate, weight in zip(SEX_VALUES, SEX_WEIGHTS):
         cumulative += weight
         if draw < cumulative:
             return candidate
-    return SEXES[-1]
+    return SEX_VALUES[-1]
 
 
 def fill_story_template(template: str, profile: Mapping[str, object]) -> str:

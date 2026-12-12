@@ -13,12 +13,10 @@ column is copied unchanged, and v1 is never written to.
 
 from __future__ import annotations
 
-import gzip
-import json
 import multiprocessing as mp
 import random
 import string
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,8 +25,17 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..common.hashing import derive_seed
-from .training_export import MANIFEST_NAME, SOURCE_OURS, source_of
-from .writer import JSONL_DIR, PARQUET_COMPRESSION, PARQUET_DIR, write_manifest
+from .training_export import SOURCE_OURS, source_of
+from .writer import (
+    JSONL_DIR,
+    MANIFEST_FILE,
+    PARQUET_DIR,
+    parquet_shards,
+    read_manifest,
+    write_jsonl,
+    write_manifest,
+    write_parquet,
+)
 
 GENERIC_ID_FIELD = "generic_id"
 GENERIC_ID_VERSION = 1
@@ -141,11 +148,15 @@ def with_generic_ids(table: pa.Table, values: Sequence[str]) -> pa.Table:
     return table.set_column(position, table.schema.field(PROVENANCE_FIELD), provenance)
 
 
-def _json_row(row: dict[str, object], map_columns: Sequence[str], *, sort_keys: bool) -> str:
-    for name in map_columns:
-        if row.get(name) is not None:
-            row[name] = dict(row[name])
-    return json.dumps(row, ensure_ascii=False, sort_keys=sort_keys)
+def _json_rows(table: pa.Table) -> Iterator[dict[str, object]]:
+    """The table's rows with map columns as dicts, converted a batch at a time."""
+    map_columns = [field.name for field in table.schema if pa.types.is_map(field.type)]
+    for batch in table.to_batches(max_chunksize=JSONL_BATCH_ROWS):
+        for row in batch.to_pylist():
+            for name in map_columns:
+                if row.get(name) is not None:
+                    row[name] = dict(row[name])
+            yield row
 
 
 @dataclass(frozen=True)
@@ -162,23 +173,10 @@ def write_shard(task: ShardTask) -> tuple[str, int]:
     source_path = Path(task.source_path)
     table = with_generic_ids(pq.read_table(source_path), task.values)
     out_dir = Path(task.out_dir)
-    pq.write_table(table, out_dir / PARQUET_DIR / source_path.name, compression=PARQUET_COMPRESSION,
-                   use_dictionary=True)
-    map_columns = [field.name for field in table.schema if pa.types.is_map(field.type)]
+    write_parquet(table, out_dir / PARQUET_DIR / source_path.name)
     sort_keys = source_of(table.column_names) == SOURCE_OURS
-    with gzip.open(out_dir / JSONL_DIR / f"{source_path.stem}.jsonl.gz", "wt", encoding="utf-8") as handle:
-        for batch in table.to_batches(max_chunksize=JSONL_BATCH_ROWS):
-            for row in batch.to_pylist():
-                handle.write(_json_row(row, map_columns, sort_keys=sort_keys))
-                handle.write("\n")
+    write_jsonl(out_dir / JSONL_DIR / f"{source_path.stem}.jsonl.gz", _json_rows(table), sort_keys=sort_keys)
     return source_path.stem, table.num_rows
-
-
-def shard_paths(set_root: Path) -> list[Path]:
-    paths = sorted((Path(set_root) / PARQUET_DIR).glob("*.parquet"))
-    if not paths:
-        raise FileNotFoundError(f"no parquet shards under {Path(set_root) / PARQUET_DIR}")
-    return paths
 
 
 def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int = 16) -> dict[str, object]:
@@ -186,7 +184,7 @@ def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int =
     set_root, out_root = Path(set_root), Path(out_root)
     if set_root.resolve() == out_root.resolve():
         raise ValueError(f"refusing to write {set_root} in place: v2 goes to its own root")
-    paths = shard_paths(set_root)
+    paths = parquet_shards(set_root)
     tasks = []
     for path in paths:
         profile_ids = pq.read_table(path, columns=[PROFILE_ID_FIELD])[PROFILE_ID_FIELD].to_pylist()
@@ -198,8 +196,7 @@ def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int =
     for name in SIDECAR_FILES:
         if (set_root / name).exists():
             (out_root / name).write_bytes((set_root / name).read_bytes())
-    source_manifest_path = set_root / MANIFEST_NAME
-    manifest = json.loads(source_manifest_path.read_text(encoding="utf-8")) if source_manifest_path.exists() else {}
+    manifest = read_manifest(set_root)
     manifest["v2"] = {
         "derived_from": str(set_root),
         "added_fields": {GENERIC_ID_FIELD: {"after": ANCHOR_FIELD, "provenance": GENERIC_ID_PROVENANCE,
@@ -207,15 +204,15 @@ def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int =
         "n_rows": sum(rows for _, rows in results),
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    write_manifest(out_root / MANIFEST_NAME, manifest)
+    write_manifest(out_root / MANIFEST_FILE, manifest)
     return manifest
 
 
 def check_set(v1_root: Path, v2_root: Path) -> list[str]:
     """Problems found comparing a v2 set with its v1 source: anything but the added column and entry differing."""
     problems: list[str] = []
-    v1_paths = shard_paths(v1_root)
-    v2_names = [path.name for path in shard_paths(v2_root)]
+    v1_paths = parquet_shards(v1_root)
+    v2_names = [path.name for path in parquet_shards(v2_root)]
     if [path.name for path in v1_paths] != v2_names:
         return [f"{v2_root}: shard names differ from {v1_root}"]
     for path in v1_paths:
@@ -242,7 +239,7 @@ def duplicate_generic_ids(set_roots: Sequence[Path]) -> int:
     seen: set[str] = set()
     duplicates = 0
     for root in set_roots:
-        for path in shard_paths(root):
+        for path in parquet_shards(root):
             for value in pq.read_table(path, columns=[GENERIC_ID_FIELD])[GENERIC_ID_FIELD].to_pylist():
                 canonical = canonical_generic_id(value)
                 duplicates += canonical in seen

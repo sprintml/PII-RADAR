@@ -14,12 +14,8 @@ from pathlib import Path
 import numpy as np
 import typer
 
-from src.edit_regen.datagen.openpii_corpus.contact_profiles import (
-    DEFAULT_N_PROFILES,
-    DEFAULT_PROFILES_DIR,
-    write_keyed_profiles,
-    write_profiles,
-)
+from src.edit_regen.datagen.common.paths import PROFILES_DIR
+from src.edit_regen.datagen.openpii_corpus.contact_profiles import DEFAULT_N_PROFILES, write_profile_set
 from src.edit_regen.datagen.openpii_corpus.mockaroo_contact_profiles import (
     DEFAULT_GROUP,
     SOURCE,
@@ -42,7 +38,7 @@ def main(
     ),
     group: str = typer.Option(DEFAULT_GROUP, help="Language-group tag for every profile."),
     out_dir: Path = typer.Option(
-        DEFAULT_PROFILES_DIR, help="Directory for the JSONL, the keyed JSON and the metadata."
+        PROFILES_DIR, help="Directory for the JSONL, the keyed JSON and the metadata."
     ),
 ) -> None:
     """Build `<out_dir>/mockaroo_<group>.{jsonl,json}` plus its metadata sidecar."""
@@ -53,10 +49,6 @@ def main(
     profiles, tally = mockaroo_profiles(rows, n, np.random.default_rng(seed), group)
 
     name = f"{SOURCE}_{group}"
-    jsonl_path = out_dir / f"{name}.jsonl"
-    write_profiles(profiles, jsonl_path)
-    write_keyed_profiles(profiles, out_dir / f"{name}.json")
-
     root_manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     metadata = {
         "name": name,
@@ -71,9 +63,7 @@ def main(
         "count_by_region": count_by_region(rows, profiles),
         **tally.as_dict(),
     }
-    (out_dir / f"{name}.metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    jsonl_path = write_profile_set(out_dir, name, profiles, metadata, keyed=True)
 
     typer.echo(f"wrote {len(profiles):,} profiles to {jsonl_path} and {name}.json")
     typer.echo(f"languages: {len(tally.profiles_by_language)}; regions: {len(metadata['count_by_region'])}")

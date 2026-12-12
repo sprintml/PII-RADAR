@@ -24,7 +24,7 @@ from src.edit_regen.datagen.common.hf_data import PRIVY_TRAIN_MEMBER, privy_trai
 from src.edit_regen.datagen.common.paths import TEMPLATES_V3_ROOT
 from src.edit_regen.datagen.synth_profiles.writer import write_manifest
 from src.edit_regen.datagen.templates.export import SOURCES, ShardStats, build, finalize
-from src.edit_regen.datagen.templates.privy import prepare_jsonl
+from src.edit_regen.datagen.templates.privy_prepare import prepare_jsonl
 from src.edit_regen.datagen.templates.types import TEMPLATE_VERSION
 
 app = typer.Typer(add_completion=False)

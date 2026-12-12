@@ -12,19 +12,17 @@ Faker (Nemotron's own are 90% Luhn-invalid) and IP addresses come from `ai4priva
     uv run python -m src.edit_regen.datagen.commands.build_nemotron_contact_profiles --n 200 --out-dir /tmp/smoke
 """
 
-import json
 from pathlib import Path
 
 import numpy as np
 import typer
 
-from src.edit_regen.datagen.openpii_corpus.constants import DATA_UNIVERSE
+from src.edit_regen.datagen.common.env import DATA_UNIVERSE
+from src.edit_regen.datagen.common.paths import PROFILES_DIR
 from src.edit_regen.datagen.openpii_corpus.contact_profiles import (
     DEFAULT_N_PROFILES,
-    DEFAULT_PROFILES_DIR,
     validate_profiles,
-    write_keyed_profiles,
-    write_profiles,
+    write_profile_set,
 )
 from src.edit_regen.datagen.openpii_corpus.nemotron_contact_profiles import (
     DEFAULT_NEMOTRON_POOL_CACHE,
@@ -53,7 +51,7 @@ def main(
         help="Where the harvested Nemotron and 300k pools are memoized.",
     ),
     out_dir: Path = typer.Option(
-        DEFAULT_PROFILES_DIR, help="Directory for the JSONL, its keyed twin and the metadata."
+        PROFILES_DIR, help="Directory for the JSONL, its keyed twin and the metadata."
     ),
 ) -> None:
     """Build `<out_dir>/long_stories_english.jsonl` plus its keyed `.json` and metadata sidecar."""
@@ -75,11 +73,6 @@ def main(
     )
 
     name = f"{CORPUS}_{GROUP}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    jsonl_path = out_dir / f"{name}.jsonl"
-    write_profiles(profiles, jsonl_path)
-    write_keyed_profiles(profiles, out_dir / f"{name}.json")
-
     derived = tally.synthesized_by_field.get("email", 0)
     metadata = {
         "name": name,
@@ -97,9 +90,7 @@ def main(
         "count_by_locale": dict(harvest.count_by_locale),
         **tally.as_dict(),
     }
-    (out_dir / f"{name}.metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    jsonl_path = write_profile_set(out_dir, name, profiles, metadata, keyed=True)
 
     report = validate_profiles(jsonl_path)
     typer.echo(f"wrote {len(profiles):,} profiles to {jsonl_path} and {name}.json")

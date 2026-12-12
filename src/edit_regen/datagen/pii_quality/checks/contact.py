@@ -8,7 +8,7 @@ from collections.abc import Sequence
 import phonenumbers
 import tldextract
 
-from ...common.value_patterns import EMAIL_RE, MAX_PHONE_DIGITS, MIN_PHONE_DIGITS, normalize_text
+from ...common.value_patterns import EMAIL_RE, MAX_PHONE_DIGITS, MIN_PHONE_DIGITS, NON_DIGITS_RE, normalize_text
 
 from ..regions import candidate_regions
 from ..registry import register
@@ -35,7 +35,6 @@ MAX_EMAIL_LOCAL_LENGTH = 64
 # `EMAIL_RE` allows only ASCII in the local part, so an internationalized address (RFC 6531) is
 # accepted on structure alone here while its domain is still checked in full.
 _INTERNATIONAL_EMAIL_RE = re.compile(r"[^\s@]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-NON_DIGITS_RE = re.compile(r"[^0-9]")
 # NANP numbers reserved for fiction (555-0100 through 555-0199).
 FICTIONAL_NANP_RE = re.compile(r"^\+?1?[\s\-.]?\(?\d{3}\)?[\s\-.]?555[\s\-.]?01\d{2}$")
 

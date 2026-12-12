@@ -84,11 +84,11 @@ class PhoneChoice:
     rejected: tuple[str, ...] = ()
 
 
-def _text(value: object) -> str:
+def as_text(value: object) -> str:
     return str(value).strip() if value is not None else ""
 
 
-def _existing_provenance(row: Mapping[str, object]) -> dict[str, str]:
+def existing_provenance(row: Mapping[str, object]) -> dict[str, str]:
     """The row's `provenance` map, whether it arrived as a dict (jsonl) or as key/value pairs (parquet map)."""
     raw = row.get("provenance")
     if isinstance(raw, Mapping):
@@ -110,20 +110,20 @@ def choose_phone(row: Mapping[str, object], *, region: str, reissue_regenerated:
     `reissue_regenerated` makes the regenerated and absent rows pending again (the kept Mockaroo
     values stay), which is how a table rebuilt after a defect is applied without restoring a backup.
     """
-    existing = _existing_provenance(row).get(PHONE_FIELD)
+    existing = existing_provenance(row).get(PHONE_FIELD)
     if existing is not None and existing != PROVENANCE_PENDING:
         if reissue_regenerated and not is_kept(existing):
             return PhoneChoice(value=None, canonical=None, provenance=PROVENANCE_PENDING)
         return PhoneChoice(
-            value=_text(row.get(PHONE_FIELD)) or None,
-            canonical=_text(row.get(PHONE_CANONICAL_FIELD)) or None,
+            value=as_text(row.get(PHONE_FIELD)) or None,
+            canonical=as_text(row.get(PHONE_CANONICAL_FIELD)) or None,
             provenance=existing,
         )
-    preferred = PHONE_COLUMN_BY_PREFERRED_TYPE.get(_text(row.get(PREFERRED_TYPE_FIELD)).lower())
+    preferred = PHONE_COLUMN_BY_PREFERRED_TYPE.get(as_text(row.get(PREFERRED_TYPE_FIELD)).lower())
     order = (preferred, *(column for column in PHONE_COLUMNS if column != preferred)) if preferred else PHONE_COLUMNS
     rejected: list[str] = []
     for column in order:
-        text = _text(row.get(column))
+        text = as_text(row.get(column))
         if not text:
             continue
         canonical = canonical_line_number(text, region)

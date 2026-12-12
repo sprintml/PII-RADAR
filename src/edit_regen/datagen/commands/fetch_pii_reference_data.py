@@ -9,16 +9,13 @@ from __future__ import annotations
 
 import csv
 import gzip
-import hashlib
 import io
 import itertools
 import json
-import lzma
 import multiprocessing
-import re
 import sys
 import zipfile
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -29,7 +26,7 @@ from src.edit_regen.datagen.common.env import load_project_env
 
 load_project_env()
 
-from src.edit_regen.datagen.common.countries import region_from_country_name  # noqa: E402
+from src.edit_regen.datagen.pii_quality import email_pattern_sources as sources  # noqa: E402
 from src.edit_regen.datagen.pii_quality import email_patterns as patterns  # noqa: E402
 from src.edit_regen.datagen.pii_quality.gazetteers import (  # noqa: E402
     CITIES,
@@ -52,101 +49,12 @@ GEONAMES_PLACES_URL = "https://download.geonames.org/export/dump/allCountries.zi
 GEONAMES_POSTAL_URL = "https://download.geonames.org/export/zip/allCountries.zip"
 ONET_URL = "https://www.onetcenter.org/dl_files/database/db_29_0_text.zip"
 
-PUBMED_BASELINE_URL = "https://ftp.ncbi.nlm.nih.gov/pubmed/baseline/"
 DEBIAN_SOURCES_URL = "https://deb.debian.org/debian/dists/stable/main/source/Sources.xz"
-
-PUBMED_FILE_RE = re.compile(r"pubmed\d+n\d+\.xml\.gz")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# NLM appends `Electronic address: ...` after the country, so it must be stripped before the place is read.
-ELECTRONIC_ADDRESS_RE = re.compile(r"\bElectronic address\s*:.*$", re.IGNORECASE)
-DEBIAN_MAINTAINER_RE = re.compile(r"^(?:Maintainer|Uploaders):\s*(.+)$")
-DEBIAN_PAIR_RE = re.compile(r"([^,<]+?)\s*<([^>]+@[^>]+)>")
-
-PUBMED_COUNTRY_ALIASES = {
-    "pr china": "CN",
-    "p.r. china": "CN",
-    "p. r. china": "CN",
-    "prchina": "CN",
-    "people's republic of china": "CN",
-    "peoples republic of china": "CN",
-    "mainland china": "CN",
-    "republic of korea": "KR",
-    "korea": "KR",
-    "south korea": "KR",
-    "republic of china": "TW",
-    "the netherlands": "NL",
-    "holland": "NL",
-    "usa": "US",
-    "u.s.a": "US",
-    "u.s.a.": "US",
-    "united states of america": "US",
-    "uk": "GB",
-    "u.k": "GB",
-    "u.k.": "GB",
-    "england": "GB",
-    "scotland": "GB",
-    "wales": "GB",
-    "northern ireland": "GB",
-    "great britain": "GB",
-    "russia": "RU",
-    "russian federation": "RU",
-    "iran": "IR",
-    "vietnam": "VN",
-    "viet nam": "VN",
-    "taiwan": "TW",
-    "hong kong": "HK",
-    "macau": "MO",
-    "macao": "MO",
-    "czech republic": "CZ",
-    "czechia": "CZ",
-    "republic of ireland": "IE",
-    "turkiye": "TR",
-    "türkiye": "TR",
-    "turkey": "TR",
-    "republic of singapore": "SG",
-    "kingdom of saudi arabia": "SA",
-    "uae": "AE",
-    "united arab emirates": "AE",
-    "bolivia": "BO",
-    "venezuela": "VE",
-    "tanzania": "TZ",
-    "syria": "SY",
-    "moldova": "MD",
-    "brunei": "BN",
-    "laos": "LA",
-    "ivory coast": "CI",
-    "cote d'ivoire": "CI",
-    "democratic republic of congo": "CD",
-    "republic of congo": "CG",
-}
 
 # How often to persist partial counts, so a network failure 900 files in does not lose the run.
 CHECKPOINT_EVERY = 50
 PUBMED_RETRIES = 5
 RETRY_BACKOFF_SECONDS = 5
-# Longer than any country name; a longer chunk is a department, not a place.
-MAX_COUNTRY_NAME = 40
-CCTLD_LENGTH = 2
-# Real country codes sold as generic domains worldwide, so they say nothing about location.
-VANITY_CCTLDS = frozenset(
-    {
-        "me",
-        "io",
-        "co",
-        "tv",
-        "cc",
-        "ai",
-        "ly",
-        "sh",
-        "gg",
-        "to",
-        "is",
-        "st",
-        "am",
-        "fm",
-        "ws",
-    }
-)
 
 # GeoNames main dump: tab-separated, no header. Only the four columns we read are named.
 PLACE_NAME_COLUMN = 1
@@ -233,136 +141,6 @@ def _place_names(archive: Path) -> Iterator[str]:
                 yield alternate
 
 
-def _region_for(candidate: str) -> str | None:
-    text = candidate.strip().strip(".,;:").strip()
-    if not text or len(text) > MAX_COUNTRY_NAME:
-        return None
-    return PUBMED_COUNTRY_ALIASES.get(text.casefold()) or region_from_country_name(text)
-
-
-def _region_from_cctld(address: str) -> str | None:
-    """The country a domain's ccTLD names, or None when the suffix does not name one.
-
-    `region_from_country_name` validates the two letters against ISO-3166, so `.uk` and `.eu` resolve to
-    nothing rather than a fabricated region; the vanity ccTLDs are excluded separately so `.io` does not
-    place a British university in the Indian Ocean Territory.
-    """
-    suffix = patterns.domain_of(address).rsplit(".", 1)[-1].lower()
-    if len(suffix) != CCTLD_LENGTH or not suffix.isalpha() or suffix in VANITY_CCTLDS:
-        return None
-    return "GB" if suffix == "uk" else region_from_country_name(suffix.upper())
-
-
-def _country_from_affiliation(affiliation: str, address: str) -> str | None:
-    """The alpha-2 region an affiliation names, or the one its email domain implies.
-
-    The last comma-separated component is tried first (after stripping the appended address), then the trailing
-    words of comma-free affiliations. The ccTLD is the last resort because it says nothing about the local
-    part, so it cannot circularly influence the shape distribution it conditions.
-    """
-    text = EMAIL_RE.sub("", ELECTRONIC_ADDRESS_RE.sub("", affiliation)).strip()
-    for chunk in reversed(text.split(",")[-3:]):
-        region = _region_for(chunk)
-        if region:
-            return region
-    words = text.strip(".,;: ").split()
-    for size in (1, 2, 3):
-        if len(words) >= size:
-            region = _region_for(" ".join(words[-size:]))
-            if region:
-                return region
-    return _region_from_cctld(address)
-
-
-def _pubmed_file_names() -> list[str]:
-    """The baseline file list, read from the directory index because NLM changes the year prefix annually."""
-    import urllib.request
-
-    with urllib.request.urlopen(PUBMED_BASELINE_URL) as response:  # noqa: S310
-        index = response.read().decode("utf-8", errors="replace")
-    return sorted(set(PUBMED_FILE_RE.findall(index)))
-
-
-def _pubmed_pairs(name: str) -> Iterator[tuple[str, str, str | None]]:
-    """Stream one baseline file straight from HTTP, yielding (name, address, region).
-
-    Nothing is written to disk, so no raw record about a person survives the build. Only addresses on
-    exactly one author of an article are kept: a corresponding author's address is often copied into every
-    co-author's affiliation, which would pair it with a dozen unrelated names.
-    """
-    import urllib.request
-    from xml.etree import ElementTree
-
-    url = f"{PUBMED_BASELINE_URL}{name}"
-    with urllib.request.urlopen(url) as response:  # noqa: S310
-        with gzip.GzipFile(fileobj=response) as stream:
-            for _, element in ElementTree.iterparse(stream, events=("end",)):
-                if element.tag != "PubmedArticle":
-                    continue
-                found: list[tuple[str, str, str]] = []
-                for author in element.iter("Author"):
-                    fore = author.findtext("ForeName")
-                    last = author.findtext("LastName")
-                    if not fore or not last:
-                        continue
-                    for affiliation in author.iter("Affiliation"):
-                        text = affiliation.text or ""
-                        for address in EMAIL_RE.findall(text):
-                            # The ForeName/LastName labeling is discarded because the corpora carry
-                            # only a single name string, so both sides of the comparison must be
-                            # classified by the same positional rule.
-                            found.append((f"{fore} {last}", address.rstrip("."), text))
-                occurrences = Counter(address for _, address, _ in found)
-                for person, address, affiliation in found:
-                    if occurrences[address] == 1:
-                        yield person, address, _country_from_affiliation(
-                            affiliation, address
-                        )
-                element.clear()
-
-
-def _debian_pairs(archive: Path) -> Iterator[tuple[str, str, str | None]]:
-    """Maintainer and uploader fields from the Debian source index. Country from ccTLD only."""
-    for line in lzma.open(archive, "rt", encoding="utf-8", errors="replace"):
-        match = DEBIAN_MAINTAINER_RE.match(line)
-        if not match:
-            continue
-        for person, address in DEBIAN_PAIR_RE.findall(match.group(1)):
-            person = person.strip().strip('"')
-            if " " not in person:
-                continue
-            yield person, address.strip(), _region_from_cctld(address)
-
-
-def _classified(pairs: Iterator[tuple[str, str, str | None]]) -> dict[int, str]:
-    """Classify pairs, keyed by person so duplicates collapse across the whole corpus.
-
-    PubMed's baseline is cut chronologically, so a prolific author turns up in dozens of chunks and counting
-    each appearance would let a few thousand people dominate a population distribution. The key is a hash
-    and the value carries no name, only the pattern the pair fell into.
-    """
-    classified: dict[int, str] = {}
-    for person, address, region in pairs:
-        # An unresolved country still counts towards the pooled distribution, which is the fallback
-        # for every country the reference covers too thinly to score on its own.
-        code = region or "XX"
-        pattern = patterns.classify(person, address)
-        classified[_person_key(person, address)] = "\t".join(
-            (
-                pattern.cell(code),
-                f"{code}|{pattern.domain_class}|{pattern.decoration.key()}",
-                code,
-            )
-        )
-    return classified
-
-
-def _person_key(person: str, address: str) -> int:
-    """A stable identity key. `hash()` is salted per process, which would break pooled dedup."""
-    material = f"{patterns.fold(person)}\0{address.lower()}".encode()
-    return int.from_bytes(hashlib.blake2b(material, digest_size=8).digest(), "big")
-
-
 def _classify_pubmed_file(name: str) -> tuple[str, dict[int, str] | None]:
     """One baseline file, retried with backoff, returning None only if it stayed unreadable.
 
@@ -373,59 +151,12 @@ def _classify_pubmed_file(name: str) -> tuple[str, dict[int, str] | None]:
 
     for attempt in range(1, PUBMED_RETRIES + 1):
         try:
-            return name, _classified(_pubmed_pairs(name))
+            return name, sources.classify_pairs(sources.pubmed_pairs(name))
         except OSError as error:
             typer.echo(f"    {name}: attempt {attempt} failed ({error!r})", err=True)
             if attempt < PUBMED_RETRIES:
                 time.sleep(RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1))
     return name, None
-
-
-class _PatternTable:
-    """The three count tables, folded from the per-file classifications."""
-
-    def __init__(self) -> None:
-        self.sources: dict[str, dict[str, int]] = {}
-        self.files_done: list[str] = []
-        self.classified: dict[int, str] = {}
-
-    def merge(self, classified: dict[int, str]) -> None:
-        self.classified.update(classified)
-
-    def _counters(self) -> tuple[Counter, Counter, Counter, Counter]:
-        shape: Counter = Counter()
-        decoration: Counter = Counter()
-        totals: Counter = Counter()
-        for packed in self.classified.values():
-            cell, decoration_key, code = packed.split("\t")
-            shape[cell] += 1
-            decoration[decoration_key] += 1
-            totals[code] += 1
-        domain: Counter = Counter()
-        for cell, count in shape.items():
-            code, _, rest = cell.partition("|")
-            domain[f"{code}|{rest.partition('|')[0]}"] += count
-        return shape, decoration, domain, totals
-
-    def as_dict(self) -> dict[str, object]:
-        shape, decoration, domain, totals = self._counters()
-        return {
-            "built": date.today().isoformat(),
-            "sources": self.sources,
-            "files_done": sorted(self.files_done),
-            "shape": dict(shape),
-            "decoration": dict(decoration),
-            "domain": dict(domain),
-            "totals": dict(totals),
-        }
-
-
-def _write_pattern_table(table: _PatternTable) -> None:
-    path = patterns.reference_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(table.as_dict(), indent=1, sort_keys=True), encoding="utf-8"
-    )
 
 
 def _curated_names() -> tuple[set[str], set[str]]:
@@ -449,8 +180,9 @@ def _curated_names() -> tuple[set[str], set[str]]:
     return given, family
 
 
-def _fetch_name_registries(*, refresh: bool) -> None:
+def _build_name_registries(*, refresh: bool) -> None:
     """Download each register and reduce it to `names_registry/<CC>.<kind>.tsv`; the manifest records the versions."""
+    typer.echo("official name registers (PESEL, INSEE, SCB, IBGE)")
     manifest: dict[str, object] = {"fetched": date.today().isoformat(), "regions": {}}
     for spec in name_registries.REGISTRY_SPECS:
         typer.echo(f"  {spec.region} ({spec.label})")
@@ -465,6 +197,125 @@ def _fetch_name_registries(*, refresh: bool) -> None:
     (name_registries.REGISTRY_DIR / name_registries.MANIFEST_FILE).write_text(
         json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
     )
+
+
+def _build_cities(*, refresh: bool) -> None:
+    typer.echo("cities (GeoNames populated places)")
+    _write_set(CITIES, _place_names(_download(GEONAMES_PLACES_URL, refresh=refresh)))
+
+
+def _build_postal(*, refresh: bool) -> None:
+    """`postal/<CC>.tsv.gz`: one `code<TAB>place|place...` line per folded postcode, codes and places sorted."""
+    typer.echo("postal codes (GeoNames)")
+    archive = _download(GEONAMES_POSTAL_URL, refresh=refresh)
+    places_by_code_by_country: dict[str, dict[str, set[str]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    for line in _zip_member_lines(archive, "allCountries.txt"):
+        columns = line.rstrip("\n").split("\t")
+        if len(columns) <= POSTAL_PLACE_COLUMN:
+            continue
+        country = columns[POSTAL_COUNTRY_COLUMN].upper()
+        code = fold(columns[POSTAL_CODE_COLUMN])
+        place = fold(columns[POSTAL_PLACE_COLUMN])
+        if country and code and place:
+            places_by_code_by_country[country][code].add(place)
+    POSTAL_DIR.mkdir(parents=True, exist_ok=True)
+    for country, places_by_code in sorted(places_by_code_by_country.items()):
+        path = POSTAL_DIR / f"{country}.tsv.gz"
+        with gzip.open(path, "wt", encoding="utf-8") as handle:
+            for code, places in sorted(places_by_code.items()):
+                handle.write(f"{code}\t{'|'.join(sorted(places))}\n")
+    typer.echo(
+        f"  {len(places_by_code_by_country)} countries written to {POSTAL_DIR}"
+    )
+
+
+def _build_names() -> None:
+    typer.echo("person names (names-dataset)")
+    try:
+        from names_dataset import NameDataset
+    except ImportError:
+        typer.echo(
+            "  names-dataset is not installed; run `uv add --dev names-dataset`",
+            err=True,
+        )
+        raise typer.Exit(1) from None
+    dataset = NameDataset()
+    # The official registers and curated lists the generator draws from are part of what "known" means;
+    # without them the grade marks a PESEL surname SUSPECT because a social-network dump never saw it.
+    extra_given, extra_family = _curated_names()
+    typer.echo(f"  plus {len(extra_given):,} given / {len(extra_family):,} family names from registers and curated lists")
+    _write_set(GIVEN_NAMES, itertools.chain(dataset.first_names, extra_given))
+    _write_set(FAMILY_NAMES, itertools.chain(dataset.last_names, extra_family))
+
+
+def _build_occupations(*, refresh: bool) -> None:
+    typer.echo("occupations (O*NET)")
+    archive = _download(ONET_URL, refresh=refresh)
+    titles: list[str] = []
+    for member, column in (
+        ("Occupation Data.txt", "Title"),
+        ("Alternate Titles.txt", "Alternate Title"),
+    ):
+        rows = csv.DictReader(_zip_member_lines(archive, member), delimiter="\t")
+        titles.extend(row[column] for row in rows if row.get(column))
+    _write_set(OCCUPATIONS, iter(titles))
+
+
+def _classify_pubmed(table: sources.PatternTable, names: list[str], processes: int) -> None:
+    """Fold every readable baseline file into `table`, checkpointing it every `CHECKPOINT_EVERY` files."""
+    with multiprocessing.Pool(processes) as pool:
+        for index, (name, classified) in enumerate(
+            pool.imap_unordered(_classify_pubmed_file, names), start=1
+        ):
+            if classified is None:
+                typer.echo(
+                    f"    {name}: unreadable after {PUBMED_RETRIES} attempts, skipped",
+                    err=True,
+                )
+                continue
+            table.merge(classified)
+            table.files_done.append(name)
+            if index % CHECKPOINT_EVERY == 0:
+                table.sources["pubmed"] = {
+                    "files": len(table.files_done),
+                    "pairs": len(table.classified),
+                }
+                table.write()
+                typer.echo(
+                    f"    {index}/{len(names)} files, {len(table.classified):,} pairs",
+                    err=True,
+                )
+
+
+def _build_email_patterns(*, refresh: bool, max_files: int, processes: int) -> None:
+    typer.echo("email patterns (PubMed author affiliations + Debian maintainers)")
+    table = sources.PatternTable()
+
+    typer.echo("  debian maintainers")
+    debian = sources.classify_pairs(
+        sources.debian_pairs(_download(DEBIAN_SOURCES_URL, refresh=refresh))
+    )
+    table.merge(debian)
+    table.sources["debian"] = {"pairs": len(debian)}
+    typer.echo(f"    {len(debian):,} distinct pairs")
+
+    names = sources.pubmed_file_names()
+    if max_files:
+        names = names[-max_files:]
+    typer.echo(
+        f"  pubmed baseline: {len(names)} files over {processes} workers, none stored"
+    )
+    _classify_pubmed(table, names, processes)
+    table.sources["pubmed"] = {
+        "files": len(table.files_done),
+        "pairs": len(table.classified) - len(debian),
+    }
+    table.write()
+    totals = table.as_dict()["totals"]
+    typer.echo(f"  {sum(totals.values()):,} pairs over {len(totals)} regions")  # type: ignore[union-attr]
+    typer.echo(f"  wrote {patterns.reference_path()}")
 
 
 @app.command()
@@ -489,120 +340,19 @@ def main(
     REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
     typer.echo(f"reference dir: {REFERENCE_DIR}")
 
+    # In `SET_CHOICES` order.
     if "cities" in selected:
-        typer.echo("cities (GeoNames populated places)")
-        _write_set(
-            CITIES, _place_names(_download(GEONAMES_PLACES_URL, refresh=refresh))
-        )
-
+        _build_cities(refresh=refresh)
     if "postal" in selected:
-        typer.echo("postal codes (GeoNames)")
-        archive = _download(GEONAMES_POSTAL_URL, refresh=refresh)
-        places_by_code_by_country: dict[str, dict[str, set[str]]] = defaultdict(
-            lambda: defaultdict(set)
-        )
-        for line in _zip_member_lines(archive, "allCountries.txt"):
-            columns = line.rstrip("\n").split("\t")
-            if len(columns) <= POSTAL_PLACE_COLUMN:
-                continue
-            country = columns[POSTAL_COUNTRY_COLUMN].upper()
-            code = fold(columns[POSTAL_CODE_COLUMN])
-            place = fold(columns[POSTAL_PLACE_COLUMN])
-            if country and code and place:
-                places_by_code_by_country[country][code].add(place)
-        POSTAL_DIR.mkdir(parents=True, exist_ok=True)
-        for country, places_by_code in sorted(places_by_code_by_country.items()):
-            path = POSTAL_DIR / f"{country}.tsv.gz"
-            with gzip.open(path, "wt", encoding="utf-8") as handle:
-                for code, places in sorted(places_by_code.items()):
-                    handle.write(f"{code}\t{'|'.join(sorted(places))}\n")
-        typer.echo(
-            f"  {len(places_by_code_by_country)} countries written to {POSTAL_DIR}"
-        )
-
+        _build_postal(refresh=refresh)
     if "names" in selected:
-        typer.echo("person names (names-dataset)")
-        try:
-            from names_dataset import NameDataset
-        except ImportError:
-            typer.echo(
-                "  names-dataset is not installed; run `uv add --dev names-dataset`",
-                err=True,
-            )
-            raise typer.Exit(1) from None
-        dataset = NameDataset()
-        # The official registers and curated lists the generator draws from are part of what "known" means;
-        # without them the grade marks a PESEL surname SUSPECT because a social-network dump never saw it.
-        extra_given, extra_family = _curated_names()
-        typer.echo(f"  plus {len(extra_given):,} given / {len(extra_family):,} family names from registers and curated lists")
-        _write_set(GIVEN_NAMES, itertools.chain(dataset.first_names, extra_given))
-        _write_set(FAMILY_NAMES, itertools.chain(dataset.last_names, extra_family))
-
+        _build_names()
     if "names_registry" in selected:
-        typer.echo("official name registers (PESEL, INSEE, SCB, IBGE)")
-        _fetch_name_registries(refresh=refresh)
-
+        _build_name_registries(refresh=refresh)
     if "occupations" in selected:
-        typer.echo("occupations (O*NET)")
-        archive = _download(ONET_URL, refresh=refresh)
-        titles: list[str] = []
-        for member, column in (
-            ("Occupation Data.txt", "Title"),
-            ("Alternate Titles.txt", "Alternate Title"),
-        ):
-            rows = csv.DictReader(_zip_member_lines(archive, member), delimiter="\t")
-            titles.extend(row[column] for row in rows if row.get(column))
-        _write_set(OCCUPATIONS, iter(titles))
-
+        _build_occupations(refresh=refresh)
     if "email_patterns" in selected:
-        typer.echo("email patterns (PubMed author affiliations + Debian maintainers)")
-        table = _PatternTable()
-
-        typer.echo("  debian maintainers")
-        debian = _classified(
-            _debian_pairs(_download(DEBIAN_SOURCES_URL, refresh=refresh))
-        )
-        table.merge(debian)
-        table.sources["debian"] = {"pairs": len(debian)}
-        typer.echo(f"    {len(debian):,} distinct pairs")
-
-        names = _pubmed_file_names()
-        if max_files:
-            names = names[-max_files:]
-        typer.echo(
-            f"  pubmed baseline: {len(names)} files over {processes} workers, none stored"
-        )
-        with multiprocessing.Pool(processes) as pool:
-            for index, (name, classified) in enumerate(
-                pool.imap_unordered(_classify_pubmed_file, names), start=1
-            ):
-                if classified is None:
-                    typer.echo(
-                        f"    {name}: unreadable after {PUBMED_RETRIES} attempts, skipped",
-                        err=True,
-                    )
-                    continue
-                table.merge(classified)
-                table.files_done.append(name)
-                if index % CHECKPOINT_EVERY == 0:
-                    table.sources["pubmed"] = {
-                        "files": len(table.files_done),
-                        "pairs": len(table.classified),
-                    }
-                    _write_pattern_table(table)
-                    typer.echo(
-                        f"    {index}/{len(names)} files, {len(table.classified):,} pairs",
-                        err=True,
-                    )
-        table.sources["pubmed"] = {
-            "files": len(table.files_done),
-            "pairs": len(table.classified) - len(debian),
-        }
-        _write_pattern_table(table)
-        totals = table.as_dict()["totals"]
-        typer.echo(f"  {sum(totals.values()):,} pairs over {len(totals)} regions")  # type: ignore[union-attr]
-        typer.echo(f"  wrote {patterns.reference_path()}")
-
+        _build_email_patterns(refresh=refresh, max_files=max_files, processes=processes)
     typer.echo("done")
 
 

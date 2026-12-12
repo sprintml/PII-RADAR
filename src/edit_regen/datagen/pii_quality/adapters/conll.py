@@ -10,7 +10,10 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-from .base import BaseAdapter, GOLD, RawDocument, RawSpan, shard_filter
+from ...common.env import DEFAULT_HF_HOME
+
+from .base import BaseAdapter, GOLD, RawDocument, RawSpan, in_shard
+from .parsing import bio_to_spans, detokenize, read_conll
 
 REPO_ID = "tursunait/roberta-pii-synth"
 CONLL_FILENAME_BY_SPLIT = {"train": "pii.train.conll", "validation": "pii.val.conll", "test": "pii.test.conll"}
@@ -25,7 +28,7 @@ class ConllBioAdapter(BaseAdapter):
         self.repo_id = repo_id
 
     def _conll_path(self) -> Path:
-        os.environ.setdefault("HF_HOME", "/storage3/huggingface")
+        os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
         from huggingface_hub import snapshot_download
 
         root = Path(snapshot_download(repo_id=self.repo_id, repo_type="dataset"))
@@ -36,11 +39,8 @@ class ConllBioAdapter(BaseAdapter):
         return matches[0]
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        from .parsing import bio_to_spans, detokenize, read_conll
-
-        for index, (tokens, tags) in enumerate(read_conll(self._conll_path())):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        sentences = read_conll(self._conll_path())
+        for index, (tokens, tags) in in_shard(sentences, num_shards=num_shards, shard_index=shard_index):
             text, offsets = detokenize(tokens)
             records, ill_formed = bio_to_spans(tags, offsets, text)
             yield RawDocument(

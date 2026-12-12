@@ -1,8 +1,5 @@
-"""Re-anchoring of gold spans (trimmed: the honorific sets `persons` uses).
-
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only `HONORIFICS` and `DOTTED_HONORIFICS` are kept, verbatim,
-from pii_masker's `src/benchmarks/gold_anchor.py` (commit 0cecc09), for the trimmed `persons`. The re-anchoring itself
-is scrubber-benchmark code and is not ported.
+"""The honorifics `persons` drops from a name: the two sets of pii_masker's `src/benchmarks/gold_anchor.py` (commit
+0cecc09), identical to `iclr_eval.benchmarks.gold_anchor`, which also holds the gold re-anchoring they come from.
 """
 
 from __future__ import annotations

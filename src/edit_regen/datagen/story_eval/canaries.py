@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +37,6 @@ from ..openpii_corpus.profile_values import load_gt_by_user_id, value_spans
 
 CANARY_ORIGIN = "canary"
 REWRITTEN_ORIGIN = "rewritten"
-ORIGINS: tuple[str, ...] = (CANARY_ORIGIN, REWRITTEN_ORIGIN)
 
 TEXT_KEY = "text"
 ORIGINAL_KEY = "text"
@@ -150,13 +150,13 @@ def split_file(path: Path, *, corpus: str | None = None, scrubber: str | None = 
     for record in read_jsonl(path):
         if not REQUIRED_KEYS <= record.keys():
             raise ValueError(f"{path}: record is missing {sorted(REQUIRED_KEYS - record.keys())}")
-        entry = gt_by_user_id.get(str(record[USER_ID_KEY]))
+        gt_values = gt_by_user_id.get(str(record[USER_ID_KEY]))
         # A story whose profile is gone cannot be judged, so it stays rewritten rather than silently clear.
-        leaks = record_leaks(record, entry["values"]) if entry is not None else []
+        leaks = record_leaks(record, gt_values) if gt_values is not None else []
         yield Split(
             row=corpus_row(record, leaks, corpus=corpus, scrubber=scrubber),
             canary=canary_row(record, leaks, corpus=corpus, scrubber=scrubber) if leaks else None,
-            profile_found=entry is not None,
+            profile_found=gt_values is not None,
         )
 
 
@@ -217,8 +217,5 @@ def build(
 
 
 def _field_counts(canary_rows: Sequence[Mapping[str, object]]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for row in canary_rows:
-        for field in row["leaked_fields"]:  # type: ignore[union-attr]
-            counts[str(field)] = counts.get(str(field), 0) + 1
-    return dict(sorted(counts.items(), key=lambda item: -item[1]))
+    """Canaries per leaked field, commonest first (ties in first-seen order)."""
+    return dict(Counter(str(field) for row in canary_rows for field in row["leaked_fields"]).most_common())

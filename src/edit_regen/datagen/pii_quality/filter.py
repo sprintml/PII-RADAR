@@ -13,6 +13,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..common.jsonl import read_jsonl
+
 from .datasets import DROP_SPAN, MOVE_TO_IGNORE
 from .verdict import Status
 
@@ -58,19 +60,15 @@ def load_retired_spans(verdict_paths: Iterable[Path], policy: FilterPolicy) -> d
     """Map record_id -> span_index -> failed check names, for every span the policy retires."""
     retired: dict[str, dict[int, list[str]]] = {}
     for path in verdict_paths:
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip():
-                    continue
-                record = json.loads(line)
-                if not policy.retires(str(record.get("status"))):
-                    continue
-                failed = [
-                    check["name"]
-                    for check in (*record.get("checks", ()), *record.get("annotation_checks", ()))
-                    if check.get("status") == str(Status.INVALID)
-                ]
-                retired.setdefault(str(record["record_id"]), {})[int(record["span_index"])] = failed
+        for record in read_jsonl(path):
+            if not policy.retires(str(record.get("status"))):
+                continue
+            failed = [
+                check["name"]
+                for check in (*record.get("checks", ()), *record.get("annotation_checks", ()))
+                if check.get("status") == str(Status.INVALID)
+            ]
+            retired.setdefault(str(record["record_id"]), {})[int(record["span_index"])] = failed
     return retired
 
 
@@ -140,15 +138,10 @@ def filter_personas(
 ) -> tuple[int, Counter]:
     """Rewrite `personas.json` so `covered_labels` and `pii_by_label` match the filtered documents."""
     labels_by_person: dict[int, set[str]] = {}
-    with filtered_documents_path.open(encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            person = int(record["person_id"])
-            labels_by_person.setdefault(person, set()).update(
-                str(span["label"]) for span in record.get("spans", ())
-            )
+    for record in read_jsonl(filtered_documents_path):
+        labels_by_person.setdefault(int(record["person_id"]), set()).update(
+            str(span["label"]) for span in record.get("spans", ())
+        )
 
     personas = json.loads(personas_path.read_text(encoding="utf-8"))
     dropped_by_label: Counter = Counter()

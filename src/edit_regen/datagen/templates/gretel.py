@@ -27,14 +27,14 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
-from .openpii import RawSpan, merge_name_parts
-from .privasis import MATCH_FOLD, respelling_hits
-from .render import Slot, TemplateRow, render
+from .render import RawSpan, TemplateRow, render_spans
+from .spellings import MATCH_FOLD, respelling_hits
 from .types import (
     ACCOUNT_NUMBER,
     ADDRESS,
     CREDIT_CARD,
     DATE,
+    DATE_TYPE_SET,
     DOB,
     DRIVER_LICENSE,
     EMAIL,
@@ -54,6 +54,7 @@ from .types import (
     KEPT_SWIFT_BIC,
     KEPT_TIME,
     MERGED_NAME_LABEL,
+    NAME_TYPE_SET,
     NATIONAL_ID,
     ORGANIZATION,
     PASSPORT,
@@ -134,8 +135,6 @@ UNKNOWN_LABEL_RANK = KEPT_RANK + 1
 # `TemplateRow.extra` keys: per type, the upstream spans dropped as implausible and the spans added for repeats.
 DROPPED_EXTRA = "dropped_by_type"
 ADDED_EXTRA = "added_by_type"
-NAME_TYPES = frozenset({FULL_NAME, GIVEN_NAME, SURNAME})
-DATE_TYPES = frozenset({DATE, DOB})
 # Types whose value needs a digit (identifiers, bank and card numbers); a phone needs at least seven.
 NUMBER_TYPES = frozenset({CREDIT_CARD, IBAN, ACCOUNT_NUMBER, NATIONAL_ID, PASSPORT, DRIVER_LICENSE, GENERIC_ID})
 MIN_PHONE_DIGITS = 7
@@ -150,9 +149,9 @@ def plausible(type_name: str, value: str) -> bool:
     """Whether `value` can be a value of `type_name` at all; anything else is a label error."""
     digits = sum(char.isdigit() for char in value)
     marked = FIELD_MARK_RE.search(value) is not None
-    if type_name in DATE_TYPES:
+    if type_name in DATE_TYPE_SET:
         return digits > 0
-    if type_name in NAME_TYPES:
+    if type_name in NAME_TYPE_SET:
         return not marked and digits == 0 and any(char.isupper() for char in value)
     if type_name == ORGANIZATION:
         return not marked and any(char.isupper() for char in value)
@@ -244,15 +243,12 @@ def resolve_conflicts(spans: Sequence[RawSpan]) -> list[RawSpan] | str:
     return resolved
 
 
-def _slot_for(span: RawSpan) -> Slot:
-    if span.label == MERGED_NAME_LABEL:
-        return Slot(start=span.start, end=span.end, type=FULL_NAME, source_label=span.label, persona=span.persona)
-    type_name = TYPE_BY_GRETEL_LABEL.get(span.label)
+def slot_kind(label: str) -> tuple[str, bool]:
+    """`(type, False)` of a mapped label; `(kept label, True)` of any other, an unknown one under its own name."""
+    type_name = TYPE_BY_GRETEL_LABEL.get(label)
     if type_name is not None:
-        return Slot(start=span.start, end=span.end, type=type_name, source_label=span.label, persona=span.persona)
-    kept_label = KEPT_LABEL_BY_GRETEL_LABEL.get(span.label, f"{UNKNOWN_LABEL_PREFIX}{span.label.upper()}")
-    return Slot(start=span.start, end=span.end, type=kept_label, source_label=span.label, persona=span.persona,
-                kept=True)
+        return type_name, False
+    return KEPT_LABEL_BY_GRETEL_LABEL.get(label, f"{UNKNOWN_LABEL_PREFIX}{label.upper()}"), True
 
 
 def templatize_gretel(row: Mapping[str, object], row_idx: int) -> TemplateRow | str:
@@ -282,9 +278,8 @@ def templatize_gretel(row: Mapping[str, object], row_idx: int) -> TemplateRow | 
     with_repeats = propagate(text, kept_spans)
     added = Counter(_type_of(span.label) or span.label for span in with_repeats) - Counter(
         _type_of(span.label) or span.label for span in kept_spans)
-    merged = merge_name_parts(text, with_repeats, given_labels=GRETEL_GIVEN_LABELS,
-                              surname_labels=GRETEL_SURNAME_LABELS)
-    rendered = render(text, [_slot_for(span) for span in merged])
+    rendered = render_spans(text, with_repeats, slot_kind, given_labels=GRETEL_GIVEN_LABELS,
+                            surname_labels=GRETEL_SURNAME_LABELS)
     language = str(row.get(LANGUAGE_COLUMN) or "")
     return TemplateRow(
         source=SOURCE_GRETEL_FINANCE,

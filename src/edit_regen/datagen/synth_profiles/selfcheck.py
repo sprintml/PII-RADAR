@@ -7,7 +7,7 @@ offending fields are nulled and counted, so a build never silently ships a defec
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -15,7 +15,7 @@ from ..pii_quality.adapters.base import RawDocument, RawSpan
 from ..pii_quality.pipeline import validate_document
 from ..pii_quality.verdict import Status
 
-from .constants import DATASET_ID, KIND_BY_FIELD, PII_FIELDS
+from .constants import DATASET_ID, PII_FIELDS
 from .record import Profile
 from .render import render_all
 
@@ -36,18 +36,12 @@ class CheckOutcome:
     rendered: Mapping[str, object] | None = None
 
 
-def to_raw_document(
-    profile: Profile, *, seed: object = 0, rendered: Mapping[str, object] | None = None
-) -> RawDocument:
+def _raw_document(profile: Profile, rendered: Mapping[str, object]) -> RawDocument:
     """The record as the quality pipeline sees it: the rendered values, with `region` and `locale` stated.
 
     Grading the canonical form would grade a string the set does not contain, and an inferred region
     caps a checksum failure at SUSPECT.
     """
-    if rendered is None:
-        rendered = render_all(
-            profile.values, profile_id=profile.profile_id, region=profile.region, seed=seed
-        )
     spans = tuple(
         RawSpan(label=name, value=str(value))
         for name in PII_FIELDS
@@ -70,7 +64,7 @@ def check(profile: Profile, *, reference_date: date, seed: object = 0) -> CheckO
     rendered = render_all(
         profile.values, profile_id=profile.profile_id, region=profile.region, seed=seed
     )
-    document = to_raw_document(profile, seed=seed, rendered=rendered)
+    document = _raw_document(profile, rendered)
     verdicts, _findings = validate_document(
         document,
         taxonomy_key=TAXONOMY_KEY,
@@ -89,7 +83,7 @@ def check(profile: Profile, *, reference_date: date, seed: object = 0) -> CheckO
 
 
 def enforce(
-    profile_factory,
+    profile_factory: Callable[[int], Profile],
     *,
     reference_date: date,
     seed: object = 0,
@@ -121,9 +115,4 @@ def enforce(
     final.attempts = max_attempts
     final.nulled_fields = nulled
     return profile, final
-
-
-def unmapped_fields() -> tuple[str, ...]:
-    """PII columns with no entry in `KIND_BY_FIELD` -- a schema edit that forgot the taxonomy."""
-    return tuple(name for name in PII_FIELDS if name not in KIND_BY_FIELD)
 

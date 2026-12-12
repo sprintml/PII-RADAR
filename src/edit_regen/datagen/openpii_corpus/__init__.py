@@ -1,16 +1,10 @@
-"""Shared machinery for the persona <-> document corpora built on OpenPII templates.
+"""Contact profiles and the filled-story corpora built from them, plus the OpenPII / Privasis-Zero helpers they share.
 
-The synth-swap API is exported lazily so importing the package never pulls in the profile store or `datasets`.
+- contact-profile sets: `contact_profiles` (schema, I/O, validation) and one builder per identity source
+  (`openpii_contact_profiles`, `privasis_contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`),
+  all cleaned by `cleaning`;
+- story filling (`story_fill`) and the ground truth scrubbed stories are judged against (`profile_values`), which the
+  training metadata of maskers (`training_metadata`) and rewriters (`rewriter_metadata`) is built from;
+- `validate`: re-checks a persona <-> document corpus on disk;
+- `privasis`, `spans`, `privacy_mask`: the row parsing, splicing and mask validation `datagen.templates` builds on.
 """
-
-from __future__ import annotations
-
-SYNTH_SWAP_API = ("synth_swapped_dataset", "iter_synth_swapped", "iter_templates")
-
-
-def __getattr__(name: str) -> object:
-    if name in SYNTH_SWAP_API:
-        from . import synth_swap
-
-        return getattr(synth_swap, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

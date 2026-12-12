@@ -15,8 +15,9 @@ name because they are the Nemotron-PII harvest itself.
 
 | here | pii_masker | what it is |
 |---|---|---|
-| `src/edit_regen/datagen/openpii_corpus/` | `src/openpii_corpus/` (whole package) | contact profiles (`contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`), story filling (`story_fill`), ground-truth lookup (`profile_values`), training metadata (`training_metadata`, `rewriter_metadata`), plus the persona <-> document corpora and the synthetic-PII swap |
+| `src/edit_regen/datagen/openpii_corpus/` | `src/openpii_corpus/` (the parts used here) | contact profiles (`contact_profiles`, with one builder per source: `openpii_contact_profiles`, `privasis_contact_profiles`, `nemotron_contact_profiles`, `mockaroo_contact_profiles`), story filling (`story_fill`), ground-truth lookup (`profile_values`), training metadata (`training_metadata`, `rewriter_metadata`), the persona <-> document corpus check (`validate`), and the row parsing and splicing `datagen.templates` builds on (`privasis`, `spans`, `privacy_mask`) |
 | `src/edit_regen/datagen/story_eval/canaries.py` | `src/story_eval/canaries.py` | the canary split of a scrubbed story corpus |
+| `src/edit_regen/datagen/story_eval/` (`radar_controls`, `replacement_controls`, `random_miss_controls`, `type_confusion`) | the non-CLI part of `scripts/build_story_replacement_controls.py`, `build_story_random_miss_controls.py` and `scrubber_type_confusion.py` | what the control and confusion commands do |
 | `src/edit_regen/datagen/commands/` | `scripts/<name>.py` | the CLI steps below |
 | `bash_scripts/datagen/stories/` | `slurms/build_nemotron_profiles.sbatch` (adapted) | slurm wrappers |
 
@@ -167,8 +168,9 @@ the scrubbed stories from `$DATA/scrubbed/external` (no option).
 - **Not ported story builders**: `build_faker_attacker{,_lorem,_privasis}_corpus` (the fair attacker's own corpora;
   they import pii_masker's `extraction` and `blind_mia` attack code), `build_random_split` (random-masking twins of
   the Privasis story sets; needs `random_split.leak_metrics`), `obfuscate_emails` (the `filled_stories_olmo_at*`
-  variants), `build_corpus` / `templatize_privasis` (persona <-> document corpora, not stories; their library code is
-  in `openpii_corpus`).
+  variants), `build_corpus` / `templatize_privasis` (persona <-> document corpora, not stories; their library code,
+  `openpii_corpus.{build,pools,personas}`, the refill half of `privasis` and the streaming swap of `synth_swap`, was
+  dropped as unused: only `validate corpus` remains, for the corpora already on disk).
 - **Unresolved**: `regen_new_better_faker_better_profiles` and `..._with_company_emails`
   (`/storage4/multimodal_memorization/ReGen/iclr_rebuttal/`, 2026-11-10, used by multimodal_memorization splits of the
   same names) match no variant of the ported `build_story_replacement_controls` and no file in pii_masker's data; they

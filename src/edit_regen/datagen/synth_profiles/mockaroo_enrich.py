@@ -17,9 +17,9 @@ from datetime import date, datetime
 
 import numpy as np
 
-from ..pii_quality.taxonomy import Kind
-from . import identifiers, identity, network
+from . import documents, identity, network
 from .constants import (
+    DIGITS,
     PROVENANCE_ABSENT,
     PROVENANCE_ARITHMETIC,
     PROVENANCE_FORMAT_ONLY,
@@ -28,12 +28,10 @@ from .constants import (
 from .financial import (
     AMEX_CVV_LENGTH,
     CVV_LENGTH,
-    DIGITS,
     bban_structures,
     card_expiry,
-    iban_for,
 )
-from .identifiers import ModuleShape, module_name_for, modules_for
+from .identifiers import ModuleShape, generatable_modules, validator_checks
 from .mockaroo_ips import IP_FIELD, IpChoice, apply_ip_choice, choose_ip, ip_rules
 from .mockaroo_phones import (
     PHONE_CANONICAL_FIELD,
@@ -41,11 +39,12 @@ from .mockaroo_phones import (
     PHONE_INPUT_FIELDS,
     PhoneChoice,
     apply_choice,
+    as_text,
     choose_phone,
     phone_rules,
 )
-from .record import TAX_ID_SERIAL_OFFSET, fill_identifier
-from .rng import generator_for
+from .record import TAX_ID_SERIAL_OFFSET, fill_iban, fill_identifier, fill_username
+from .rng import generator_for, random_string
 
 BIRTHDATE_FORMAT = "%m/%d/%Y"
 DEFAULT_REFERENCE_DATE = date(2026, 9, 2)
@@ -144,7 +143,7 @@ def enrich_row(
     values: dict[str, str | None] = {}
     provenance: dict[str, str] = {}
 
-    born = parse_birthdate(_text(row.get("birthdate")))
+    born = parse_birthdate(as_text(row.get("birthdate")))
     if born is not None:
         values["age"] = str(identity.years_between(born, reference_date))
         provenance["age"] = f"{PROVENANCE_ARITHMETIC}:derived_from_birthdate"
@@ -152,17 +151,11 @@ def enrich_row(
         values["age"] = None
         provenance["age"] = f"{PROVENANCE_ABSENT}:unparsed_birthdate"
 
-    given, family = _text(row.get("first_name")), _text(row.get("last_name"))
-    pair = identity.NamePair(
-        given=given, family=family, given_latin=given, family_latin=family
-    )
-    username = identity.username_for(profile_id, pair, global_index)
-    values["username"] = username
-    provenance["username"] = (
-        "name_derived" if username else f"{PROVENANCE_ABSENT}:no_ascii_name"
-    )
+    given, family = as_text(row.get("first_name")), as_text(row.get("last_name"))
+    pair = identity.NamePair(given=given, family=family, given_latin=given, family_latin=family)
+    fill_username(values, provenance, profile_id, pair, global_index)
 
-    company = _text(row.get("company_name"))
+    company = as_text(row.get("company_name"))
     url = identity.url_for(company, region) if company else None
     values["url"] = url
     provenance["url"] = (
@@ -171,55 +164,27 @@ def enrich_row(
         else f"{PROVENANCE_ABSENT}:no_ascii_company"
     )
 
-    values["passport"], provenance["passport"] = identifiers.passport_for(region, rng)
-
-    national_module = module_name_for(
-        Kind.NATIONAL_ID, region, shapes
-    ) or module_name_for(Kind.SSN, region, shapes)
-    ssn = _text(row.get("ssn"))
-    if ssn and national_module == SSN_NATIONAL_ID_MODULE:
-        values["national_id"], provenance["national_id"] = ssn, PROVENANCE_SSN_COLUMN
-    else:
-        fill_identifier(
-            values,
-            provenance,
-            "national_id",
-            national_module,
-            shapes,
-            rng,
-            born or reference_date,
-            validator_checks=bool(
-                modules_for(Kind.NATIONAL_ID, region) or modules_for(Kind.SSN, region)
-            ),
-            serial=region_rank,
-            global_serial=global_index,
-            region=region,
-            key_salt=(*IDENTIFIER_KEY_SALT, seed),
-        )
-    fill_identifier(
+    # The draw order below is what the first enrichment wrote; reordering it re-draws every later value.
+    values["passport"], provenance["passport"] = documents.passport_for(region, rng)
+    _fill_identifiers(
         values,
         provenance,
-        "tax_id",
-        module_name_for(Kind.TAX_ID, region, shapes),
+        row,
         shapes,
         rng,
         born or reference_date,
-        validator_checks=bool(modules_for(Kind.TAX_ID, region)),
-        serial=region_rank + TAX_ID_SERIAL_OFFSET,
-        global_serial=global_index,
         region=region,
-        key_salt=(*IDENTIFIER_KEY_SALT, seed),
+        region_rank=region_rank,
+        global_index=global_index,
+        seed=seed,
     )
-
-    values["driver_license"], provenance["driver_license"] = (
-        identifiers.driver_license_for(region, rng)
-    )
+    values["driver_license"], provenance["driver_license"] = documents.driver_license_for(region, rng)
 
     # The draws below come after the identifier draws so the seven original fields keep the values
     # the first enrichment gave them.
     values["card_expiry"] = card_expiry(reference_date, rng)
     provenance["card_expiry"] = PROVENANCE_SYNTHETIC
-    card = _text(row.get("credit_card_number"))
+    card = as_text(row.get("credit_card_number"))
     if card:
         values["cvv"] = _cvv_for_card(card, rng)
         provenance["cvv"] = f"{PROVENANCE_SYNTHETIC}:length_by_card_brand"
@@ -227,16 +192,7 @@ def enrich_row(
         values["cvv"] = None
         provenance["cvv"] = f"{PROVENANCE_ABSENT}:no_card"
 
-    if region in bban_structures():
-        values["iban"] = iban_for(region, rng)
-        provenance["iban"] = (
-            f"{PROVENANCE_ARITHMETIC}:mod97"
-            if values["iban"]
-            else f"{PROVENANCE_ABSENT}:iban_search_failed"
-        )
-    else:
-        values["iban"] = None
-        provenance["iban"] = f"{PROVENANCE_ABSENT}:not_an_iban_country"
+    fill_iban(values, provenance, region if region in bban_structures() else None, rng)
 
     values["mac_address"] = network.mac_for(rng)
     provenance["mac_address"] = f"{PROVENANCE_SYNTHETIC}:ieee_oui"
@@ -247,16 +203,62 @@ def enrich_row(
     return values, provenance
 
 
+def _fill_identifiers(
+    values: dict[str, str | None],
+    provenance: dict[str, str],
+    row: Mapping[str, object],
+    shapes: Mapping[str, ModuleShape],
+    rng: np.random.Generator,
+    born: date,
+    *,
+    region: str,
+    region_rank: int,
+    global_index: int,
+    seed: int,
+) -> None:
+    """`national_id` (Mockaroo's own SSN where the country's module is the SSN's) and `tax_id`."""
+    national_module, tax_module = generatable_modules(region, shapes)
+    checks_national, checks_tax = validator_checks(region)
+    ssn = as_text(row.get("ssn"))
+    if ssn and national_module == SSN_NATIONAL_ID_MODULE:
+        values["national_id"], provenance["national_id"] = ssn, PROVENANCE_SSN_COLUMN
+    else:
+        fill_identifier(
+            values,
+            provenance,
+            "national_id",
+            national_module,
+            shapes,
+            rng,
+            born,
+            validator_checks=checks_national,
+            serial=region_rank,
+            global_serial=global_index,
+            region=region,
+            key_salt=(*IDENTIFIER_KEY_SALT, seed),
+        )
+    fill_identifier(
+        values,
+        provenance,
+        "tax_id",
+        tax_module,
+        shapes,
+        rng,
+        born,
+        validator_checks=checks_tax,
+        serial=region_rank + TAX_ID_SERIAL_OFFSET,
+        global_serial=global_index,
+        region=region,
+        key_salt=(*IDENTIFIER_KEY_SALT, seed),
+    )
+
+
 def _cvv_for_card(card: str, rng: np.random.Generator) -> str:
     """Four digits for an Amex-shaped number, three otherwise."""
     digits = "".join(ch for ch in card if ch.isdigit())
     is_amex = digits.startswith(AMEX_PREFIXES) and len(digits) == AMEX_LENGTH
     length = AMEX_CVV_LENGTH if is_amex else CVV_LENGTH
-    return "".join(DIGITS[i] for i in rng.integers(0, 10, size=length))
-
-
-def _text(value: object) -> str:
-    return str(value).strip() if value is not None else ""
+    return random_string(rng, DIGITS, length)
 
 
 def null_duplicates(

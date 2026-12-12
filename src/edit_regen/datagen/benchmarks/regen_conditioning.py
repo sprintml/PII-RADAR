@@ -1,9 +1,8 @@
-"""Whether ReGen writes the values of its conditioning profile (trimmed: `canonical` only).
+"""`canonical`, the spelling-free form of a value that `persons` compares distinct values in.
 
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only `canonical`, the spelling-free form of a value that
-`persons` compares distinct values in, and what it uses, are kept, verbatim, from pii_masker's
-`src/benchmarks/regen_conditioning.py` (commit 0cecc09). `trim_candidate` is inlined from pii_masker's
-`src/blind_mia/regen_slots.py` (not ported). The provenance analysis is scrubber-benchmark code and is not ported.
+From pii_masker's `src/benchmarks/regen_conditioning.py` (commit 0cecc09); `canonical` and its helpers are identical to
+`iclr_eval.benchmarks.regen_conditioning`, which also holds the provenance analysis. `trim_candidate` is pii_masker's
+`blind_mia.regen_slots.trim_candidate`, as in `iclr_eval.blind_mia.regen_slots`.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ import phonenumbers
 from . import structural_checks as sc
 from .shapes import DIGIT_RE, email_underneath
 
-# `blind_mia.regen_slots.CANDIDATE_STRIP_CHARS` / `trim_candidate`, inlined: `blind_mia` is not ported.
 CANDIDATE_STRIP_CHARS = " \t\r\n,;:()[]{}<>-"
 _ALNUM_RE = re.compile(r"[^\W_]+", re.UNICODE)
 IP_KINDS: Final = frozenset({"IPV4", "IPV6"})

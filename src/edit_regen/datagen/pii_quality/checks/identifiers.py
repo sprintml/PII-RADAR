@@ -16,7 +16,7 @@ from stdnum.us import ssn as us_ssn
 
 from ...common.value_patterns import IDENTIFIER_RE, normalize_text
 
-from ..regions import is_region_inferred
+from ..regions import is_region_inferred, region_failure_status
 from ..registry import register
 from ..taxonomy import Kind
 from ..verdict import CheckResult, Status, ValueContext
@@ -87,9 +87,10 @@ def load_stdnum_module(module_name: str) -> object:
     return importlib.import_module(f"stdnum.{module_name}")
 
 
-def _region_failure_status(source: str | None) -> Status:
-    """INVALID when the record stated its region, SUSPECT when the region was inferred."""
-    return Status.SUSPECT if is_region_inferred(source) else Status.INVALID
+def _module_name(region: str, name: str) -> str:
+    """The `stdnum` module name of a `(region, name)` candidate: `("PL", "pesel")` -> `pl.pesel`."""
+    return f"{region.lower()}.{name}"
+
 
 # Candidate `stdnum.<cc>.<module>` names per (kind, region). Probed below; misses are discarded.
 _MODULE_CANDIDATES = {
@@ -184,7 +185,7 @@ def _probe_modules() -> MappingProxyType:
         found = []
         for name in names:
             try:
-                load_stdnum_module(f"{region.lower()}.{name}")
+                load_stdnum_module(_module_name(region, name))
             except ImportError:
                 continue
             found.append(name)
@@ -218,9 +219,8 @@ def _discriminative_modules() -> frozenset[str]:
     discriminative = set()
     for (_, region), names in STDNUM_MODULES_BY_KIND_REGION.items():
         for name in names:
-            module = load_stdnum_module(f"{region.lower()}.{name}")
-            if not module_accepts(module, samples):
-                discriminative.add(f"{region.lower()}.{name}")
+            if not module_accepts(load_stdnum_module(_module_name(region, name)), samples):
+                discriminative.add(_module_name(region, name))
     return frozenset(discriminative)
 
 
@@ -252,38 +252,35 @@ def _any_region_checksum(text: str, kind: Kind) -> CheckResult:
         if candidate_kind is not kind:
             continue
         for name in modules:
-            if f"{candidate_region.lower()}.{name}" not in DISCRIMINATIVE_MODULES:
+            module_name = _module_name(candidate_region, name)
+            if module_name not in DISCRIMINATIVE_MODULES:
                 continue
-            module = load_stdnum_module(f"{candidate_region.lower()}.{name}")
-            if module_accepts(module, variants):
+            if module_accepts(load_stdnum_module(module_name), variants):
                 return CheckResult(
                     "checksum_any_region",
                     Status.VALID,
                     f"valid {candidate_region} identifier",
-                    {"region": candidate_region, "module": f"{candidate_region.lower()}.{name}"},
+                    {"region": candidate_region, "module": module_name},
                 )
     return CheckResult("checksum_unavailable", Status.UNCHECKED, "no region, and no module accepts it")
 
 
 def _checksum_checks(text: str, kind: Kind, region: str | None, source: str | None = None) -> list[CheckResult]:
     """Run whichever national checksum modules apply, or explain why none did."""
-    if region is None:
-        return [_any_region_checksum(text, kind)]
-    modules = STDNUM_MODULES_BY_KIND_REGION.get((kind, region))
+    modules = STDNUM_MODULES_BY_KIND_REGION.get((kind, region)) if region is not None else None
     if not modules:
         return [_any_region_checksum(text, kind)]
     variants = _separator_variants(text)
     for name in modules:
-        module = importlib.import_module(f"stdnum.{region.lower()}.{name}")
-        if module_accepts(module, variants):
+        if module_accepts(load_stdnum_module(_module_name(region, name)), variants):
             return [
                 CheckResult(
                     "checksum",
                     Status.VALID,
-                    evidence={"module": f"{region.lower()}.{name}", "region_source": source or ""},
+                    evidence={"module": _module_name(region, name), "region_source": source or ""},
                 )
             ]
-    status = _region_failure_status(source)
+    status = region_failure_status(source)
     detail = f"fails {region} validation" + (f" (region inferred from {source})" if status is Status.SUSPECT else "")
     return [
         CheckResult("checksum", status, detail, {"modules": ",".join(modules), "region_source": source or ""})
@@ -298,7 +295,7 @@ def check_ssn(value: str, context: ValueContext) -> Sequence[CheckResult]:
         return checks
     if context.region == "US":
         valid = module_accepts(us_ssn, _separator_variants(text))
-        status = Status.VALID if valid else _region_failure_status(context.region_source)
+        status = Status.VALID if valid else region_failure_status(context.region_source)
         checks.append(CheckResult("checksum", status, "" if valid else "not a US SSN"))
         return checks
     # Deliberately no US fallback without a region: `us.ssn` is a range check, not a checksum.

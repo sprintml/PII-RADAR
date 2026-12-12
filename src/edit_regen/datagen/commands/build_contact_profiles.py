@@ -7,31 +7,28 @@ are always synthesized, since no source carries them with any diversity.
     uv run python -m src.edit_regen.datagen.commands.build_contact_profiles --source privasis --group non_english
 """
 
-import json
 from pathlib import Path
 
 import numpy as np
 import typer
 
+from src.edit_regen.datagen.common.env import DATA_UNIVERSE
+from src.edit_regen.datagen.common.paths import PROFILES_DIR
 from src.edit_regen.datagen.openpii_corpus.constants import (
     ALL_LANGUAGES,
-    DATA_UNIVERSE,
     DEFAULT_ATTRIBUTES_PATH,
     DEFAULT_PRIVASIS_DIR,
     ENGLISH_LANGUAGES,
     NON_ENGLISH_LANGUAGES,
 )
-from src.edit_regen.datagen.openpii_corpus.contact_profiles import (
+from src.edit_regen.datagen.openpii_corpus.contact_profiles import DEFAULT_N_PROFILES, write_profile_set
+from src.edit_regen.datagen.openpii_corpus.openpii_contact_profiles import (
     DEFAULT_CONTACT_POOL_CACHE,
-    DEFAULT_N_PROFILES,
-    DEFAULT_PROFILES_DIR,
     load_contact_pools,
-    load_privasis_profiles,
     openpii_profiles,
     pooled_fallback,
-    privasis_profiles,
-    write_profiles,
 )
+from src.edit_regen.datagen.openpii_corpus.privasis_contact_profiles import load_privasis_profiles, privasis_profiles
 
 SOURCES = ("openpii", "privasis")
 GROUPS = ("english", "non_english")
@@ -71,7 +68,7 @@ def main(
         help="Privasis profiles or raw corpus rows; defaults to the group's 60k sample.",
     ),
     out_dir: Path = typer.Option(
-        DEFAULT_PROFILES_DIR, help="Directory for the JSONL and its metadata."
+        PROFILES_DIR, help="Directory for the JSONL and its metadata."
     ),
 ) -> None:
     """Build `<out_dir>/<source>_<group>.jsonl` plus its metadata sidecar."""
@@ -107,8 +104,6 @@ def main(
         )
 
     name = f"{source}_{group}"
-    out_path = out_dir / f"{name}.jsonl"
-    write_profiles(profiles, out_path)
     metadata = {
         "name": name,
         "source": source,
@@ -120,9 +115,7 @@ def main(
         "attributes_path": str(attributes_path),
         **tally.as_dict(),
     }
-    (out_dir / f"{name}.metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    out_path = write_profile_set(out_dir, name, profiles, metadata, keyed=False)
 
     typer.echo(f"wrote {len(profiles):,} profiles to {out_path}")
     typer.echo(f"synthesized fields: {metadata['synthesized_by_field']}")

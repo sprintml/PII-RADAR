@@ -18,9 +18,9 @@ from typing import Any
 
 import phonenumbers
 
-from ..benchmarks.persons import _contained, fold_value, name_tokens
-from .privasis import _parse_date
+from ..benchmarks.persons import tokens_contained, fold_value, name_tokens
 from .render import TemplateRow
+from .spellings import EXIT_PREFIX, INTERNATIONAL_PREFIXES, NATIONAL_TRUNK_PREFIX, parse_date
 from .types import (
     ACCOUNT_NUMBER,
     CREDIT_CARD,
@@ -51,6 +51,10 @@ from .types import (
 )
 
 VALUE_ID_FIELD = "value_id"
+VALUE_ID_SEMANTICS = (
+    "value_id (v3): spans and kept values with equal ids in one row hold the same underlying value, whatever its "
+    "spelling; ids count from 1 by first appearance and are unique across kinds within the row."
+)
 PHONE_FAMILY = "phone"
 IDENTIFIER_FAMILY = "identifier"
 DATE_FAMILY = "date"
@@ -96,9 +100,6 @@ FAMILY_BY_KEPT_LABEL = MappingProxyType(
         KEPT_IBAN: IDENTIFIER_FAMILY,
     }
 )
-EXIT_PREFIX = "00"
-INTERNATIONAL_PREFIXES = ("+", EXIT_PREFIX)
-NATIONAL_TRUNK_PREFIX = "0"
 # Name spans this close (inline spaces only) are one mention: `<GIVEN_NAME> <SURNAME>`, or `<SURNAME><GIVEN_NAME>`.
 MAX_NAME_GAP = 3
 _NON_DIGIT_RE = re.compile(r"\D")
@@ -149,7 +150,7 @@ def date_key(value: str) -> str:
     """The calendar day in ISO form when the value parses (ordinals and `of` dropped first), else its folded text."""
     stripped = value.strip()
     for spelling in (stripped, _OF_RE.sub("", _ORDINAL_RE.sub(r"\1", stripped))):
-        day = _parse_date(spelling)
+        day = parse_date(spelling)
         if day is not None:
             return day.isoformat()
     return fold_value(stripped)
@@ -192,12 +193,6 @@ class NameClusters:
         return len(self.containers_by_cluster)
 
 
-def name_clusters(template: str, spans: Sequence[Mapping[str, Any]]) -> tuple[dict[int, int], int]:
-    """Span index -> cluster number for the name spans of one template, and how many mentions were ambiguous."""
-    clusters = cluster_names(template, spans)
-    return dict(clusters.cluster_by_span), clusters.ambiguous
-
-
 def cluster_names(template: str, spans: Sequence[Mapping[str, Any]]) -> NameClusters:
     """The person clusters of the name spans of one template.
 
@@ -222,7 +217,7 @@ def cluster_names(template: str, spans: Sequence[Mapping[str, Any]]) -> NameClus
     cluster_by_tokens: dict[frozenset[str], int] = {}
     containers_by_cluster: dict[int, frozenset[int]] = {}
     for tokens in distinct:
-        containers = {cluster_by_tokens[person] for person in persons if _contained(tokens, person)}
+        containers = {cluster_by_tokens[person] for person in persons if tokens_contained(tokens, person)}
         if len(containers) == 1:
             cluster_by_tokens[tokens] = containers.pop()
             continue
@@ -252,7 +247,7 @@ def value_keys(row: TemplateRow) -> tuple[list[Key], list[Key]]:
     A national phone spelling takes the calling code of the one international number of the document with the same
     national number; with none or several it stays national.
     """
-    clusters, _ = name_clusters(row.template, row.spans)
+    clusters = cluster_names(row.template, row.spans).cluster_by_span
     span_keys: list[Key] = []
     for index, span in enumerate(row.spans):
         type_name, value = str(span["type"]), str(span["value"])

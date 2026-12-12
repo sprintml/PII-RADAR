@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from functools import lru_cache
 
 from .value_patterns import HYPHEN_EQUIVALENTS, SPACE_EQUIVALENTS
@@ -76,6 +77,11 @@ def _is_boundary(text: str, start: int, end: int) -> bool:
     return before_ok and after_ok
 
 
+def overlaps_any(start: int, end: int, regions: Iterable[tuple[int, int]]) -> bool:
+    """Whether `[start, end)` overlaps any of the `(start, end)` regions."""
+    return any(region_start < end and start < region_end for region_start, region_end in regions)
+
+
 def find_all(
     text: str,
     value: str,
@@ -90,7 +96,7 @@ def find_all(
         cursor = end
         if require_boundary and not _is_boundary(text, start, end):
             continue
-        if any(start < c_end and c_start < end for c_start, c_end in claimed):
+        if overlaps_any(start, end, claimed):
             continue
         hits.append((start, end))
     return hits

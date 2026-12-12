@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ...common.paths import CORPORA_DIR
 
-from .base import BaseAdapter, GOLD, IGNORE, RawDocument, shard_filter, spans_from_records
+from .base import BaseAdapter, GOLD, IGNORE, RawDocument, in_shard, spans_from_records
 
 DOCUMENTS_FILENAME = "documents.jsonl"
 METADATA_FILENAME = "metadata.json"
@@ -37,8 +37,8 @@ class CorpusDirAdapter(BaseAdapter):
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         # Iterate real newlines only: `str.splitlines()` would also split on U+2028 inside a string.
         with self.documents_path.open(encoding="utf-8") as handle:
-            for index, line in enumerate(handle):
-                if not line.strip() or not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
+            for _, line in in_shard(handle, num_shards=num_shards, shard_index=shard_index):
+                if not line.strip():
                     continue
                 record = json.loads(line)
                 yield RawDocument(

@@ -1,4 +1,4 @@
-"""Build the multi-person training templates (`datagen/templates/multi_person.py`): census, plan, build, check, report.
+"""Build the multi-person training templates (`datagen/templates/multi_person/`): census, plan, build, check, report.
 
     python -m src.edit_regen.datagen.commands.build_multi_person_templates census --workers 32
     python -m src.edit_regen.datagen.commands.build_multi_person_templates plan
@@ -19,9 +19,13 @@ from typing import Annotated
 import typer
 
 from src.edit_regen.datagen.common.paths import TEMPLATES_ROOT
-from src.edit_regen.datagen.synth_profiles.writer import write_manifest
-from src.edit_regen.datagen.templates import multi_person
-from src.edit_regen.datagen.templates.multi_person import Settings
+from src.edit_regen.datagen.templates.multi_person import build as mp_build
+from src.edit_regen.datagen.templates.multi_person import census as mp_census
+from src.edit_regen.datagen.templates.multi_person import check as mp_check
+from src.edit_regen.datagen.templates.multi_person import common as mp
+from src.edit_regen.datagen.templates.multi_person import plan as mp_plan
+from src.edit_regen.datagen.templates.multi_person import report as mp_report
+from src.edit_regen.datagen.templates.multi_person.common import Settings
 
 app = typer.Typer(add_completion=False)
 
@@ -47,8 +51,8 @@ def parse_targets(text: str) -> dict[int, int]:
     targets = {}
     for item in filter(None, (part.strip() for part in text.split(","))):
         k, _, count = item.partition("=")
-        if int(k) not in multi_person.K_VALUES:
-            raise typer.BadParameter(f"K must be one of {multi_person.K_VALUES}, got {k}")
+        if int(k) not in mp.K_VALUES:
+            raise typer.BadParameter(f"K must be one of {mp.K_VALUES}, got {k}")
         targets[int(k)] = int(count)
     return targets
 
@@ -80,17 +84,17 @@ def settings_from(
     )
 
 
-DEFAULT_PER_K = ",".join(f"{k}={n}" for k, n in multi_person.DEFAULT_TARGETS.items())
+DEFAULT_PER_K = ",".join(f"{k}={n}" for k, n in mp.DEFAULT_TARGETS.items())
 
 
 @app.command()
 def census(
     workers: WorkersOption = 32,
-    work_dir: WorkDirOption = multi_person.WORK_DIR,
+    work_dir: WorkDirOption = mp.WORK_DIR,
     templates_root: Annotated[Path, typer.Option("--templates-root")] = TEMPLATES_ROOT,
 ) -> None:
     """Census every OpenPII and Privasis template as a block (eligibility, persons, groups, tokens, bucket)."""
-    tally = multi_person.census(templates_root=templates_root, work_dir=work_dir, workers=workers)
+    tally = mp_census.census(templates_root=templates_root, work_dir=work_dir, workers=workers)
     for key, count in tally.items():
         typer.echo(f"{key:<40} {count:>10,}")
 
@@ -98,54 +102,48 @@ def census(
 @app.command()
 def plan(
     per_k: TargetsOption = DEFAULT_PER_K,
-    min_groups: MinGroupsOption = multi_person.DEFAULT_MIN_GROUPS,
-    fallback_groups: FallbackOption = multi_person.DEFAULT_FALLBACK_GROUPS,
-    max_uses: MaxUsesOption = multi_person.DEFAULT_MAX_USES,
-    temper: TemperOption = multi_person.DEFAULT_TEMPER,
-    hybrid_share: HybridOption = multi_person.DEFAULT_HYBRID_SHARE,
-    header_share: HeaderOption = multi_person.DEFAULT_HEADER_SHARE,
-    max_tokens: TokensOption = multi_person.DEFAULT_MAX_TOKENS,
-    validation_percent: ValidationOption = multi_person.VALIDATION_PERCENT,
-    seed: SeedOption = multi_person.DEFAULT_SEED,
-    work_dir: WorkDirOption = multi_person.WORK_DIR,
+    min_groups: MinGroupsOption = mp.DEFAULT_MIN_GROUPS,
+    fallback_groups: FallbackOption = mp.DEFAULT_FALLBACK_GROUPS,
+    max_uses: MaxUsesOption = mp.DEFAULT_MAX_USES,
+    temper: TemperOption = mp.DEFAULT_TEMPER,
+    hybrid_share: HybridOption = mp.DEFAULT_HYBRID_SHARE,
+    header_share: HeaderOption = mp.DEFAULT_HEADER_SHARE,
+    max_tokens: TokensOption = mp.DEFAULT_MAX_TOKENS,
+    validation_percent: ValidationOption = mp.VALIDATION_PERCENT,
+    seed: SeedOption = mp.DEFAULT_SEED,
+    work_dir: WorkDirOption = mp.WORK_DIR,
 ) -> None:
     """Print the block pools and the quotas the census allows, and write them to `quotas.json`."""
     settings = settings_from(
         per_k, min_groups, fallback_groups, max_uses, temper, hybrid_share, header_share, max_tokens,
         validation_percent, seed,
     )
-    blocks = multi_person.candidates(multi_person.load_census(work_dir), settings)
-    quotas = multi_person.plan_quotas(blocks, settings)
-    single = blocks[blocks["kind"] == multi_person.SINGLE]
-    pools = (
-        single.groupby(["language", "rich"]).size().unstack(fill_value=0).rename(columns={True: "rich", False: "fallback"})
-    )
+    blocks = mp_plan.candidates(mp_census.load_census(work_dir), settings)
+    quotas = mp_plan.plan_quotas(blocks, settings)
     typer.echo("single blocks per language (rich = min-groups+):")
-    typer.echo(pools.sort_values("rich", ascending=False).to_string())
-    natural = blocks[blocks["kind"] == multi_person.NATURAL]
-    typer.echo(f"natural records per K: {natural.groupby('persons').size().to_dict()}")
-    payload = {"settings": settings.as_dict(), "quotas": quotas.as_dict()}
-    write_manifest(work_dir / multi_person.QUOTAS_NAME, payload)
+    typer.echo(mp_plan.single_pools(blocks).to_string())
+    typer.echo(f"natural records per K: {mp_plan.natural_counts(blocks)}")
+    payload = mp_plan.write_quotas(work_dir, settings, quotas)
     typer.echo(json.dumps(payload["quotas"], indent=1))
 
 
 @app.command()
 def build(
     per_k: TargetsOption = DEFAULT_PER_K,
-    min_groups: MinGroupsOption = multi_person.DEFAULT_MIN_GROUPS,
-    fallback_groups: FallbackOption = multi_person.DEFAULT_FALLBACK_GROUPS,
-    max_uses: MaxUsesOption = multi_person.DEFAULT_MAX_USES,
-    temper: TemperOption = multi_person.DEFAULT_TEMPER,
-    hybrid_share: HybridOption = multi_person.DEFAULT_HYBRID_SHARE,
-    header_share: HeaderOption = multi_person.DEFAULT_HEADER_SHARE,
-    max_tokens: TokensOption = multi_person.DEFAULT_MAX_TOKENS,
-    validation_percent: ValidationOption = multi_person.VALIDATION_PERCENT,
-    seed: SeedOption = multi_person.DEFAULT_SEED,
-    work_dir: WorkDirOption = multi_person.WORK_DIR,
+    min_groups: MinGroupsOption = mp.DEFAULT_MIN_GROUPS,
+    fallback_groups: FallbackOption = mp.DEFAULT_FALLBACK_GROUPS,
+    max_uses: MaxUsesOption = mp.DEFAULT_MAX_USES,
+    temper: TemperOption = mp.DEFAULT_TEMPER,
+    hybrid_share: HybridOption = mp.DEFAULT_HYBRID_SHARE,
+    header_share: HeaderOption = mp.DEFAULT_HEADER_SHARE,
+    max_tokens: TokensOption = mp.DEFAULT_MAX_TOKENS,
+    validation_percent: ValidationOption = mp.VALIDATION_PERCENT,
+    seed: SeedOption = mp.DEFAULT_SEED,
+    work_dir: WorkDirOption = mp.WORK_DIR,
     out_root: OutRootOption = TEMPLATES_ROOT,
     templates_root: Annotated[Path, typer.Option("--templates-root")] = TEMPLATES_ROOT,
     workers: WorkersOption = 32,
-    num_shards: Annotated[int, typer.Option("--num-shards")] = multi_person.DEFAULT_NUM_SHARDS,
+    num_shards: Annotated[int, typer.Option("--num-shards")] = mp.DEFAULT_NUM_SHARDS,
     jsonl: Annotated[bool, typer.Option("--jsonl/--no-jsonl")] = True,
     overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
 ) -> None:
@@ -154,7 +152,7 @@ def build(
         per_k, min_groups, fallback_groups, max_uses, temper, hybrid_share, header_share, max_tokens,
         validation_percent, seed,
     )
-    payload = multi_person.build(
+    payload = mp_build.build(
         settings,
         templates_root=templates_root,
         out_root=out_root,
@@ -169,16 +167,16 @@ def build(
 
 @app.command()
 def check(
-    fallback_groups: FallbackOption = multi_person.DEFAULT_FALLBACK_GROUPS,
-    max_tokens: TokensOption = multi_person.DEFAULT_MAX_TOKENS,
-    validation_percent: ValidationOption = multi_person.VALIDATION_PERCENT,
+    fallback_groups: FallbackOption = mp.DEFAULT_FALLBACK_GROUPS,
+    max_tokens: TokensOption = mp.DEFAULT_MAX_TOKENS,
+    validation_percent: ValidationOption = mp.VALIDATION_PERCENT,
     out_root: OutRootOption = TEMPLATES_ROOT,
     workers: WorkersOption = 8,
     max_errors: Annotated[int, typer.Option("--max-errors")] = 30,
 ) -> None:
     """Check the contract's invariants on every row; exit 1 on any problem."""
     settings = Settings(fallback_groups=fallback_groups, max_tokens=max_tokens, validation_percent=validation_percent)
-    result = multi_person.check(settings, out_root=out_root, workers=workers)
+    result = mp_check.check(settings, out_root=out_root, workers=workers)
     for problem in result["problems"][:max_errors]:
         typer.echo(problem)
     typer.echo(f"{result['rows']:,} rows, {len(result['problems']):,} problems")
@@ -191,20 +189,20 @@ def check(
 def report(
     per_k: TargetsOption = DEFAULT_PER_K,
     out_root: OutRootOption = TEMPLATES_ROOT,
-    work_dir: WorkDirOption = multi_person.WORK_DIR,
+    work_dir: WorkDirOption = mp.WORK_DIR,
 ) -> None:
     """Write and print the markdown report of the built dataset."""
     settings = Settings(targets=parse_targets(per_k))
-    typer.echo(multi_person.report(settings, out_root=out_root, work_dir=work_dir))
+    typer.echo(mp_report.report(settings, out_root=out_root, work_dir=work_dir))
 
 
 @app.command("eval-set")
 def eval_set(
     out_root: OutRootOption = TEMPLATES_ROOT,
-    dest: Annotated[Path, typer.Option("--dest")] = multi_person.EVAL_SET_DIR,
+    dest: Annotated[Path, typer.Option("--dest")] = mp.EVAL_SET_DIR,
 ) -> None:
     """Write the validation documents with their original values and per-span persons as JSONL."""
-    count = multi_person.eval_set(out_root=out_root, dest=dest)
+    count = mp_report.eval_set(out_root=out_root, dest=dest)
     typer.echo(f"{count:,} validation documents -> {dest}")
 
 

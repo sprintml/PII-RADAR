@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from .coherence import SUPERSEDED_BY_CORROBORATION, corroborations
 from .taxonomy import CHECKABLE_KINDS, Kind
 from .verdict import CheckResult, Status, ValueContext, Verdict
 
@@ -30,16 +31,9 @@ def _ensure_checks_loaded() -> None:
     from . import checks as _checks  # noqa: F401
 
 
-def list_validated_kinds() -> tuple[Kind, ...]:
-    _ensure_checks_loaded()
-    return tuple(sorted(VALIDATOR_BY_KIND, key=str))
-
-
 def validate_value(value: str, context: ValueContext) -> Verdict:
     """Run the validator registered for `context.kind` and fold its checks into one verdict."""
     _ensure_checks_loaded()
-    from .coherence import SUPERSEDED_BY_CORROBORATION, corroborations
-
     validator = VALIDATOR_BY_KIND.get(context.kind)
     if validator is None:
         reason = "kind_unchecked" if context.kind not in CHECKABLE_KINDS else "no_value_validator"

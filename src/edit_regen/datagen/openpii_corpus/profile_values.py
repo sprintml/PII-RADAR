@@ -1,3 +1,10 @@
+"""The ground truth a scrubbed story is judged against: the typed values of the profile it was filled from.
+
+`load_gt_by_user_id` finds a scrubbed file's profile source from its path and reads each profile's values in every
+spelling the fill may have used; `value_spans` / `gt_occurrences` locate them in a text, and
+`mask_spans_in_filled` / `overlapping_pii_type` align a masker's `[MASKED_*]` tokens back onto the filled story.
+"""
+
 from __future__ import annotations
 
 import json
@@ -7,21 +14,16 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
-from ..common.email_forms import (  # noqa: F401
-    AT_TOKEN_BY_STYLE,
-    EMAIL_VARIANT_SUFFIXES,
-    email_variants,
-    strip_email_variant_suffix,
-)
+from ..common.email_forms import email_variants, strip_email_variant_suffix
 from ..common.jsonl import read_jsonl
-from ..common.labels import FIELD_BY_PII_TYPE  # noqa: F401
-from ..common.paths import (  # noqa: F401
+from ..common.labels import FIELD_BY_PII_TYPE
+from ..common.paths import (
     MOCKAROO_ENGLISH_PROFILES_PATH,
     OURS_META_BY_GROUP,
     PROFILES_DIR,
     RANDOM_SPLIT_DIR_NAME,
 )
-from ..common.text import MATCH_TABLE, digit_pattern, match_view  # noqa: F401
+from ..common.text import digit_pattern, match_view
 
 TypedValue = tuple[str, str]
 
@@ -36,6 +38,7 @@ NUMERIC_TYPES = frozenset({"PHONE", "CREDIT_CARD"})
 MASK_TOKEN_RE = re.compile(r"\[MASKED_([A-Z_]+)\]")
 
 _DATE_VARIANT_SEPARATORS = ("-", ".", "/")
+
 
 def date_variants(iso_date: str) -> tuple[str, ...]:
     """Render an ISO YYYY-MM-DD date in the formats the fill pipelines may have used."""
@@ -95,17 +98,6 @@ def _ours_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, ...
     return tuple(values)
 
 
-def _contact_name_tokens(profile: Mapping[str, object]) -> tuple[str, ...]:
-    raw = (
-        profile.get("given_name"),
-        profile.get("first_name"),
-        profile.get("last_name"),
-        profile.get("name"),
-    )
-    tokens = [token for field in raw if field for token in str(field).split()]
-    return tuple(dict.fromkeys(token for token in tokens if len(token) >= 3))
-
-
 def record_user_id(record: Mapping[str, object], line_no: int) -> str:
     """The id a scrubbed record is joined to its profile by: `user_id`, else `sample_id`, else its line."""
     return str(record.get("user_id") or record.get("sample_id") or line_no)
@@ -130,29 +122,21 @@ def resolve_gt_source(scrubbed_path: Path) -> Path:
     raise ValueError(f"No ground-truth profile source known for {scrubbed_path}")
 
 
-def load_gt_by_user_id(scrubbed_path: Path) -> Mapping[str, dict[str, tuple]]:
+def load_gt_by_user_id(scrubbed_path: Path) -> Mapping[str, tuple[TypedValue, ...]]:
+    """`user_id -> (pii_type, value)` ground truth of a scrubbed/metadata file, cached per profile source."""
     source = resolve_gt_source(scrubbed_path)
     return _load_gt_from_source(source, source.stat().st_mtime_ns)
 
 
 @lru_cache(maxsize=8)
-def _load_gt_from_source(source: Path, mtime_ns: int) -> Mapping[str, dict[str, tuple]]:
+def _load_gt_from_source(source: Path, mtime_ns: int) -> Mapping[str, tuple[TypedValue, ...]]:
     del mtime_ns  # Cache-key component only: a changed source file must miss the cache.
-    gt: dict[str, dict[str, tuple]] = {}
     if source.suffix == ".jsonl":
-        for profile in read_jsonl(source):
-            gt[str(profile["profile_id"])] = {
-                "values": _contact_profile_values(profile),
-                "name_tokens": _contact_name_tokens(profile),
-            }
+        gt = {str(profile["profile_id"]): _contact_profile_values(profile) for profile in read_jsonl(source)}
     else:
         with source.open(encoding="utf-8") as handle:
             meta = json.load(handle)
-        for user_id, profile in meta.items():
-            gt[str(user_id)] = {
-                "values": _ours_profile_values(profile),
-                "name_tokens": _contact_name_tokens(profile),
-            }
+        gt = {str(user_id): _ours_profile_values(profile) for user_id, profile in meta.items()}
     return MappingProxyType(gt)
 
 
@@ -200,6 +184,10 @@ def _gt_occurrences(text: str, values: tuple[TypedValue, ...]) -> tuple[tuple[st
 def mask_spans_in_filled(
     scrubbed_text: str, filled_text: str
 ) -> list[tuple[str, int, int]] | None:
+    """Where each `[MASKED_*]` token of `scrubbed_text` sits in `filled_text`, as `(mask type, start, end)`.
+
+    None when the scrubbed text is not the filled text with some spans masked (a rewrite moved its literals).
+    """
     parts = MASK_TOKEN_RE.split(scrubbed_text)
     literals, mask_types = parts[0::2], parts[1::2]
     if not mask_types:
@@ -231,10 +219,14 @@ def mask_spans_in_filled(
     return spans if cursor == len(filled_text) else None
 
 
-def assert_gt_coverage(
-    user_ids: Sequence[str], gt_by_user_id: Mapping[str, object], source: str
-) -> None:
-    missing = [user_id for user_id in user_ids if user_id not in gt_by_user_id]
-    assert (
-        not missing
-    ), f"{len(missing)} user_ids missing from {source} (e.g. {missing[:5]})"
+def overlapping_pii_type(pii_spans: Sequence[tuple[str, int, int]], start: int, end: int) -> str | None:
+    """The PII type whose occurrence overlaps `[start, end)` the most, or None."""
+    best_type: str | None = None
+    best_overlap = 0
+    for pii_type, pii_start, pii_end in pii_spans:
+        if pii_end <= start or pii_start >= end:
+            continue
+        overlap = min(end, pii_end) - max(start, pii_start)
+        if overlap > best_overlap:
+            best_type, best_overlap = pii_type, overlap
+    return best_type

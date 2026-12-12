@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 
 from stdnum import luhn
 
-from ...common.value_patterns import CREDITCARD_DIGIT_RANGE, CREDITCARD_RE, normalize_text
+from ...common.value_patterns import CREDITCARD_DIGIT_RANGE, CREDITCARD_RE, NON_DIGITS_RE, normalize_text
 
 from ..registry import register
 from ..taxonomy import Kind
 from ..verdict import CheckResult, Status, ValueContext
-
-NON_DIGITS_RE = re.compile(r"[^0-9]")
 
 # (brand, issuer-identification-number prefixes, permitted total lengths).
 CARD_BRANDS = (

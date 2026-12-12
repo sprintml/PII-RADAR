@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+import importlib
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import TypeVar
 
 GOLD = "gold"
 IGNORE = "ignore"
+
+_Row = TypeVar("_Row")
 
 
 @dataclass(frozen=True)
@@ -42,28 +45,12 @@ class RawDocument:
     locale: str | None = None
     extra: Mapping[str, str] = field(default_factory=dict)
 
-    @property
-    def gold_spans(self) -> tuple[RawSpan, ...]:
-        return tuple(s for s in self.spans if s.annotation_set == GOLD)
-
-    @property
-    def ignore_spans(self) -> tuple[RawSpan, ...]:
-        return tuple(s for s in self.spans if s.annotation_set == IGNORE)
-
-
-@runtime_checkable
-class Adapter(Protocol):
-    """Reads one dataset into `RawDocument`s, shardably and without materializing it."""
-
-    name: str
-
-    def iter_documents(
-        self, *, limit: int | None = None, num_shards: int = 1, shard_index: int = 0
-    ) -> Iterator[RawDocument]: ...
-
 
 class BaseAdapter:
-    """`iter_documents` as shard-then-limit over a subclass's `_iter_all`."""
+    """Reads one dataset into `RawDocument`s, shardably and without materializing it.
+
+    `iter_documents` is shard-then-limit over a subclass's `_iter_all`.
+    """
 
     name: str
 
@@ -76,9 +63,15 @@ class BaseAdapter:
         raise NotImplementedError
 
 
-def shard_filter(index: int, *, num_shards: int, shard_index: int) -> bool:
-    """Whether row `index` belongs to this shard. Modulo, so shards stay balanced on any prefix."""
-    return num_shards <= 1 or index % num_shards == shard_index
+def in_shard(rows: Iterable[_Row], *, num_shards: int, shard_index: int) -> Iterator[tuple[int, _Row]]:
+    """`(index, row)` for the rows of this shard, `index` counting every row of `rows`.
+
+    Row `index` belongs to shard `index % num_shards` (every row when `num_shards <= 1`): modulo, so shards stay
+    balanced on any prefix.
+    """
+    for index, row in enumerate(rows):
+        if num_shards <= 1 or index % num_shards == shard_index:
+            yield index, row
 
 
 def take(iterator: Iterator[RawDocument], limit: int | None) -> Iterator[RawDocument]:
@@ -97,16 +90,12 @@ _ADAPTER_SPECS: Mapping[str, tuple[str, str]] = {
     "corpora": (".corpora", "CorpusDirAdapter"),
     "profiles": (".profiles", "ProfileAdapter"),
     "mockaroo": (".mockaroo", "MockarooAdapter"),
-    "stories": (".stories", "StoryAdapter"),
     "openpii_upstream": (".openpii_upstream", "OpenPIIUpstreamAdapter"),
     "privasis_zero": (".privasis_zero", "PrivasisZeroAdapter"),
     "nemotron": (".nemotron", "NemotronPIIAdapter"),
     "gretel": (".gretel", "GretelPIIAdapter"),
     "typica_fr": (".typica_fr", "TypicaFrAdapter"),
     "roberta_synth": (".conll", "ConllBioAdapter"),
-    "spy": (".spy", "SpyAdapter"),
-    "finer": (".finer", "FinerAdapter"),
-    "redact": (".redact", "RedactAdapter"),
 }
 
 
@@ -114,10 +103,8 @@ def list_adapters() -> tuple[str, ...]:
     return tuple(sorted(_ADAPTER_SPECS))
 
 
-def get_adapter(adapter: str, /, **kwargs: object) -> Adapter:
+def get_adapter(adapter: str, /, **kwargs: object) -> BaseAdapter:
     """Construct an adapter by name; positional-only because adapters take their own `name` keyword."""
-    import importlib
-
     spec = _ADAPTER_SPECS.get(adapter)
     if spec is None:
         raise KeyError(f"unknown adapter {adapter!r}; choose from {list_adapters()}")

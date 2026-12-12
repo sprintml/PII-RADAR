@@ -16,7 +16,6 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.feather as feather
 
-from .emails import EMAIL_MIX_FILENAME as EMAIL_MIX_FILE  # noqa: F401
 from .emails import EmailMix, load_email_mix
 from .identifiers import ModuleShape, shapes_from_dict
 from .resources_build import (
@@ -28,9 +27,8 @@ from .resources_build import (
     NAMES_DIR,
     OCCUPATIONS_FILE,
     PHONES_FILE,
+    SHAPES_FILE,
 )
-
-SHAPES_FILE = "identifier_shapes.json"
 
 
 @dataclass(frozen=True)
@@ -142,11 +140,11 @@ class Resources:
         return json.loads((self.pack_dir / PHONES_FILE).read_text(encoding="utf-8"))
 
     @lru_cache(maxsize=1)  # noqa: B019
-    def _capabilities(self) -> dict[str, dict]:
+    def capabilities(self) -> dict[str, dict]:
         return json.loads((self.pack_dir / CAPABILITIES_FILE).read_text(encoding="utf-8"))
 
     @lru_cache(maxsize=1)  # noqa: B019
-    def _shapes(self) -> dict[str, ModuleShape]:
+    def identifier_shapes(self) -> dict[str, ModuleShape]:
         path = self.pack_dir / SHAPES_FILE
         if not path.exists():
             return {}
@@ -166,12 +164,6 @@ class Resources:
 
     def phone_prefixes(self, region: str) -> tuple[str, ...]:
         return tuple(self._phones().get(region, ()))
-
-    def identifier_shapes(self) -> dict[str, ModuleShape]:
-        return self._shapes()
-
-    def capabilities(self) -> dict[str, dict]:
-        return self._capabilities()
 
     def geo(self, region: str) -> GeoTable | None:
         """One country's postal table, or None when it has no usable rows."""

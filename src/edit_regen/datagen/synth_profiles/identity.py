@@ -18,7 +18,7 @@ import numpy as np
 from ..common.text import ascii_name_token
 from ..common.text import is_latin_script as is_latin
 from . import emails, tables
-from .constants import MAX_AGE, MIN_AGE
+from .constants import MAX_AGE, MIN_AGE, SEX_VALUES, SEX_WEIGHTS
 from .rng import derive_seed
 
 # Chosen by a hash of the profile id, not the RNG stream, so adding a pattern shifts no other field.
@@ -31,9 +31,6 @@ USERNAME_PATTERNS = (
     "{family}{given_initial}{digits}",
 )
 
-SEX_VALUES = ("female", "male", "non-binary")
-# The Privasis sex distribution used across the repo.
-SEX_WEIGHTS = (0.60, 0.39, 0.01)
 
 
 class NameDraw(Protocol):

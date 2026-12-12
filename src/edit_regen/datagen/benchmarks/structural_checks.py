@@ -1,9 +1,7 @@
-"""Structural checks of surrogate values (trimmed: the calendar-day reader and the phone helpers).
+"""The calendar-day reader and the phone helpers `persons` and `regen_conditioning` use.
 
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only `calendar_day` (with `REFERENCE_DATE`),
-`with_area_code_parenthesis` and `NANP_REGION`, and what they use, are kept, verbatim, from pii_masker's
-`src/benchmarks/structural_checks.py` (commit 0cecc09), for the trimmed `persons` and `regen_conditioning`. The checks
-themselves are scrubber-benchmark code and are not ported.
+From pii_masker's `src/benchmarks/structural_checks.py` (commit 0cecc09), identical to
+`iclr_eval.benchmarks.structural_checks`, which also holds the structural checks themselves.
 """
 
 from __future__ import annotations

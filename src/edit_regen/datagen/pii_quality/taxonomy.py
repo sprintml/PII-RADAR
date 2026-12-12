@@ -78,20 +78,6 @@ CHECKABLE_KINDS = frozenset(
         Kind.BUILDING_NUMBER,
     }
 )
-CONSENSUS_KINDS = frozenset(
-    {
-        Kind.PERSON_NAME,
-        Kind.USERNAME,
-        Kind.STREET,
-        Kind.CITY,
-        Kind.COUNTRY,
-        Kind.ADDRESS,
-        Kind.ORGANIZATION,
-        Kind.OCCUPATION,
-        Kind.FREE_TEXT,
-    }
-)
-UNCHECKABLE_KINDS = frozenset({Kind.UNCHECKABLE})
 
 
 KIND_BY_CORPUS_LABEL = MappingProxyType(

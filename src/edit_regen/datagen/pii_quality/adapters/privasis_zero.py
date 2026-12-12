@@ -16,13 +16,12 @@ from ...common.countries import region_from_country_name
 from ...common.hf_data import hf_dataset_files, iter_parquet_rows
 from ...common.labels import THIRD_PARTY_LABEL_BY_SUFFIX
 
-from .base import BaseAdapter, GOLD, IGNORE, RawDocument, RawSpan, shard_filter
+from .base import BaseAdapter, GOLD, IGNORE, RawDocument, RawSpan, in_shard
 
 REPO_ID = "nvidia/Privasis-Zero"
 CORPUS_CONFIG = "corpus"
 CORPUS_FILENAME = "corpus.parquet"
 EVAL_CONFIGS = ("hard", "vanilla")
-EVAL_SPLITS = ("test", "valid")
 ATTRIBUTE_MODE = "attributes"
 SPAN_MODE = "spans"
 # Everything except the generated-prose columns.
@@ -183,22 +182,19 @@ class PrivasisZeroAdapter(BaseAdapter):
         self.config = config
         self.split = split
         self.corpus_path = Path(corpus_path) if corpus_path else None
-        self.dropped_spans = 0
 
     def _paths(self) -> list[Path]:
         if self.corpus_path is not None:
             return [self.corpus_path]
         filename = CORPUS_FILENAME if self.config == CORPUS_CONFIG else eval_filename(self.config, self.split)
-        return [p for p in hf_dataset_files(REPO_ID, pattern=filename)]
+        return hf_dataset_files(REPO_ID, pattern=filename)
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         if self.mode == SPAN_MODE:
             yield from self._iter_spans(num_shards=num_shards, shard_index=shard_index)
             return
         rows = iter_parquet_rows(self._paths(), columns=ATTRIBUTE_COLUMNS)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for index, row in in_shard(rows, num_shards=num_shards, shard_index=shard_index):
             profile = _unwrap_profile(_as_mapping(row.get("profile")))
             attributes = _as_mapping(row.get("attributes"))
             spans = list(_profile_spans(profile))
@@ -215,14 +211,11 @@ class PrivasisZeroAdapter(BaseAdapter):
 
     def _iter_spans(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         rows = iter_parquet_rows(self._paths(), columns=SPAN_COLUMNS)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for index, row in in_shard(rows, num_shards=num_shards, shard_index=shard_index):
             text = str(row.get("original_record") or "")
             profile = _unwrap_profile(_as_mapping(row.get("profile")))
             annotated = _as_mapping(row.get("annotated_attributes"))
-            spans, dropped = eval_spans(text, _as_mapping(row.get("other_sanitization_details")), annotated)
-            self.dropped_spans += dropped
+            spans, _ = eval_spans(text, _as_mapping(row.get("other_sanitization_details")), annotated)
             yield RawDocument(
                 dataset=self.name,
                 record_id=str(row.get("id", index)),

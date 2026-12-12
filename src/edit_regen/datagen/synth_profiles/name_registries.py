@@ -66,12 +66,14 @@ def _read_csv(path: Path, *, delimiter: str = ",") -> Iterator[dict[str, str]]:
         yield from csv.DictReader(handle, delimiter=delimiter)
 
 
-def _zip_member(archive: Path, suffix: str) -> io.TextIOWrapper:
+def zip_member_lines(archive: Path, suffix: str) -> Iterator[str]:
+    """Stream the lines of the one member of a zip whose name ends in `suffix`."""
     with zipfile.ZipFile(archive) as bundle:
         names = [name for name in bundle.namelist() if name.endswith(suffix)]
         if not names:
             raise FileNotFoundError(f"{archive.name} has no member ending in {suffix!r}")
-        return io.TextIOWrapper(io.BytesIO(bundle.read(names[0])), encoding="utf-8", errors="replace")
+        with bundle.open(names[0]) as raw:
+            yield from io.TextIOWrapper(raw, encoding="utf-8", errors="replace")
 
 
 def _counted(path: Path, name_column: str, count_column: str, *, delimiter: str = ",") -> Iterator[tuple[str, int]]:
@@ -94,7 +96,7 @@ def pesel_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
 def insee_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
     """INSEE prénoms (`sexe;prenom;periode;valeur;rang`, summed over years) and noms (per-decade columns, summed)."""
     given: Counter[tuple[str, str]] = Counter()
-    for row in csv.DictReader(_zip_member(files["given"], ".csv"), delimiter=";"):
+    for row in csv.DictReader(zip_member_lines(files["given"], ".csv"), delimiter=";"):
         name = row.get("prenom", "")
         if not name or name == INSEE_RARE_SENTINEL or not row.get("valeur", "").isdigit():
             continue
@@ -102,7 +104,7 @@ def insee_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
         given[(title_case(name), sex)] += int(row["valeur"])
     for (name, sex), count in given.items():
         yield KIND_GIVEN, name, sex, count
-    for row in csv.DictReader(_zip_member(files["family"], ".txt"), delimiter="\t"):
+    for row in csv.DictReader(zip_member_lines(files["family"], ".txt"), delimiter="\t"):
         name = row.get("NOM", "")
         count = sum(int(value) for key, value in row.items() if key != "NOM" and value and value.isdigit())
         if name and count and name != INSEE_FAMILY_SENTINEL:

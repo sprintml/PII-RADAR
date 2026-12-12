@@ -1,4 +1,4 @@
-"""The file-name conventions for scrubber variants shared by the evaluation notebooks."""
+"""Scrubber tags and the one question asked of them here: does the scrubber rewrite text instead of masking it?"""
 
 from __future__ import annotations
 
@@ -117,7 +117,6 @@ REWRITE_SCRUBBERS = frozenset(
 # `privasis_cleaner_4b_masked`: the same detector writing `[MASKED]` instead of a surrogate) is not in
 # `REWRITE_SCRUBBERS` and so reads as a masker, which is what it is -- there is no surrogate side to its output.
 # Do not add one to the set.
-ANONYMIZER_PREFIX = "anonymizer_"
 # `<masker>_faker` is a masker's own output with Faker surrogates swapped in for its `[MASKED_*]` tags
 # (`scripts/faker_replace`). The text then carries values rather than masks, so it reads as a rewriter
 # even though the detection came from a masker.
@@ -130,17 +129,6 @@ def base_scrubber(name: str) -> str:
     return PRESIDIO if PRESIDIO_VARIANT_RE.match(stem) else stem
 
 
-def presidio_threshold(name: str) -> float | None:
-    """The score threshold encoded in a presidio variant name (`presidio` is 0.0), None for other scrubbers."""
-    if name == PRESIDIO:
-        return 0.0
-    match = PRESIDIO_VARIANT_RE.match(name)
-    if match is None:
-        return None
-    digits = match.group(1)
-    return float(f"{digits[0]}.{digits[1:]}")
-
-
 def is_faker_regen(name: str) -> bool:
     return name.endswith(FAKER_SUFFIX)
 
@@ -148,6 +136,3 @@ def is_faker_regen(name: str) -> bool:
 def is_rewrite_scrubber(name: str) -> bool:
     return is_faker_regen(name) or base_scrubber(name) in REWRITE_SCRUBBERS
 
-
-def is_anonymizer(name: str) -> bool:
-    return name.startswith(ANONYMIZER_PREFIX)

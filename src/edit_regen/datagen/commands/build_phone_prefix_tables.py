@@ -13,7 +13,6 @@ names 242 regions. This builds the missing ones with the same exhaustive check a
 from __future__ import annotations
 
 import json
-import multiprocessing as mp
 from pathlib import Path
 
 import phonenumbers
@@ -22,18 +21,14 @@ import typer
 from src.edit_regen.datagen.synth_profiles.phones import (
     MAX_PREFIXES_PER_REGION,
     PREFIX_SEARCH_ATTEMPTS,
-    build_prefix_table,
+    build_prefix_tables,
     capacity,
 )
+from src.edit_regen.datagen.synth_profiles.resources_build import write_phones
 
 app = typer.Typer(add_completion=False)
 
 REGION_COUNTS_KEY = "count_by_region"
-
-
-def _prefix_worker(args: tuple[str, int, int, int]) -> tuple[str, list[str]]:
-    region, seed, limit, attempts = args
-    return region, list(build_prefix_table(region, seed=seed, limit=limit, attempts=attempts))
 
 
 def _regions_from_manifest(path: Path) -> list[str]:
@@ -72,16 +67,16 @@ def main(
     if unsupported:
         typer.echo(f"  unknown to phonenumbers, skipped: {' '.join(unsupported)}")
 
-    with mp.Pool(min(workers, max(len(missing), 1))) as pool:
-        results = pool.map(_prefix_worker, [(r, seed, prefix_limit, attempts) for r in missing])
+    results = build_prefix_tables(
+        missing, seed=seed, limit=prefix_limit, attempts=attempts, processes=min(workers, max(len(missing), 1))
+    )
     empty = sorted(region for region, prefixes in results if not prefixes)
     built = {region: prefixes for region, prefixes in results if prefixes}
     prefixes_by_region.update(built)
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    payload = {region: list(prefixes) for region, prefixes in sorted(prefixes_by_region.items())}
-    out.write_text(json.dumps(payload, indent=0, sort_keys=True), encoding="utf-8")
-    typer.echo(f"wrote {len(payload)} regions to {out}")
+    n_regions = write_phones(out, prefixes_by_region)
+    typer.echo(f"wrote {n_regions} regions to {out}")
     if empty:
         typer.echo(f"  no owned prefixes (parent numbering plan), left out: {' '.join(empty)}")
     smallest = sorted(built.items(), key=lambda item: len(item[1]))[:10]

@@ -1,9 +1,8 @@
-"""People per benchmark document, counted from the gold spans alone.
+"""People per document, counted from the gold spans alone, and the value keys distinct values are counted in.
 
 ReGen rewrites a document from ONE sampled profile -- one per piece of up to 8,192 tokens, one value per field -- and
 its training folds every person of a template onto that profile, so every person a document names is rewritten to the
-same identity. This module counts, per document and from the eval's re-anchored gold (`gold_anchor.anchor_record_spans`,
-no scrubber output), how many people the gold annotates and how many profiles the document would need:
+same identity. The rules here say how many people the gold annotates and how many profiles a document would need:
 
 - *Persons* (`group_names`): the gold `PERSON_NAME` mentions grouped into the fewest people the gold allows.
   Whitespace-adjacent parts of different slots fuse into one name (Nemotron's `first_name` + `last_name`); a mention
@@ -13,22 +12,12 @@ no scrubber output), how many people the gold annotates and how many profiles th
   names in one slot cannot -- adding the largest slot count. Transliterations (`Rahul Sharma` / `राहुल शर्मा`),
   inflected surnames and handles are not merged, so such a document reads one person too many.
 - *Profiles needed*: the larger of the persons and the most distinct values of one identity kind (`IDENTITY_KINDS`,
-  compared in `regen_conditioning.canonical` form): the K a set of one-value-per-field profiles needs so that no two
-  distinct gold values have to share a surrogate. A person with a work and a private e-mail needs two as well.
-- *Fields* (`FIELD_GROUPS`): the same distinct counts for every profile field the gold annotates, the
-  quasi-identifiers and the address included (`OTHER_FIELDS`), read field by field instead of as whole profiles. A
-  design that gives K values only to the first field groups (the names, then the e-mail, then the phone and IDs, then
-  the address) and one to every other field covers a document when no other field holds two values
-  (`design_need`); `needed_group` is the last group a document needs extended.
+  compared in `regen_conditioning.canonical` form, `identity_key`): the K a set of one-value-per-field profiles needs
+  so that no two distinct gold values have to share a surrogate. A person with a work and a private e-mail needs two.
+- *Other fields* (`other_field_key`): the same distinct counts for the quasi-identifiers and the address.
 
-`load_frames` caches one row per document as parquet; `summary`, `kind_frame`, `coverage`, `field_frame` and
-`design_coverage` aggregate it, and `distribution_figure`, `coverage_figure`, `needs_figure` and `design_figure` draw
-it.
-
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only the counting rules `datagen.templates` imports
-(`count_persons`, `distinct_values`, `name_mentions`, `identity_key`, `fold_value`, ...) and what they use are kept,
-verbatim, from pii_masker's `src/benchmarks/persons.py` (commit 0cecc09). The frames, tables and figures named above
-read the scrubber benchmark and are not ported.
+From pii_masker's `src/benchmarks/persons.py` (commit 0cecc09): the counting rules `templates` imports and what they
+use. The per-document frames, tables and figures built on them there read the scrubber benchmark and are not ported.
 """
 
 from __future__ import annotations
@@ -297,7 +286,7 @@ def _token_in(token: str, tokens: frozenset[str]) -> bool:
     return token in tokens or (_unspaced(token) and any(token in other for other in tokens))
 
 
-def _contained(small: frozenset[str], large: frozenset[str]) -> bool:
+def tokens_contained(small: frozenset[str], large: frozenset[str]) -> bool:
     return all(_token_in(token, large) for token in small)
 
 
@@ -406,7 +395,7 @@ def group_names(mentions: Sequence[NameMention]) -> NameGroups:
     order = sorted(by_tokens, key=lambda tokens: (-sum(map(len, tokens)), -len(tokens), sorted(tokens)))
     kept: list[frozenset[str]] = []
     for tokens in order:
-        if not any(_contained(tokens, other) for other in kept):
+        if not any(tokens_contained(tokens, other) for other in kept):
             kept.append(tokens)
     names: list[NameMention] = []
     parts: dict[str, list[NameMention]] = defaultdict(list)
@@ -486,7 +475,7 @@ def _age_key(value: str) -> str:
 
 
 def other_field_key(field: str, value: str, source_label: object = None) -> str:
-    """A gold value of one of the `OTHER_FIELDS` in the form its distinct count is taken over, '' when it is none:
+    """A gold value of a quasi-identifier or address field in the form its distinct count is taken over, '' when none:
     a sex in one of four classes (`SEX_BY_SPELLING`), an age as its number, a postcode only when it holds a digit,
     and no unit designator, state, county, free location or field name (`Destination Country`)."""
     source = str(source_label or "").casefold()

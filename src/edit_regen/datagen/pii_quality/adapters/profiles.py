@@ -5,14 +5,13 @@ No document text, so only value checks and cross-field checks over the whole pro
 
 from __future__ import annotations
 
-import gzip
 import json
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
-from .base import BaseAdapter, RawDocument, RawSpan, shard_filter
+from ...common.jsonl import open_text
 
-DEFAULT_PROFILES_DIR = Path("data/profiles")
+from .base import BaseAdapter, RawDocument, RawSpan, in_shard
 
 # Flat contact-profile columns that carry PII; the rest are bookkeeping.
 FLAT_PII_FIELDS = (
@@ -90,22 +89,15 @@ class ProfileAdapter(BaseAdapter):
             return sorted([*self.path.glob("*.jsonl"), *self.path.glob("*.jsonl.gz")])
         return [self.path]
 
-    def _open(self, path: Path):
-        if path.suffix == ".gz":
-            return gzip.open(path, "rt", encoding="utf-8")
-        return path.open(encoding="utf-8")
+    def _flat_lines(self) -> Iterator[str]:
+        """Every non-blank line of every file, in file order; only the lines of the shard are parsed."""
+        for path in self._flat_paths():
+            with open_text(path, "r") as handle:
+                yield from (line for line in handle if line.strip())
 
     def _iter_flat(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        index = -1
-        for path in self._flat_paths():
-            with self._open(path) as handle:
-                for line in handle:
-                    if not line.strip():
-                        continue
-                    index += 1
-                    if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                        continue
-                    yield self._document(json.loads(line), index)
+        for index, line in in_shard(self._flat_lines(), num_shards=num_shards, shard_index=shard_index):
+            yield self._document(json.loads(line), index)
 
     def _document(self, record: Mapping[str, object], index: int) -> RawDocument:
         spans = tuple(
@@ -130,9 +122,7 @@ class ProfileAdapter(BaseAdapter):
         payload = json.loads(self.path.read_text(encoding="utf-8"))
         # `full_meta.json` is keyed by user_id; `mock_profiles.json` has the same shape.
         items = payload.items() if isinstance(payload, dict) else enumerate(payload)
-        for index, (user_id, profile) in enumerate(items):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for _, (user_id, profile) in in_shard(items, num_shards=num_shards, shard_index=shard_index):
             if not isinstance(profile, Mapping):
                 continue
             spans = tuple(

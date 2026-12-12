@@ -7,18 +7,16 @@ fields is reported at the record level as a `region_incoherent` finding, not as 
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from collections.abc import Mapping
 from functools import lru_cache
+
+from ..common.text import NON_ALNUM_RE, strip_marks
 
 from .taxonomy import Kind
 from .verdict import CheckResult, Status, ValueContext
 
 # Below this length a token (`an`, `de`, `van`) matches by accident.
 MIN_TOKEN_LENGTH = 3
-# `[\W_]` rather than `[^0-9a-z]`, which would fold every non-Latin value to the empty string.
-NON_ALNUM_RE = re.compile(r"[\W_]+", re.UNICODE)
 
 # Placeholder checks that a corroboration replaces, since UNCHECKED would otherwise outrank it.
 SUPERSEDED_BY_CORROBORATION = frozenset({"no_value_validator"})
@@ -31,16 +29,12 @@ ADDRESS_COMPONENT_KINDS = (Kind.STREET, Kind.CITY, Kind.ZIPCODE, Kind.BUILDING_N
 @lru_cache(maxsize=200_000)
 def fold(text: str) -> str:
     """Casefolded, accent-stripped, alphanumeric-only form for substring comparison."""
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
-    without_marks = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return NON_ALNUM_RE.sub("", without_marks)
+    return NON_ALNUM_RE.sub("", strip_marks(text))
 
 
 def fold_tokens(text: str) -> tuple[str, ...]:
     """The value's words, folded, keeping only those long enough to match on purpose."""
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
-    without_marks = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return tuple(t for t in NON_ALNUM_RE.split(without_marks) if len(t) >= MIN_TOKEN_LENGTH)
+    return tuple(t for t in NON_ALNUM_RE.split(strip_marks(text)) if len(t) >= MIN_TOKEN_LENGTH)
 
 
 def _local_part(address: str) -> str:

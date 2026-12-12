@@ -120,21 +120,17 @@ def _lookup_check(name: str, check_name: str, text: str, detail: str) -> CheckRe
     return CheckResult(check_name, Status.VALID) if found else CheckResult(check_name, Status.SUSPECT, detail)
 
 
-def _authority_checks(text: str, context: ValueContext) -> list[CheckResult]:
-    """Reference-data lookups for the kinds that have an authority to consult."""
+def _authority_check(text: str, context: ValueContext) -> CheckResult | None:
+    """The reference-data lookup for a kind that has an authority to consult, None when none applies or is available."""
     if context.kind is Kind.PERSON_NAME:
-        result = _name_known_check(text)
-        return [result] if result is not None else []
+        return _name_known_check(text)
     if context.kind is Kind.CITY:
-        result = _lookup_check(gazetteers.CITIES, "city_known", text, "not a place in the world gazetteer")
-        return [result] if result is not None else []
+        return _lookup_check(gazetteers.CITIES, "city_known", text, "not a place in the world gazetteer")
     if context.kind is Kind.OCCUPATION and (context.language or None) in OCCUPATION_LOOKUP_LANGUAGES:
-        result = _lookup_check(gazetteers.OCCUPATIONS, "occupation_known", text, "not an O*NET occupation title")
-        return [result] if result is not None else []
+        return _lookup_check(gazetteers.OCCUPATIONS, "occupation_known", text, "not an O*NET occupation title")
     if context.kind is Kind.STREET:
-        result = _street_type_check(text, context)
-        return [result] if result is not None else []
-    return []
+        return _street_type_check(text, context)
+    return None
 
 
 def _misclassified_as(text: str) -> str | None:
@@ -184,9 +180,9 @@ def check_textlike(value: str, context: ValueContext) -> Sequence[CheckResult]:
     if context.kind in NAME_LIKE_KINDS and context.script:
         checks.append(_script_consistency(text, context))
 
-    authority = _authority_checks(text, context)
-    if authority:
-        checks.extend(authority)
+    authority = _authority_check(text, context)
+    if authority is not None:
+        checks.append(authority)
         return checks
     # A placeholder that a later cross-field corroboration supersedes.
     checks.append(CheckResult("no_value_validator", Status.UNCHECKED, "no authority for this kind"))

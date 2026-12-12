@@ -16,13 +16,14 @@ from types import MappingProxyType
 from ..common.email_forms import OBFUSCATED_AT_TOKENS
 
 from .financial import format_card, format_iban
+from .geo import compose_address
 from .network import format_mac
 from .phones import format_variants as phone_variants
 from .rng import variant_choice
 from .tables import FAMILY_NAME_FIRST_REGIONS
 
 # Indexed modulo by the variant choice: changing this tuple re-spells every synthetic DOB. Only
-# formats `checks.temporal.PARSE_FORMATS` parses on its fast path; anything else costs a millisecond.
+# formats `common.dates.PARSE_DATE_FORMATS` parses on its fast path; anything else costs a millisecond.
 RENDER_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%d-%m-%Y", "%Y/%m/%d", "%d %b %Y")
 
 CARD_STYLES = ("space", "hyphen", "bare")
@@ -173,8 +174,6 @@ def render_all(
         for name, value in values.items()
     }
     if values.get("address"):
-        from .geo import compose_address
-
         components = {
             name: rendered[name]
             for name in ("building_number", "street", "city", "state", "postcode", "country")

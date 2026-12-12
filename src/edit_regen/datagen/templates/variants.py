@@ -24,26 +24,30 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, ClassVar
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 
-from ..synth_profiles.writer import PARQUET_COMPRESSION, PARQUET_DIR, write_manifest
-from .export import (
+from ..synth_profiles.writer import PARQUET_DIR, write_manifest
+from .dataset import (
     MANIFEST_NAME,
-    ROW_GROUP_SIZE,
+    STATS_SUFFIX,
     UNVERSIONED_MANIFEST_VERSION,
-    VALUE_ID_SEMANTICS,
-    _git_commit,
+    ShardTallies,
+    ShardWriter,
     arrow_schema,
     built_version,
+    git_commit,
+    iter_rows,
+    run_shards,
+    shard_paths,
     source_dir,
+    stats_paths,
 )
 from .openpii import SOURCE_OPENPII
 from .order_personas import (
@@ -59,9 +63,10 @@ from .order_personas import (
     revert_types,
     with_order_personas,
 )
+from .privasis_keys import classify_key
 from .render import TemplateRow
-from .types import TEMPLATE_TYPE_SET, TEMPLATE_TYPES_V1, TEMPLATE_VERSION_V2, TEMPLATE_VERSION_V3, classify_key
-from .value_ids import VALUE_ID_FIELD, cluster_names
+from .types import TEMPLATE_TYPE_SET, TEMPLATE_TYPES_V1, TEMPLATE_VERSION_V2, TEMPLATE_VERSION_V3
+from .value_ids import VALUE_ID_FIELD, VALUE_ID_SEMANTICS, cluster_names
 
 MULTIPERSON = "multiperson"
 VARIANTS = (MULTIPERSON,)
@@ -71,8 +76,7 @@ PII_SETS = (OLD_PII, NEW_PII)
 # The v1 types plus the seven that render from a profile field of the v2 training view; ORGANIZATION, which is
 # copied, is not among them.
 NEW_PII_TYPES = (*TEMPLATE_TYPES_V1, *FIELD_BY_PROMOTED_TYPE)
-STATS_SUFFIX = ".stats.json"
-BATCH_ROWS = 2_000
+SHARD_PATTERN = "part-*.parquet"
 MAX_PERSONS_BUCKET = 10
 ORDER_PERSONA_SEMANTICS = (
     "persona = order person k: the k-th distinct value (value_id, name cluster) of a profile field, by first "
@@ -183,8 +187,14 @@ def make_variant(variant: Variant, row: TemplateRow, kept_label: Callable[[Mappi
 
 
 @dataclass
-class VariantStats:
+class VariantStats(ShardTallies):
     """What the manifest needs from one shard; mergeable."""
+
+    KEYS: ClassVar[tuple[str, ...]] = ("shard",)
+    OPTIONAL: ClassVar[frozenset[str]] = frozenset({
+        "rows_by_persons", "rows_by_persons_written", "k_reached_by_group", "rows_with_two_values_by_group",
+        "count_by_type", "kept_label_counts", "spans_with_person_by_type", "reverted_by_type",
+    })
 
     shard: str = ""
     n_rows_in: int = 0
@@ -202,40 +212,30 @@ class VariantStats:
     ambiguous_name_parts: int = 0
     n_possible_leak: int = 0
 
-    COUNTERS = ("rows_by_persons", "rows_by_persons_written", "k_reached_by_group", "rows_with_two_values_by_group",
-                "count_by_type", "kept_label_counts", "spans_with_person_by_type", "reverted_by_type")
-
-    def merge(self, other: VariantStats) -> None:
-        self.n_rows_in += other.n_rows_in
-        self.n_rows += other.n_rows
-        self.ambiguous_name_parts += other.ambiguous_name_parts
-        self.n_possible_leak += other.n_possible_leak
-        for name in self.COUNTERS:
-            getattr(self, name).update(getattr(other, name))
-
-    def as_dict(self) -> dict[str, object]:
-        payload = asdict(self)
-        for name in self.COUNTERS:
-            payload[name] = dict(sorted(getattr(self, name).items()))
-        return payload
-
-    @classmethod
-    def from_dict(cls, payload: Mapping[str, Any]) -> VariantStats:
-        stats = cls(shard=str(payload["shard"]), n_rows_in=int(payload["n_rows_in"]), n_rows=int(payload["n_rows"]),
-                    ambiguous_name_parts=int(payload["ambiguous_name_parts"]),
-                    n_possible_leak=int(payload["n_possible_leak"]))
-        for name in cls.COUNTERS:
-            getattr(stats, name).update({str(k): int(v) for k, v in dict(payload.get(name, {})).items()})
-        return stats
+    def add_row(self, variant: Variant, original: TemplateRow, row: TemplateRow,
+                values_by_group: Mapping[str, int], persons: int) -> bool:
+        """Tally one input row and its variant row; whether the variant keeps it (K reaches its `min_persons`)."""
+        self.n_rows_in += 1
+        self.rows_by_persons[persons_bucket(persons)] += 1
+        if persons >= 2:
+            self.k_reached_by_group.update(group for group, count in values_by_group.items() if count == persons)
+        self.rows_with_two_values_by_group.update(group for group, count in values_by_group.items() if count >= 2)
+        if persons < variant.min_persons:
+            return False
+        self.n_rows += 1
+        self.rows_by_persons_written[persons_bucket(persons)] += 1
+        self.count_by_type.update(str(span["type"]) for span in row.spans)
+        self.kept_label_counts.update(str(kept["label"]) for kept in row.kept_pii)
+        self.spans_with_person_by_type.update(str(span["type"]) for span in row.spans if span["persona"] != NO_PERSON)
+        self.reverted_by_type.update(str(span["type"]) for span in original.spans
+                                     if span["type"] in variant.pii.reverted_types)
+        self.ambiguous_name_parts += cluster_names(row.template, row.spans).ambiguous
+        self.n_possible_leak += int(row.possible_leak)
+        return True
 
 
 def persons_bucket(persons: int) -> str:
     return str(persons) if persons < MAX_PERSONS_BUCKET else f"{MAX_PERSONS_BUCKET}+"
-
-
-def iter_rows(path: Path, columns: Sequence[str] | None = None) -> Iterator[dict[str, Any]]:
-    for batch in pq.ParquetFile(path).iter_batches(batch_size=BATCH_ROWS, columns=columns):
-        yield from batch.to_pylist()
 
 
 @dataclass(frozen=True)
@@ -253,41 +253,16 @@ def build_shard(job: ShardJob) -> VariantStats:
     """Write one variant shard beside its stats file."""
     variant = VARIANT_BY_KEY[(job.variant, job.pii_set)]
     kept_label = kept_label_for(job.source)
-    schema = variant_schema(job.input_version)
     out_path = job.out_dir / PARQUET_DIR / job.in_path.name
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    reverted_types = variant.pii.reverted_types
     stats = VariantStats(shard=job.in_path.name)
-    buffer: list[dict[str, object]] = []
-    with pq.ParquetWriter(out_path, schema, compression=PARQUET_COMPRESSION, use_dictionary=True) as writer:
+    with ShardWriter(out_path, variant_schema(job.input_version)) as writer:
         for payload in iter_rows(job.in_path):
             if job.limit is not None and stats.n_rows_in >= job.limit:
                 break
-            stats.n_rows_in += 1
             original = template_row(job.source, payload)
             row, values_by_group, persons = make_variant(variant, original, kept_label)
-            stats.rows_by_persons[persons_bucket(persons)] += 1
-            if persons >= 2:
-                stats.k_reached_by_group.update(group for group, count in values_by_group.items() if count == persons)
-            stats.rows_with_two_values_by_group.update(group for group, count in values_by_group.items() if count >= 2)
-            if persons < variant.min_persons:
-                continue
-            stats.n_rows += 1
-            stats.rows_by_persons_written[persons_bucket(persons)] += 1
-            stats.count_by_type.update(str(span["type"]) for span in row.spans)
-            stats.kept_label_counts.update(str(kept["label"]) for kept in row.kept_pii)
-            stats.spans_with_person_by_type.update(str(span["type"]) for span in row.spans
-                                                   if span["persona"] != NO_PERSON)
-            stats.reverted_by_type.update(str(span["type"]) for span in original.spans
-                                          if span["type"] in reverted_types)
-            stats.ambiguous_name_parts += cluster_names(row.template, row.spans).ambiguous
-            stats.n_possible_leak += int(row.possible_leak)
-            buffer.append({**row.as_dict(), PERSONS_COLUMN: persons})
-            if len(buffer) >= ROW_GROUP_SIZE:
-                writer.write_table(pa.Table.from_pylist(buffer, schema=schema))
-                buffer.clear()
-        if buffer:
-            writer.write_table(pa.Table.from_pylist(buffer, schema=schema))
+            if stats.add_row(variant, original, row, values_by_group, persons):
+                writer.write({**row.as_dict(), PERSONS_COLUMN: persons})
     write_manifest(out_path.with_suffix(STATS_SUFFIX), stats.as_dict())
     return stats
 
@@ -297,18 +272,14 @@ def build(variant: str, pii_set: str, source: str, in_root: Path, out_root: Path
     """Build every shard of one variant, PII set and source from the template root `in_root`, under
     `out_root/<pii set>`."""
     version = input_version(pii_set, source, in_root)
-    in_dir = source_dir(in_root, source) / PARQUET_DIR
-    paths = sorted(in_dir.glob("part-*.parquet"))
+    paths = shard_paths(source_dir(in_root, source), SHARD_PATTERN)
     if shards:
         paths = [path for path in paths if path.name in set(shards)]
     if not paths:
-        raise FileNotFoundError(f"no input shards under {in_dir}")
+        raise FileNotFoundError(f"no input shards under {source_dir(in_root, source) / PARQUET_DIR}")
     out_dir = source_dir(pii_set_root(out_root, pii_set), source)
     jobs = [ShardJob(variant, pii_set, source, path, out_dir, version, limit_per_shard) for path in paths]
-    if workers <= 1 or len(jobs) == 1:
-        return [build_shard(job) for job in jobs]
-    with mp.get_context("fork").Pool(min(workers, len(jobs))) as pool:
-        return sorted(pool.imap_unordered(build_shard, jobs), key=lambda stats: stats.shard)
+    return run_shards(build_shard, jobs, workers=workers, order=lambda stats: stats.shard)
 
 
 def finalize(variant: str, pii_set: str, source: str, in_root: Path, out_root: Path) -> dict[str, object]:
@@ -318,7 +289,7 @@ def finalize(variant: str, pii_set: str, source: str, in_root: Path, out_root: P
     out_dir = source_dir(pii_set_root(out_root, pii_set), source)
     total = VariantStats()
     shard_stats = [VariantStats.from_dict(json.loads(path.read_text(encoding="utf-8")))
-                   for path in sorted((out_dir / PARQUET_DIR).glob(f"*{STATS_SUFFIX}"))]
+                   for path in stats_paths(out_dir)]
     for stats in shard_stats:
         total.merge(stats)
     totals = total.as_dict()
@@ -340,9 +311,9 @@ def finalize(variant: str, pii_set: str, source: str, in_root: Path, out_root: P
         "regen_train_commit_mirrored": REGEN_TRAIN_COMMIT,
         "n_shards": len(shard_stats),
         **{name: totals[name] for name in ("n_rows_in", "n_rows", "n_possible_leak", "ambiguous_name_parts")},
-        **{name: totals[name] for name in VariantStats.COUNTERS},
+        **{name: totals[name] for name in VariantStats.counter_names()},
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "git_commit": _git_commit(),
+        "git_commit": git_commit(),
     }
     write_manifest(out_dir / MANIFEST_NAME, manifest)
     return manifest
@@ -422,7 +393,7 @@ def check(variant: str, pii_set: str, source: str, in_root: Path, out_root: Path
     out_dir = source_dir(pii_set_root(out_root, pii_set), source)
     in_dir = source_dir(in_root, source) / PARQUET_DIR
     jobs = [ShardJob(variant, pii_set, source, in_dir / path.name, out_dir, version)
-            for path in sorted((out_dir / PARQUET_DIR).glob("part-*.parquet"))]
+            for path in shard_paths(out_dir, SHARD_PATTERN)]
     with mp.get_context("fork").Pool(max(1, min(workers, len(jobs)))) as pool:
         results = list(pool.imap_unordered(check_shard, jobs))
     manifest = json.loads((out_dir / MANIFEST_NAME).read_text(encoding="utf-8"))

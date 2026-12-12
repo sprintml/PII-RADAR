@@ -6,11 +6,14 @@ suffix (`LASTNAME_1`) is stripped before mapping.
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 from collections.abc import Iterator
 
-from .base import BaseAdapter, GOLD, RawDocument, RawSpan, shard_filter
 from ...common.hf_data import hf_parquet_rows_for
+
+from .base import BaseAdapter, GOLD, RawDocument, RawSpan, in_shard
 
 REPO_ID = "TypicaAI/pii-masking-60k_fr"
 COLUMNS = ("unmasked_text", "span_labels", "privacy_mask")
@@ -27,11 +30,8 @@ class TypicaFrAdapter(BaseAdapter):
         self.split = split
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-
         rows = hf_parquet_rows_for(REPO_ID, columns=COLUMNS, split=self.split)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for index, row in in_shard(rows, num_shards=num_shards, shard_index=shard_index):
             text = str(row.get("unmasked_text") or "")
             yield RawDocument(
                 dataset=self.name,
@@ -46,10 +46,7 @@ class TypicaFrAdapter(BaseAdapter):
 
 def _spans_from_triples(raw: object, text: str) -> list[RawSpan]:
     """Turn `[[start, end, label], ...]` into spans, dropping the `O` segments."""
-    triples = raw
-    if isinstance(triples, str):
-        parsed = parse_python_repr_list_of_lists(triples)
-        triples = parsed
+    triples = _parse_list(raw) if isinstance(raw, str) else raw
     if not isinstance(triples, (list, tuple)):
         return []
     spans = []
@@ -71,11 +68,8 @@ def _spans_from_triples(raw: object, text: str) -> list[RawSpan]:
     return spans
 
 
-def parse_python_repr_list_of_lists(raw: str) -> list:
-    """`span_labels` is a list of lists, so the dict-oriented shared parser does not fit."""
-    import ast
-    import json
-
+def _parse_list(raw: str) -> list:
+    """`span_labels` is a list of lists, so the dict-oriented `parsing.parse_python_repr_list` does not fit."""
     for parser in (ast.literal_eval, json.loads):
         try:
             parsed = parser(raw)

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import gzip
 import os
-import re
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -18,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from ..common.hashing import digest64
-from ..common.text import strip_marks
+from ..common.text import NON_ALNUM_RE, strip_marks
 
 REFERENCE_DIR = Path(os.environ.get("PII_QUALITY_REFERENCE_DIR", "/data2/bartekmarek/PII_screp/reference"))
 
@@ -29,13 +28,10 @@ OCCUPATIONS = "occupations"
 
 SET_NAMES = (CITIES, GIVEN_NAMES, FAMILY_NAMES, OCCUPATIONS)
 
-# `[\W_]` rather than `[^0-9a-z]`, which would fold every non-Latin value to the empty string.
-_NON_ALNUM_RE = re.compile(r"[\W_]+", re.UNICODE)
-
 
 def fold(text: str) -> str:
     """Casefolded, accent-stripped, single-spaced form: the key every reference file is stored under."""
-    return " ".join(_NON_ALNUM_RE.sub(" ", strip_marks(text)).split())
+    return " ".join(NON_ALNUM_RE.sub(" ", strip_marks(text)).split())
 
 
 def digest(text: str) -> np.uint64:

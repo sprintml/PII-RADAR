@@ -12,7 +12,8 @@ from typing import IO
 DEFAULT_TEMPLATE_KEYS = ("template_ref", "template")
 
 
-def _open_text(path: Path, mode: str, *, gzipped: bool | None = None) -> IO[str]:
+def open_text(path: Path, mode: str, *, gzipped: bool | None = None) -> IO[str]:
+    """`path` as UTF-8 text, through gzip when `gzipped` (by default: when it ends in `.gz`)."""
     if gzipped if gzipped is not None else path.suffix == ".gz":
         return gzip.open(path, mode + "t", encoding="utf-8")
     return path.open(mode, encoding="utf-8")
@@ -20,7 +21,7 @@ def _open_text(path: Path, mode: str, *, gzipped: bool | None = None) -> IO[str]
 
 def read_jsonl(path: Path) -> Iterator[dict]:
     """One object per real newline, blank lines skipped; `splitlines` would also split on U+2028."""
-    with _open_text(Path(path), "r") as handle:
+    with open_text(Path(path), "r") as handle:
         for line in handle:
             if line.strip():
                 yield json.loads(line)
@@ -34,7 +35,7 @@ def write_jsonl(
     path.parent.mkdir(parents=True, exist_ok=True)
     target = path.with_name(path.name + ".partial") if atomic else path
     count = 0
-    with _open_text(target, "w", gzipped=path.suffix == ".gz") as handle:
+    with open_text(target, "w", gzipped=path.suffix == ".gz") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False, sort_keys=sort_keys) + "\n")
             count += 1

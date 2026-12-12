@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from .profile_values import (
     gt_occurrences,
     load_gt_by_user_id,
     mask_spans_in_filled,
+    overlapping_pii_type,
     record_user_id,
     resolve_gt_source,
     value_spans,
@@ -44,19 +46,6 @@ class RedactionAudit:
     leaked_types: tuple[str, ...]
     fp_masks: int
     masks_verified: bool
-
-
-def overlapping_pii_type(pii_spans: Sequence[tuple[str, int, int]], start: int, end: int) -> str | None:
-    """The PII type whose occurrence overlaps `[start, end)` the most, or None."""
-    best_type: str | None = None
-    best_overlap = 0
-    for pii_type, pii_start, pii_end in pii_spans:
-        if pii_end <= start or pii_start >= end:
-            continue
-        overlap = min(end, pii_end) - max(start, pii_start)
-        if overlap > best_overlap:
-            best_type, best_overlap = pii_type, overlap
-    return best_type
 
 
 def to_redacted_sample(
@@ -122,6 +111,20 @@ def needs_rebuild(scrubbed: Path, out_dir: Path) -> bool:
     return out_path.stat().st_mtime < source_mtime
 
 
+@dataclass
+class _TagCounts:
+    """How often one tag kind (`[REDACTED_*]`, `[UNREDACTED_*]`, `[FP_*]`) occurs, by type and in how many records."""
+
+    pattern: re.Pattern[str]
+    by_type: Counter[str] = field(default_factory=Counter)
+    records: int = 0
+
+    def update(self, text: str) -> None:
+        found = self.pattern.findall(text)
+        self.by_type.update(found)
+        self.records += bool(found)
+
+
 def convert_file(path: Path, out_dir: Path, *, dedup_templates: bool = True) -> dict:
     """Convert one scrubbed JSONL file; returns the per-file summary."""
     path = Path(path)
@@ -130,15 +133,10 @@ def convert_file(path: Path, out_dir: Path, *, dedup_templates: bool = True) -> 
     gt_by_user_id = load_gt_by_user_id(path)
     duplicate_records = 0
     missing_profiles = 0
-    records_with_masks = 0
-    records_with_unredacted = 0
-    records_with_fp = 0
     unverifiable_mask_records = 0
     fp_mask_total = 0
     seen_templates: set[object] = set()
-    mask_counts: Counter[str] = Counter()
-    unredacted_counts: Counter[str] = Counter()
-    fp_counts: Counter[str] = Counter()
+    masks, unredacted, fps = _TagCounts(REDACTED_TOKEN_RE), _TagCounts(UNREDACTED_TOKEN_RE), _TagCounts(FP_TOKEN_RE)
     used_ids: list[str] = []
     out_records: list[dict] = []
 
@@ -155,28 +153,14 @@ def convert_file(path: Path, out_dir: Path, *, dedup_templates: bool = True) -> 
         used_ids.append(user_id)
         masked_sample = record["scrubbed_text"]
         original_text = record.get("text") or ""
-        entry = gt_by_user_id.get(user_id)
-        if entry is None:
+        gt_values = gt_by_user_id.get(user_id)
+        if gt_values is None:
             missing_profiles += 1
-        gt_values = tuple(entry["values"]) if entry else ()
-        redacted_sample, audit = to_redacted_sample(masked_sample, original_text, gt_values)
-        if not audit.masks_verified:
-            unverifiable_mask_records += 1
+        redacted_sample, audit = to_redacted_sample(masked_sample, original_text, gt_values or ())
+        unverifiable_mask_records += not audit.masks_verified
         fp_mask_total += audit.fp_masks
-
-        types_in_record = REDACTED_TOKEN_RE.findall(redacted_sample)
-        mask_counts.update(types_in_record)
-        if types_in_record:
-            records_with_masks += 1
-        unredacted_in_record = UNREDACTED_TOKEN_RE.findall(redacted_sample)
-        unredacted_counts.update(unredacted_in_record)
-        if unredacted_in_record:
-            records_with_unredacted += 1
-        fp_in_record = FP_TOKEN_RE.findall(redacted_sample)
-        fp_counts.update(fp_in_record)
-        if fp_in_record:
-            records_with_fp += 1
-
+        for counts in (masks, unredacted, fps):
+            counts.update(redacted_sample)
         out_records.append(
             {
                 "user_id": user_id,
@@ -200,15 +184,15 @@ def convert_file(path: Path, out_dir: Path, *, dedup_templates: bool = True) -> 
         "records": len(out_records),
         "dup_templates_skipped": duplicate_records,
         "missing_profiles": missing_profiles,
-        "records_with_masks": records_with_masks,
-        "records_with_unredacted": records_with_unredacted,
-        "records_with_fp": records_with_fp,
+        "records_with_masks": masks.records,
+        "records_with_unredacted": unredacted.records,
+        "records_with_fp": fps.records,
         "unverifiable_mask_records": unverifiable_mask_records,
         "fp_masks": fp_mask_total,
         "used_ids": used_ids,
-        "mask_counts": dict(mask_counts.most_common()),
-        "unredacted_counts": dict(unredacted_counts.most_common()),
-        "fp_counts": dict(fp_counts.most_common()),
+        "mask_counts": dict(masks.by_type.most_common()),
+        "unredacted_counts": dict(unredacted.by_type.most_common()),
+        "fp_counts": dict(fps.by_type.most_common()),
     }
 
 
@@ -225,8 +209,6 @@ def convert_all(
 
     Files without one are skipped with a warning; `skip_fresh` rebuilds only missing or stale metadata.
     """
-    import sys
-
     candidates = sorted(p for d in focus_dirs for p in (Path(scrubbed_dir) / d).glob("*.jsonl"))
     paths: list[Path] = []
     for path in candidates:

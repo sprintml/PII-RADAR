@@ -10,7 +10,7 @@ import csv
 from collections.abc import Iterator
 from pathlib import Path
 
-from .base import BaseAdapter, RawDocument, RawSpan, shard_filter
+from .base import BaseAdapter, RawDocument, RawSpan, in_shard
 
 # pii_masker resolved this under `Path.home()`, i.e. bartekmarek's home; pinned to the shared copy so it resolves
 # for any user.
@@ -18,38 +18,6 @@ DEFAULT_MOCKAROO_PATH = Path("/storage4/bartekmarek/projects/mockaroo_data_api/d
 
 # The merge adds `row_id`; everything else is a generated value.
 BOOKKEEPING_COLUMNS = frozenset({"row_id"})
-
-# Mockaroo's own field names, in the order the download schema declares them.
-MOCKAROO_FIELDS = (
-    "first_name",
-    "last_name",
-    "email",
-    "country",
-    "postal_code",
-    "gender",
-    "phone_number",
-    "mobile_phone",
-    "home_phone",
-    "work_phone",
-    "fax_number",
-    "intl_phone",
-    "other_phone",
-    "voip_phone",
-    "preferred_phone_type",
-    "phone_extension",
-    "birthdate",
-    "address",
-    "city",
-    "state",
-    "zipcode",
-    "ssn",
-    "job_title",
-    "company_name",
-    "credit_card_number",
-    "bank_name",
-    "ip_address",
-    "password",
-)
 
 
 class MockarooAdapter(BaseAdapter):
@@ -70,11 +38,7 @@ class MockarooAdapter(BaseAdapter):
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         with self.path.open(encoding="utf-8", newline="") as handle:
-            for index, row in enumerate(csv.DictReader(handle)):
-                if not shard_filter(
-                    index, num_shards=num_shards, shard_index=shard_index
-                ):
-                    continue
+            for index, row in in_shard(csv.DictReader(handle), num_shards=num_shards, shard_index=shard_index):
                 yield self._document(row, index)
 
     def _document(self, row: dict[str, str], index: int) -> RawDocument:

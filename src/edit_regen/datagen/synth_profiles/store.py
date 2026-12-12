@@ -14,16 +14,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import pyarrow.parquet as pq
+
 from ..pii_quality.regions import DEFAULT_REGION_BY_LANGUAGE, FALLBACK_REGIONS
 from .constants import DEFAULT_OUT_ROOT, META_FIELDS, PII_FIELDS
 from .countries import offsets_for
-from .writer import PARQUET_DIR
+from .writer import MANIFEST_FILE, PARQUET_DIR, shard_stem
 
 # Canonical twins the swap path needs: an ISO date and a plain "Given Family" name.
 DEFAULT_EXTRA_COLUMNS = ("name_canonical", "date_of_birth_canonical")
 DEFAULT_COLUMNS = (*META_FIELDS, *PII_FIELDS, *DEFAULT_EXTRA_COLUMNS)
 DEFAULT_SHARD_CACHE_SIZE = 8
-MANIFEST_FILENAME = "manifest.json"
 REGION_FIELD = "region"
 SEX_FIELD = "sex"
 
@@ -53,7 +54,7 @@ class ProfileStore:
         columns: Sequence[str] = DEFAULT_COLUMNS,
         shard_cache_size: int = DEFAULT_SHARD_CACHE_SIZE,
     ) -> None:
-        manifest = json.loads((root / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+        manifest = json.loads((root / MANIFEST_FILE).read_text(encoding="utf-8"))
         self.num_shards = int(manifest["num_shards"])
         self.count_by_region = {
             str(region): int(count) for region, count in manifest["count_by_region"].items()
@@ -120,9 +121,7 @@ class ProfileStore:
         if cached is not None:
             self._shards.move_to_end(shard_index)
             return cached
-        import pyarrow.parquet as pq
-
-        path = self._parquet_dir / f"part-{shard_index:05d}-of-{self.num_shards:05d}.parquet"
+        path = self._parquet_dir / f"{shard_stem(shard_index, self.num_shards)}.parquet"
         table = pq.ParquetFile(path).read(columns=list(self.columns))
         shard = _Shard(
             table=table,

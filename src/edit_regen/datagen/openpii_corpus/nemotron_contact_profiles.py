@@ -32,7 +32,9 @@ from ..synth_profiles.emails import EmailMix
 from .cleaning import clean_value
 from .contact_profiles import (
     IP_FIELD,
+    ProfileSet,
     ProfileTally,
+    contact_profile,
     draw_without_replacement,
     name_derived_email,
 )
@@ -383,78 +385,54 @@ def nemotron_profiles(
     phone_queue = draw_without_replacement(harvest.phones, total, rng)
     ip_queue = draw_without_replacement(ip_pool, total, rng)
     card_queue = faker_cards(total, card_seed)
+    built = ProfileSet(unique_fields=("email",))
 
-    tally = ProfileTally()
-    profiles: list[dict[str, object]] = []
-    used_names: set[str] = set()
-    used_emails: set[str] = set()
+    def add(given: str, family: str, email: str, derived: bool) -> None:
+        index = len(built.profiles)
+        profile_id = _profile_id(index)
+        built.add(contact_profile(
+            profile_id,
+            source=SOURCE,
+            group=group,
+            language=LANGUAGE,
+            script=SCRIPT,
+            given_name=given,
+            last_name=family,
+            sex=sex_for({"profile_id": profile_id, "sex": harvest.sex_by_name.get(f"{given} {family}")}),
+            email=email,
+            phone_number=phone_queue[index],
+            credit_card_number=card_queue[index],
+            ip=ip_queue[index],
+            synthesized=["credit_card_number", IP_FIELD] + (["email"] if derived else []),
+        ))
 
-    def append(given: str, family: str, email: str, derived: bool) -> None:
-        index = len(profiles)
-        full_name = f"{given} {family}"
-        profile_id = f"{SOURCE}_{index:0{PROFILE_ID_DIGITS}d}"
-        synthesized = ["credit_card_number", IP_FIELD] + (["email"] if derived else [])
-        profiles.append(
-            {
-                "profile_id": profile_id,
-                "source": SOURCE,
-                "group": group,
-                "language": LANGUAGE,
-                "script": SCRIPT,
-                "given_name": given,
-                "last_name": family,
-                "name": full_name,
-                "sex": sex_for(
-                    {
-                        "profile_id": profile_id,
-                        "sex": harvest.sex_by_name.get(full_name),
-                    }
-                ),
-                "email": email,
-                "phone_number": phone_queue[index],
-                "credit_card_number": card_queue[index],
-                IP_FIELD: ip_queue[index],
-                "synthesized": sorted(synthesized),
-            }
-        )
-        used_names.add(full_name)
-        used_emails.add(email)
-        tally.count_profile(LANGUAGE, synthesized)
-
-    for position in rng.permutation(len(harvest.matched_pairs)):
-        if len(profiles) >= total:
-            break
-        given, family, email = harvest.matched_pairs[int(position)]
-        tally.candidates_examined += 1
-        if f"{given} {family}" in used_names:
-            tally.reject("duplicate_name")
-        elif email in used_emails:
-            tally.reject("duplicate_email")
+    for given, family, email in built.candidates(harvest.matched_pairs, total, rng):
+        if f"{given} {family}" in built.names:
+            built.tally.reject("duplicate_name")
+        elif built.taken("email", email):
+            built.tally.reject("duplicate_email")
         else:
-            append(given, family, email, derived=False)
+            add(given, family, email, derived=False)
 
     domains = harvest.email_domains
-    for position in rng.permutation(len(harvest.full_names)):
-        if len(profiles) >= total:
-            break
-        given, family = harvest.full_names[int(position)]
-        tally.candidates_examined += 1
-        if f"{given} {family}" in used_names:
-            tally.reject("duplicate_name")
+    for given, family in built.candidates(harvest.full_names, total, rng):
+        if f"{given} {family}" in built.names:
+            built.tally.reject("duplicate_name")
             continue
         domain = domains[int(rng.integers(len(domains)))]
-        profile_id = f"{SOURCE}_{len(profiles):0{PROFILE_ID_DIGITS}d}"
         email = matching_derived_email(
-            profile_id, given, family, domain, used_emails, mix=mix
+            _profile_id(len(built.profiles)), given, family, domain, built.used_by_field["email"], mix=mix
         )
         if email is None:
-            tally.reject("name_without_ascii")
+            built.tally.reject("name_without_ascii")
             continue
-        append(given, family, email, derived=True)
+        add(given, family, email, derived=True)
 
-    if len(profiles) < total:
-        raise RuntimeError(
-            f"only {len(profiles):,} of {total:,} profiles could be built from "
-            f"{len(harvest.matched_pairs):,} matched pairs and {len(harvest.full_names):,} names"
-        )
-    return profiles, tally
+    return built.require(
+        total,
+        f"{len(harvest.matched_pairs):,} matched pairs and {len(harvest.full_names):,} names",
+    )
+
+
+def _profile_id(index: int) -> str:
+    return f"{SOURCE}_{index:0{PROFILE_ID_DIGITS}d}"

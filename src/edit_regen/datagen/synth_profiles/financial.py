@@ -16,13 +16,12 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import stdnum
 from stdnum import iban, luhn
 
 from . import tables
-
-DIGITS = "0123456789"
-UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-ALNUM = DIGITS + UPPER
+from .constants import ALNUM, DIGITS, UPPER
+from .rng import random_string
 
 # `iban.dat` writes each BBAN as a run of `<length>!<type>` groups: `4!n4!n12!c`.
 BBAN_TOKEN_RE = re.compile(r"(\d+)!([nac])")
@@ -106,7 +105,7 @@ def card_brand(number: str) -> str:
 def cvv_for(number: str, rng: np.random.Generator) -> str:
     """Three digits, or four for American Express, which is the only brand that differs."""
     length = AMEX_CVV_LENGTH if card_brand(number) == AMEX_BRAND else CVV_LENGTH
-    return "".join(DIGITS[i] for i in rng.integers(0, 10, size=length))
+    return random_string(rng, DIGITS, length)
 
 
 def card_expiry(reference: date, rng: np.random.Generator) -> str:
@@ -119,8 +118,6 @@ def card_expiry(reference: date, rng: np.random.Generator) -> str:
 @lru_cache(maxsize=1)
 def bban_structures() -> dict[str, str]:
     """Country -> BBAN structure string, read from `stdnum`'s own `iban.dat` so generation and validation agree."""
-    import stdnum
-
     path = Path(stdnum.__file__).parent / "iban.dat"
     structures: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -134,11 +131,10 @@ def bban_structures() -> dict[str, str]:
 
 
 def _random_bban(structure: str, rng: np.random.Generator) -> str:
-    out: list[str] = []
-    for length, token in BBAN_TOKEN_RE.findall(structure):
-        alphabet = ALPHABET_BY_TOKEN[token]
-        out.extend(alphabet[i] for i in rng.integers(0, len(alphabet), size=int(length)))
-    return "".join(out)
+    """One draw per `<length>!<type>` group of the structure, in order."""
+    return "".join(
+        random_string(rng, ALPHABET_BY_TOKEN[token], int(length)) for length, token in BBAN_TOKEN_RE.findall(structure)
+    )
 
 
 def _assemble(country: str, bban: str) -> str:
@@ -156,22 +152,20 @@ def _digit_windows(structure: str) -> tuple[tuple[int, int], ...]:
     return pairs + tuple((index, 1) for index in numeric)
 
 
-@lru_cache(maxsize=1)
-def _repair_window_cache() -> dict[str, tuple[int, int]]:
-    """Country -> the window that fixed its BBAN last time, so the search runs once per country."""
-    return {}
+# Country -> the window that fixed its BBAN last time, so the search runs once per country (per process).
+_REPAIR_WINDOW_BY_COUNTRY: dict[str, tuple[int, int]] = {}
 
 
 def _repair_bban(country: str, structure: str, bban: str) -> str | None:
     """Overwrite one narrow window of `bban` until the whole IBAN validates."""
-    cached = _repair_window_cache().get(country)
+    cached = _REPAIR_WINDOW_BY_COUNTRY.get(country)
     windows = _digit_windows(structure)
     for start, width in ((cached,) if cached else ()) + tuple(w for w in windows if w != cached):
         for value in range(10**width):
             patched = f"{bban[:start]}{value:0{width}d}{bban[start + width:]}"
             candidate = _assemble(country, patched)
             if iban.is_valid(candidate):
-                _repair_window_cache()[country] = (start, width)
+                _REPAIR_WINDOW_BY_COUNTRY[country] = (start, width)
                 return candidate
     return None
 
@@ -194,10 +188,6 @@ def iban_for(country: str, rng: np.random.Generator) -> str | None:
         if repaired is not None:
             return repaired
     return None
-
-
-def iban_countries() -> tuple[str, ...]:
-    return tuple(sorted(bban_structures()))
 
 
 def format_card(number: str, style: str) -> str:

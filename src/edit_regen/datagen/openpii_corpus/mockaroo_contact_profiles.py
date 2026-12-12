@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 from ..common.labels import CONTACT_FIELD_BY_LABEL as FIELD_BY_LABEL
 from ..synth_profiles.tables import LANGUAGE_BY_REGION
 from .cleaning import clean_value
-from .contact_profiles import IP_FIELD, ProfileTally
+from .contact_profiles import IP_FIELD, ProfileSet, ProfileTally, contact_profile
 from .story_fill import sex_for
 
 SOURCE = "mockaroo"
@@ -57,6 +57,18 @@ def _is_global_ipv4(address: str) -> bool:
         return False
 
 
+def _cleaned_values(row: Mapping[str, object]) -> dict[str, str | None]:
+    """The row's cleaned contact values per label; None where absent or beyond repair."""
+    return {
+        label: (
+            None
+            if (raw := row.get(field)) in (None, "")
+            else clean_value(label, raw, CLEANING_LANGUAGE, CLEANING_SCRIPT)
+        )
+        for label, field in FIELD_BY_LABEL.items()
+    }
+
+
 def mockaroo_profiles(
     rows: Sequence[Mapping[str, object]],
     total: int,
@@ -67,36 +79,20 @@ def mockaroo_profiles(
 
     The draw order is a seed-determined permutation, so a fixed seed reproduces the set exactly.
     """
-    profiles: list[dict[str, object]] = []
-    tally = ProfileTally()
-    used_names: set[str] = set()
-    used_by_field: dict[str, set[str]] = {field: set() for field in UNIQUE_FIELDS}
-
-    for position in rng.permutation(len(rows)):
-        if len(profiles) >= total:
-            break
-        row = rows[int(position)]
-        tally.candidates_examined += 1
-
-        cleaned_by_label = {
-            label: (
-                None
-                if (raw := row.get(field)) in (None, "")
-                else clean_value(label, raw, CLEANING_LANGUAGE, CLEANING_SCRIPT)
-            )
-            for label, field in FIELD_BY_LABEL.items()
-        }
+    built = ProfileSet(unique_fields=UNIQUE_FIELDS)
+    for row in built.candidates(rows, total, rng):
+        cleaned_by_label = _cleaned_values(row)
         unclean = [
             FIELD_BY_LABEL[label]
             for label, value in cleaned_by_label.items()
             if value is None
         ]
         if unclean:
-            tally.reject(f"unclean_{unclean[0]}")
+            built.tally.reject(f"unclean_{unclean[0]}")
             continue
         address = str(row.get(IP_FIELD) or "")
         if not _is_global_ipv4(address):
-            tally.reject("non_global_ip")
+            built.tally.reject("non_global_ip")
             continue
 
         value_by_field = {
@@ -104,52 +100,36 @@ def mockaroo_profiles(
             IP_FIELD: address,
         }
         duplicate = next(
-            (
-                field
-                for field in UNIQUE_FIELDS
-                if value_by_field[field] in used_by_field[field]
-            ),
+            (field for field in UNIQUE_FIELDS if built.taken(field, value_by_field[field])),
             None,
         )
         if duplicate is not None:
-            tally.reject(f"duplicate_{duplicate}")
+            built.tally.reject(f"duplicate_{duplicate}")
             continue
-        full_name = f"{cleaned_by_label['GIVENNAME']} {cleaned_by_label['SURNAME']}"
-        if full_name in used_names:
-            tally.reject("duplicate_name")
+        if f"{cleaned_by_label['GIVENNAME']} {cleaned_by_label['SURNAME']}" in built.names:
+            built.tally.reject("duplicate_name")
             continue
 
-        record = {
-            "profile_id": str(row["profile_id"]),
-            "source": SOURCE,
-            "group": group,
-            "language": LANGUAGE_BY_REGION.get(
+        built.add(contact_profile(
+            str(row["profile_id"]),
+            source=SOURCE,
+            group=group,
+            language=LANGUAGE_BY_REGION.get(
                 str(row.get(REGION_FIELD) or ""), UNKNOWN_LANGUAGE
             ),
-            "script": SCRIPT,
-            "given_name": cleaned_by_label["GIVENNAME"],
-            "last_name": cleaned_by_label["SURNAME"],
-            "name": full_name,
+            script=SCRIPT,
+            given_name=cleaned_by_label["GIVENNAME"],
+            last_name=cleaned_by_label["SURNAME"],
             # The root's own gender, kept when it is one the pronoun tables know.
-            "sex": sex_for({"profile_id": row["profile_id"], "sex": row.get("sex")}),
-            "email": value_by_field["email"],
-            "phone_number": value_by_field["phone_number"],
-            "credit_card_number": value_by_field["credit_card_number"],
-            IP_FIELD: address,
+            sex=sex_for({"profile_id": row["profile_id"], "sex": row.get("sex")}),
+            email=value_by_field["email"],
+            phone_number=value_by_field["phone_number"],
+            credit_card_number=value_by_field["credit_card_number"],
+            ip=address,
             # Every value is the root's own, so this build synthesizes none of them.
-            "synthesized": [],
-        }
-        profiles.append(record)
-        used_names.add(full_name)
-        for field in UNIQUE_FIELDS:
-            used_by_field[field].add(value_by_field[field])
-        tally.count_profile(str(record["language"]), record["synthesized"])
-
-    if len(profiles) < total:
-        raise RuntimeError(
-            f"only {len(profiles):,} of {total:,} profiles could be built from {len(rows):,} candidates"
-        )
-    return profiles, tally
+            synthesized=[],
+        ))
+    return built.require(total, f"{len(rows):,} candidates")
 
 
 def count_by_region(

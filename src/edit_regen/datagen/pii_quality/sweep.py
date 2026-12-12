@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from stdnum import iban, luhn
 from stdnum.us import ssn as us_ssn
 
-from ..common.value_patterns import EMAIL_RE
+from ..common.text import overlaps_any
+from ..common.value_patterns import EMAIL_RE, NON_DIGITS_RE
 
 from .adapters.base import RawDocument
 from .taxonomy import Kind
@@ -30,7 +31,7 @@ def _is_real_ipv4(value: str) -> bool:
 
 
 def _is_real_card(value: str) -> bool:
-    digits = re.sub(r"[^0-9]", "", value)
+    digits = NON_DIGITS_RE.sub("", value)
     return 13 <= len(digits) <= 19 and luhn.is_valid(digits)
 
 
@@ -58,10 +59,6 @@ class MissingAnnotation:
         return {"kind": str(self.kind), "value": self.value, "start": self.start, "end": self.end}
 
 
-def _covered(start: int, end: int, regions: Sequence[tuple[int, int]]) -> bool:
-    return any(region_start < end and start < region_end for region_start, region_end in regions)
-
-
 def sweep_unannotated(document: RawDocument, *, located: Sequence[tuple[int, int]] = ()) -> list[MissingAnnotation]:
     """Validated PII in `document.text` that no gold, ignore or `located` span covers."""
     text = document.text
@@ -75,7 +72,7 @@ def sweep_unannotated(document: RawDocument, *, located: Sequence[tuple[int, int
     for kind, pattern, confirm in SWEEP_RULES:
         for match in pattern.finditer(text):
             value = match.group(0)
-            if _covered(match.start(), match.end(), covered) or not confirm(value):
+            if overlaps_any(match.start(), match.end(), covered) or not confirm(value):
                 continue
             findings.append(MissingAnnotation(kind=kind, value=value, start=match.start(), end=match.end()))
     return findings

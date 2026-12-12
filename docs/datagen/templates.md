@@ -1,12 +1,14 @@
 # Template datasets: how to rebuild them
 
 The `<TYPE>`-placeholder template datasets under `/storage4/scronion/dataset_templates*` are built by
-`src/edit_regen/datagen/templates/` (the producer). Training reads them through `src/edit_regen/data/templates/`
-(the consumer, `--templates-root`). The code was migrated from bartekmarek's `pii_masker` (branch `refactor-common`,
-commit 0cecc09): `src/templates` became `datagen/templates`, `scripts/<name>.py` became
-`datagen/commands/<name>.py` and `slurms/<name>.sbatch` became `bash_scripts/datagen/templates/<name>.bash`. Each
-directory's own `README.md` under `/storage4/scronion/` describes its schema, type policy and measured quirks; the
-overview is in `/storage4/scronion/README.md` ("Template datasets: which directory is which").
+`src/edit_regen/datagen/templates/` (the producer: one adapter per source, `export.py` for the sharded build,
+`variants.py`, `multi_person/`, and the libraries behind the check and report commands). Training reads them
+through `src/edit_regen/data/templates/` (the consumer, `--templates-root`). The code was migrated from
+bartekmarek's `pii_masker` (branch `refactor-common`, commit 0cecc09): `src/templates` became `datagen/templates`,
+`scripts/<name>.py` became `datagen/commands/<name>.py` and `slurms/<name>.sbatch` became
+`bash_scripts/datagen/templates/<name>.bash`. Each directory's own `README.md` under `/storage4/scronion/` describes
+its schema, type policy and measured quirks; the overview is in `/storage4/scronion/README.md` ("Template datasets:
+which directory is which").
 
 ## Before running
 
@@ -21,7 +23,7 @@ overview is in `/storage4/scronion/README.md` ("Template datasets: which directo
   both are still read. Point `OUT_ROOT` / `--out-root` somewhere new to reproduce one.
 - Third-party packages beyond regen_train's core dependencies: `typer`, `pandas`, `phonenumbers`, `dateparser` (the
   last three are in the `iclr-eval` extra). `tokenizers` comes with `transformers`.
-- `datagen.templates` imports `datagen.synth_profiles.writer`, `datagen.openpii_corpus.{spans,synth_swap,privasis}`
+- `datagen.templates` imports `datagen.synth_profiles.writer`, `datagen.openpii_corpus.{spans,privacy_mask,privasis}`
   and `datagen.pii_quality.{taxonomy,checks.contact}`, which are migrated beside it.
 - `datagen/benchmarks/` holds only the slice of pii_masker's scrubber benchmark that the templates use:
   `labels.py` and `registry.py` whole, and trimmed copies of `persons.py`, `gold_anchor.py`, `units.py`,
@@ -149,5 +151,5 @@ This one was never pii_masker code. regen_train built it with its own
 - `manifest.json` records the `git rev-parse HEAD` of the directory the build runs in, which is now regen_train's.
 - The Privasis manifest's normalization note still reads `src.common.value_patterns.normalize_text`, as in the
   existing builds. It is a manifest string, not an import, and was left unchanged so that rebuilt manifests match.
-- `datagen/templates/report.py` (per-type counts, cached under `out/templates/`) was used by pii_masker's
-  `notebooks/templates_pii_counts.ipynb`. The notebook was not migrated.
+- pii_masker's `templates/report.py` (per-type counts for its `notebooks/templates_pii_counts.ipynb`) was dropped
+  with the notebook, which was not migrated.

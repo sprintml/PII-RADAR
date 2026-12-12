@@ -12,36 +12,10 @@ BENCHMARKS_DIR = DATA_DIR / "benchmarks"
 PRIVASIS_DIR = DATA_DIR / "privasis"
 SCRUBBED_DIR = DATA_DIR / "scrubbed"
 EVAL_DIR = DATA_DIR / "eval"
-BENCHMARK_EVAL_DIR = EVAL_DIR / "benchmarks"
-BENCHMARK_POPULATIONS_DIR = EVAL_DIR / "benchmark_populations"
-BENCHMARK_CALIBRATION_DIR = EVAL_DIR / "benchmark_calibration"
-EXTRACTION_EVAL_DIR = EVAL_DIR / "extraction"
 TRAINING_METADATA_DIR = DATA_DIR / "training_metadata"
-# Membership-inference sets: benchmark documents as masked template + profile per system (`src/mia_data/`).
-MIA_DATA_DIR = DATA_DIR / "mia"
 CANARIES_DIR = DATA_DIR / "canaries"
+# Where `commands.pii_quality` writes its verdicts, reports and filtered copies.
 QUALITY_ROOT = Path("/data2/bartekmarek/PII_screp")
-# Prefix-continuation extraction outputs rsynced from the cluster, one directory per attacked model.
-ONION_EXTRACTION_DIR = Path("out") / "onion_scrub" / "extraction"
-# The same attack on the models trained on the Mockaroo-filled story corpus, with one extract file per checkpoint epoch.
-MOCKAROO_EXTRACTION_DIR = Path("out") / "mockaroo"
-# The second Mockaroo-corpus training run (CISPA cluster): one checkpoint, member + non-member + scrubbed-document prompts.
-CISPA_MOCKAROO_EXTRACTION_DIR = Path("out") / "cispa" / "mockaroo"
-# The attack on the rewriter-trained models of the mockaroo_world story corpus (plus the ReGen-Text canary corpus),
-# checkpoints 5/10/15/20; every prompt is cut from the model's own training text.
-MOCKAROO_WORLD_EXTRACTION_DIR = Path("out") / "onion_scrub" / "mockaroo_world"
-# The attack on the models trained on Long Stories (Short) (pii_masker's `data/ours/external/nemotron_english.json`),
-# rsynced outside the repo (the directory keeps the corpus's old name): the unscrubbed control plus one model per
-# scrubber, checkpoints 5/10/15/20, bracket-banned decoding.
-LONG_STORIES_EXTRACTION_DIR = Path("/storage4/scronion/data/eval/extraction/nemotron")
-# The same attack on OLMo2 7B, epoch 7 of the `ep5to7` runs copied from JURECA (`out/extraction/jureca_olmo7b_ep7/`).
-# The folder holds links to those files, renamed so `extraction.runs` can parse them: `_ep5to7` becomes `_ep7` on the
-# folders and the `_ref0` tail is dropped from the file names.
-LONG_STORIES_OLMO7B_EP7_EXTRACTION_DIR = Path("out") / "extraction" / "olmo7b_ep7_from_ep5to7_links"
-# Figures and tables the extraction notebook writes (the FNR-vs-kbit scatter).
-EXTRACTION_FIGURES_DIR = Path("out") / "extraction"
-# ReGen (profile-DDIM) evaluation outputs: one `<experiment>` directory of sampled-profile shards per checkpoint.
-REGEN_EVAL_DIR = Path("/storage1/antoni/regen_train/outputs/evaluation")
 # Template datasets (OpenPII / Privasis documents with listed PII types replaced by <TYPE> placeholders).
 TEMPLATES_ROOT = Path("/storage4/scronion/dataset_templates")
 # The v2 deliverables (2026-10-06) are written beside v1, which stays as built and is still read: eight more
@@ -53,15 +27,12 @@ TEMPLATES_V3_ROOT = Path("/storage4/scronion/dataset_templates_v3")
 # v3 templates of the extra span-annotated sources (2026-10-10): Gretel financial documents and Privy protocol traces,
 # in a root of their own so the training roots and every reader of the v3 root stay as they are.
 TEMPLATES_V3_EXTRA_ROOT = Path("/storage4/scronion/dataset_templates_v3_extra")
-# Their training variant, beside the OpenPII / Privasis one (`<root>/<pii set>/<source>`, see variants.py).
-TEMPLATES_MULTIPERSON_EXTRA_ROOT = Path("/storage4/scronion/dataset_templates_multiperson_extra")
 # The training variant (2026-10-07): the rows needing 2+ profiles, with order personas. It holds two PII sets:
 # `<root>/old_pii` (the 19 v1 types, built from v1) and `<root>/new_pii` (those plus the seven v2 training-view types,
-# built from v3) (`src/templates/variants.py`).
+# built from v3) (`templates/variants.py`).
 TEMPLATES_MULTIPERSON_ROOT = Path("/storage4/scronion/dataset_templates_multiperson")
 PROFILES_FULL_ROOT = Path("/storage4/scronion/dataset_full")
 PROFILES_FULL_V2_ROOT = Path("/storage4/scronion/dataset_full_v2")
-PROFILES_TRAINING_V2_ROOT = Path("/storage4/scronion/dataset_training_v2")
 
 OURS_META_BY_GROUP = MappingProxyType(
     {
@@ -69,10 +40,8 @@ OURS_META_BY_GROUP = MappingProxyType(
         "non_english": DATA_DIR / "ours" / "non_en" / "full_meta.json",
     }
 )
-# The two Mockaroo draws of the same generator: the English pool the `mock` stories were built from
-# (nested schema) and the 25k world-wide pool (scripts/build_mockaroo_contact_profiles.py, flat schema).
+# The English Mockaroo pool the `mock` stories were built from (nested schema).
 MOCKAROO_ENGLISH_PROFILES_PATH = PROFILES_DIR / "mockaroo_english.json"
-MOCKAROO_WORLD_PROFILES_PATH = PROFILES_DIR / "mockaroo_world.jsonl"
 RANDOM_SPLIT_DIR_NAME = "random_split"
 
 

@@ -6,10 +6,11 @@ import re
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
+from ...common.countries import alpha2_by_country_name
 from ...common.value_patterns import BUILDINGNUM_RE, ZIPCODE_RE, normalize_text
 
 from .. import gazetteers
-from ..regions import SOURCE_ZIPCODE, alpha2_by_country_name, is_region_inferred
+from ..regions import SOURCE_ZIPCODE, region_failure_status
 from ..registry import register
 from ..taxonomy import Kind
 from ..verdict import CheckResult, Status, ValueContext
@@ -83,11 +84,10 @@ def check_zipcode(value: str, context: ValueContext) -> Sequence[CheckResult]:
     elif pattern.fullmatch(text):
         checks.append(CheckResult("zip_region_format", Status.VALID, evidence={"region": context.region or ""}))
     else:
-        status = Status.SUSPECT if is_region_inferred(context.region_source) else Status.INVALID
         checks.append(
             CheckResult(
                 "zip_region_format",
-                status,
+                region_failure_status(context.region_source),
                 f"not a {context.region} postcode",
                 {"region": context.region or "", "region_source": context.region_source or ""},
             )

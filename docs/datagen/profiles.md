@@ -6,7 +6,7 @@ now lives here:
 
 | package / directory | what it is |
 |---|---|
-| `src/edit_regen/datagen/synth_profiles/` | the generator: resource pack, per-field generators, shard writer, quality filter, Mockaroo enrichment, `generic_id`, training-view export |
+| `src/edit_regen/datagen/synth_profiles/` | the generator: resource pack, per-field generators, shard writer, e-mail contention pass, whole-set checks, quality filter, Mockaroo enrichment, `generic_id`, training-view export |
 | `src/edit_regen/datagen/pii_quality/` | the value grader: every value gets VALID / SUSPECT / INVALID / UNCHECKED (checksums, numbering plans, GeoNames, Luhn, mod-97, PSL, name gazetteers) |
 | `src/edit_regen/datagen/commands/` | the CLI steps below, run from the repo root as `python -m src.edit_regen.datagen.commands.<name>` |
 | `bash_scripts/datagen/profiles/` | slurm wrappers: graded shards (`pii_quality_shards.sbatch`), the v2 view (`build_profiles_v2.sbatch`) |
@@ -17,9 +17,10 @@ how to run the build from this repo.
 
 ## Environment
 
-The commands need packages `pyproject.toml` does not list yet: `typer`, `python-stdnum`, `phonenumbers`, `tldextract`,
-`dateparser`, `python-dotenv`, `openpyxl` (PESEL / SCB name registers) and `names-dataset` (only for
-`fetch_pii_reference_data --what names` and `build_synth_profile_resources`). Everything is CPU only.
+The commands need the `datagen` extra of `pyproject.toml` (`uv sync --extra datagen`): `typer`, `python-stdnum`,
+`phonenumbers` (pinned to the version the pool was built with), `tldextract`, `dateparser`, `python-dotenv`, `openpyxl`
+(PESEL / SCB name registers) and `names-dataset` (only for `fetch_pii_reference_data --what names` and
+`build_synth_profile_resources`). Everything is CPU only.
 
 `python -m src.edit_regen.datagen.commands.pii_quality validate` stamps the versions of `python-stdnum`, `phonenumbers`,
 `tldextract` and `dateparser` into its output: a verdict is reproducible only with the same versions.

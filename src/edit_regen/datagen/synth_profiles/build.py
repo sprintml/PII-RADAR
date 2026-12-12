@@ -1,4 +1,4 @@
-"""Driving the build: shard planning, one shard's work, and the manifest.
+"""Driving the build: shard planning, one shard's work, the worker pool over shards, and the manifest.
 
 A shard owns a slice of the global index and needs no state from any other shard: a global index
 resolves to `(country, position)` through the frozen allocation table alone.
@@ -7,7 +7,8 @@ resolves to `(country, position)` through the frozen allocation table alone.
 from __future__ import annotations
 
 import bisect
-from collections.abc import Iterable, Iterator, Mapping
+import multiprocessing as mp
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from .countries import CountryPlan, allocate, build_country_plans, offsets_for
 from .record import BuildConfig, Profile, build_profile
 from .render import VARIANT_FIELDS, canonical_field, render_all
 from .resources import Resources
-from .selfcheck import enforce
+from .selfcheck import CheckOutcome, enforce
 from .writer import ShardStats, ShardWriter
 
 
@@ -98,35 +99,20 @@ def _row_for(
     return row
 
 
-def iter_shard_profiles(
-    allocation: Allocation,
-    resources: Resources,
-    config: BuildConfig,
-    *,
-    indices: Iterable[int],
-    self_check: bool,
-) -> Iterator[tuple[Profile, Mapping[str, object] | None, tuple[str, ...], int, dict[str, int]]]:
-    """Every record of one shard; the second element is the rendering the gate graded, or None when ungated."""
-    for index in indices:
-        plan, position = allocation.locate(index)
+def _checked_profile(
+    index: int, allocation: Allocation, resources: Resources, config: BuildConfig, *, self_check: bool
+) -> tuple[Profile, CheckOutcome | None]:
+    """The record at a global index and, when gated, the gate's outcome, which holds the rendering it graded."""
+    plan, position = allocation.locate(index)
 
-        def factory(
-            attempt: int,
-            _plan: CountryPlan = plan,
-            _position: int = position,
-            _index: int = index,
-        ) -> Profile:
-            # Attempt 0 is the unretried record; later attempts draw fresh values, and the profile id never changes.
-            return build_profile(_index, _position, _plan, resources, config, attempt=attempt)
+    def factory(attempt: int) -> Profile:
+        # Attempt 0 is the unretried record; later attempts draw fresh values, and the profile id never changes.
+        return build_profile(index, position, plan, resources, config, attempt=attempt)
 
-        if not self_check:
-            yield factory(0), None, (), 1, {}
-            continue
-        # Must match the seed `_row_for` renders with, or the gate grades a spelling the writer never emits.
-        profile, outcome = enforce(
-            factory, reference_date=config.reference_date, seed=config.seed
-        )
-        yield profile, outcome.rendered, outcome.nulled_fields, outcome.attempts, outcome.status_counts
+    if not self_check:
+        return factory(0), None
+    # Must match the seed `_row_for` renders with, or the gate grades a spelling the writer never emits.
+    return enforce(factory, reference_date=config.reference_date, seed=config.seed)
 
 
 def build_shard(
@@ -140,21 +126,20 @@ def build_shard(
     self_check: bool = True,
 ) -> ShardStats:
     """Generate, validate and write one shard."""
-    indices = shard_indices(allocation.total, num_shards, shard_index)
     writer = ShardWriter(out_dir, shard_index, num_shards=num_shards)
     stats = ShardStats(shard_index=shard_index)
 
-    for profile, rendered, nulled, attempts, status_counts in iter_shard_profiles(
-        allocation, resources, config, indices=indices, self_check=self_check
-    ):
-        writer.add(_row_for(profile, config.seed, rendered))
+    for index in shard_indices(allocation.total, num_shards, shard_index):
+        profile, outcome = _checked_profile(index, allocation, resources, config, self_check=self_check)
+        writer.add(_row_for(profile, config.seed, outcome.rendered if outcome is not None else None))
         stats.n_records += 1
-        stats.n_by_region[profile.region] = stats.n_by_region.get(profile.region, 0) + 1
-        if attempts > 1:
+        if outcome is None:
+            continue
+        if outcome.attempts > 1:
             stats.n_rebuilt += 1
-        for name in nulled:
+        for name in outcome.nulled_fields:
             stats.n_nulled_fields[name] = stats.n_nulled_fields.get(name, 0) + 1
-        for status, count in status_counts.items():
+        for status, count in outcome.status_counts.items():
             stats.status_counts[status] = stats.status_counts.get(status, 0) + count
 
     writer.close()
@@ -201,15 +186,55 @@ def manifest_for(
     }
 
 
-def stratified_sample_indices(allocation: Allocation, per_region: int) -> list[int]:
-    """Global indices for a per-country sample: every country contributes `per_region` records or all it has."""
-    indices: list[int] = []
-    for region in sorted(allocation.offset_by_region):
-        start, count = allocation.offset_by_region[region]
-        take = min(per_region, count)
-        if not take:
-            # A small requested total can round a country's share to zero.
-            continue
-        step = max(1, count // take)
-        indices.extend(start + offset * step for offset in range(take))
-    return sorted(indices)
+
+# Set once in each worker, so the pack and the allocation are built per process rather than pickled.
+_STATE: dict[str, object] = {}
+
+
+def _init_worker(
+    pack_dir: Path, config: BuildConfig, regions: tuple[str, ...] | None, tier_shares: bool
+) -> None:
+    resources = Resources(pack_dir)
+    _STATE["resources"] = resources
+    _STATE["allocation"] = plan_allocation(resources, config.n_records, regions=regions, tier_shares=tier_shares)
+    _STATE["config"] = config
+
+
+def _build_one(args: tuple[Path, int, int, bool]) -> ShardStats:
+    out_dir, shard_index, num_shards, self_check = args
+    return build_shard(
+        out_dir,
+        shard_index,
+        num_shards=num_shards,
+        allocation=_STATE["allocation"],  # type: ignore[arg-type]
+        resources=_STATE["resources"],  # type: ignore[arg-type]
+        config=_STATE["config"],  # type: ignore[arg-type]
+        self_check=self_check,
+    )
+
+
+def build_shards(
+    out_dir: Path,
+    shards: Sequence[int],
+    *,
+    num_shards: int,
+    pack_dir: Path,
+    config: BuildConfig,
+    regions: tuple[str, ...] | None,
+    tier_shares: bool,
+    self_check: bool,
+    workers: int,
+) -> ShardStats:
+    """Build `shards` of a `num_shards` build, in-process for one worker, and return their merged stats."""
+    jobs = [(out_dir, index, num_shards, self_check) for index in shards]
+    init_args = (pack_dir, config, regions, tier_shares)
+    total = ShardStats(shard_index=-1)
+    if workers <= 1:
+        _init_worker(*init_args)
+        for job in jobs:
+            total.merge(_build_one(job))
+    else:
+        with mp.Pool(workers, initializer=_init_worker, initargs=init_args) as pool:
+            for stats in pool.imap_unordered(_build_one, jobs):
+                total.merge(stats)
+    return total

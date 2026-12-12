@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from .base import BaseAdapter, RawDocument, shard_filter, spans_from_records
 from ...common.hf_data import hf_parquet_rows_for
+
+from .base import BaseAdapter, RawDocument, in_shard, spans_from_records
+from .parsing import parse_python_repr_list
 
 REPO_ID = "nvidia/Nemotron-PII"
 COLUMNS = ("uid", "locale", "text", "spans", "domain", "document_type", "document_format")
@@ -18,15 +20,10 @@ class NemotronPIIAdapter(BaseAdapter):
 
     def __init__(self, *, split: str | None = None) -> None:
         self.split = split
-        self.dropped_spans = 0
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        from .parsing import parse_python_repr_list
-
         rows = hf_parquet_rows_for(REPO_ID, columns=COLUMNS, split=self.split)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for index, row in in_shard(rows, num_shards=num_shards, shard_index=shard_index):
             yield RawDocument(
                 dataset=self.name,
                 record_id=str(row.get("uid", index)),

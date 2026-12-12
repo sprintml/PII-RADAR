@@ -1,7 +1,7 @@
 """Schema, field ordering and provenance vocabulary for the synthetic profile set.
 
-The field list and its kind map are derived from `pii_quality.datasets` / `pii_quality.taxonomy`, so
-the Parquet schema, the JSONL writer and the self-check iterate the same tuple the validator grades.
+The field list is `pii_quality.datasets`' own (and `pii_quality.taxonomy` grades each field), so the
+Parquet schema, the JSONL writer and the self-check iterate the same tuple the validator grades.
 """
 
 from __future__ import annotations
@@ -10,19 +10,22 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ..pii_quality.datasets import SYNTH_PROFILE_FIELDS
-from ..pii_quality.taxonomy import KIND_BY_SYNTH_PROFILE_LABEL
 
 DATASET_ID = "synth_profiles"
 
 DEFAULT_OUT_ROOT = Path("/data2/bartekmarek/PII_screp/synth_profiles")
 DEFAULT_PACK_DIR = DEFAULT_OUT_ROOT / "pack"
 
+# The character classes identifiers, IBANs and card codes are spelled in.
+DIGITS = "0123456789"
+UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ALNUM = DIGITS + UPPER
+
 # Bookkeeping columns; they locate a record and are never validated as PII.
 META_FIELDS = ("profile_id", "region", "language", "script", "locale", "tier")
 
-# PII columns in schema order and the `Kind` each is graded as; `_canonical` twins exist for `render.VARIANT_FIELDS`.
+# PII columns in schema order; `_canonical` twins exist for `render.VARIANT_FIELDS`.
 PII_FIELDS = SYNTH_PROFILE_FIELDS
-KIND_BY_FIELD = MappingProxyType({name: KIND_BY_SYNTH_PROFILE_LABEL[name].name for name in PII_FIELDS})
 
 # Fields whose value must be distinct across the whole set; each is an injective decode of a permuted index.
 UNIQUE_FIELDS = (
@@ -73,3 +76,7 @@ DEFAULT_NUM_SHARDS = 512
 # Ages are adult-only.
 MIN_AGE = 18
 MAX_AGE = 90
+# The Privasis-Zero sex distribution (~60 / 39 / 1), used wherever a sex or a grammatical gender is drawn, so the
+# sets built from sources with no usable gender stay comparable with the Privasis ones.
+SEX_VALUES = ("female", "male", "non-binary")
+SEX_WEIGHTS = (0.60, 0.39, 0.01)

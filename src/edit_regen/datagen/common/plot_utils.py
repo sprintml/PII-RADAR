@@ -1,5 +1,6 @@
 # Plotting code adapted from
 #  https://github.com/michaelaerni/iclr23-InductiveBiasesHarmlessInterpolation/blob/main/src/plot_util.py
+"""Paper figure style (`setup_matplotlib`), heatmap sizing and the scrubbers' display names."""
 
 import math
 from collections.abc import Mapping
@@ -7,16 +8,10 @@ from types import MappingProxyType
 
 import matplotlib
 import matplotlib.colors
-import matplotlib.container
-import matplotlib.patches
 import matplotlib.pyplot
-import numpy
-import pandas
-import seaborn
 
 TEX_PT_PER_IN = 72.27
 DEFAULT_PPI = 300.0  # points per PIXEL! (display in e.g., jupyter)
-PT_PER_BP = 803.0 / 800.0  # big point to point
 
 GOLDEN_RATIO = 0.5 * (1.0 + math.sqrt(5))
 SILVER_RATIO = 1.0 + math.sqrt(2)
@@ -25,13 +20,9 @@ SILVER_RATIO = 1.0 + math.sqrt(2)
 _FONT_SIZE_MAIN_PT = 9.0
 _FONT_SIZE_SMALL_PT = 8.0
 _FONT_SIZE_FOOTNOTE_PT = 7.0
-_FONT_SIZE_LARGE_PT = 10.95
 
 FIGURE_WIDTH_ONECOL_PT = 230.0
 FIGURE_WIDTH_TWOCOL_PT = 480.0
-FIGURE_WIDTH_REDUCED_PT = 166.0  # three figures spanning full width
-# The text width of the ICLR template (5.5 in), for figures that span the whole page.
-FIGURE_WIDTH_ICLR_PT = 397.48
 FIGURE_SIZE_ONECOL_IN = (
     FIGURE_WIDTH_ONECOL_PT / TEX_PT_PER_IN,
     (FIGURE_WIDTH_ONECOL_PT / TEX_PT_PER_IN) / GOLDEN_RATIO,
@@ -40,17 +31,8 @@ FIGURE_SIZE_TWOCOL_IN = (
     FIGURE_WIDTH_TWOCOL_PT / TEX_PT_PER_IN,
     (FIGURE_WIDTH_TWOCOL_PT / TEX_PT_PER_IN) / SILVER_RATIO,
 )
-FIGURE_WIDTH_ICLR_IN = FIGURE_WIDTH_ICLR_PT / TEX_PT_PER_IN
 
 LINE_WIDTH_PT = 1.25
-
-# The unscrubbed / reference series. No color in `COLORS_LIST` is red.
-BASELINE_COLOR = "#CE123E"
-
-# The outcome of a replaced span, as in the regen_train paper figure: a placeholder holds no value, so it is gray;
-# an invalid value is a failure, so it is red (a darker red than `BASELINE_COLOR`, which never shares its figure).
-PLACEHOLDER_COLOR = "#BDBDBD"
-INVALID_COLOR = "#C62828"
 
 # Qualitative hues, successive entries far apart. Okabe–Ito and Tol mixed in; no reds.
 COLORS_LIST = (
@@ -80,22 +62,8 @@ DEFAULT_COLORMAP = matplotlib.colors.ListedColormap(
     colors=COLORS_LIST, name="cvd_friendly"
 )
 
-# COLOR_BLUE, COLOR_ORANGE, COLOR_GREEN, COLOR_PURPLE = COLORS_LIST[:4]
-# COLOR_GREY = COLORS_LIST[-1]
-
-
-# Accent color for single-hue EDA bar / box plots.
-ACCENT_COLOR = "#31688e"
-
-# Heatmap colormaps: EDA count/share, 0-1 rates (higher is better, or reversed), unbounded counts.
-EDA_HEATMAP_CMAP = "mako_r"
-RATE_CMAP = "RdYlGn"
-RATE_CMAP_REVERSED = "RdYlGn_r"
+# Colormap for count heatmaps.
 COUNT_CMAP = "Blues"
-
-PRIVASIS_CONFIG_PALETTE: Mapping[str, str] = MappingProxyType(
-    {"corpus": "#4477aa", "vanilla": "#ee7733", "hard": "#cc3311"}
-)
 
 # Scrubbers shown in the evaluation notebooks, in table order, with their display names. A scrubber absent here
 # (presidio at t=0, ...) is dropped from the tables; `presidio_t07` is the presidio configuration we report.
@@ -135,84 +103,9 @@ FANCY_NAMES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-# One stable hue per scrubber tag, so a system keeps its color across figures. Drawn from `COLORS_LIST` minus the
-# pale entries (#FFD166, #06EFB1, #F0E442) that a thin line on a white panel does not carry; families share a hue
-# (Privasis orange/brown, Anonymizer pink to indigo by size, OpenPipe cyan for both instruction modes) and `gold` --
-# the benchmarks' own values -- keeps the baseline red. A figure over tags missing here falls back to its own cycle.
-COLOR_BY_SCRUBBER: Mapping[str, str] = MappingProxyType(
-    {
-        "presidio": "#56B4E9",
-        "presidio_t07": "#56B4E9",
-        "piiranha": "#44AA99",
-        "privacy_filter": "#999933",
-        "pplx": "#666666",
-        "openpipe": "#139FCD",
-        "openpipe_regen": "#139FCD",
-        "privasis_cleaner": "#009E73",
-        "privasis_cleaner_4b": "#A6761D",
-        "privasis_cleaner_replace": "#E69F00",
-        "privasis_cleaner_4b_replace": "#A6761D",
-        "anonymizer_0_6b": "#CC79A7",
-        "anonymizer_1_7b": "#8338EC",
-        "anonymizer_4b": "#332288",
-        "regen_lora_2x": "#AA4499",
-        "regen_final": "#882255",
-        "regen_new_better": "#D81B60",
-        "regen_multiperson": "#6A994E",
-        "regen_qwen3_4b_full": "#9B5DE5",
-        "regen_qwen3_4b_full_int8": "#7B2CBF",
-        "regen_qwen3_4b_full_nf4": "#C77DFF",
-        "gemma4_e4b": "#0072B2",
-        "gemma4_e4b_replace": "#0072B2",
-        "qwen38_27b": "#2D6A4F",
-        "qwen38_27b_replace": "#2D6A4F",
-        "gold": BASELINE_COLOR,
-    }
-)
-
-
-# Benchmark rows keyed by the `(dataset, data_type)` pair the eval frames carry; variants stay in the label so
-# the LaTeX tables can drop the separate `data_type` column.
-FANCY_DATASET_NAMES: Mapping[tuple[str, str], str] = MappingProxyType(
-    {
-        ("nemotron", "test"): "Nemotron-PII",
-        ("privasis_zero", "hard"): "Privasis-Zero (hard)",
-        ("privasis_zero", "vanilla"): "Privasis-Zero (vanilla)",
-        ("pii_masking_300k", "validation"): "pii-masking-300k",
-        ("spy", "legal"): "SPY (legal)",
-        ("spy", "medical"): "SPY (medical)",
-        ("redact", "full"): "REDACT",
-        ("finer", "test"): "FiNER-139",
-    }
-)
-
-# Dotted gray reference lines and the dashed black chance diagonal in ROC plots.
-REFERENCE_LINE_STYLE: Mapping[str, object] = MappingProxyType(
-    {"color": "gray", "lw": 1.0, "ls": ":"}
-)
-CHANCE_LINE_STYLE: Mapping[str, object] = MappingProxyType(
-    {"color": "black", "lw": 1.0, "ls": "--"}
-)
-
 # Row-scaled heatmap sizing on top of the two-column paper width.
 HEATMAP_ROW_HEIGHT_IN = 0.3
 HEATMAP_HEIGHT_PADDING_IN = 0.6
-
-# Interactive-notebook (EDA) figure sizes, deliberately larger than the paper sizes above.
-EDA_BARH_WIDTH_IN = 8.0
-EDA_BARH_ROW_HEIGHT_IN = 0.35
-EDA_BARH_ROW_HEIGHT_COMPACT_IN = 0.28
-EDA_BARH_HEIGHT_PADDING_IN = 1.0
-
-# Small-print sizes inside crowded EDA figures.
-EDA_ANNOT_FONT_PT = 7.0
-EDA_TICK_LABEL_PT = 8.0
-EDA_BOX_LINEWIDTH_PT = 0.8
-
-
-def setup_seaborn() -> None:
-    """Whitegrid seaborn theme for interactive EDA notebooks; alternative to `setup_matplotlib`."""
-    seaborn.set_theme(style="whitegrid", context="notebook")
 
 
 def heatmap_figsize(n_rows: int) -> tuple[float, float]:
@@ -221,54 +114,6 @@ def heatmap_figsize(n_rows: int) -> tuple[float, float]:
     return width, max(
         base_height, HEATMAP_ROW_HEIGHT_IN * n_rows + HEATMAP_HEIGHT_PADDING_IN
     )
-
-
-def barh_figsize(
-    n_rows: int, *, row_height: float = EDA_BARH_ROW_HEIGHT_IN
-) -> tuple[float, float]:
-    """EDA horizontal-bar figure size, height scaled to the number of bars."""
-    return EDA_BARH_WIDTH_IN, row_height * n_rows + EDA_BARH_HEIGHT_PADDING_IN
-
-
-def annotated_heatmap(
-    data: pandas.DataFrame,
-    *,
-    title: str,
-    cbar_label: str,
-    fmt: str = ".2f",
-    cmap: str = RATE_CMAP,
-    vmin: float | None = 0.0,
-    vmax: float | None = 1.0,
-    xlabel: str = "",
-    ylabel: str = "",
-    mask_upper_triangle: bool = False,
-    annot: pandas.DataFrame | None = None,
-) -> None:
-    """Annotated heatmap at `heatmap_figsize`, rendered immediately (for notebook use).
-
-    `annot` replaces the numeric annotations with preformatted strings of the same shape (a value plus a marker).
-    """
-    mask = (
-        numpy.triu(numpy.ones(data.shape, dtype=bool), k=0)
-        if mask_upper_triangle
-        else None
-    )
-    _fig, ax = matplotlib.pyplot.subplots(figsize=heatmap_figsize(len(data)))
-    seaborn.heatmap(
-        data,
-        annot=True if annot is None else annot.to_numpy(),
-        fmt=fmt if annot is None else "",
-        cmap=cmap,
-        vmin=vmin,
-        vmax=vmax,
-        mask=mask,
-        ax=ax,
-        cbar_kws={"label": cbar_label},
-    )
-    ax.set_title(title)
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
-    matplotlib.pyplot.show()
 
 
 def setup_matplotlib():

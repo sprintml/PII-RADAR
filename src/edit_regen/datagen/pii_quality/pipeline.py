@@ -9,7 +9,7 @@ from datetime import date
 from .adapters.base import RawDocument, RawSpan
 from .annotations import check_span_text_match, check_overlaps, check_whitespace_edges, locate
 from .coherence import region_conflict
-from .regions import resolve_region
+from .regions import RegionResolution, resolve_region
 from .registry import validate_value
 from .sweep import sweep_unannotated
 from .taxonomy import Kind, kind_for
@@ -98,18 +98,8 @@ def _sibling_values(document: RawDocument, kinds_by_index: Sequence[Kind]) -> di
     return {kind: tuple(values) for kind, values in grouped.items()}
 
 
-def validate_document(
-    document: RawDocument,
-    *,
-    taxonomy_key: str,
-    reference_date: date = DEFAULT_REFERENCE_DATE,
-    warned_labels: set[str] | None = None,
-    run_sweep: bool = True,
-) -> tuple[list[SpanVerdict], list[DocumentFinding]]:
-    """Judge every span on one document and collect its document-level findings."""
-    kinds = [kind_for(taxonomy_key, span.label, warned=warned_labels) for span in document.spans]
-    siblings = _sibling_values(document, kinds)
-    resolution = resolve_region(
+def _resolve_region(document: RawDocument, siblings: dict[Kind, tuple[str, ...]]) -> RegionResolution:
+    return resolve_region(
         region=document.region,
         locale=document.locale,
         language=document.language,
@@ -118,69 +108,40 @@ def validate_document(
         iban_values=siblings.get(Kind.IBAN, ()) + siblings.get(Kind.ACCOUNT_NUMBER, ()),
         zipcode_values=siblings.get(Kind.ZIPCODE, ()),
     )
-    region = resolution.region
 
-    verdicts: list[SpanVerdict] = []
+
+def _annotation_checks(
+    text: str | None, span: RawSpan, kind: Kind, located_offsets: list[tuple[int, int]]
+) -> tuple[list[CheckResult], int | None, int | None]:
+    """The checks on one span's annotation, and the offsets later stages should use.
+
+    Offset-less datasets get the value located in the text, so later stages have real spans to use; the hit is
+    appended to `located_offsets`, which later values of the record may not reuse.
+    """
+    checks = [check_whitespace_edges(span)]
+    start, end = span.start, span.end
+    if text is not None:
+        if span.has_offsets:
+            checks.append(check_span_text_match(text, span))
+        else:
+            hits, result = locate(text, span.value, kind, located_offsets)
+            checks.append(result)
+            if hits:
+                start, end = hits[0]
+                located_offsets.append(hits[0])
+    return checks, start, end
+
+
+def _document_findings(
+    document: RawDocument,
+    resolution: RegionResolution,
+    resolved_spans: Sequence[RawSpan],
+    located_offsets: Sequence[tuple[int, int]],
+    run_sweep: bool,
+) -> list[DocumentFinding]:
+    """Region incoherence, overlapping annotations and (with `run_sweep`) unannotated PII, in that order."""
     findings: list[DocumentFinding] = []
-    located_offsets: list[tuple[int, int]] = []
-    resolved_spans: list[RawSpan] = []
-
-    for index, (span, kind) in enumerate(zip(document.spans, kinds)):
-        annotation_checks = [check_whitespace_edges(span)]
-        start, end = span.start, span.end
-        if document.text is not None:
-            if span.has_offsets:
-                annotation_checks.append(check_span_text_match(document.text, span))
-            else:
-                # Offset-less datasets: locate the value so later stages have real spans to use.
-                hits, result = locate(document.text, span.value, kind, located_offsets)
-                annotation_checks.append(result)
-                if hits:
-                    start, end = hits[0]
-                    located_offsets.append(hits[0])
-        resolved_spans.append(
-            RawSpan(
-                label=span.label,
-                value=span.value,
-                start=start,
-                end=end,
-                annotation_set=span.annotation_set,
-            )
-        )
-        context = ValueContext(
-            dataset=document.dataset,
-            label=span.label,
-            kind=kind,
-            reference_date=reference_date,
-            language=document.language,
-            script=document.script,
-            region=region,
-            region_source=resolution.source,
-            locale=document.locale,
-            document_text=document.text,
-            span=(start, end) if start is not None and end is not None else None,
-            sibling_values=siblings,
-        )
-        verdicts.append(
-            SpanVerdict(
-                dataset=document.dataset,
-                record_id=document.record_id,
-                span_index=index,
-                label=span.label,
-                kind=kind,
-                value=span.value,
-                annotation_set=span.annotation_set,
-                start=start,
-                end=end,
-                language=document.language,
-                region=region,
-                value_verdict=validate_value(span.value, context),
-                annotation_checks=tuple(annotation_checks),
-                region_source=resolution.source,
-            )
-        )
-
-    conflict = region_conflict(region, resolution.signals)
+    conflict = region_conflict(resolution.region, resolution.signals)
     if conflict is not None:
         name, evidence = conflict
         findings.append(
@@ -208,7 +169,63 @@ def validate_document(
                     missing.as_dict(),
                 )
             )
-    return verdicts, findings
+    return findings
+
+
+def validate_document(
+    document: RawDocument,
+    *,
+    taxonomy_key: str,
+    reference_date: date = DEFAULT_REFERENCE_DATE,
+    warned_labels: set[str] | None = None,
+    run_sweep: bool = True,
+) -> tuple[list[SpanVerdict], list[DocumentFinding]]:
+    """Judge every span on one document and collect its document-level findings."""
+    kinds = [kind_for(taxonomy_key, span.label, warned=warned_labels) for span in document.spans]
+    siblings = _sibling_values(document, kinds)
+    resolution = _resolve_region(document, siblings)
+
+    verdicts: list[SpanVerdict] = []
+    located_offsets: list[tuple[int, int]] = []
+    resolved_spans: list[RawSpan] = []
+    for index, (span, kind) in enumerate(zip(document.spans, kinds)):
+        annotation_checks, start, end = _annotation_checks(document.text, span, kind, located_offsets)
+        resolved_spans.append(
+            RawSpan(label=span.label, value=span.value, start=start, end=end, annotation_set=span.annotation_set)
+        )
+        context = ValueContext(
+            dataset=document.dataset,
+            label=span.label,
+            kind=kind,
+            reference_date=reference_date,
+            language=document.language,
+            script=document.script,
+            region=resolution.region,
+            region_source=resolution.source,
+            locale=document.locale,
+            document_text=document.text,
+            span=(start, end) if start is not None and end is not None else None,
+            sibling_values=siblings,
+        )
+        verdicts.append(
+            SpanVerdict(
+                dataset=document.dataset,
+                record_id=document.record_id,
+                span_index=index,
+                label=span.label,
+                kind=kind,
+                value=span.value,
+                annotation_set=span.annotation_set,
+                start=start,
+                end=end,
+                language=document.language,
+                region=resolution.region,
+                value_verdict=validate_value(span.value, context),
+                annotation_checks=tuple(annotation_checks),
+                region_source=resolution.source,
+            )
+        )
+    return verdicts, _document_findings(document, resolution, resolved_spans, located_offsets, run_sweep)
 
 
 def iter_validated(

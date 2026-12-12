@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
 
-from ..benchmarks.persons import (
+from ...benchmarks.persons import (
     ADDRESS_KIND,
     AGE_KIND,
     CITY_KIND,
@@ -39,9 +39,10 @@ from ..benchmarks.persons import (
     name_mentions,
     other_field_key,
 )
-from .openpii import SOURCE_OPENPII
-from .privasis import SOURCE_PRIVASIS, SUBJECT_PERSONA
-from .types import (
+from ..openpii import SOURCE_OPENPII
+from ..privasis import SOURCE_PRIVASIS
+from ..privasis_candidates import SUBJECT_PERSONA
+from ..types import (
     ADDRESS,
     ADDRESS_CITY,
     ADDRESS_COUNTRY,

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from .base import BaseAdapter, GOLD, RawDocument, RawSpan, shard_filter
 from ...common.hf_data import hf_parquet_rows_for
+
+from .base import BaseAdapter, GOLD, RawDocument, RawSpan, in_shard
+from .parsing import parse_python_repr_list
 
 REPO_ID = "gretelai/gretel-pii-masking-en-v1"
 COLUMNS = ("uid", "text", "entities", "domain", "document_type")
@@ -24,12 +26,8 @@ class GretelPIIAdapter(BaseAdapter):
         self.split = split
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        from .parsing import parse_python_repr_list
-
         rows = hf_parquet_rows_for(REPO_ID, columns=COLUMNS, split=self.split)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for index, row in in_shard(rows, num_shards=num_shards, shard_index=shard_index):
             spans: list[RawSpan] = []
             multi_type = 0
             for record in parse_python_repr_list(row.get("entities")):

@@ -27,27 +27,28 @@ import multiprocessing as mp
 import os
 import shutil
 import time
-from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 
 import numpy as np
-import pyarrow as pa
 import pyarrow.dataset as ds
-import pyarrow.parquet as pq
 
 from ..common.text import ascii_name_token
-from ..pii_quality import email_patterns as patterns
 from . import emails
+from .countries import offsets_for
+from .email_report import Echo, classify_pairs, print_report, report_on, rewrite_summary
 from .render import canonical_field, render
 from .resources import Resources
 from .rng import derive_seed
 from .writer import (
     JSONL_DIR,
-    PARQUET_COMPRESSION,
+    MANIFEST_FILE,
     PARQUET_DIR,
-    arrow_schema,
-    column_names,
+    rows_table,
+    shard_stem,
+    write_jsonl,
+    write_manifest,
+    write_parquet,
 )
 
 PLAN_COLUMNS = ("profile_id", "region", "given_name", "last_name", "date_of_birth_canonical", "email_canonical")
@@ -56,10 +57,7 @@ NO_ASCII_PROVENANCE = "absent:no_ascii_name"
 MAX_DIGIT_WIDTH = 8
 # Shards are strides through the index space, so the first few are a representative sample of the whole set.
 REPORT_SHARDS = 8
-MANIFEST_FILE = "manifest.json"
 DIGITS_PREFIX = "email_digits"
-
-Echo = Callable[[str], None]
 
 # Set once per worker process by the pool initializer: forking the pack readers is cheaper than
 # shipping them through a pickle on every task.
@@ -69,11 +67,7 @@ _CONTEXT: dict[str, object] = {}
 def _initialize(root: str, pack: str, seed: int, num_shards: int, total: int) -> None:
     resources = Resources(Path(pack))
     manifest = json.loads((Path(root) / MANIFEST_FILE).read_text(encoding="utf-8"))
-    start_by_region: dict[str, int] = {}
-    cursor = 0
-    for region in sorted(manifest["count_by_region"]):
-        start_by_region[region] = cursor
-        cursor += manifest["count_by_region"][region]
+    start_by_region = {region: start for region, (start, _count) in offsets_for(manifest["count_by_region"]).items()}
     _CONTEXT.update(
         root=Path(root),
         mix=resources.email_mix(),
@@ -82,10 +76,6 @@ def _initialize(root: str, pack: str, seed: int, num_shards: int, total: int) ->
         total=total,
         start_by_region=start_by_region,
     )
-
-
-def _shard_stem(shard_index: int, num_shards: int) -> str:
-    return f"part-{shard_index:05d}-of-{num_shards:05d}"
 
 
 def _global_index(profile_id: str, region: str) -> int:
@@ -126,7 +116,7 @@ def _empty_plan(n: int) -> dict[str, np.ndarray]:
 def plan_shard(shard_index: int) -> tuple[int, dict[str, np.ndarray]]:
     """Stage one: everything the allocator needs from one shard, as fixed-width arrays."""
     root, num_shards = _CONTEXT["root"], _CONTEXT["num_shards"]
-    path = root / PARQUET_DIR / f"{_shard_stem(shard_index, num_shards)}.parquet"  # type: ignore[operator]
+    path = root / PARQUET_DIR / f"{shard_stem(shard_index, num_shards)}.parquet"  # type: ignore[operator]
     table = ds.dataset([str(path)], format="parquet").to_table(columns=list(PLAN_COLUMNS))
     rows = list(zip(*(table.column(name).to_pylist() for name in PLAN_COLUMNS), strict=True))
 
@@ -205,7 +195,7 @@ def write_shard(args: tuple[int, str]) -> tuple[int, int, collections.Counter]:
     """Stage three: rewrite one shard's two files with the allocated addresses."""
     shard_index, digits_prefix = args
     root, num_shards, seed = _CONTEXT["root"], _CONTEXT["num_shards"], _CONTEXT["seed"]
-    stem = _shard_stem(shard_index, num_shards)  # type: ignore[arg-type]
+    stem = shard_stem(shard_index, num_shards)  # type: ignore[arg-type]
 
     # Memory-mapped once per worker rather than per task, or every task re-reads the same allocation file.
     if "digits" not in _CONTEXT:
@@ -251,92 +241,21 @@ def write_shard(args: tuple[int, str]) -> tuple[int, int, collections.Counter]:
                 changed += 1
             rows.append(row)
 
-    _write_both(root, stem, rows)  # type: ignore[arg-type]
+    _write_new_shard(root, stem, rows)  # type: ignore[arg-type]
     return shard_index, changed, shapes
 
 
-def _write_both(root: Path, stem: str, rows: list[dict[str, object]]) -> None:
+def _write_new_shard(root: Path, stem: str, rows: list[dict[str, object]]) -> None:
     """Write the shard's two new files beside the old ones, in the writer's own formats."""
     jsonl_dir = root / f"{JSONL_DIR}.new"
     parquet_dir = root / f"{PARQUET_DIR}.new"
     jsonl_dir.mkdir(parents=True, exist_ok=True)
     parquet_dir.mkdir(parents=True, exist_ok=True)
-
-    with gzip.open(jsonl_dir / f"{stem}.jsonl.gz", "wt", encoding="utf-8") as handle:
-        for row in rows:
-            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True))
-            handle.write("\n")
-
-    columns = {
-        name: pa.array([row.get(name) for row in rows], pa.string())
-        for name in column_names()
-        if name != "provenance"
-    }
-    columns["provenance"] = pa.array(
-        [sorted((row.get("provenance") or {}).items()) for row in rows],  # type: ignore[union-attr]
-        pa.map_(pa.string(), pa.string()),
-    )
-    pq.write_table(
-        pa.table({name: columns[name] for name in column_names()}, schema=arrow_schema()),
-        parquet_dir / f"{stem}.parquet",
-        compression=PARQUET_COMPRESSION,
-        use_dictionary=True,
-    )
-
-
-# --- reporting ------------------------------------------------------------------------------
-
-
-def classify_pairs(pairs: Sequence[tuple[str, str]]) -> dict[str, object]:
-    """Classify `(name, address)` pairs, the measurement both report paths end in.
-
-    Corroboration is counted the way `coherence` counts it, on a three-character floor, because a
-    shape that carries no full name token is exactly what stops the address from vouching for the name.
-    """
-    shapes: collections.Counter = collections.Counter()
-    decorations: collections.Counter = collections.Counter()
-    corroborating = 0
-    for name, address in pairs:
-        pattern = patterns.classify(name, address)
-        shapes[pattern.shape] += 1
-        decorations[pattern.decoration.key()] += 1
-        folded_local = patterns.fold(address.rpartition("@")[0])
-        if any(len(token) >= 3 and token in folded_local for token in patterns.name_tokens(name)):
-            corroborating += 1
-    return {"n": sum(shapes.values()), "shapes": shapes, "decorations": decorations, "corroborating": corroborating}
-
-
-def report_on(paths: Sequence[str], limit: int) -> dict[str, object]:
-    """Classify addresses already written to disk."""
-    columns = ["name_canonical", "email_canonical"]
-    table = ds.dataset(list(paths), format="parquet").to_table(columns=columns)
-    rows = list(zip(*(table.column(name).to_pylist() for name in columns), strict=True))
-    return classify_pairs([(name, address) for name, address in rows if address][:limit])
-
-
-def _reference_shapes(domain_class: str) -> dict[str, float]:
-    reference = patterns.load_reference()
-    return patterns.slice_shapes(reference["shape"], None, domain_class)  # type: ignore[index]
-
-
-def print_report(measured: dict[str, object], echo: Echo) -> None:
-    shapes: collections.Counter = measured["shapes"]  # type: ignore[assignment]
-    n = int(measured["n"])  # type: ignore[arg-type]
-    reference = _reference_shapes(patterns.FREEMAIL)
-    reference_total = sum(reference.values())
-
-    echo(f"\nclassified {n:,} rewritten addresses")
-    echo(f"{'shape':18} {'ours':>8} {'real freemail':>14}")
-    for shape in patterns.SHAPES:
-        echo(f"  {shape:16} {shapes.get(shape, 0) / n:8.2%} {reference.get(shape, 0) / reference_total:14.2%}")
-    echo(f"\njensen-shannon vs real freemail: {patterns.jensen_shannon(shapes, reference):.4f}")
-    echo(f"support coverage:                {patterns.support_coverage(shapes, reference):.2%}")
-
-    decorations: collections.Counter = measured["decorations"]  # type: ignore[assignment]
-    echo("\ndecorations")
-    for key, count in decorations.most_common(10):
-        echo(f"  {key:42} {count / n:7.2%}")
-    echo(f"\nname token inside the local part: {int(measured['corroborating']) / n:.2%}")  # type: ignore[arg-type]
+    for row in rows:
+        # Every row had its e-mail entry set above; the map is stored sorted, as the build stores it.
+        row["provenance"] = dict(sorted(row["provenance"].items()))  # type: ignore[union-attr]
+    write_jsonl(jsonl_dir / f"{stem}.jsonl.gz", rows)
+    write_parquet(rows_table(rows), parquet_dir / f"{stem}.parquet")
 
 
 def _planned_report(
@@ -346,7 +265,7 @@ def _planned_report(
     wanted = [*PLAN_COLUMNS, "name_canonical"]
     pairs: list[tuple[str, str]] = []
     for shard_index in range(min(REPORT_SHARDS, num_shards)):
-        stem = _shard_stem(shard_index, num_shards)
+        stem = shard_stem(shard_index, num_shards)
         table = ds.dataset([str(root / PARQUET_DIR / f"{stem}.parquet")], format="parquet").to_table(columns=wanted)
         columns = [table.column(name).to_pylist() for name in wanted]
         for offset, (profile_id, region, given, family, dob, old_email, name) in enumerate(
@@ -394,23 +313,6 @@ def _swap(root: Path, keep_suffix: str, echo: Echo) -> None:
         os.rename(current, kept)
         os.rename(fresh, current)
         echo(f"swapped {name}/ into place; previous kept at {kept.name}/")
-
-
-def _record_in_manifest(
-    root: Path, manifest: dict[str, object], measured: dict[str, object], *, escalated: int, n_present: int
-) -> None:
-    """Note the rewrite in the manifest; the build's own `status_counts` are left alone and flagged as stale."""
-    shapes: collections.Counter = measured["shapes"]  # type: ignore[assignment]
-    reference = _reference_shapes(patterns.FREEMAIL)
-    manifest["email_rewrite"] = {
-        "addresses": n_present,
-        "escalated_for_contention": escalated,
-        "shape_share": {shape: count / int(measured["n"]) for shape, count in shapes.most_common()},  # type: ignore[arg-type]
-        "jensen_shannon_vs_real_freemail": patterns.jensen_shannon(shapes, reference),
-        "support_coverage": patterns.support_coverage(shapes, reference),
-        "note": "status_counts predate this pass and are stale for EMAIL spans",
-    }
-    (root / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2, sort_keys=True, default=str), encoding="utf-8")
 
 
 def rewrite(
@@ -473,4 +375,6 @@ def rewrite(
 
     measured = report_on(sorted(str(p) for p in (root / PARQUET_DIR).glob("*.parquet"))[:REPORT_SHARDS], sample)
     print_report(measured, echo)
-    _record_in_manifest(root, manifest, measured, escalated=escalated, n_present=n_present)
+    # The build's own `status_counts` are left alone; the summary flags them as stale.
+    manifest["email_rewrite"] = rewrite_summary(measured, escalated=escalated, n_present=n_present)
+    write_manifest(root / MANIFEST_FILE, manifest)

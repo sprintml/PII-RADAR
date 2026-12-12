@@ -22,7 +22,6 @@ from .profile_values import record_user_id
 USER_ID_KEY = "user_id"
 ORIGINAL_STORY_KEY = "original_story"
 OUTPUT_STORY_KEY = "output_story"
-RECORD_KEYS = (USER_ID_KEY, ORIGINAL_STORY_KEY, OUTPUT_STORY_KEY)
 
 SCRUBBED_ORIGINAL_KEY = "text"
 SCRUBBED_OUTPUT_KEY = "scrubbed_text"

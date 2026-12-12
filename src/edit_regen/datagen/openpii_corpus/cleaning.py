@@ -1,39 +1,25 @@
+"""Cleaning of OpenPII attribute values: repair what can be repaired, reject what cannot be filled into text."""
+
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 
-from ..common.value_patterns import (  # noqa: F401
+from ..common.labels import ARTIFACT_PATTERNS, NAME_LABELS, TARGET_LABELS, UNIQUE_LABELS
+from ..common.value_patterns import (
     AGE_RE,
     BUILDINGNUM_RE,
     CREDITCARD_DIGIT_RANGE,
     CREDITCARD_RE,
     EMAIL_RE,
-    ASCII_LETTERS,
-    HYPHEN_EQUIVALENTS,
     IDENTIFIER_RE,
-    LETTERS_BY_SCRIPT,
     MAX_AGE_VALUE,
     MAX_PHONE_DIGITS,
     MIN_PHONE_DIGITS,
-    NORMALIZATION_TABLE,
-    SPACE_EQUIVALENTS,
     TELEPHONE_RE,
-    ZERO_WIDTH,
     ZIPCODE_RE,
     has_artifacts,
     letters_for,
     normalize_text,
 )
-from .constants import (
-    ARTIFACT_PATTERNS,
-    FILLER_LABELS,
-    MIN_FILLER_POOL_SIZE,
-    MIN_UNIQUE_POOL_SIZE,
-    NAME_LABELS,
-    TARGET_LABELS,
-    UNIQUE_LABELS,
-)
-
 
 IDENTIFIER_LABELS = frozenset(
     {"SOCIALNUM", "PASSPORTNUM", "DRIVERLICENSENUM", "IDCARDNUM", "TAXNUM"}
@@ -44,6 +30,10 @@ MAX_PLACE_LENGTH = 60
 POOL_LABELS_TO_KEEP = frozenset(
     {*NAME_LABELS, *(label for label in TARGET_LABELS if label != "DATE")}
 )
+# A smaller unique pool cannot issue distinct values per persona; a smaller pool of any other label is
+# near-constant, since shared values across personas are acceptable there and only diversity matters.
+MIN_UNIQUE_POOL_SIZE = 1000
+MIN_FILLER_POOL_SIZE = 20
 
 
 def _clean_given_name(value: str, letters: str) -> str | None:
@@ -111,54 +101,25 @@ def clean_value(label: str, value: object, language: str, script: str) -> str | 
     return text
 
 
-def expand_raw_value(label: str, value: object) -> list[str]:
+def _expand_raw_value(label: str, value: object) -> list[str]:
     """Split one raw pool entry into candidate values (ZIPCODE entries are comma-joined lists)."""
     if label == "ZIPCODE":
         return [part for part in str(value).split(",") if part.strip()]
     return [str(value)]
 
 
-@dataclass
-class PoolReport:
-    """Cleaning outcome per (script, language, label), for the corpus metadata."""
-
-    sizes: dict[str, dict[str, dict[str, dict[str, int]]]] = field(default_factory=dict)
-    dropped_labels: dict[str, dict[str, list[str]]] = field(default_factory=dict)
-
-    def record(
-        self, script: str, language: str, label: str, n_raw: int, n_clean: int
-    ) -> None:
-        self.sizes.setdefault(script, {}).setdefault(language, {})[label] = {
-            "raw": n_raw,
-            "clean": n_clean,
-        }
-
-    def drop(self, script: str, language: str, label: str) -> None:
-        self.dropped_labels.setdefault(script, {}).setdefault(language, []).append(
-            label
-        )
-
-    def as_dict(self) -> dict[str, object]:
-        return {"pool_sizes": self.sizes, "dropped_labels": self.dropped_labels}
-
-
-def min_pool_size(label: str) -> int:
+def _min_pool_size(label: str) -> int:
     """Smallest cleaned pool a label needs to stay usable for a language."""
-    if label in UNIQUE_LABELS:
-        return MIN_UNIQUE_POOL_SIZE
-    if label in FILLER_LABELS:
-        return MIN_FILLER_POOL_SIZE
-    return MIN_FILLER_POOL_SIZE
+    return MIN_UNIQUE_POOL_SIZE if label in UNIQUE_LABELS else MIN_FILLER_POOL_SIZE
 
 
 def clean_pools(
     raw_pools: Mapping[str, Mapping[str, Mapping[str, Sequence[object]]]],
-) -> tuple[dict[str, dict[str, dict[str, tuple[str, ...]]]], PoolReport]:
-    """Clean every kept label's pool, dropping labels whose cleaned pool is too small.
+) -> dict[str, dict[str, dict[str, tuple[str, ...]]]]:
+    """Clean every kept label's `script -> language -> label` pool, dropping labels whose cleaned pool is too small.
 
     Cleaned values are deduplicated and sorted, so downstream draws are deterministic regardless of source order.
     """
-    report = PoolReport()
     cleaned: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {}
     for script, languages in raw_pools.items():
         for language, label_pools in languages.items():
@@ -168,18 +129,15 @@ def clean_pools(
                 kept = {
                     cleaned_value
                     for value in values
-                    for candidate in expand_raw_value(label, value)
+                    for candidate in _expand_raw_value(label, value)
                     if (
                         cleaned_value := clean_value(label, candidate, language, script)
                     )
                     is not None
                 }
-                report.record(script, language, label, len(values), len(kept))
-                if len(kept) < min_pool_size(label):
-                    report.drop(script, language, label)
+                if len(kept) < _min_pool_size(label):
                     continue
                 cleaned.setdefault(script, {}).setdefault(language, {})[label] = tuple(
                     sorted(kept)
                 )
-    return cleaned, report
-
+    return cleaned

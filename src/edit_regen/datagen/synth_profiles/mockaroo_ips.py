@@ -15,7 +15,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from .constants import PROVENANCE_ABSENT, PROVENANCE_SYNTHETIC
-from .mockaroo_phones import PROVENANCE_PENDING, _existing_provenance, _text
+from .mockaroo_phones import PROVENANCE_PENDING, existing_provenance, as_text
 from .network import CLEAN_V4_SPACE, ipv4_for
 
 IP_FIELD = "ip_address"
@@ -47,12 +47,12 @@ def choose_ip(row: Mapping[str, object], *, reissue_regenerated: bool = False) -
 
     `reissue_regenerated` makes the regenerated rows pending again while the kept addresses stay.
     """
-    existing = _existing_provenance(row).get(IP_FIELD)
+    existing = existing_provenance(row).get(IP_FIELD)
     if existing is not None and existing != PROVENANCE_PENDING:
         if reissue_regenerated and not is_kept_ip(existing):
             return IpChoice(value=None, provenance=PROVENANCE_PENDING)
-        return IpChoice(value=_text(row.get(IP_FIELD)) or None, provenance=existing)
-    value = _text(row.get(IP_FIELD))
+        return IpChoice(value=as_text(row.get(IP_FIELD)) or None, provenance=existing)
+    value = as_text(row.get(IP_FIELD))
     if value:
         return IpChoice(value=value, provenance=PROVENANCE_IP_KEPT)
     return IpChoice(value=None, provenance=PROVENANCE_PENDING)

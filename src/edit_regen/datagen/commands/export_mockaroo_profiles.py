@@ -18,15 +18,15 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import typer
 
-from src.edit_regen.datagen.pii_quality.adapters.base import shard_filter
+from src.edit_regen.datagen.pii_quality.adapters.base import in_shard
 from src.edit_regen.datagen.pii_quality.adapters.mockaroo import DEFAULT_MOCKAROO_PATH
+from src.edit_regen.datagen.pii_quality.datasets import VERDICT_GLOB
 from src.edit_regen.datagen.pii_quality.mockaroo_export import (
     DATASET,
     OUTPUT_ID_FIELD,
     OUTPUT_MISSES_FIELD,
     OUTPUT_NULLED_FIELD,
     OUTPUT_REGION_FIELD,
-    VERDICT_GLOB,
     dedupe,
     export_rules,
     export_row,
@@ -42,6 +42,7 @@ LIST_FIELDS = frozenset({OUTPUT_NULLED_FIELD, OUTPUT_MISSES_FIELD})
 def _export_shard(
     args: tuple[str, str],
 ) -> tuple[list[dict[str, object]], Counter[str], Counter[str], int]:
+    """One verdict shard's kept rows, drop reasons, nulled-field counts and input row count."""
     csv_path, verdict_path = args
     match = SHARD_RE.fullmatch(Path(verdict_path).name)
     if match is None:
@@ -53,9 +54,7 @@ def _export_shard(
     nulled: Counter[str] = Counter()
     n_rows = 0
     with Path(csv_path).open(encoding="utf-8", newline="") as handle:
-        for index, row in enumerate(csv.DictReader(handle)):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+        for _, row in in_shard(csv.DictReader(handle), num_shards=num_shards, shard_index=shard_index):
             n_rows += 1
             output, reason = export_row(row, statuses.get(row["row_id"], {}))
             if output is None:
@@ -90,24 +89,11 @@ def _write_shard(
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-@app.command()
-def main(
-    csv_path: Path = typer.Option(
-        DEFAULT_MOCKAROO_PATH, "--csv", help="The merged Mockaroo CSV."
-    ),
-    verdicts: Path = typer.Option(
-        ..., help="Quality directory with verdicts.shard-*.jsonl for the CSV."
-    ),
-    out: Path = typer.Option(
-        ..., help="Where parquet/, jsonl/ and manifest.json are written."
-    ),
-    num_shards: int = typer.Option(16, help="Output shards."),
-    workers: int = typer.Option(32, help="Processes; one verdict shard each."),
-) -> None:
-    """Keep the Mockaroo rows whose core fields verify; null the non-core fields that do not."""
-    verdict_paths = sorted(str(path) for path in verdicts.glob(VERDICT_GLOB))
-    if not verdict_paths:
-        raise typer.BadParameter(f"no {VERDICT_GLOB} under {verdicts}")
+def _export_all(
+    csv_path: Path, verdict_paths: list[str], workers: int
+) -> tuple[list[dict[str, object]], Counter[str], Counter[str], int]:
+    """Every shard's kept rows in `profile_id` order, deduplicated, with the drop reasons, nulled-field counts and the
+    number of input rows."""
     kept: list[dict[str, object]] = []
     reasons: Counter[str] = Counter()
     nulled: Counter[str] = Counter()
@@ -123,17 +109,22 @@ def main(
     kept.sort(key=lambda row: str(row[OUTPUT_ID_FIELD]))
     kept, duplicate_reasons = dedupe(kept)
     reasons.update(duplicate_reasons)
-    typer.echo(
-        f"kept {len(kept):,} of {n_input:,} rows ({len(kept) / max(n_input, 1):.2%})"
-    )
+    return kept, reasons, nulled, n_input
 
-    out.mkdir(parents=True, exist_ok=True)
-    for index in range(num_shards):
-        _write_shard(kept[index::num_shards], out, index, num_shards)
+
+def _manifest(
+    csv_path: Path,
+    verdicts: Path,
+    kept: list[dict[str, object]],
+    reasons: Counter[str],
+    nulled: Counter[str],
+    n_input: int,
+    num_shards: int,
+) -> dict[str, object]:
     nulled_share = {
         name: count / max(len(kept), 1) for name, count in nulled.most_common()
     }
-    manifest = {
+    return {
         "dataset": f"{DATASET}_hq",
         "source_csv": str(csv_path),
         "verdict_dir": str(verdicts),
@@ -154,6 +145,35 @@ def main(
             ).most_common()  # type: ignore[union-attr]
         ),
     }
+
+
+@app.command()
+def main(
+    csv_path: Path = typer.Option(
+        DEFAULT_MOCKAROO_PATH, "--csv", help="The merged Mockaroo CSV."
+    ),
+    verdicts: Path = typer.Option(
+        ..., help="Quality directory with verdicts.shard-*.jsonl for the CSV."
+    ),
+    out: Path = typer.Option(
+        ..., help="Where parquet/, jsonl/ and manifest.json are written."
+    ),
+    num_shards: int = typer.Option(16, help="Output shards."),
+    workers: int = typer.Option(32, help="Processes; one verdict shard each."),
+) -> None:
+    """Keep the Mockaroo rows whose core fields verify; null the non-core fields that do not."""
+    verdict_paths = sorted(str(path) for path in verdicts.glob(VERDICT_GLOB))
+    if not verdict_paths:
+        raise typer.BadParameter(f"no {VERDICT_GLOB} under {verdicts}")
+    kept, reasons, nulled, n_input = _export_all(csv_path, verdict_paths, workers)
+    typer.echo(
+        f"kept {len(kept):,} of {n_input:,} rows ({len(kept) / max(n_input, 1):.2%})"
+    )
+
+    out.mkdir(parents=True, exist_ok=True)
+    for index in range(num_shards):
+        _write_shard(kept[index::num_shards], out, index, num_shards)
+    manifest = _manifest(csv_path, verdicts, kept, reasons, nulled, n_input, num_shards)
     (out / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

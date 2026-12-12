@@ -9,14 +9,13 @@
 
 from __future__ import annotations
 
-import multiprocessing as mp
 from datetime import date
 from pathlib import Path
 
 import typer
 
 from src.edit_regen.datagen.synth_profiles.build import (
-    build_shard,
+    build_shards,
     defect_density,
     manifest_for,
     plan_allocation,
@@ -30,36 +29,9 @@ from src.edit_regen.datagen.synth_profiles.constants import (
 )
 from src.edit_regen.datagen.synth_profiles.record import BuildConfig
 from src.edit_regen.datagen.synth_profiles.resources import Resources
-from src.edit_regen.datagen.synth_profiles.writer import ShardStats, write_manifest
+from src.edit_regen.datagen.synth_profiles.writer import MANIFEST_FILE, write_manifest
 
 app = typer.Typer(add_completion=False)
-
-# Set once in each worker, so the pack and the allocation are built per process rather than pickled.
-_STATE: dict[str, object] = {}
-
-
-def _init_worker(
-    pack_dir: str, total: int, seed: int, reference_date: str, regions: tuple[str, ...] | None, tier_shares: bool
-) -> None:
-    resources = Resources(Path(pack_dir))
-    _STATE["resources"] = resources
-    _STATE["allocation"] = plan_allocation(resources, total, regions=regions, tier_shares=tier_shares)
-    _STATE["config"] = BuildConfig(
-        seed=seed, reference_date=date.fromisoformat(reference_date), n_records=total
-    )
-
-
-def _build_one(args: tuple[str, int, int, bool]) -> ShardStats:
-    out_dir, shard_index, num_shards, self_check = args
-    return build_shard(
-        Path(out_dir),
-        shard_index,
-        num_shards=num_shards,
-        allocation=_STATE["allocation"],
-        resources=_STATE["resources"],
-        config=_STATE["config"],
-        self_check=self_check,
-    )
 
 
 @app.command()
@@ -97,24 +69,17 @@ def main(
         f"{num_shards} shards, self-check {'on' if self_check else 'OFF'}"
     )
 
-    shards = [shard_index] if shard_index >= 0 else list(range(num_shards))
-    jobs = [(str(out_dir), index, num_shards, self_check) for index in shards]
-    init_args = (str(pack_dir), n_records, seed, reference_date, regions, tier_shares)
-
-    total = ShardStats(shard_index=-1)
-    if workers <= 1:
-        _init_worker(*init_args)
-        for job in jobs:
-            total.merge(_build_one(job))
-    else:
-        with mp.Pool(workers, initializer=_init_worker, initargs=init_args) as pool:
-            for stats in pool.imap_unordered(_build_one, jobs):
-                total.merge(stats)
-
-    config = BuildConfig(
-        seed=seed,
-        reference_date=date.fromisoformat(reference_date),
-        n_records=n_records,
+    config = BuildConfig(seed=seed, reference_date=date.fromisoformat(reference_date), n_records=n_records)
+    total = build_shards(
+        out_dir,
+        [shard_index] if shard_index >= 0 else range(num_shards),
+        num_shards=num_shards,
+        pack_dir=pack_dir,
+        config=config,
+        regions=regions,
+        tier_shares=tier_shares,
+        self_check=self_check,
+        workers=workers,
     )
     manifest = manifest_for(
         config,
@@ -126,7 +91,7 @@ def main(
         tier_shares=tier_shares,
     )
     if shard_index < 0:
-        write_manifest(out_dir / "manifest.json", manifest)
+        write_manifest(out_dir / MANIFEST_FILE, manifest)
 
     density = defect_density(total.status_counts)
     typer.echo(f"wrote {total.n_records:,} records to {out_dir}")

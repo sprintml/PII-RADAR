@@ -73,7 +73,6 @@ UNIQUE_FIELDS = ("email", "ssn", "credit_card_number")
 REASON_FLAGGED = "flagged"
 REASON_NULL = "null"
 REASON_DUPLICATE = "duplicate"
-VERDICT_GLOB = "verdicts.shard-*.jsonl"
 
 OUTPUT_ID_FIELD = "profile_id"
 OUTPUT_REGION_FIELD = "region"

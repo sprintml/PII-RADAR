@@ -15,12 +15,9 @@ from types import MappingProxyType
 import phonenumbers
 from stdnum import iban as stdnum_iban
 
-from ..common.countries import (  # noqa: F401
-    COUNTRY_ALIAS_BY_NAME,
-    alpha2_by_country_name,
-    normalize_region,
-    region_from_country_name,
-)
+from ..common.countries import normalize_region, region_from_country_name
+
+from .verdict import Status
 
 # A language pins a region only where it is effectively single-country in the corpora. `en` is
 # deliberately absent: US, GB, AU, IN and CA all appear in the English pools.
@@ -79,6 +76,11 @@ def is_region_inferred(source: str | None) -> bool:
     return source in INFERRED_REGION_SOURCES
 
 
+def region_failure_status(source: str | None) -> Status:
+    """A failed region rule is INVALID under a stated region, SUSPECT under an inferred one."""
+    return Status.SUSPECT if is_region_inferred(source) else Status.INVALID
+
+
 @dataclass(frozen=True)
 class RegionResolution:
     """A region plus how confident we are allowed to be about it."""
@@ -87,10 +89,6 @@ class RegionResolution:
     source: str = SOURCE_NONE
     # Every signal that produced a region, keyed by source, for the record-level coherence finding.
     signals: Mapping[str, str] = MappingProxyType({})
-
-    @property
-    def is_inferred(self) -> bool:
-        return is_region_inferred(self.source)
 
 
 # Postcode shapes distinctive enough to name a country. `\d{5}` is deliberately absent: it is the
@@ -206,19 +204,6 @@ def resolve_region(
         if from_language is not None:
             return RegionResolution(from_language, SOURCE_LANGUAGE, inferred.signals)
     return inferred
-
-
-def region_for(
-    *,
-    region: str | None = None,
-    locale: str | None = None,
-    language: str | None = None,
-    country_values: Sequence[str] = (),
-) -> str | None:
-    """Best single region for a record, or None when nothing pins it."""
-    return resolve_region(
-        region=region, locale=locale, language=language, country_values=country_values
-    ).region
 
 
 def candidate_regions(resolved: str | None, *, language: str | None = None) -> tuple[str, ...]:

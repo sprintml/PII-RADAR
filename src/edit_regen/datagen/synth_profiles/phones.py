@@ -8,6 +8,7 @@ decode is injective.
 
 from __future__ import annotations
 
+import multiprocessing as mp
 from collections.abc import Iterator, Sequence
 from itertools import zip_longest
 
@@ -54,20 +55,9 @@ def _is_line(parsed: phonenumbers.PhoneNumber) -> bool:
     return phonenumbers.is_valid_number(parsed) and phonenumbers.number_type(parsed) in CANDIDATE_TYPES
 
 
-def _is_valid(region: str, national: str) -> bool:
-    """Whether `national` round-trips as the significant national number, is valid, and is a typed line."""
-    parsed = _parse_national(region, national)
-    return parsed is not None and _is_line(parsed)
-
-
-def _owns_region(region: str, national: str) -> bool:
-    """Whether `phonenumbers` attributes the number to this region rather than to a parent plan's owner."""
-    parsed = _parse_national(region, national)
-    return parsed is not None and phonenumbers.region_code_for_number(parsed) == region
-
-
 def _is_owned_line(region: str, national: str) -> bool:
-    """`_is_valid` and `_owns_region` in one parse; the per-completion test of `prefix_is_total`."""
+    """Whether `national` round-trips as the significant national number, is a typed line, and is attributed
+    to this region rather than to a parent plan's owner."""
     parsed = _parse_national(region, national)
     return parsed is not None and _is_line(parsed) and phonenumbers.region_code_for_number(parsed) == region
 
@@ -93,7 +83,7 @@ def candidate_prefixes(
             national = "".join(str(d) for d in rng.integers(0, 10, size=length))
             # On a shared plan (NANP, +7) a random national is usually valid as the parent's number, so
             # ownership is checked here or the Dominican Republic never sees its own 809 prefixes.
-            if _is_valid(region, national) and _owns_region(region, national):
+            if _is_owned_line(region, national):
                 found.setdefault(national[:head], None)
                 if len(found) >= limit * 2:
                     break
@@ -136,6 +126,24 @@ def build_prefix_table(
     return tuple(sorted(owned))
 
 
+def _prefix_table_job(args: tuple[str, object, int, int]) -> tuple[str, list[str]]:
+    region, seed, limit, attempts = args
+    return region, list(build_prefix_table(region, seed=seed, limit=limit, attempts=attempts))
+
+
+def build_prefix_tables(
+    regions: Sequence[str],
+    *,
+    seed: object = 0,
+    limit: int = MAX_PREFIXES_PER_REGION,
+    attempts: int = PREFIX_SEARCH_ATTEMPTS,
+    processes: int,
+) -> list[tuple[str, list[str]]]:
+    """`build_prefix_table` for every region, in order, on a pool of `processes`; a region may come back empty."""
+    with mp.Pool(processes) as pool:
+        return pool.map(_prefix_table_job, [(region, seed, limit, attempts) for region in regions])
+
+
 def capacity(prefixes: Sequence[str]) -> int:
     """How many distinct numbers a prefix table can issue."""
     return len(prefixes) * TAIL_SPACE
@@ -144,7 +152,7 @@ def capacity(prefixes: Sequence[str]) -> int:
 def canonical_line_number(text: str, region: str) -> str | None:
     """The E.164 form of a spelled number that is a valid line of `region`, or None.
 
-    Unlike `_is_valid`, which judges a bare national number at prepare time, this accepts any spelling
+    Unlike `_is_owned_line`, which judges a bare national number at prepare time, this accepts any spelling
     (`86(434)869-8388`, `+7 914 265 9260`) and applies the same three conditions the generator
     guarantees: valid, attributed to the region itself, and a mobile or fixed line.
     """
@@ -152,11 +160,7 @@ def canonical_line_number(text: str, region: str) -> str | None:
         parsed = phonenumbers.parse(text, region)
     except phonenumbers.NumberParseException:
         return None
-    if not phonenumbers.is_valid_number(parsed):
-        return None
-    if phonenumbers.region_code_for_number(parsed) != region:
-        return None
-    if phonenumbers.number_type(parsed) not in CANDIDATE_TYPES:
+    if not _is_line(parsed) or phonenumbers.region_code_for_number(parsed) != region:
         return None
     return phonenumbers.format_number(parsed, PhoneNumberFormat.E164)
 

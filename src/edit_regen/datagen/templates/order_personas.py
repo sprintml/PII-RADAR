@@ -6,8 +6,9 @@ profile wherever and however it is spelled, and the model has only the order to 
 modeled (decision of 2026-10-07): the second e-mail and the second name both come from profile 2 whether or not the
 source text gives them to one person. K, the `persons` of a template, is its largest k.
 
-A span's field is the profile field regen_train renders it from (`contracts.PII_TAXONOMY_FIELDS`, the promoted types'
-fields below and `planning.mapped_field` at regen_train 2bb0023, mirrored here):
+A span's field is the profile field the template cache build renders it from (`contracts.PII_TAXONOMY_FIELDS`, the
+promoted types' fields below, and the two reading rules of `src.edit_regen.data.templates.span_rules`, which that
+build's `planning.mapped_field` applies too):
 - an ADDRESS of at most two words and no digit is a city;
 - a DATE is a birth date only after a birth cue in the document's language; any other DATE is copied and has no person;
 - kept AGE, SEX/GENDER and IP values are fields when regen_train rewrites them (an age of digits, a sex of letters).
@@ -19,13 +20,13 @@ rank together by person cluster (`value_ids.cluster_names`); a name part contain
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
 
+from ...data.templates.span_rules import address_subpart_is_city, birth_cue, has_birth_cue
 from ..benchmarks.persons import fold_value
 from .render import TemplateRow
 from .types import (
@@ -119,8 +120,6 @@ NAME_FIELDS = frozenset(FIELD_BY_TYPE_V1[type_name] for type_name in NAME_TYPE_S
 # renders both from the one `sex` field: they rank apart, so a gender identity next to a sex adds no person.
 GENDER_LABEL = "GENDER"
 GENDER_GROUP = "gender"
-# regen_train `planning.ADDRESS_SUBPART_WORDS`: an ADDRESS this short without a digit is rendered as a city.
-ADDRESS_SUBPART_WORDS = 2
 # One sex spelled as a letter and as a word (`M`, `Male`) is one value.
 SEX_CLASS_BY_WORD: Mapping[str, str] = MappingProxyType(
     {
@@ -130,105 +129,6 @@ SEX_CLASS_BY_WORD: Mapping[str, str] = MappingProxyType(
                          "vrouw", "kobieta", "zena", "kadin", "nu"), "female"),
     }
 )
-
-# regen_train `planning.BIRTH_CUE_*`: a DATE is a birth date only when the text around it says so, in the document's
-# language. Stems need a word boundary in front; CJK stems are plain substrings.
-BIRTH_CUE_STEMS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "en": ("birth", "born", "birthday", "birthdate"),
-        "de": ("geburtsdatum", "geburtstag", "geboren", "geb."),
-        "fr": ("naissance", "né(e) le", "née le", "né le"),
-        "es": ("nacimiento", "nacido", "nacida", "nació", "f. nac"),
-        "pt": ("nascimento", "nascido", "nascida", "nasceu"),
-        "it": ("nascita", "nato il", "nata il", "nacque"),
-        "nl": ("geboortedatum", "geboren", "geb."),
-        "da": ("fødselsdato", "født", "fødselsdag"),
-        "sv": ("födelsedatum", "född", "födelsedag"),
-        "fi": ("syntymäaika", "syntynyt", "synt."),
-        "et": ("sünniaeg", "sündinud", "sünnikuupäev"),
-        "lv": ("dzimšanas", "dzimis", "dzimusi", "dz."),
-        "lt": ("gimimo", "gimė", "gim."),
-        "pl": ("urodzenia", "urodzony", "urodzona", "urodził", "ur."),
-        "cs": ("narození", "narozen", "narozena", "nar."),
-        "sk": ("narodenia", "narodený", "narodená", "nar."),
-        "sl": ("rojstva", "rojen", "rojena", "rojstni"),
-        "hr": ("rođenja", "rođen", "rođena", "rodjenja", "rođ."),
-        "sr": ("rođenja", "rođen", "rođena", "rodjenja", "rođ.", "рођења", "рођен", "рођена"),
-        "bg": ("рождена", "роден", "родена", "дата на раждане", "рождение"),
-        "ro": ("naștere", "nașterii", "născut", "născută", "nasterii"),
-        "hu": ("születés", "született", "szül."),
-        "el": ("γέννησης", "γεννήθηκε", "γεννηθείς", "ημερομηνία γέννησης"),
-        "id": ("lahir", "tanggal lahir", "kelahiran"),
-        "ms": ("lahir", "tarikh lahir", "kelahiran"),
-        "tl": ("kapanganakan", "ipinanganak", "kaarawan"),
-        "vi": ("ngày sinh", "sinh ngày", "sinh nhật", "năm sinh"),
-        "ja": ("生年月日", "誕生日", "生まれ"),
-        "ko": ("생년월일", "생일", "출생"),
-        "zh": ("出生日期", "出生", "生日", "生於", "生于"),
-    }
-)
-BIRTH_CUE_UNIVERSAL_STEMS = ("dob", "d.o.b")
-BIRTH_CUE_SUBSTRING_LANGUAGES = frozenset({"ja", "ko", "zh"})
-BIRTH_CUE_ALL = "all"
-BIRTH_CUE_WINDOW = 48
-BIRTH_CUE_TRAILING_WINDOW = 24
-BIRTH_CUE_BARE_LINE = re.compile(r"^(?:<[^<>]*>|[\s*#|>`\-])*$")
-
-
-def _compile_birth_cue(stems: Sequence[str], *, substrings: Sequence[str] = ()) -> re.Pattern[str]:
-    def body(items: Sequence[str]) -> str:
-        return "|".join(re.escape(item) for item in sorted(set(items), key=len, reverse=True))
-
-    branches = [rf"(?<!\w)(?:{body([*stems, *BIRTH_CUE_UNIVERSAL_STEMS])})"]
-    if substrings:
-        branches.append(f"(?:{body(substrings)})")
-    return re.compile("|".join(branches), re.IGNORECASE)
-
-
-BIRTH_CUE: Mapping[str, re.Pattern[str]] = MappingProxyType(
-    {
-        **{
-            language: _compile_birth_cue(
-                () if language in BIRTH_CUE_SUBSTRING_LANGUAGES else stems,
-                substrings=stems if language in BIRTH_CUE_SUBSTRING_LANGUAGES else (),
-            )
-            for language, stems in BIRTH_CUE_STEMS.items()
-        },
-        BIRTH_CUE_ALL: _compile_birth_cue(
-            [stem for language, stems in BIRTH_CUE_STEMS.items() for stem in stems
-             if language not in BIRTH_CUE_SUBSTRING_LANGUAGES],
-            substrings=[stem for language in sorted(BIRTH_CUE_SUBSTRING_LANGUAGES)
-                        for stem in BIRTH_CUE_STEMS[language]],
-        ),
-    }
-)
-
-
-def birth_cue(language: str | None) -> re.Pattern[str]:
-    """The cue pattern one document's language is read with; an unknown language tries every stem."""
-    return BIRTH_CUE.get(str(language or "").lower(), BIRTH_CUE[BIRTH_CUE_ALL])
-
-
-def has_birth_cue(template: str, start: int, end: int, cue: re.Pattern[str]) -> bool:
-    """Whether the text around `template[start:end]` says it is a birth date: earlier on its line, later on its
-    line, or on the line above when the date stands alone on its line."""
-    line_start = template.rfind("\n", 0, start) + 1
-    if cue.search(template[max(line_start, start - BIRTH_CUE_WINDOW):start]):
-        return True
-    newline = template.find("\n", end)
-    line_end = len(template) if newline == -1 else newline
-    if cue.search(template[end:min(line_end, end + BIRTH_CUE_TRAILING_WINDOW)]):
-        return True
-    if line_start and BIRTH_CUE_BARE_LINE.match(template[line_start:start]):
-        previous = template.rfind("\n", 0, line_start - 1) + 1
-        return bool(cue.search(template[previous:line_start - 1]))
-    return False
-
-
-def address_subpart_is_city(value: str) -> bool:
-    """A one- or two-word ADDRESS without a digit is a bare place name, which regen_train renders as a city."""
-    words = value.split()
-    return 0 < len(words) <= ADDRESS_SUBPART_WORDS and not any(char.isdigit() for char in value)
 
 
 def span_field(span: Mapping[str, Any], template: str, language: str | None,

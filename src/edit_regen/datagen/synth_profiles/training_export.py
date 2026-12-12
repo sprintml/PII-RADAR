@@ -14,19 +14,25 @@ held back in v1, and the `generic_id` of the v2 full root, so a v1 full root no 
 
 from __future__ import annotations
 
-import gzip
-import json
 import multiprocessing as mp
 from collections.abc import Sequence
 from pathlib import Path
 from types import MappingProxyType
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from .writer import JSONL_DIR, PARQUET_COMPRESSION, PARQUET_DIR, write_manifest
-
-MANIFEST_NAME = "manifest.json"
+from .writer import (
+    JSONL_DIR,
+    MANIFEST_FILE,
+    PARQUET_DIR,
+    parquet_shards,
+    read_manifest,
+    write_jsonl,
+    write_manifest,
+    write_parquet,
+)
 
 CANONICAL_SUFFIX = "_canonical"
 # Bookkeeping about how a row was produced or cleaned; never a value a profile states.
@@ -90,8 +96,6 @@ def source_of(names: Sequence[str]) -> str:
 
 def unified_table(table: pa.Table) -> pa.Table:
     """`table` renamed and reduced to `TRAINING_FIELDS`, with `source` appended."""
-    import pyarrow.compute as pc
-
     source = source_of(table.column_names)
     renames = MOCKAROO_RENAMES if source == SOURCE_MOCKAROO else {}
     by_name = {renames.get(name, name): table[name] for name in table.column_names}
@@ -114,35 +118,20 @@ def is_audit_column(name: str) -> bool:
     return name.endswith(CANONICAL_SUFFIX) or name in AUDIT_COLUMNS
 
 
-def training_columns(names: Sequence[str]) -> tuple[str, ...]:
-    """The columns of the full schema that the training view keeps, in their original order."""
-    return tuple(name for name in names if not is_audit_column(name))
-
-
-def _rows_as_json(table: pa.Table) -> list[str]:
-    return [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in table.to_pylist()]
-
-
 def export_shard(args: tuple[str, str]) -> tuple[str, int]:
     """Rewrite one parquet shard (and its jsonl twin) without the audit columns; returns (stem, rows)."""
     source, out_root = args
     source_path = Path(source)
     kept = unified_table(pq.read_table(source_path))
     out = Path(out_root)
-    pq.write_table(kept, out / PARQUET_DIR / source_path.name, compression=PARQUET_COMPRESSION, use_dictionary=True)
-    stem = source_path.stem
-    with gzip.open(out / JSONL_DIR / f"{stem}.jsonl.gz", "wt", encoding="utf-8") as handle:
-        for line in _rows_as_json(kept):
-            handle.write(line)
-            handle.write("\n")
-    return stem, kept.num_rows
+    write_parquet(kept, out / PARQUET_DIR / source_path.name)
+    write_jsonl(out / JSONL_DIR / f"{source_path.stem}.jsonl.gz", kept.to_pylist())
+    return source_path.stem, kept.num_rows
 
 
 def export_training_root(full_root: Path, out_root: Path, *, workers: int = 16) -> dict[str, object]:
     """Write the training view of `full_root` under `out_root` and return its manifest."""
-    shards = sorted((full_root / PARQUET_DIR).glob("*.parquet"))
-    if not shards:
-        raise FileNotFoundError(f"no parquet shards under {full_root / PARQUET_DIR}")
+    shards = parquet_shards(full_root)
     (out_root / PARQUET_DIR).mkdir(parents=True, exist_ok=True)
     (out_root / JSONL_DIR).mkdir(parents=True, exist_ok=True)
     schema_names = pq.read_schema(shards[0]).names
@@ -154,10 +143,7 @@ def export_training_root(full_root: Path, out_root: Path, *, workers: int = 16) 
         results = pool.map(export_shard, [(str(path), str(out_root)) for path in shards])
     n_rows = sum(rows for _, rows in results)
 
-    source_manifest_path = full_root / MANIFEST_NAME
-    source_manifest = (
-        json.loads(source_manifest_path.read_text(encoding="utf-8")) if source_manifest_path.exists() else {}
-    )
+    source_manifest = read_manifest(full_root)
     manifest: dict[str, object] = {
         "view": "training",
         "source": source,
@@ -174,7 +160,7 @@ def export_training_root(full_root: Path, out_root: Path, *, workers: int = 16) 
             if key in source_manifest
         },
     }
-    write_manifest(out_root / MANIFEST_NAME, manifest)
+    write_manifest(out_root / MANIFEST_FILE, manifest)
     return manifest
 
 
@@ -184,11 +170,7 @@ def fill_report(root: Path) -> list[dict[str, object]]:
     Empty strings count as missing, like nulls; the distinct count is over the rendered values as
     written, so two spellings of one canonical value count twice.
     """
-    import pyarrow.compute as pc
-
-    shards = sorted((Path(root) / PARQUET_DIR).glob("*.parquet"))
-    if not shards:
-        raise FileNotFoundError(f"no parquet shards under {root / PARQUET_DIR}")
+    shards = parquet_shards(root)
     names = [name for name in pq.read_schema(shards[0]).names if not is_audit_column(name)]
     n_rows = sum(pq.read_metadata(path).num_rows for path in shards)
     rows: list[dict[str, object]] = []

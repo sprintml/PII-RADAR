@@ -5,22 +5,26 @@ reports failures as a list of human-readable strings (empty = pass).
 """
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..common.jsonl import read_jsonl
-from .cleaning import has_artifacts
-from .constants import (
+from ..common.labels import (
     ARTIFACT_PATTERNS,
     GOVERNMENT_ID_LABELS,
     GOVERNMENT_ID_NAMESPACE,
     UNIFIED_NAME_LABEL,
     UNIQUE_LABELS,
 )
-from .spans import PLACEHOLDER_WORD_RE, SUSPECT_PLACEHOLDER_RE
+from ..common.value_patterns import has_artifacts
 
 MAX_REPORTED_FAILURES = 50
+# Anything bracket-shaped that survives filling: spaced variants, typo'd labels, other indices.
+SUSPECT_PLACEHOLDER_RE = re.compile(r"\[[^\[\]]*(?:PLACEHOLDER|_\s*\d+)[^\[\]]*\]")
+# Relaxed variant for offset-spliced texts, where bracketed handles like "[priya_78]" are legitimate.
+PLACEHOLDER_WORD_RE = re.compile(r"\[[^\[\]]*PLACEHOLDER[^\[\]]*\]")
 
 
 def load_corpus(out_dir: Path) -> tuple[list[dict[str, object]], list[dict[str, object]]]:

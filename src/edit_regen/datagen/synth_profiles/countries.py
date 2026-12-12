@@ -14,7 +14,7 @@ from ..pii_quality.checks.identifiers import (
     DRIVER_LICENSE_PATTERN_BY_REGION,
     PASSPORT_PATTERN_BY_REGION,
 )
-from ..pii_quality.taxonomy import Kind
+from ..pii_quality.regions import region_from_zipcode
 
 from . import tables
 from .constants import (
@@ -26,9 +26,9 @@ from .constants import (
     TIER_C,
 )
 from .financial import bban_structures
-from .identifiers import module_name_for, modules_for
+from .identifiers import generatable_modules, validator_checks
 from .phones import TAIL_SPACE
-from .resources import Resources
+from .resources import GeoTable, Resources
 from .rng import weighted_allocation
 
 # Territories below this are excluded outright.
@@ -69,10 +69,6 @@ class CountryPlan:
         )
         return millions >= MIN_POPULATION_MILLIONS
 
-    @property
-    def has_geography(self) -> bool:
-        return self.n_postcodes > 0
-
 
 def _tier_for(n_postcodes: int, has_module: bool, has_iban: bool) -> str:
     """Verifiable geography plus at least one verifiable identifier earns Tier A; IBAN alone is not required."""
@@ -87,10 +83,8 @@ def _tier_for(n_postcodes: int, has_module: bool, has_iban: bool) -> str:
 POSTCODE_ATTRIBUTION_SAMPLE = 8
 
 
-def _postcodes_are_attributable(region: str, geo: object) -> bool:
+def _postcodes_are_attributable(region: str, geo: GeoTable | None) -> bool:
     """Whether `region_from_zipcode` would deduce this country from its own postcodes; if not, none are emitted."""
-    from ..pii_quality.regions import region_from_zipcode
-
     if geo is None or not len(geo):
         return False
     step = max(1, len(geo) // POSTCODE_ATTRIBUTION_SAMPLE)
@@ -115,10 +109,8 @@ def build_country_plans(resources: Resources) -> dict[str, CountryPlan]:
         geo = resources.geo(region)
         n_postcodes = len(geo) if geo is not None else 0
         prefixes = resources.phone_prefixes(region)
-        national = module_name_for(Kind.NATIONAL_ID, region, shapes) or module_name_for(
-            Kind.SSN, region, shapes
-        )
-        tax = module_name_for(Kind.TAX_ID, region, shapes)
+        national, tax = generatable_modules(region, shapes)
+        checks_national, checks_tax = validator_checks(region)
         iban_country = region if region in iban_registry else None
         plan = CountryPlan(
             region=region,
@@ -129,10 +121,8 @@ def build_country_plans(resources: Resources) -> dict[str, CountryPlan]:
             has_zip_pattern=region in ZIP_PATTERN_BY_REGION,
             national_id_module=national,
             tax_id_module=tax,
-            validator_checks_national_id=bool(
-                modules_for(Kind.NATIONAL_ID, region) or modules_for(Kind.SSN, region)
-            ),
-            validator_checks_tax_id=bool(modules_for(Kind.TAX_ID, region)),
+            validator_checks_national_id=checks_national,
+            validator_checks_tax_id=checks_tax,
             iban_country=iban_country,
             has_passport_pattern=region in PASSPORT_PATTERN_BY_REGION,
             has_license_pattern=region in DRIVER_LICENSE_PATTERN_BY_REGION,
@@ -220,24 +210,4 @@ def offsets_for(counts: dict[str, int]) -> dict[str, tuple[int, int]]:
         offsets[region] = (cursor, counts[region])
         cursor += counts[region]
     return offsets
-
-
-def plans_as_dict(plans: dict[str, CountryPlan]) -> dict[str, dict[str, object]]:
-    return {
-        region: {
-            "language": plan.language,
-            "n_postcodes": plan.n_postcodes,
-            "n_phone_prefixes": plan.n_phone_prefixes,
-            "name_pool_source": plan.name_pool_source,
-            "has_zip_pattern": plan.has_zip_pattern,
-            "national_id_module": plan.national_id_module,
-            "tax_id_module": plan.tax_id_module,
-            "iban_country": plan.iban_country,
-            "has_passport_pattern": plan.has_passport_pattern,
-            "has_license_pattern": plan.has_license_pattern,
-            "emits_postcode": plan.emits_postcode,
-            "tier": plan.tier,
-        }
-        for region, plan in sorted(plans.items())
-    }
 

@@ -7,11 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from ..common.paths import QUALITY_ROOT as DEFAULT_OUT_ROOT  # noqa: F401
-
 QUALITY_SUBDIR = "quality"
 FILTERED_SUBDIR = "filtered"
 SHARD_SUFFIX_BY_KIND = MappingProxyType({"verdicts": "jsonl", "findings": "jsonl", "report": "json"})
+# The per-span verdict shards a `validate` run leaves in a dataset's quality directory.
+VERDICT_GLOB = "verdicts.shard-*.jsonl"
 
 
 def quality_dir(out_root: Path, dataset: str) -> Path:
@@ -22,6 +22,7 @@ def quality_dir(out_root: Path, dataset: str) -> Path:
 def shard_paths(dataset_dir: Path, kind: str) -> list[Path]:
     """Every `<kind>.shard-*` file of a dataset directory, in shard order."""
     return sorted(Path(dataset_dir).glob(f"{kind}.shard-*.{SHARD_SUFFIX_BY_KIND[kind]}"))
+
 
 # How a dataset's invalid spans may be retired.
 MOVE_TO_IGNORE = "move_to_ignore"  # corpora with an `ignore_spans` field
@@ -35,14 +36,11 @@ NULL_FIELD = "null_field"  # profiles, whose ids are join keys and must survive
 class DatasetSpec:
     """Everything the CLI needs to run one dataset end to end."""
 
-    dataset_id: str
     adapter: str
     taxonomy_key: str
     adapter_kwargs: Mapping[str, object] = field(default_factory=dict)
     has_text: bool = True
-    has_offsets: bool = True
     filter_policy: str = DROP_SPAN
-    default_shards: int = 1
 
     @property
     def run_sweep(self) -> bool:
@@ -160,7 +158,6 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
     {
         **{
             corpus: DatasetSpec(
-                dataset_id=corpus,
                 adapter="corpora",
                 taxonomy_key="corpora",
                 adapter_kwargs=MappingProxyType({"corpus": corpus}),
@@ -171,14 +168,12 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
         # Flat contact profiles: the identity pools the story corpora are filled from.
         **{
             f"profiles_{stem}": DatasetSpec(
-                dataset_id=f"profiles_{stem}",
                 adapter="profiles",
                 taxonomy_key="profiles",
                 adapter_kwargs=MappingProxyType(
                     {"path": f"data/profiles/{stem}.jsonl", "name": f"profiles_{stem}"}
                 ),
                 has_text=False,
-                has_offsets=False,
                 filter_policy=NULL_FIELD,
             )
             for stem in (
@@ -192,12 +187,10 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
         # Nested identity metadata: `mock` is Mockaroo-generated, `ours` is Faker-generated.
         **{
             name: DatasetSpec(
-                dataset_id=name,
                 adapter="profiles",
                 taxonomy_key="profiles",
                 adapter_kwargs=MappingProxyType({"path": path, "name": name, **kwargs}),
                 has_text=False,
-                has_offsets=False,
                 filter_policy=NULL_FIELD,
             )
             for name, path, kwargs in (
@@ -213,63 +206,36 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
         # Generated identities from `src/edit_regen/datagen/synth_profiles`, the control the harvested sets are compared against.
         **{
             name: DatasetSpec(
-                dataset_id=name,
                 adapter="profiles",
                 taxonomy_key=name,
                 adapter_kwargs=MappingProxyType(
                     {"path": path, "name": name, "fields": SYNTH_PROFILE_FIELDS}
                 ),
                 has_text=False,
-                has_offsets=False,
                 filter_policy=NULL_FIELD,
-                default_shards=shards,
             )
-            for name, path, shards in (
-                ("synth_profiles", "/data2/bartekmarek/PII_screp/synth_profiles/jsonl", 32),
-                (
-                    "synth_profiles_sample",
-                    "/data2/bartekmarek/PII_screp/synth_profiles/sample.jsonl",
-                    4,
-                ),
+            for name, path in (
+                ("synth_profiles", "/data2/bartekmarek/PII_screp/synth_profiles/jsonl"),
+                ("synth_profiles_sample", "/data2/bartekmarek/PII_screp/synth_profiles/sample.jsonl"),
                 # The ReGen build: the staging set and the fully-verified subset that is delivered.
-                (
-                    "synth_profiles_regen",
-                    "/data2/bartekmarek/PII_screp/synth_profiles_regen/jsonl",
-                    32,
-                ),
-                (
-                    "synth_profiles_regen_hq",
-                    "/storage4/multimodal_memorization/ReGen/profiles/jsonl",
-                    8,
-                ),
+                ("synth_profiles_regen", "/data2/bartekmarek/PII_screp/synth_profiles_regen/jsonl"),
+                ("synth_profiles_regen_hq", "/storage4/multimodal_memorization/ReGen/profiles/jsonl"),
                 # The 10M build (2026-09-03): nine-country staging set and the delivered subset.
-                (
-                    "synth_profiles_10m",
-                    "/data2/bartekmarek/PII_screp/synth_profiles_10m/jsonl",
-                    32,
-                ),
-                (
-                    "synth_profiles_10m_hq",
-                    "/storage4/scronion/dataset_full/profiles/jsonl",
-                    16,
-                ),
+                ("synth_profiles_10m", "/data2/bartekmarek/PII_screp/synth_profiles_10m/jsonl"),
+                ("synth_profiles_10m_hq", "/storage4/scronion/dataset_full/profiles/jsonl"),
             )
         },
         # Mockaroo's Generate API output, the third-party generator compared against `src/edit_regen/datagen/synth_profiles`.
         "mockaroo_profiles": DatasetSpec(
-            dataset_id="mockaroo_profiles",
             adapter="mockaroo",
             taxonomy_key="mockaroo_profiles",
             adapter_kwargs=MappingProxyType({"name": "mockaroo_profiles"}),
             has_text=False,
-            has_offsets=False,
             filter_policy=NULL_FIELD,
-            default_shards=32,
         ),
         # The cleaned Mockaroo export re-graded; its `region` column counts as a stated region.
         **{
             name: DatasetSpec(
-                dataset_id=name,
                 adapter="profiles",
                 taxonomy_key=name,
                 adapter_kwargs=MappingProxyType(
@@ -284,9 +250,7 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
                     }
                 ),
                 has_text=False,
-                has_offsets=False,
                 filter_policy=NULL_FIELD,
-                default_shards=16,
             )
             for name, path in (
                 ("mockaroo_profiles_hq", "/storage4/multimodal_memorization/ReGen/mockaroo_profiles/jsonl"),
@@ -294,41 +258,17 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
                 ("mockaroo_profiles_10m_hq", "/storage4/scronion/dataset_full/mockaroo_profiles/jsonl"),
             )
         },
-        "openpii_upstream": DatasetSpec(
-            dataset_id="openpii_upstream",
-            adapter="openpii_upstream",
-            taxonomy_key="openpii_upstream",
-            default_shards=32,
-        ),
+        "openpii_upstream": DatasetSpec(adapter="openpii_upstream", taxonomy_key="openpii_upstream"),
         "privasis_zero": DatasetSpec(
-            dataset_id="privasis_zero",
             adapter="privasis_zero",
             taxonomy_key="privasis_zero",
             has_text=False,
-            has_offsets=False,
             filter_policy=NULL_FIELD,
-            default_shards=4,
         ),
-        "nemotron": DatasetSpec(
-            dataset_id="nemotron",
-            adapter="nemotron",
-            taxonomy_key="nemotron",
-            default_shards=2,
-        ),
-        "gretel": DatasetSpec(
-            dataset_id="gretel",
-            adapter="gretel",
-            taxonomy_key="gretel",
-            has_offsets=False,
-        ),
-        "typica_fr": DatasetSpec(
-            dataset_id="typica_fr", adapter="typica_fr", taxonomy_key="typica_fr"
-        ),
-        "roberta_synth": DatasetSpec(
-            dataset_id="roberta_synth",
-            adapter="roberta_synth",
-            taxonomy_key="roberta_synth",
-        ),
+        "nemotron": DatasetSpec(adapter="nemotron", taxonomy_key="nemotron"),
+        "gretel": DatasetSpec(adapter="gretel", taxonomy_key="gretel"),
+        "typica_fr": DatasetSpec(adapter="typica_fr", taxonomy_key="typica_fr"),
+        "roberta_synth": DatasetSpec(adapter="roberta_synth", taxonomy_key="roberta_synth"),
     }
 )
 

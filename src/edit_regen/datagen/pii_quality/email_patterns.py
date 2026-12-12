@@ -19,7 +19,7 @@ from pathlib import Path
 
 import tldextract
 
-from ..common.text import ASCII_FOLD_BY_CHAR, NON_ALNUM_RE as _NON_ALNUM_RE, is_ascii_foldable as is_latin, strip_marks  # noqa: F401
+from ..common.text import NON_ALNUM_RE, is_ascii_foldable, strip_marks
 from . import gazetteers
 
 # Shapes, in the order they are tried. `given.family` and `family.given` stay distinct because the
@@ -159,7 +159,7 @@ class Pattern:
 
 def fold(text: str) -> str:
     """Casefolded, accent-stripped, alphanumeric-only -- the form tokens are compared in."""
-    return _NON_ALNUM_RE.sub("", strip_marks(text, ascii_fold=True))
+    return NON_ALNUM_RE.sub("", strip_marks(text, ascii_fold=True))
 
 
 def name_tokens(name: str) -> tuple[str, ...]:
@@ -297,7 +297,7 @@ def _analyze(name: str, address: str) -> _Alignment:
     cross_script = False
     if tokens and local:
         positions, used = _align(local, tokens)
-        if not positions and not is_latin(name) and is_latin(raw_local):
+        if not positions and not is_ascii_foldable(name) and is_ascii_foldable(raw_local):
             romanized = name_tokens(romanize(gazetteers.fold(name)))
             retry_positions, retry_used = _align(local, romanized) if romanized else ({}, used)
             if retry_positions:
@@ -383,14 +383,6 @@ def classify(name: str, address: str) -> Pattern:
         decoration=_decoration(alignment),
         domain_class=classify_domain(address),
     )
-
-
-def classify_shape(name: str, address: str) -> str:
-    return _shape(_analyze(name, address))
-
-
-def classify_decoration(name: str, address: str) -> Decoration:
-    return _decoration(_analyze(name, address))
 
 
 def jensen_shannon(left: Mapping[str, float], right: Mapping[str, float]) -> float:

@@ -23,6 +23,13 @@ def generator_for(*parts: object) -> np.random.Generator:
     return np.random.Generator(np.random.PCG64(derive_seed(*parts)))
 
 
+def random_string(rng: np.random.Generator, alphabet: str, length: int) -> str:
+    """`length` characters drawn uniformly from `alphabet` in one vectorized draw; nothing is drawn for `length <= 0`."""
+    if length <= 0:
+        return ""
+    return "".join(alphabet[i] for i in rng.integers(0, len(alphabet), size=length))
+
+
 def _round_bits(domain: int) -> int:
     """The smallest even bit width (minimum 4) whose space holds `domain`; even because the halves must match."""
     bits = max(4, int(domain - 1).bit_length())

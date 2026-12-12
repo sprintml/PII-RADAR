@@ -1,8 +1,5 @@
-"""Shape checks for regenerated values (trimmed: what `regen_conditioning.canonical` uses).
-
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only `DIGIT_RE` and `email_underneath` are kept, verbatim,
-from pii_masker's `src/benchmarks/shapes.py` (commit 0cecc09). The shape table is scrubber-benchmark code and is not
-ported.
+"""What `regen_conditioning.canonical` uses of pii_masker's `src/benchmarks/shapes.py` (commit 0cecc09), identical to
+`iclr_eval.benchmarks.shapes`, which also holds the shape table.
 """
 
 from __future__ import annotations

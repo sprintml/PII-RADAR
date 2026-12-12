@@ -24,6 +24,7 @@ BUILDINGNUM_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z /\-]{0,8}[0-9A-Za-z]?")
 IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .\-/]{2,30}[A-Za-z0-9]")
 CREDITCARD_RE = re.compile(r"[0-9][0-9 \-]{10,24}[0-9]")
 AGE_RE = re.compile(r"[0-9]{1,3}")
+NON_DIGITS_RE = re.compile(r"[^0-9]")
 
 # Letter ranges per OpenPII script, for script-consistency checks on names and places.
 LETTERS_BY_SCRIPT = {

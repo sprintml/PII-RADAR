@@ -1,8 +1,6 @@
-"""Identifying units of a gold value (trimmed: the two token sets `persons` uses).
+"""The two token sets `persons` reads, from pii_masker's `src/benchmarks/units.py` (commit 0cecc09).
 
-Trimmed copy for regen_train's `src/edit_regen/datagen`: only `NAME_STOP_TOKENS` and `ROLE_LOCAL_PARTS` are kept,
-verbatim, from pii_masker's `src/benchmarks/units.py` (commit 0cecc09), for the trimmed `persons`. The identifying
-units themselves are scrubber-benchmark code and are not ported.
+`iclr_eval.benchmarks.units` holds another subset of that module (`STREET_STOP_TOKENS`), not these.
 """
 
 from __future__ import annotations

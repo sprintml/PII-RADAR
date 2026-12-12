@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from ..common.text import MIN_UNANCHORED_LENGTH, digit_pattern, find_all
+from ..common.text import MIN_UNANCHORED_LENGTH, digit_pattern, find_all, overlaps_any
 from ..common.value_patterns import normalize_text
 
 from .adapters.base import RawSpan
@@ -69,12 +69,7 @@ def locate(text: str, value: str, kind: Kind, claimed: Sequence[tuple[int, int]]
         pattern = digit_pattern(value)
         if pattern is not None:
             hits = [
-                (m.start(), m.end())
-                for m in re.finditer(pattern, text)
-                if not any(
-                    m.start() < claimed_end and claimed_start < m.end()
-                    for claimed_start, claimed_end in claimed
-                )
+                (m.start(), m.end()) for m in re.finditer(pattern, text) if not overlaps_any(m.start(), m.end(), claimed)
             ]
     if not hits:
         return [], CheckResult("span_located", Status.INVALID, "value does not occur in the text")
