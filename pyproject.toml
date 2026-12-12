@@ -22,6 +22,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Data creation (src/edit_regen/datagen): synthetic profiles, template datasets, filled stories.
+datagen = [
+    "dateparser>=1.4",
+    "matplotlib>=3.9",
+    "names-dataset>=3.3.1",
+    "openpyxl>=3.1.5",
+    "pandas>=2.2",
+    "phonenumbers>=9.0",
+    "python-dotenv>=1.0.0",
+    "python-stdnum>=2.2",
+    "seaborn>=0.13",
+    "tabulate>=0.10.0",
+    "tldextract>=5.3",
+    "typer>=0.9.0",
+]
 iclr-eval = [
     "dateparser>=1.4",
     "pandas>=2.0",
@@ -30,6 +45,13 @@ iclr-eval = [
     "rapidfuzz>=3.14.5",
     "scikit-learn>=1.7.2",
     "tldextract>=5.3",
+]
+# Sec. 3 missed-PII leakage pipeline (src/edit_regen/leakage): DeepSpeed ZeRO-2 training, pandas analysis.
+leakage = [
+    "deepspeed>=0.20.2,<0.21",
+    # Declared by the CUDA-built deepspeed wheel but missing from its sdist metadata, which uv locks from.
+    "nvidia-ml-py",
+    "pandas>=2.2",
 ]
 plots = [
     "matplotlib>=3.9",
@@ -53,6 +75,14 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
+
+# deepspeed ships only an sdist whose setup.py imports torch; build it against the pinned torch.
+# DS_BUILD_OPS=0: no CUDA ops compiled at install, DeepSpeed JIT-builds them when first used.
+[tool.uv.extra-build-dependencies]
+deepspeed = ["torch==2.13.0"]
+
+[tool.uv.extra-build-variables]
+deepspeed = { DS_BUILD_OPS = "0" }
 
 [tool.pytest.ini_options]
 addopts = "-ra"
