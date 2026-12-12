@@ -512,7 +512,3 @@ worth knowing before launching a long job:
 # The 10.67M profile pool every recipe draws its profiles from.
 bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
 ```
-
-For what the models, datasets, and evaluators actually do at runtime — cache
-schemas, metric names, reporting cadences, AI4Privacy task semantics — see
-[`docs/training_behavior.md`](../docs/training_behavior.md).

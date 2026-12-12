@@ -98,7 +98,6 @@ the paper's figures. In the code, the model is called **ReGen** (package `edit_r
 | `src/edit_regen/visualization` | The paper's figures |
 | `config/` | Hydra configuration: `pii-radar/` for training and evaluation, `leakage/`, `visualization/`, `tasks/` |
 | `bash_scripts/` | Launchers for Slurm and local runs |
-| `docs/` | Training behavior and data rebuild guides |
 | `website/` | The project page |
 
 ## Getting started
@@ -149,9 +148,6 @@ sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash experi
 
 - [Developer guide](src/README.md): every command for training, evaluation, Hub export and figures.
 - [Configuration](config/README.md): the config layout, the settings most often tuned, and adding a variant.
-- [Training behavior](docs/training_behavior.md): how the model, datasets and evaluators behave at runtime.
-- Data rebuild guides: [profiles](docs/datagen/profiles.md), [templates](docs/datagen/templates.md),
-  [stories](docs/datagen/stories.md).
 - [Leakage experiments](src/leakage/README.md) and
   [paper figures](src/edit_regen/visualization/README.md).
 

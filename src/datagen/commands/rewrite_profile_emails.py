@@ -1,5 +1,5 @@
 """Rebuild the e-mail column of a built profile set and settle who gets which handle (the e-mail
-contention pass of `docs/datagen/profiles.md`); the engine is `src/datagen/synth_profiles/email_allocation.py`.
+contention pass); the engine is `src/datagen/synth_profiles/email_allocation.py`.
 
     python -m src.datagen.commands.rewrite_profile_emails --root /data2/bartekmarek/PII_screp/synth_profiles_regen --report-only
     python -m src.datagen.commands.rewrite_profile_emails --root /data2/bartekmarek/PII_screp/synth_profiles_regen --write

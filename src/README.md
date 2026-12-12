@@ -64,16 +64,13 @@ python -m src.edit_regen.config.list_params --groups
 ```
 
 See [`config/README.md`](../config/README.md) for the layout, the knobs most often
-tuned, and adding new components, and
-[`docs/training_behavior.md`](../docs/training_behavior.md) for runtime
-behavior.
+tuned, and adding new components.
 
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 `runtime`, and `trainer`; the root command modules only orchestrate those APIs.
 
 Saved masking, replacement and extraction outputs are scored on CPU, without
-models, by `python -m src.edit_regen.iclr_eval.cli` (`uv sync --extra iclr-eval`);
-see [`docs/iclr_eval.md`](../docs/iclr_eval.md).
+models, by `python -m src.edit_regen.iclr_eval.cli` (`uv sync --extra iclr-eval`).
 
 ## Hub release
 
