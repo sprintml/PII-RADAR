@@ -30,7 +30,8 @@ from typing import Any
 from ..contracts import DERIVED_FIELDS
 from ..formats import parse_date, value_origin
 from ..natural import Replacement
-from ..profiles.pool import ProfilePool, street_line
+from ..profiles.address_parts import street_line
+from ..profiles.pool import ProfilePool
 from .addresses import (
     ADDRESS_SHAPE_INDEX,
     COUNTRY_SHORTEN_SHARE,
@@ -283,39 +284,9 @@ def prepare_document(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
     for slot in slots:
         by_index.setdefault(profile_index(slot, prefix_profiles), []).append(slot)
     persons = max((slot.persona for slot in slots), default=1)
-    keys_by_index = {index: {key for slot in members for key in distinct_keys(slot.pii_type)}
-                     for index, members in by_index.items()}
-    shared = Counter(key for keys in keys_by_index.values() for key in keys)
-    taken: dict[str, dict[str, set[str]]] = {
-        side: {key: set() for key, count in shared.items() if count > 1}
-        for side in ("source", "target")
-    }
-    drawn: set[str] = set()
-    pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]] | None] = [None] * prefix_profiles
-    identities: list[tuple[str, str] | None] = [None] * prefix_profiles
     try:
-        for index in sorted(by_index):
-            required = sorted({field for slot in by_index[index]
-                               for field in required_fields(slot.pii_type)})
-            contested = sorted(keys_by_index[index] & set(taken["source"]))
-            side_draws = []
-            for side in ("source", "target"):
-                match = _Unshared(contested, taken[side]) if contested else None
-                identity, profile = pool.sample(rng, split, required, exclude=drawn,
-                                                match=match)
-                drawn.add(identity)
-                for key in contested:
-                    taken[side][key].add(distinct_value(profile, key))
-                side_draws.append((identity, profile))
-            (source_identity, source), (target_identity, target) = side_draws
-            pairs[index] = (source, target)
-            identities[index] = (source_identity, target_identity)
-        distractors: dict[int, tuple[str, Mapping[str, Any]]] = {}
-        for index in range(prefix_profiles):
-            if pairs[index] is None:
-                identity, profile = pool.sample(rng, split, (), exclude=drawn)
-                drawn.add(identity)
-                distractors[index] = (identity, profile)
+        pairs, identities = _draw_pairs(pool, rng, split, by_index, prefix_profiles)
+        distractors = _draw_distractors(pool, rng, split, pairs, identities)
     except RuntimeError:
         counts = Counter({"skipped_no_profile_with_required_fields": 1})
         if prefix_profiles > 1:
@@ -325,21 +296,7 @@ def prepare_document(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
     style = draw_style(style_rng, slots, language=language, pairs=pairs,
                        prefix_profiles=prefix_profiles)
     counts = style_counts(slots, style, prefix_profiles=prefix_profiles)
-    dates: dict[int, tuple[str | None, str | None]] = {}
-    for index in sorted(by_index):
-        if not any(slot.pii_type == "date_of_birth" for slot in by_index[index]):
-            continue
-        (source, target), (source_identity, target_identity) = pairs[index], identities[index]
-        source_date = birth_date(source, source_identity, style)
-        target_date = birth_date(target, target_identity, style)
-        if source_date is None or target_date is None:
-            # One side unreadable means the pair would be written in two
-            # different layouts, so neither is reformatted and this pair keeps
-            # the pool's own renderings on both sides.
-            counts["date_format_fallback"] += 1
-            source_date = target_date = None
-        dates[index] = (source_date, target_date)
-
+    dates = _birth_dates(by_index, pairs, identities, style, counts)
     replacements = []
     for slot, shape in zip(slots, style.shapes, strict=True):
         index = profile_index(slot, prefix_profiles)
@@ -376,6 +333,83 @@ def prepare_document(text: str, slots: Sequence[Slot], *, pool: ProfilePool,
         tuple(identities[index][0] for index in sorted(by_index)),
         tuple(prefix_identities), tuple(prefix), style, counts,
     ), Counter()
+
+
+_Pair = tuple[Mapping[str, Any], Mapping[str, Any]]
+
+
+def _draw_pairs(pool: ProfilePool, rng: random.Random, split: str,
+                by_index: Mapping[int, Sequence[Slot]], prefix_profiles: int,
+                ) -> tuple[list[_Pair | None], list[tuple[str, str] | None]]:
+    """A source and a target profile for every prefix position a person renders.
+
+    Positions are drawn in order, source before target, each identity distinct
+    from every one drawn before it. ``ProfilePool.sample`` raises
+    ``RuntimeError`` when no profile fits.
+    """
+    keys_by_index = {index: {key for slot in members for key in distinct_keys(slot.pii_type)}
+                     for index, members in by_index.items()}
+    shared = Counter(key for keys in keys_by_index.values() for key in keys)
+    taken: dict[str, dict[str, set[str]]] = {
+        side: {key: set() for key, count in shared.items() if count > 1}
+        for side in ("source", "target")
+    }
+    pairs: list[_Pair | None] = [None] * prefix_profiles
+    identities: list[tuple[str, str] | None] = [None] * prefix_profiles
+    drawn: set[str] = set()
+    for index in sorted(by_index):
+        required = sorted({field for slot in by_index[index]
+                           for field in required_fields(slot.pii_type)})
+        contested = sorted(keys_by_index[index] & set(taken["source"]))
+        side_draws = []
+        for side in ("source", "target"):
+            match = _Unshared(contested, taken[side]) if contested else None
+            identity, profile = pool.sample(rng, split, required, exclude=drawn,
+                                            match=match)
+            drawn.add(identity)
+            for key in contested:
+                taken[side][key].add(distinct_value(profile, key))
+            side_draws.append((identity, profile))
+        (source_identity, source), (target_identity, target) = side_draws
+        pairs[index] = (source, target)
+        identities[index] = (source_identity, target_identity)
+    return pairs, identities
+
+
+def _draw_distractors(pool: ProfilePool, rng: random.Random, split: str,
+                      pairs: Sequence[_Pair | None],
+                      identities: Sequence[tuple[str, str] | None],
+                      ) -> dict[int, tuple[str, Mapping[str, Any]]]:
+    """A target profile for every prefix position no person renders, after the pairs."""
+    drawn = {identity for pair in identities if pair is not None for identity in pair}
+    distractors: dict[int, tuple[str, Mapping[str, Any]]] = {}
+    for index, pair in enumerate(pairs):
+        if pair is None:
+            identity, profile = pool.sample(rng, split, (), exclude=drawn)
+            drawn.add(identity)
+            distractors[index] = (identity, profile)
+    return distractors
+
+
+def _birth_dates(by_index: Mapping[int, Sequence[Slot]], pairs: Sequence[_Pair | None],
+                 identities: Sequence[tuple[str, str] | None], style: DocumentStyle,
+                 counts: Counter) -> dict[int, tuple[str | None, str | None]]:
+    """Each dated pair's birth dates in the document's layout, ``None`` where left verbatim."""
+    dates: dict[int, tuple[str | None, str | None]] = {}
+    for index in sorted(by_index):
+        if not any(slot.pii_type == "date_of_birth" for slot in by_index[index]):
+            continue
+        (source, target), (source_identity, target_identity) = pairs[index], identities[index]
+        source_date = birth_date(source, source_identity, style)
+        target_date = birth_date(target, target_identity, style)
+        if source_date is None or target_date is None:
+            # One side unreadable means the pair would be written in two
+            # different layouts, so neither is reformatted and this pair keeps
+            # the pool's own renderings on both sides.
+            counts["date_format_fallback"] += 1
+            source_date = target_date = None
+        dates[index] = (source_date, target_date)
+    return dates
 
 
 __all__ = [

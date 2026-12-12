@@ -17,6 +17,9 @@ A subclass supplies:
 ``_resolve_record``
     Turns one ``self.samples`` entry into a :class:`ResolvedRecord`: the text to
     evaluate and the annotated character spans grouped by PII type.
+    :class:`JsonlEvalDataset` supplies it, and the reading loop, for the
+    corpora shipped as JSON lines (AI4Privacy, SPY), which only download their
+    files and parse a row.
 
 ``label_types``
     How its own annotation labels map onto the shared PII taxonomy
@@ -40,6 +43,7 @@ record id, so it is the same profile whatever the sample count or read order.
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -176,36 +180,14 @@ class ExternalPIIEvalDataset(TaskDataset):
         profile_seed: int = 0,
         **kwargs,
     ) -> None:
-        name = type(self).__name__
-        if tokenizer is None:
-            raise ValueError(f"tokenizer is required for {name}")
-        copy_token_id = getattr(tokenizer, "copy_token_id", None)
-        if copy_token_id is None:
-            raise ValueError(
-                f"{name} requires a tokenizer with copy_token_id; load the "
-                "tokenizer through RegenTokenizer"
-            )
-        if not dataset_name:
-            raise ValueError(f"dataset_name is required for {name}")
-        if (
-            canonical_dataset_name is not None
-            and dataset_name == canonical_dataset_name
-            and revision != pinned_revision
-        ):
-            raise ValueError(
-                f"{canonical_dataset_name} must use revision {pinned_revision}"
-            )
-
+        _check_source(
+            type(self).__name__, tokenizer, dataset_name=dataset_name, revision=revision,
+            canonical_dataset_name=canonical_dataset_name, pinned_revision=pinned_revision,
+        )
         self.tokenizer = tokenizer
         # Before `super().__init__`, which reads the records and classifies each
         # against this taxonomy.
-        self.mixture = str(getattr(args, "mixture", DEFAULT_MIXTURE))
-        schema = MIXTURES[self.mixture].schema
-        self.conditioning_profile_serialization = schema.serialization
-        self.conditioning_profile_fields = schema.keys
-        # A field's index in the schema is how a drawn profile is checked for
-        # the fields it must state.
-        self._field_ids = {key: index for index, key in enumerate(schema.keys)}
+        self._use_mixture(str(getattr(args, "mixture", DEFAULT_MIXTURE)))
         # The text-conditioned ReGen reads ``[profile, EOS, document, EOS]``:
         # the drawn pool row's Qwen ids go before the document, labels ignore
         # them, and pii_positions stay in document coordinates.
@@ -215,7 +197,7 @@ class ExternalPIIEvalDataset(TaskDataset):
         if isinstance(prefix_profiles, bool) or int(prefix_profiles) < 1:
             raise ValueError("prefix_profiles must be a positive integer")
         self.prefix_profiles = int(prefix_profiles)
-        self.copy_token_id = int(copy_token_id)
+        self.copy_token_id = int(tokenizer.copy_token_id)
         self.dataset_name = str(dataset_name)
         self.revision = revision
         self.cache_dir = cache_dir
@@ -235,6 +217,16 @@ class ExternalPIIEvalDataset(TaskDataset):
             num_samples=num_samples,
             **kwargs,
         )
+
+    def _use_mixture(self, mixture: str) -> None:
+        """Score and condition under one mixture's taxonomy and profile schema."""
+        self.mixture = mixture
+        schema = MIXTURES[self.mixture].schema
+        self.conditioning_profile_serialization = schema.serialization
+        self.conditioning_profile_fields = schema.keys
+        # A field's index in the schema is how a drawn profile is checked for
+        # the fields it must state.
+        self._field_ids = {key: index for index, key in enumerate(schema.keys)}
 
     def _resolve_record(self, index: int) -> ResolvedRecord:
         raise NotImplementedError
@@ -424,23 +416,27 @@ class ExternalPIIEvalDataset(TaskDataset):
             input_ids.append(int(self.tokenizer.eos_token_id))
         return input_ids, normalized_offsets
 
-    def __getitem__(self, index: int) -> dict[str, Any]:
-        record = self._resolve_record(index)
-        input_ids, offsets = self._tokenize(record.text, record_id=record.record_id)
-        pii_positions = token_positions_for_spans(offsets, record.spans_by_type)
+    def _edit_positions(
+        self, offsets: Sequence[tuple[int, int]],
+        spans_by_type: Mapping[str, Sequence[CharacterSpan]],
+    ) -> tuple[set[int], dict[str, list[int]], dict[str, list[list[int]]]]:
+        """The token positions to edit, and every type's positions and spans.
+
+        A token an off-target span shares with a targeted one is an edit: the
+        replacement rewrites it, so it cannot also be scored as copied. This
+        keeps every annotated type either wholly inside the edit mask or
+        wholly outside it, which is what the evaluation masks assert.
+        """
+        pii_positions = token_positions_for_spans(offsets, spans_by_type)
         # The same annotations kept as individual instances rather than one set
         # per type, which is what span-level detection scoring counts over.
-        pii_spans = token_spans_for_spans(offsets, record.spans_by_type)
+        pii_spans = token_spans_for_spans(offsets, spans_by_type)
         edit_positions = {
             position
             for pii_type, positions in pii_positions.items()
             if self.targeted_field(pii_type) is not None
             for position in positions
         }
-        # A token an off-target span shares with a targeted one is an edit: the
-        # replacement rewrites it, so it cannot also be scored as copied. This
-        # keeps every annotated type either wholly inside the edit mask or
-        # wholly outside it, which is what the evaluation masks assert.
         pii_positions = {
             pii_type: (
                 positions
@@ -463,6 +459,28 @@ class ExternalPIIEvalDataset(TaskDataset):
             )
             for pii_type, spans in pii_spans.items()
         }
+        return edit_positions, pii_positions, pii_spans
+
+    def _prepend_profile(self, sample: dict[str, Any], record: ResolvedRecord) -> None:
+        """Put the record's profile prefix in front of its tokens; labels ignore it."""
+        profile_id, prefix = self._prefix(
+            record.record_id, self._required_fields(record.spans_by_type)
+        )
+        sample["profile_id"] = profile_id
+        if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
+            raise ValueError(
+                f"Profile {profile_id!r} does not end in EOS, "
+                "which closes the profile before the document"
+            )
+        sample["input_ids"] = [*prefix, *sample["input_ids"]]
+        sample["labels"] = [-100] * len(prefix) + sample["labels"]
+
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        record = self._resolve_record(index)
+        input_ids, offsets = self._tokenize(record.text, record_id=record.record_id)
+        edit_positions, pii_positions, pii_spans = self._edit_positions(
+            offsets, record.spans_by_type
+        )
         if self.require_tokenized_pii and not edit_positions:
             raise ValueError(
                 f"Record {record.record_id!r} has no tokenized targeted PII positions"
@@ -481,18 +499,99 @@ class ExternalPIIEvalDataset(TaskDataset):
         }
         sample.update(record.extra)
         if self.profile_prefix:
-            profile_id, prefix = self._prefix(
-                record.record_id, self._required_fields(record.spans_by_type)
-            )
-            sample["profile_id"] = profile_id
-            if not prefix or prefix[-1] != self.tokenizer.eos_token_id:
-                raise ValueError(
-                    f"Profile {profile_id!r} does not end in EOS, "
-                    "which closes the profile before the document"
-                )
-            sample["input_ids"] = [*prefix, *input_ids]
-            sample["labels"] = [-100] * len(prefix) + labels
+            self._prepend_profile(sample, record)
         return sample
+
+
+def _check_source(
+    name: str,
+    tokenizer: PreTrainedTokenizer,
+    *,
+    dataset_name: str,
+    revision: str | None,
+    canonical_dataset_name: str | None,
+    pinned_revision: str | None,
+) -> None:
+    """Refuse a tokenizer without a copy token, and an unpinned canonical corpus."""
+    if tokenizer is None:
+        raise ValueError(f"tokenizer is required for {name}")
+    if getattr(tokenizer, "copy_token_id", None) is None:
+        raise ValueError(
+            f"{name} requires a tokenizer with copy_token_id; load the "
+            "tokenizer through RegenTokenizer"
+        )
+    if not dataset_name:
+        raise ValueError(f"dataset_name is required for {name}")
+    if (
+        canonical_dataset_name is not None
+        and dataset_name == canonical_dataset_name
+        and revision != pinned_revision
+    ):
+        raise ValueError(
+            f"{canonical_dataset_name} must use revision {pinned_revision}"
+        )
+
+
+class JsonlEvalDataset(ExternalPIIEvalDataset):
+    """An externally annotated corpus read from JSON-lines files, one record a line.
+
+    A subclass downloads its files and hands each to :meth:`_read_jsonl`, which
+    parses every line with the subclass's ``_parse_record`` -- a dict holding
+    ``record_id``, ``text``, ``spans_by_type`` and ``kind`` -- and keeps what
+    ``_keep_record`` accepts, until ``num_samples`` records are kept. A line
+    that is not a mapping, or that the parser refuses, is counted
+    ``malformed``. Records are resolved from that dict alone, plus the fields
+    named in ``EXTRA_FIELDS``, which every sample carries as they are.
+    """
+
+    EXTRA_FIELDS: tuple[str, ...] = ()
+
+    def _parse_record(
+        self, row: Mapping[str, Any], *, source_file: str, source_index: int
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def _keep_record(self, record: Mapping[str, Any]) -> bool:
+        """Decide whether one parsed record belongs to this benchmark."""
+        return True
+
+    def _read_jsonl(self, local_path: str | Path, *, source_file: str) -> bool:
+        """Read one downloaded file; ``True`` once ``num_samples`` records are kept."""
+        with Path(local_path).open("r", encoding="utf-8") as handle:
+            for source_index, line in enumerate(handle):
+                if not line.strip():
+                    continue
+                self.source_record_count += 1
+                try:
+                    raw_row = json.loads(line)
+                    if not isinstance(raw_row, Mapping):
+                        raise ValueError("JSON line must contain a mapping")
+                    record = self._parse_record(
+                        raw_row, source_file=source_file, source_index=source_index
+                    )
+                except (json.JSONDecodeError, ValueError):
+                    self._skip_record("malformed")
+                    continue
+                if not self._keep_record(record):
+                    continue
+                self.samples.append(record)
+                self.record_kind_counts[record["kind"]] += 1
+                if self.num_samples is not None and len(self.samples) >= self.num_samples:
+                    return True
+        return False
+
+    def _observed_pii_types(self) -> list[str]:
+        """Every taxonomy type a kept record annotates."""
+        return sorted({pii_type for record in self.samples for pii_type in record["spans_by_type"]})
+
+    def _resolve_record(self, index: int) -> ResolvedRecord:
+        record = self.samples[index]
+        return ResolvedRecord(
+            record_id=str(record["record_id"]),
+            text=str(record["text"]),
+            spans_by_type=record["spans_by_type"],
+            extra={field_name: record.get(field_name) for field_name in self.EXTRA_FIELDS},
+        )
 
 
 __all__ = [
@@ -500,5 +599,6 @@ __all__ = [
     "CONDITIONING_PROFILES_PATHS",
     "RECORD_KINDS",
     "ExternalPIIEvalDataset",
+    "JsonlEvalDataset",
     "ResolvedRecord",
 ]

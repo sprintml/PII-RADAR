@@ -3,44 +3,47 @@
 from __future__ import annotations
 
 import argparse
-import os
 import shlex
 import sys
 
 from ..contracts import MIXTURES
-from ..profiles.pool import (
+from ..profiles.source import (
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
 )
-from ..templates import (
-    ALL_LANGUAGES,
+from ..templates.build import (
     DEFAULT_CACHE_ROOT,
-    DEFAULT_CHUNK_SIZE,
-    DEFAULT_LANGUAGE,
     DEFAULT_MAX_DOCUMENT_TOKENS,
-    DEFAULT_RENDERS_PER_DOCUMENT,
-    DEFAULT_SEED,
-    DEFAULT_TEMPLATE_SOURCES,
-    DEFAULT_TEMPLATES_ROOT,
-    DEFAULT_UPSAMPLE_FACTOR,
-    DEFAULT_VALIDATION_PERCENT,
-    DEFAULT_PERSONS_ROOT,
     DEFAULT_PREFIX_PROFILES,
+    DEFAULT_UPSAMPLE_FACTOR,
     MIXTURE_GENERATION,
     build_template_profile_cache,
     cache_directory_name,
 )
+from ..templates.corpus import (
+    ALL_LANGUAGES,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_LANGUAGE,
+    DEFAULT_PERSONS_ROOT,
+    DEFAULT_RENDERS_PER_DOCUMENT,
+    DEFAULT_SEED,
+    DEFAULT_TEMPLATE_SOURCES,
+    DEFAULT_TEMPLATES_ROOT,
+    DEFAULT_VALIDATION_PERCENT,
+)
+from ..templates.dataset import PRECOMPUTE_COMMAND
+from . import default_workers
 
 # The wrapper forwards `"$@"` unchanged, so the entrypoint plus this process's
 # own arguments is the command that rebuilds the cache. Recording the arguments
 # still matters even though the directory name now encodes the options: it is
 # what says which pool root and profile cache a build read.
-ENTRYPOINT = "bash bash_scripts/cache/precompute_template_profiles.bash"
+ENTRYPOINT = PRECOMPUTE_COMMAND
 
 
-def main() -> None:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Render OpenPII and Privasis-Zero placeholder templates with independently "
@@ -131,12 +134,12 @@ def main() -> None:
              "(default: %(default)s).",
     )
     parser.add_argument("--force", action="store_true")
-    args = parser.parse_args()
+    return parser
 
-    available = (
-        len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-    )
-    workers = int(args.workers) if args.workers is not None else min(32, available)
+
+def main() -> None:
+    args = _parser().parse_args()
+    workers = default_workers(args.workers)
     sources = tuple(args.sources) if args.sources else DEFAULT_TEMPLATE_SOURCES
     subsets = tuple(args.subsets) if args.subsets else DEFAULT_SUBSETS
     output = args.output or cache_directory_name(
@@ -185,6 +188,10 @@ def main() -> None:
         force=args.force,
         build_command=shlex.join([*ENTRYPOINT.split(), *sys.argv[1:]]),
     )
+    _print_summary(manifest)
+
+
+def _print_summary(manifest) -> None:
     for split, statistics in manifest["statistics"].items():
         print(
             f"  {split}: {statistics.get('documents', 0):,} rows, "

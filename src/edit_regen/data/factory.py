@@ -31,12 +31,6 @@ class DataBundle:
     collator: Any
 
 
-@dataclass(frozen=True)
-class ConfiguredTask:
-    name: str
-    config: dict[str, Any]
-
-
 def task_names(args, *, catalog=None) -> list[str]:
     """Normalize configured tasks and reject empty, duplicate, or unknown names."""
     catalog = TASKS if catalog is None else catalog
@@ -86,26 +80,6 @@ def build_dataset(
         for name in task_names(args, catalog=catalog)
     ]
     return ConcatDataset(datasets)
-
-
-def resolve_single_task(
-    args,
-    *,
-    required: tuple[str, ...] = (),
-    purpose: str = "This operation",
-    catalog=None,
-) -> ConfiguredTask:
-    """Resolve one configured task and validate operation-specific fields."""
-    catalog = TASKS if catalog is None else catalog
-    names = task_names(args, catalog=catalog)
-    if len(names) != 1:
-        raise ValueError(f"{purpose} requires exactly one dataset task")
-    name = names[0]
-    config = catalog[name]
-    missing = [field for field in required if not config.get(field)]
-    if missing:
-        raise ValueError(f"Dataset task {name!r} is missing {missing}")
-    return ConfiguredTask(name=name, config=config)
 
 
 _COLLATORS = {

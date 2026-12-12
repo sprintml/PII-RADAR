@@ -11,7 +11,7 @@ import ipaddress
 
 import pytest
 
-from src.edit_regen.data.profiles.pool import (
+from src.edit_regen.data.profiles.synthesis import (
     CITY_RESAMPLE_NORMALIZER,
     ROW_NORMALIZERS,
     row_normalizer_name,

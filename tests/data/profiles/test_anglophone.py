@@ -6,14 +6,13 @@ from datetime import datetime
 import pytest
 
 from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
-from src.edit_regen.data.profiles.pool import CITY_RESAMPLE_NORMALIZER
-from src.edit_regen.data.profiles.synthesis import (
+from src.edit_regen.data.profiles.synthesis import CITY_RESAMPLE_NORMALIZER
+from src.edit_regen.data.profiles.synthesis import RENDER_CHAIN_TAIL, anglophone_manifest
+from src.edit_regen.data.profiles.anglophone import (
     ANGLOPHONE_LOCALES,
     NON_EMAIL,
     REFERENCE_DATE,
-    RENDER_CHAIN_TAIL,
     AnglophoneProfiles,
-    anglophone_manifest,
 )
 
 

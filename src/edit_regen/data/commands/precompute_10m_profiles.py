@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
-from ..profiles.pool import (
+from ..profiles.pool_cache import (
     DEFAULT_CHUNK_SIZE,
+    build_pooled_profile_cache,
+    verify_pool_sources,
+)
+from ..profiles.source import (
     DEFAULT_SOURCE_ROOT,
     DEFAULT_SPLIT_SEED,
     DEFAULT_SUBSETS,
     DEFAULT_VALIDATION_SIZE,
-    build_pooled_profile_cache,
-    verify_pool_sources,
 )
+from . import default_workers
 
 
 # `rendered_v1` is the cache holding the rendering the templates train against:
@@ -45,7 +47,7 @@ def _verify(cache_path: str, subsets: tuple[str, ...]) -> int:
     return 1 if drifted else 0
 
 
-def main() -> None:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Render, tokenize, and cache the scronion profile pool: the rows the "
@@ -91,14 +93,12 @@ def main() -> None:
             "-- and exit non-zero on any drift. Builds nothing."
         ),
     )
-    args = parser.parse_args()
+    return parser
 
-    available = (
-        len(os.sched_getaffinity(0))
-        if hasattr(os, "sched_getaffinity")
-        else (os.cpu_count() or 1)
-    )
-    workers = int(args.workers) if args.workers is not None else min(32, available)
+
+def main() -> None:
+    args = _parser().parse_args()
+    workers = default_workers(args.workers)
     subsets = tuple(args.subsets) if args.subsets else DEFAULT_SUBSETS
 
     if args.verify_only:

@@ -3,10 +3,6 @@
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 
-# The PII vocabulary the ReGen collators and trainers report per-type metrics
-# over; cached `pii_positions` maps are keyed by these names.
-PII_KEYS = ("name", "email", "phone_number", "ip_address", "credit_card|number")
-
 CharacterSpan = Tuple[int, int]
 Offset = Tuple[int, int]
 
@@ -47,7 +43,7 @@ def token_positions_for_spans(
     """Map character spans to indices of every overlapping token.
 
     The key set comes from the supplied spans, so an external annotation
-    vocabulary is aligned as-is rather than projected onto :data:`PII_KEYS`.
+    vocabulary is aligned as-is rather than projected onto another one.
     """
 
     return {

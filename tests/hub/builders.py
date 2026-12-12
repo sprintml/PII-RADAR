@@ -71,7 +71,7 @@ def write_synthetic_pool(root: Path, *, splits=("train",), rows_per_split: int =
         PROFILE_TOKEN_ROLE_VALUE,
         TEN_M_PROFILE_KEYS,
     )
-    from src.edit_regen.data.profiles.pool import pool_arrow_schema
+    from src.edit_regen.data.profiles.pool_cache import pool_arrow_schema
 
     for subset in hub_export.POOL_SUBSETS:
         subset_root = root / subset

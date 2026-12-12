@@ -42,7 +42,7 @@ from string import Formatter
 from typing import Any
 
 from ..contracts import DERIVED_FIELDS, source_fields
-from ..profiles.pool import split_address, street_line
+from ..profiles.address_parts import split_address, street_line
 from .planning import Slot
 from .subdivisions import short_subdivision
 

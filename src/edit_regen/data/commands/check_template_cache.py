@@ -27,7 +27,7 @@ from typing import Any
 import pyarrow as pa
 
 from ..cache_utils import CACHE_MANIFEST_FILENAME
-from ..profiles.pool import MAX_UNPARSEABLE_ADDRESS_SHARE
+from ..profiles.address_parts import MAX_UNPARSEABLE_ADDRESS_SHARE
 from ..profiles.synthesis import load_gazetteer
 
 
@@ -162,42 +162,42 @@ def read_manifest(cache: Path) -> dict[str, Any]:
     return manifest
 
 
-def iter_spans(cache: Path, split: str) -> Iterator[tuple[str, str, str, str]]:
-    """Every rendered span of a split as ``(pii_type, source, target, after)``.
-
-    ``after`` is the text that follows the span in the target document, which is
-    what tells a bare place name rendered as a whole address from a real one.
-    """
+def iter_rows(cache: Path, split: str) -> Iterator[dict[str, Any]]:
+    """Every row of a split, as its rendered spans and the two documents."""
     path = cache / f"{split}.arrow"
     if not path.is_file():
         raise SystemExit(f"{path} does not exist; the cache has no {split!r} split")
     columns = ["char_spans", "source_text", "target_text"]
     with pa.memory_map(str(path), "rb") as handle:
         for batch in pa.ipc.open_stream(handle):
-            rows = batch.select(columns).to_pylist()
-            for row in rows:
-                source_text, target_text = row["source_text"], row["target_text"]
-                for span in row["char_spans"]:
-                    yield (
-                        span["pii_type"],
-                        source_text[span["source_start"]:span["source_end"]],
-                        target_text[span["target_start"]:span["target_end"]],
-                        target_text[span["target_end"]:span["target_end"] + 32],
-                    )
+            yield from batch.select(columns).to_pylist()
+
+
+def iter_spans(cache: Path, split: str) -> Iterator[tuple[str, str, str, str]]:
+    """Every rendered span of a split as ``(pii_type, source, target, after)``.
+
+    ``after`` is the text that follows the span in the target document, which is
+    what tells a bare place name rendered as a whole address from a real one.
+    """
+    for row in iter_rows(cache, split):
+        source_text, target_text = row["source_text"], row["target_text"]
+        for span in row["char_spans"]:
+            yield (
+                span["pii_type"],
+                source_text[span["source_start"]:span["source_end"]],
+                target_text[span["target_start"]:span["target_end"]],
+                target_text[span["target_end"]:span["target_end"] + 32],
+            )
 
 
 def iter_documents(cache: Path, split: str) -> Iterator[list[tuple[str, str, str]]]:
     """Every document of a split as its rendered ``(pii_type, source, target)`` spans."""
-    path = cache / f"{split}.arrow"
-    columns = ["char_spans", "source_text", "target_text"]
-    with pa.memory_map(str(path), "rb") as handle:
-        for batch in pa.ipc.open_stream(handle):
-            for row in batch.select(columns).to_pylist():
-                source_text, target_text = row["source_text"], row["target_text"]
-                yield [(span["pii_type"],
-                        source_text[span["source_start"]:span["source_end"]],
-                        target_text[span["target_start"]:span["target_end"]])
-                       for span in row["char_spans"]]
+    for row in iter_rows(cache, split):
+        source_text, target_text = row["source_text"], row["target_text"]
+        yield [(span["pii_type"],
+                source_text[span["source_start"]:span["source_end"]],
+                target_text[span["target_start"]:span["target_end"]])
+               for span in row["char_spans"]]
 
 
 def person_checks(cache: Path, split: str, manifest: Mapping[str, Any]) -> list[Check]:

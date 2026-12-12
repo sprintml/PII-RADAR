@@ -5,7 +5,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import pytest
 
-from src.edit_regen.data.profiles.pool import DEFAULT_SOURCE_ROOT
+from src.edit_regen.data.profiles.source import DEFAULT_SOURCE_ROOT
 from src.edit_regen.data.templates.subdivisions import short_subdivision, strip_subdivision_type
 
 # The `profiles` subset of the pool the code table was written against, read

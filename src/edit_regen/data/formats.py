@@ -37,7 +37,6 @@ from typing import Any
 
 MAXIMUM_TEMPLATED_LENGTH = 128
 LONG_VALUE_TEMPLATE = "LONG"
-EMPTY_VALUE_TEMPLATE = ""
 
 _LENGTHLESS_CLASSES = frozenset("AaL")
 
@@ -230,7 +229,7 @@ SLASHED_DATE_ORDERS: dict[str, tuple[str, ...]] = {
     "mockaroo_profiles": ("MDY",),
 }
 # The generated anglophone subset renders a numeric date day-first for these
-# regions and month-first for the rest (`profiles.synthesis.ANGLOPHONE_LOCALES`).
+# regions and month-first for the rest (`profiles.anglophone.ANGLOPHONE_LOCALES`).
 DAY_FIRST_ANGLOPHONE_REGIONS = frozenset({"GB", "AU", "IE"})
 ANGLOPHONE_SUBSET_NAME = "anglophone_profiles"
 # A month-name date, keyed by its template with every letter-class run
@@ -423,7 +422,6 @@ __all__ = [
     "DATE_FIELD",
     "DATE_ORDERS",
     "DAY_FIRST_ANGLOPHONE_REGIONS",
-    "EMPTY_VALUE_TEMPLATE",
     "FORMAT_TRANSFER_FIELDS",
     "LONG_VALUE_TEMPLATE",
     "MAXIMUM_TEMPLATED_LENGTH",

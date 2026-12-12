@@ -1,14 +1,9 @@
-"""Profile datasets: the 10.67M-pool cache and the Privasis-Zero benchmark."""
+"""Profiles: the 10.67M pool, its Qwen-tokenized cache, and the Privasis-Zero benchmark.
 
-from .evaluation import PrivasisEvalDataset
-from .pool import build_pooled_profile_cache, pool_arrow_schema, verify_pool_sources
-from .serialization import annotate_offsets, render_profile
-
-__all__ = [
-    "PrivasisEvalDataset",
-    "annotate_offsets",
-    "build_pooled_profile_cache",
-    "pool_arrow_schema",
-    "render_profile",
-    "verify_pool_sources",
-]
+``source`` reads the pool's parquet and decides its split, ``address_parts``
+cuts a row's address into the parts a placeholder asks for, ``pool`` draws rows
+for the builds that pair them with documents, ``pool_cache`` builds and audits
+the tokenized cache, ``synthesis`` (with ``anglophone`` and ``fakers``)
+fabricates the values a sample is rendered from, ``serialization`` renders a
+profile as text, and ``evaluation`` is the Privasis-Zero benchmark.
+"""

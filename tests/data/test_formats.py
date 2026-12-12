@@ -19,7 +19,7 @@ from src.edit_regen.data.formats import (
     value_origin,
     value_template,
 )
-from src.edit_regen.data.profiles.synthesis import ANGLOPHONE_LOCALES
+from src.edit_regen.data.profiles.anglophone import ANGLOPHONE_LOCALES
 
 PROFILES = ValueOrigin("profiles", "BR")
 MOCKAROO = ValueOrigin("mockaroo_profiles", "US")

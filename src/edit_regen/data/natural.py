@@ -1,29 +1,20 @@
-"""Variable-length profile edits in real documents, with auditable alignment.
+"""Variable-length profile edits in documents, with auditable alignment.
 
 The source-side labels supervise detection only. ``edit_spans`` carry the true,
 independently tokenized replacement sequence. A replacement is decoded from the CTC
 frames its own span's token states expand into, a fixed number per token, so a
 builder rejects a document whose replacement needs more than
 ``upsample_factor`` frames per source token (:func:`required_upsample_factor`)
-and records the widest factor it kept in the manifest; the reader refuses a
-model whose factor is narrower.
+and records the widest factor it kept in the manifest; the reader
+(:mod:`src.edit_regen.data.templates.dataset`) refuses a model whose factor is
+narrower.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-
-import pyarrow as pa
-from torch.utils.data import Dataset
-
-from .cache_utils import ArrowRows, DatasetIndex, read_cache_manifest, require_manifest_values, tokenizer_fingerprint
-from .pii_positions import normalize_pii_positions
-
-NATURAL_SCHEMA_VERSION = 1
-NATURAL_ALGORITHM = "natural-profile-independent-spans-v2"
 
 
 @dataclass(frozen=True)
@@ -151,14 +142,10 @@ def required_upsample_factor(edit: Mapping[str, Any]) -> int:
 
 
 def tokenize_pair(source_text: str, target_text: str, char_spans, tokenizer) -> dict[str, Any]:
+    """Tokenize a source and a target document and align their edits (one row's columns)."""
     encoded = tokenizer([source_text, target_text], add_special_tokens=False, return_offsets_mapping=True)
-    return tokenized_pair(source_text, target_text, char_spans,
-                          encoded["input_ids"][0], encoded["offset_mapping"][0],
-                          encoded["input_ids"][1], encoded["offset_mapping"][1], tokenizer)
-
-
-def tokenized_pair(source_text, target_text, char_spans, source_ids, source_offsets,
-                   target_ids, target_offsets, tokenizer):
+    source_ids, target_ids = encoded["input_ids"]
+    source_offsets, target_offsets = encoded["offset_mapping"]
     edits, positions = align_token_edits(source_ids, source_offsets, target_ids, target_offsets, char_spans)
     labels = [int(tokenizer.copy_token_id)] * (len(source_ids) + 1)
     for edit in edits:
@@ -170,97 +157,3 @@ def tokenized_pair(source_text, target_text, char_spans, source_ids, source_offs
                 target_input_ids=[*target_ids, int(tokenizer.eos_token_id)],
                 edit_spans=edits, pii_positions=positions, char_spans=char_spans,
                 source_text=source_text, target_text=target_text, length=len(labels))
-
-
-def natural_arrow_schema() -> pa.Schema:
-    uints = pa.list_(pa.uint32())
-    return pa.schema([
-        pa.field("source_index", pa.uint32()), pa.field("document_id", pa.string()),
-        pa.field("input_profile_id", pa.string()), pa.field("label_profile_id", pa.string()),
-        pa.field("length", pa.uint32()), pa.field("input_ids", uints), pa.field("labels", uints),
-        pa.field("target_input_ids", uints),
-        pa.field("pii_positions", pa.map_(pa.string(), uints)),
-        pa.field("edit_spans", pa.list_(pa.struct([
-            pa.field("source_start", pa.uint32()), pa.field("source_end", pa.uint32()),
-            pa.field("target_ids", uints), pa.field("pii_type", pa.string())]))),
-        pa.field("char_spans", pa.list_(pa.struct([
-            pa.field("source_start", pa.uint32()), pa.field("source_end", pa.uint32()),
-            pa.field("target_start", pa.uint32()), pa.field("target_end", pa.uint32()),
-            pa.field("pii_type", pa.string())]))),
-        pa.field("source_text", pa.string()), pa.field("target_text", pa.string()),
-    ])
-
-
-class CachedNaturalProfileDataset(Dataset):
-    """Memory-mapped natural documents with source-side gates and variable edits."""
-    carries_edit_spans = True
-    # `algorithm` is what a fresh build writes; `readable_algorithms` is every
-    # generation this reader loads. Caches that share this row layout but were
-    # built differently (src.edit_regen.data.templates) subclass and override
-    # both, so a foreign cache is still refused at load time -- while an older
-    # generation of the same builder, which changed what the documents say and
-    # not the row contract, stays trainable beside the current one.
-    algorithm = NATURAL_ALGORITHM
-    readable_algorithms: tuple[str, ...] = (NATURAL_ALGORITHM,)
-    # The row layout a cache must match exactly; a generation that changes it
-    # (the text-conditioned templates) subclasses and overrides this too.
-    arrow_schema = staticmethod(natural_arrow_schema)
-
-    def __init__(self, args=None, *, cache_path, tokenizer=None, qwen_tokenizer=None,
-                 split="train", num_samples=None, even_stride=False, **kwargs):
-        del args
-        self.cache_path = Path(cache_path)
-        self.manifest = read_cache_manifest(self.cache_path, fail=self._fail)
-        expected = dict(complete=True, schema_version=NATURAL_SCHEMA_VERSION)
-        tokenizer = qwen_tokenizer if qwen_tokenizer is not None else tokenizer
-        if tokenizer is not None:
-            expected["qwen_tokenizer_fingerprint"] = tokenizer_fingerprint(tokenizer)
-        require_manifest_values(self.manifest, expected, fail=self._fail)
-        if self.manifest.get("algorithm") not in self.readable_algorithms:
-            self._fail(f"manifest algorithm={self.manifest.get('algorithm')!r}, expected one of "
-                       f"{list(self.readable_algorithms)}")
-        if "max_required_upsample_factor" not in self.manifest:
-            self._fail("manifest predates the upsampling contract; rebuild the cache")
-        self._rows = ArrowRows(self.cache_path / f"{split}.arrow")
-        if len(self._rows) != self.manifest["split_counts"][split]:
-            self._fail("Incorrect record count")
-        if not self._rows._table.schema.equals(self.arrow_schema()):
-            self._fail("Incorrect Arrow schema")
-        # `even_stride` is for a cache whose rows are in source order: a prefix
-        # of one would be the first corpus in the first few languages, while a
-        # stride holds the whole cache's mixture (src.edit_regen.data.cache_utils).
-        self._index = DatasetIndex.create(len(self._rows), num_samples=num_samples,
-                                          n_duplicates=kwargs.get("n_duplicates"),
-                                          even_stride=bool(even_stride))
-        self.sequence_lengths = self._index.repeat(self._rows.column_values("length", self._index.span))
-
-    def _fail(self, message):
-        raise RuntimeError(f"Natural profile cache at {self.cache_path}: {message}")
-
-    def validate_upsample_factor(self, upsample_factor: int) -> None:
-        """Refuse a model with fewer CTC frames than this cache's widest edit needs.
-
-        The bound is a property of the cache, recorded when it was built, so it
-        is read rather than recomputed. Nothing is dropped or truncated here:
-        the builder already rejected every document beyond its own factor.
-        """
-        required = int(self.manifest["max_required_upsample_factor"])
-        if required > int(upsample_factor):
-            self._fail(
-                f"needs upsample_factor >= {required}; the model is configured with "
-                f"{int(upsample_factor)}. Rebuild the cache at the model's factor or "
-                "raise model.architecture.upsample_factor"
-            )
-
-    def __len__(self):
-        return len(self._index)
-
-    def set_epoch(self, epoch):
-        if int(epoch) < 0:
-            raise ValueError("epoch must be non-negative")
-
-    def __getitem__(self, index):
-        row = self._rows[self._index.resolve(index)]
-        return {**row, "user_id": row["input_profile_id"], "label_user_id": row["label_profile_id"],
-                "pii_positions": normalize_pii_positions(row["pii_positions"]),
-                "pii_spans": pii_spans_from_edits(row["edit_spans"])}

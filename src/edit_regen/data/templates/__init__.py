@@ -44,52 +44,19 @@ states the whole address the pool gave it, and the template cuts the parts it
 wants out of that.
 """
 
-from .build import (
-    DEFAULT_CACHE_ROOT,
-    DEFAULT_MAX_DOCUMENT_TOKENS,
-    DEFAULT_PREFIX_PROFILES,
-    DEFAULT_UPSAMPLE_FACTOR,
-    MIXTURE_GENERATION,
-    build_template_profile_cache,
-    cache_directory_name,
-)
-from .corpus import (
-    ALL_LANGUAGES,
-    DEFAULT_CHUNK_SIZE,
-    DEFAULT_LANGUAGE,
-    DEFAULT_PERSONS_ROOT,
-    DEFAULT_RENDERS_PER_DOCUMENT,
-    DEFAULT_SEED,
-    DEFAULT_TEMPLATES_ROOT,
-    DEFAULT_TEMPLATE_SOURCES,
-    DEFAULT_VALIDATION_PERCENT,
-)
-from .dataset import (
-    PREVIOUS_TEMPLATE_ALGORITHM,
-    TEMPLATE_ALGORITHM,
-    CachedTextProfileTemplateDataset,
-    text_profile_arrow_schema,
-)
+from .._lazy import lazy_exports
 
-__all__ = [
-    "ALL_LANGUAGES",
-    "DEFAULT_CACHE_ROOT",
-    "DEFAULT_CHUNK_SIZE",
-    "DEFAULT_LANGUAGE",
-    "DEFAULT_MAX_DOCUMENT_TOKENS",
-    "DEFAULT_PERSONS_ROOT",
-    "DEFAULT_PREFIX_PROFILES",
-    "DEFAULT_RENDERS_PER_DOCUMENT",
-    "DEFAULT_SEED",
-    "DEFAULT_TEMPLATES_ROOT",
-    "DEFAULT_TEMPLATE_SOURCES",
-    "DEFAULT_UPSAMPLE_FACTOR",
-    "DEFAULT_VALIDATION_PERCENT",
-    "MIXTURE_GENERATION",
-    "PREVIOUS_TEMPLATE_ALGORITHM",
-    "TEMPLATE_ALGORITHM",
-    "CachedTextProfileTemplateDataset",
-    "build_template_profile_cache",
-    "cache_directory_name",
-    "text_profile_arrow_schema",
-]
+# Loaded on first access: `span_rules` is also read by the data-creation code
+# (`src.edit_regen.datagen.templates`), which should not pay for the cache
+# build's imports.
+_EXPORTS = {
+    "ALL_LANGUAGES": ".corpus",
+    "PREVIOUS_TEMPLATE_ALGORITHM": ".dataset",
+    "TEMPLATE_ALGORITHM": ".dataset",
+    "CachedTextProfileTemplateDataset": ".dataset",
+    "build_template_profile_cache": ".build",
+    "cache_directory_name": ".build",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = lazy_exports(__name__, _EXPORTS)

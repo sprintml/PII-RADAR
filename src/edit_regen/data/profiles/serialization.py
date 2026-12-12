@@ -2,14 +2,13 @@
 
 This is the single implementation of the ``plain-key-value-*`` grammars and of
 the character-span to token-role/field-id mapping that every profile cache is
-built from.  It was factored out of :mod:`.reconstruction` so that caches over
-different field vocabularies (Privasis' twenty fields, the 10.67M pool's
-twenty-seven) share one renderer and cannot drift apart.
+built from, so profiles over different field vocabularies share one renderer
+and cannot drift apart.
 
 The rendered form is ``key<pair>value<field>key<pair>value``: field names
 verbatim, no prefix, suffix, or special tokens.  The two delimiters come from
 the schema's :class:`ProfileGrammar` -- ``": "``/``"; "`` for
-``plain-key-value-v1``, ``":"``/``";"`` for the compact
+``plain-key-value-v1``, ``":"``/``"; "`` for the compact
 ``plain-key-value-v2`` -- and are never written literally here.  Fields whose
 value is absent or empty are skipped entirely, so a profile's rendered length
 depends on which fields it actually states.

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any
 
 from huggingface_hub import hf_hub_download
@@ -13,7 +11,7 @@ from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 
-from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
+from .external_pii import JsonlEvalDataset
 
 DATASET_NAME = "ai4privacy/pii-masking-300k"
 PINNED_REVISION = "c8c77895a005822682b66ab547fc0422579bc1d3"
@@ -72,7 +70,7 @@ _DEFAULT_ENGLISH_VALIDATION_FILE = (
 )
 
 
-class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
+class AI4PrivacyEvalDataset(JsonlEvalDataset):
     """Create token-aligned copy/edit targets from AI4Privacy masks.
 
     The source and target PII values are intentionally identical: this external
@@ -86,6 +84,7 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
     # ``language`` is task scope; ``no_pii`` / ``untargeted_only`` appear only
     # when a task explicitly asks for the pre-negatives behavior.
     SKIP_REASONS = ("malformed", "language", "no_pii", "untargeted_only")
+    EXTRA_FIELDS = ("language",)
 
     @classmethod
     def canonical_type(cls, label: str) -> str:
@@ -140,8 +139,6 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
         # it can guarantee hold an edit.
         self.require_tokenized_pii = not self.keep_negatives
         self.source_record_count = 0
-        self._observed_languages: set[str] = set()
-        self._observed_labels: set[str] = set()
         super().__init__(
             args=args,
             tokenizer=tokenizer,
@@ -158,8 +155,9 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
             **kwargs,
         )
         if not self.languages:
-            self.languages = sorted(self._observed_languages)
-        self.pii_types = sorted(self._observed_labels)
+            self.languages = sorted({str(record["language"]) for record in self.samples
+                                     if record.get("language")})
+        self.pii_types = self._observed_pii_types()
 
     def _parse_record(
         self,
@@ -255,46 +253,8 @@ class AI4PrivacyEvalDataset(ExternalPIIEvalDataset):
                 revision=self.revision,
                 cache_dir=self.cache_dir,
             )
-            with Path(local_path).open("r", encoding="utf-8") as handle:
-                for source_index, line in enumerate(handle):
-                    if not line.strip():
-                        continue
-                    self.source_record_count += 1
-                    try:
-                        raw_row = json.loads(line)
-                        if not isinstance(raw_row, Mapping):
-                            raise ValueError("JSON line must contain a mapping")
-                        record = self._parse_record(
-                            raw_row,
-                            source_file=data_file,
-                            source_index=source_index,
-                        )
-                    except (json.JSONDecodeError, ValueError):
-                        self._skip_record("malformed")
-                        continue
-                    if not self._keep_record(record):
-                        continue
-                    self.samples.append(record)
-                    self.record_kind_counts[record["kind"]] += 1
-                    language = record.get("language")
-                    if language:
-                        self._observed_languages.add(str(language))
-                    self._observed_labels.update(record["spans_by_type"])
-                    if (
-                        self.num_samples is not None
-                        and len(self.samples) >= self.num_samples
-                    ):
-                        return
-
-    def _resolve_record(self, index: int) -> ResolvedRecord:
-        record = self.samples[index]
-        record_id = str(record["record_id"])
-        return ResolvedRecord(
-            record_id=record_id,
-            text=str(record["text"]),
-            spans_by_type=record["spans_by_type"],
-            extra={"language": record.get("language")},
-        )
+            if self._read_jsonl(local_path, source_file=data_file):
+                return
 
 
 __all__ = [

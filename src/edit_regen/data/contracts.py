@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import NotRequired, TypedDict
 
 
 PROFILE_KEYS = (
@@ -48,16 +47,6 @@ PROFILE_TOKEN_ROLE_KEY = 1
 PROFILE_TOKEN_ROLE_VALUE = 2
 PROFILE_NO_FIELD_ID = -1
 
-TARGET_PROFILE_FIELDS = (
-    "name",
-    "email",
-    "phone_number",
-    "ip_address",
-    "credit_card_number",
-    "sex",
-)
-TARGET_PROFILE_SERIALIZATION = "regen-target-profile-v1"
-
 
 @dataclass(frozen=True)
 class ProfileGrammar:
@@ -72,9 +61,6 @@ class ProfileGrammar:
     name: str
     pair: str
     field: str
-
-    def render(self, entries: Sequence[tuple[str, str]]) -> str:
-        return self.field.join(f"{key}{self.pair}{value}" for key, value in entries)
 
 
 PROFILE_GRAMMARS: dict[str, ProfileGrammar] = {
@@ -131,8 +117,6 @@ class ProfileSchema:
     def grammar(self) -> ProfileGrammar:
         return profile_grammar(self.serialization)
 
-
-PRIVASIS_PROFILE_SCHEMA = ProfileSchema("privasis-v1", PROFILE_KEYS)
 
 # The unified 10.67M-profile pool at /storage4/scronion/dataset_training. Its
 # parquet carries two further columns that are deliberately not serialized:
@@ -192,7 +176,7 @@ PII_TAXONOMY_FIELDS: dict[str, str] = {
     # The pool's `address` is `street, number` / `number street`, i.e. a street
     # and a building number written together. Both halves are targeted
     # separately, parsed out of `address` at render time
-    # (`profiles.pool.split_address`): an upstream corpus annotates the street
+    # (`profiles.address_parts.split_address`): an upstream corpus annotates the street
     # without its number four times out of five, and merging the two into one
     # `<ADDRESS_STREET>` taught the gate that a street always carries a digit.
     "ADDRESS_STREET": "street",
@@ -240,14 +224,6 @@ MIXTURES: dict[str, Mixture] = {
 }
 
 
-def mixture(name: str) -> Mixture:
-    """Look up a registered mixture by name."""
-    try:
-        return MIXTURES[name]
-    except KeyError:
-        raise KeyError(f"Unknown mixture {name!r}; known: {sorted(MIXTURES)}") from None
-
-
 # Values that are composed from several profile fields rather than read from
 # one. A corpus annotating a composed type needs every field listed here.
 COMPOSED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -288,20 +264,8 @@ PII_TAXONOMY: tuple[str, ...] = (
 )
 
 PROFILE_SCHEMAS: dict[str, ProfileSchema] = {
-    schema.name: schema
-    for schema in (PRIVASIS_PROFILE_SCHEMA, TEN_M_PROFILE_SCHEMA)
+    schema.name: schema for schema in (TEN_M_PROFILE_SCHEMA,)
 }
-
-
-def profile_schema(name: str) -> ProfileSchema:
-    """Look up a registered profile schema by name."""
-    try:
-        return PROFILE_SCHEMAS[name]
-    except KeyError:
-        known = ", ".join(sorted(PROFILE_SCHEMAS))
-        raise KeyError(
-            f"Unknown profile schema {name!r}; known schemas: {known}"
-        ) from None
 
 
 def resolve_profile_keys(dataset: object) -> tuple[str, ...]:
@@ -354,17 +318,6 @@ def grammar_for_keys(keys: Sequence[str]) -> ProfileGrammar:
     return profile_grammar(PROFILE_SERIALIZATION)
 
 
-class TextSample(TypedDict):
-    input_ids: list[int]
-
-
-class ReGenSample(TextSample):
-    labels: list[int]
-    pii_positions: dict[str, list[int]]
-    user_id: NotRequired[str]
-    label_user_id: NotRequired[str]
-
-
 __all__ = [
     "COMPOSED_FIELDS",
     "DEFAULT_MIXTURE",
@@ -373,7 +326,6 @@ __all__ = [
     "Mixture",
     "PII_TAXONOMY",
     "PII_TAXONOMY_FIELDS",
-    "PRIVASIS_PROFILE_SCHEMA",
     "PROFILE_KEYS",
     "PROFILE_NO_FIELD_ID",
     "PROFILE_SCHEMAS",
@@ -383,18 +335,12 @@ __all__ = [
     "PROFILE_TOKEN_ROLE_KEY",
     "PROFILE_TOKEN_ROLE_OTHER",
     "PROFILE_TOKEN_ROLE_VALUE",
-    "TARGET_PROFILE_FIELDS",
-    "TARGET_PROFILE_SERIALIZATION",
     "TEN_M_PROFILE_KEYS",
     "TEN_M_PROFILE_SCHEMA",
     "ProfileGrammar",
     "ProfileSchema",
-    "ReGenSample",
-    "TextSample",
     "grammar_for_keys",
-    "mixture",
     "profile_grammar",
-    "profile_schema",
     "resolve_profile_keys",
     "source_fields",
 ]

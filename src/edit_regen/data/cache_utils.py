@@ -8,14 +8,15 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Iterator
 
 import pyarrow as pa
-import pyarrow.compute as pc
 
 
 CACHE_MANIFEST_FILENAME = "manifest.json"
@@ -47,17 +48,6 @@ class ArrowRows:
         if stop is not None:
             column = column.slice(0, int(stop))
         return column.to_pylist()
-
-    def list_lengths(self, name: str, stop: int | None = None) -> list[int]:
-        """Return each row's element count for a list column.
-
-        Reads only the offsets, so a caller that needs how *many* elements a
-        row has never materializes the elements themselves.
-        """
-        column = self._table[name]
-        if stop is not None:
-            column = column.slice(0, int(stop))
-        return pc.list_value_length(column).to_pylist()
 
 
 @dataclass(frozen=True)
@@ -157,6 +147,7 @@ def tokenizer_fingerprint(tokenizer) -> str:
 
 
 def sha256_file(path: str | Path) -> str:
+    """The SHA-256 of one local file, read in 1 MiB blocks."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -177,27 +168,27 @@ def source_identity(path: str | Path, include_hash: bool = False) -> dict[str, A
     return identity
 
 
-def validate_source_identity(
+def source_identity_problem(
     *,
     source_name: str,
     source_path: str | Path,
     stored: Mapping[str, Any],
-    fail,
-) -> None:
-    """Validate a source file against a stored `source_identity(..., include_hash=True)` entry.
+) -> str | None:
+    """How a source file differs from a stored `source_identity(..., include_hash=True)` entry.
 
     Compares size (cheap) and sha256 (content) rather than mtime_ns, so caches
     built on one machine and copied (scp/rsync) to another remain valid even
-    when timestamps aren't preserved.
+    when timestamps aren't preserved. ``None`` means the file still matches.
     """
     try:
         size = Path(source_path).stat().st_size
     except OSError as error:
-        fail(f"{source_name} cannot be read ({error})")
+        return f"{source_name} cannot be read ({error})"
     if stored.get("size") != size:
-        fail(f"{source_name} size changed")
+        return f"{source_name} size changed"
     if stored.get("sha256") != sha256_file(source_path):
-        fail(f"{source_name} content changed")
+        return f"{source_name} content changed"
+    return None
 
 
 def read_json(path: str | Path, *, description: str = "JSON") -> dict[str, Any]:
@@ -239,40 +230,7 @@ def read_cache_manifest(cache_path: str | Path, *, fail) -> dict[str, Any]:
     raise AssertionError("cache failure callback must raise")
 
 
-def open_arrow_cache(
-    path: str | Path,
-    *,
-    schema: pa.Schema,
-    expected_rows: int,
-    fail,
-    rows_class=ArrowRows,
-) -> ArrowRows:
-    path = Path(path)
-    if (
-        isinstance(expected_rows, bool)
-        or not isinstance(expected_rows, int)
-        or expected_rows < 0
-    ):
-        fail("manifest record_count is invalid")
-    if not path.is_file():
-        fail(f"{path.name} is missing")
-    try:
-        rows = rows_class(path)
-    except (OSError, pa.ArrowException) as error:
-        fail(f"{path.name} cannot be read ({error})")
-    if rows.column_names != schema.names:
-        fail(
-            f"{path.name} columns {rows.column_names!r} do not match "
-            f"{schema.names!r}"
-        )
-    if len(rows) != expected_rows:
-        fail(
-            f"{path.name} has {len(rows)} rows, expected {expected_rows}"
-        )
-    return rows
-
-
-def promote_cache_directory(
+def _promote_cache_directory(
     temporary: Path,
     destination: Path,
     *,
@@ -324,7 +282,7 @@ def atomic_cache_directory(
     )
     try:
         yield temporary
-        promote_cache_directory(
+        _promote_cache_directory(
             temporary,
             destination,
             force=force,
@@ -335,18 +293,95 @@ def atomic_cache_directory(
             shutil.rmtree(temporary)
 
 
+
+@contextmanager
+def split_stream_writers(
+    paths: Mapping[str, Path], schema: pa.Schema
+) -> Iterator[dict[str, pa.ipc.RecordBatchStreamWriter]]:
+    """Open one Arrow IPC stream per split and close every one of them on exit."""
+    sinks: dict[str, pa.OSFile] = {}
+    writers: dict[str, pa.ipc.RecordBatchStreamWriter] = {}
+    try:
+        for split, path in paths.items():
+            sinks[split] = pa.OSFile(str(path), "wb")
+            writers[split] = pa.ipc.new_stream(sinks[split], schema)
+        yield writers
+    finally:
+        for writer in writers.values():
+            writer.close()
+        for sink in sinks.values():
+            sink.close()
+
+
+def _bounded_imap(pool, function, iterable, *, window: int):
+    """``pool.imap`` that keeps at most ``window`` chunks in flight.
+
+    ``Pool.imap`` drains its input as fast as it can, so handing it a generator
+    over ten million parquet rows would queue every chunk as a live Python
+    object and exhaust memory long before the first result is written.  This
+    submits work only as results are consumed, bounding resident rows to
+    ``window * chunk_size``.
+    """
+    pending: deque = deque()
+    iterator = iter(iterable)
+    for item in iterator:
+        pending.append(pool.apply_async(function, (item,)))
+        if len(pending) >= window:
+            break
+    while pending:
+        result = pending.popleft().get()
+        for item in iterator:
+            pending.append(pool.apply_async(function, (item,)))
+            break
+        yield result
+
+
+def run_ordered(
+    function: Callable[[Any], Any],
+    chunks: Iterable[Any],
+    consume: Callable[[Iterable[Any]], None],
+    *,
+    workers: int,
+    initializer: Callable[..., None],
+    initargs: tuple[Any, ...],
+) -> None:
+    """Feed ``function(chunk)`` for every chunk, in chunk order, to ``consume``.
+
+    One worker runs in this process; more run in a ``spawn`` pool with
+    ``2 * workers`` chunks in flight (:func:`_bounded_imap`), which is
+    terminated if ``consume`` raises.
+    """
+    if workers == 1:
+        initializer(*initargs)
+        consume(map(function, chunks))
+        return
+    process_pool = get_context("spawn").Pool(
+        processes=workers, initializer=initializer, initargs=initargs
+    )
+    try:
+        consume(_bounded_imap(process_pool, function, chunks, window=workers * 2))
+    except BaseException:
+        process_pool.terminate()
+        raise
+    else:
+        process_pool.close()
+    finally:
+        process_pool.join()
+
+
 __all__ = [
     "CACHE_MANIFEST_FILENAME",
     "ArrowRows",
     "DatasetIndex",
     "atomic_cache_directory",
-    "promote_cache_directory",
-    "open_arrow_cache",
     "read_json",
     "read_cache_manifest",
     "require_manifest_values",
+    "run_ordered",
     "sha256_file",
     "source_identity",
+    "source_identity_problem",
+    "split_stream_writers",
     "tokenizer_fingerprint",
     "write_json",
 ]

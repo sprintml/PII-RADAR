@@ -15,13 +15,9 @@ from src.edit_regen.data.contracts import (
     TEN_M_PROFILE_KEYS,
     resolve_profile_keys,
 )
-from src.edit_regen.data.profiles.pool import (
-    CITY_RESAMPLE_NORMALIZER,
-    build_pooled_profile_cache,
-    profile_cache_manifests,
-    require_profile_cache,
-    verify_pool_sources,
-)
+from src.edit_regen.data.profiles.pool import profile_cache_manifests, require_profile_cache
+from src.edit_regen.data.profiles.pool_cache import build_pooled_profile_cache, verify_pool_sources
+from src.edit_regen.data.profiles.synthesis import CITY_RESAMPLE_NORMALIZER
 from src.edit_regen.data.profiles.serialization import render_profile
 from src.edit_regen.data.profiles.synthesis import render_row_normalizer
 from tests.data.profiles.pool_rows import (

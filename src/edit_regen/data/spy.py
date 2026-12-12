@@ -30,10 +30,8 @@ independent of read order, ``num_samples`` and sharding.
 from __future__ import annotations
 
 import hashlib
-import json
 import random
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any, Callable
 
 from huggingface_hub import hf_hub_download
@@ -41,7 +39,7 @@ from transformers import PreTrainedTokenizer
 
 from src.edit_regen.config import DataArguments
 
-from .external_pii import ExternalPIIEvalDataset, ResolvedRecord
+from .external_pii import JsonlEvalDataset
 
 DATASET_NAME = "mks-logic/SPY"
 PINNED_REVISION = "093be5a0235c9e15bc1c364f10ac48b9563de34c"
@@ -139,7 +137,7 @@ def generate_record_values(
     return values
 
 
-class SPYEvalDataset(ExternalPIIEvalDataset):
+class SPYEvalDataset(JsonlEvalDataset):
     """Create token-aligned copy/edit targets from SPY placeholder records.
 
     Values are inserted at annotated placeholder positions, so the annotation is
@@ -186,7 +184,6 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
         self.faker_seed = int(faker_seed)
         self.faker_version = _faker_version()
         self.source_record_count = 0
-        self._observed_labels: set[str] = set()
         super().__init__(
             args=args,
             tokenizer=tokenizer,
@@ -201,12 +198,13 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             num_samples=num_samples,
             **kwargs,
         )
-        self.pii_types = sorted(self._observed_labels)
+        self.pii_types = self._observed_pii_types()
 
     def _parse_record(
         self,
         row: Mapping[str, Any],
         *,
+        source_file: str,
         source_index: int,
     ) -> dict[str, Any]:
         """Render one placeholder row into text plus exact annotation spans."""
@@ -225,45 +223,34 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
                 f"Record {record_id!r} has {len(tokens)} tokens and "
                 f"{len(tags)} tags"
             )
-
-        # A record annotating nothing, or only URLs and usernames, is a
-        # document with nothing to rewrite -- an evaluation record like any
-        # other, and the only kind that measures whether the editor leaves text
-        # alone. Neither is filtered out; ``record_kind`` reports which it is.
-        annotated: list[tuple[int, str]] = []
-        for position, (token, tag) in enumerate(zip(tokens, tags, strict=True)):
-            if not isinstance(token, str) or not isinstance(tag, str):
-                raise ValueError(f"Record {record_id!r} has a non-string token or tag")
-            if tag == "O":
-                continue
-            if not tag.startswith("B-"):
-                # No upstream row carries an ``I-`` tag. A revision that grows
-                # them would silently mis-align, so refuse the record instead.
-                raise ValueError(
-                    f"Record {record_id!r} has unsupported tag {tag!r} at "
-                    f"token {position}"
-                )
-            pii_type = tag[2:]
-            if pii_type not in PII_ENT_PROVIDERS:
-                raise ValueError(
-                    f"Record {record_id!r} has unknown PII type {pii_type!r}"
-                )
-            marker = f"<{pii_type}>"
-            if token.count(marker) != 1:
-                raise ValueError(
-                    f"Record {record_id!r} token {position} does not hold exactly "
-                    f"one {marker} placeholder"
-                )
-            annotated.append((position, pii_type))
-
+        annotated = _placeholders(record_id, tokens, tags)
         values = generate_record_values(
             {pii_type for _, pii_type in annotated},
             faker_seed=self.faker_seed,
             subset=self.subset,
             source_index=source_index,
         )
-        replacements = dict(annotated)
+        text, spans_by_type = self._substitute(tokens, dict(annotated), values)
+        if not text.strip():
+            raise ValueError(f"Record {record_id!r} rendered to blank text")
+        return {
+            "record_id": record_id,
+            "text": text,
+            "spans_by_type": spans_by_type,
+            "kind": self.record_kind(spans_by_type),
+            "values": values,
+        }
 
+    def _substitute(
+        self,
+        tokens: Sequence[str],
+        replacements: Mapping[int, str],
+        values: Mapping[str, str],
+    ) -> tuple[str, dict[str, list[tuple[int, int]]]]:
+        """Join the tokens with each placeholder replaced by its type's value.
+
+        Returns the text and the character span of every value, by taxonomy type.
+        """
         chunks: list[str] = []
         spans_by_type: dict[str, list[tuple[int, int]]] = {}
         length = 0
@@ -282,19 +269,8 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
                 (start, start + len(value))
             )
             length = start + len(value) + len(suffix)
-
-        text = "".join(chunks)
-        if not text.strip():
-            raise ValueError(f"Record {record_id!r} rendered to blank text")
-        spans_by_type = {
+        return "".join(chunks), {
             pii_type: sorted(spans) for pii_type, spans in spans_by_type.items()
-        }
-        return {
-            "record_id": record_id,
-            "text": text,
-            "spans_by_type": spans_by_type,
-            "kind": self.record_kind(spans_by_type),
-            "values": values,
         }
 
     def add_samples(self) -> None:
@@ -307,35 +283,45 @@ class SPYEvalDataset(ExternalPIIEvalDataset):
             revision=self.revision,
             cache_dir=self.cache_dir,
         )
-        with Path(local_path).open("r", encoding="utf-8") as handle:
-            for source_index, line in enumerate(handle):
-                if not line.strip():
-                    continue
-                self.source_record_count += 1
-                try:
-                    raw_row = json.loads(line)
-                    if not isinstance(raw_row, Mapping):
-                        raise ValueError("JSON line must contain a mapping")
-                    record = self._parse_record(raw_row, source_index=source_index)
-                except (json.JSONDecodeError, ValueError):
-                    self._skip_record("malformed")
-                    continue
-                self.samples.append(record)
-                self.record_kind_counts[record["kind"]] += 1
-                self._observed_labels.update(record["spans_by_type"])
-                if (
-                    self.num_samples is not None
-                    and len(self.samples) >= self.num_samples
-                ):
-                    return
+        self._read_jsonl(local_path, source_file=self.data_file)
 
-    def _resolve_record(self, index: int) -> ResolvedRecord:
-        record = self.samples[index]
-        return ResolvedRecord(
-            record_id=str(record["record_id"]),
-            text=str(record["text"]),
-            spans_by_type=record["spans_by_type"],
-        )
+
+def _placeholders(
+    record_id: str, tokens: Sequence[Any], tags: Sequence[Any]
+) -> list[tuple[int, str]]:
+    """The ``(token position, SPY type)`` of every annotated placeholder.
+
+    A record annotating nothing, or only URLs and usernames, is a document with
+    nothing to rewrite -- an evaluation record like any other, and the only
+    kind that measures whether the editor leaves text alone. Neither is
+    filtered out; ``record_kind`` reports which it is.
+    """
+    annotated: list[tuple[int, str]] = []
+    for position, (token, tag) in enumerate(zip(tokens, tags, strict=True)):
+        if not isinstance(token, str) or not isinstance(tag, str):
+            raise ValueError(f"Record {record_id!r} has a non-string token or tag")
+        if tag == "O":
+            continue
+        if not tag.startswith("B-"):
+            # No upstream row carries an ``I-`` tag. A revision that grows
+            # them would silently mis-align, so refuse the record instead.
+            raise ValueError(
+                f"Record {record_id!r} has unsupported tag {tag!r} at "
+                f"token {position}"
+            )
+        pii_type = tag[2:]
+        if pii_type not in PII_ENT_PROVIDERS:
+            raise ValueError(
+                f"Record {record_id!r} has unknown PII type {pii_type!r}"
+            )
+        marker = f"<{pii_type}>"
+        if token.count(marker) != 1:
+            raise ValueError(
+                f"Record {record_id!r} token {position} does not hold exactly "
+                f"one {marker} placeholder"
+            )
+        annotated.append((position, pii_type))
+    return annotated
 
 
 def _faker_version() -> str:
