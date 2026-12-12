@@ -68,7 +68,7 @@ def test_privasis_scores_the_taxonomy_the_templates_rewrite():
     }
 
 
-def test_conditioned_privasis_scores_only_the_labelled_attributes(
+def test_conditioned_privasis_scores_only_the_labeled_attributes(
     monkeypatch, tmp_path, fixture_conditioning_profile
 ):
     parquet_path = tmp_path / "fixture.parquet"

@@ -91,10 +91,10 @@ def test_every_mapped_placeholder_is_an_edit_whoever_it_belongs_to():
 
 
 def test_birth_cue_turns_a_date_into_a_date_of_birth():
-    labelled = "Date of Birth: <DATE>"
+    labeled = "Date of Birth: <DATE>"
     plain = "Appointment on <DATE>"
     span = dict(start=15, end=21, type="DATE", value="1/2/1980", persona=1)
-    assert mapped_field(span, labelled) == "date_of_birth"
+    assert mapped_field(span, labeled) == "date_of_birth"
     assert mapped_field(dict(span, start=15, end=21), plain) is None
 
 

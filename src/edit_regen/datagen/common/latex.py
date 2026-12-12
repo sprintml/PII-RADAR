@@ -85,15 +85,18 @@ def bold(text: str) -> str:
     return rf"\textbf{{{text}}}" if text else text
 
 
-GREY: Final = "gray"
+GRAY: Final = "gray"
 
 
-def grey(text: str) -> str:
+def gray(text: str) -> str:
     """Wrap already-escaped LaTeX in `\\textcolor{gray}` (needs `xcolor`); an empty cell stays empty.
 
     The dimmed row of a table that carries a caveat: the number is printed, but it is not read like the others.
     """
-    return rf"\textcolor{{{GREY}}}{{{text}}}" if text else text
+    return rf"\textcolor{{{GRAY}}}{{{text}}}" if text else text
+
+
+grey = gray  # Old name, kept for notebooks that call it directly.
 
 
 @dataclass(frozen=True)
@@ -254,13 +257,13 @@ def latex_table(
             lines.append(r"\midrule")
         dim = key in dimmed
         head = escape(key[0]) if new_group else ""
-        head = grey(head) if dim else head
+        head = gray(head) if dim else head
         if style.multirow_groups and new_group and size > 1:
             head = rf"\multirow{{{size}}}{{*}}{{{head}}}"
         parts = [escape(part) for part in key[1:]]
         cells = [escape(value) if escape_cells else str(value) for value in row]
         if dim:
-            parts, cells = [grey(part) for part in parts], [grey(cell) for cell in cells]
+            parts, cells = [gray(part) for part in parts], [gray(cell) for cell in cells]
         lines.append(" & ".join([head, *parts, *cells]) + r" \\")
     lines += [
         r"\bottomrule",

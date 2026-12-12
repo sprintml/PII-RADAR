@@ -288,7 +288,7 @@ class _Alignment:
     cross_script: bool
 
 
-def _analyse(name: str, address: str) -> _Alignment:
+def _analyze(name: str, address: str) -> _Alignment:
     tokens = name_tokens(name)
     raw_local = local_part(address)
     local = fold(raw_local)
@@ -377,7 +377,7 @@ def _decoration(alignment: _Alignment) -> Decoration:
 
 def classify(name: str, address: str) -> Pattern:
     """The full classification of one pair."""
-    alignment = _analyse(name, address)
+    alignment = _analyze(name, address)
     return Pattern(
         shape=_shape(alignment),
         decoration=_decoration(alignment),
@@ -386,11 +386,11 @@ def classify(name: str, address: str) -> Pattern:
 
 
 def classify_shape(name: str, address: str) -> str:
-    return _shape(_analyse(name, address))
+    return _shape(_analyze(name, address))
 
 
 def classify_decoration(name: str, address: str) -> Decoration:
-    return _decoration(_analyse(name, address))
+    return _decoration(_analyze(name, address))
 
 
 def jensen_shannon(left: Mapping[str, float], right: Mapping[str, float]) -> float:

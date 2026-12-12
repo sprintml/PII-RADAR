@@ -54,8 +54,8 @@ class NamePair:
     family_latin: str
 
     @property
-    def is_romanised(self) -> bool:
-        """Whether a Latin spelling exists *and* differs from the name (`_romanise` returns `''` when it cannot)."""
+    def is_romanized(self) -> bool:
+        """Whether a Latin spelling exists *and* differs from the name (`_romanize` returns `''` when it cannot)."""
         return bool(self.given_latin) and bool(self.family_latin) and (
             (self.given, self.family) != (self.given_latin, self.family_latin)
         )
@@ -220,11 +220,11 @@ def pick_name(pool: NameDraw, sex: str, rng: np.random.Generator) -> NamePair:
     return NamePair(
         given=given,
         family=family,
-        given_latin=given if is_latin(given) else _romanise(given),
-        family_latin=family if is_latin(family) else _romanise(family),
+        given_latin=given if is_latin(given) else _romanize(given),
+        family_latin=family if is_latin(family) else _romanize(family),
     )
 
 
-def _romanise(text: str) -> str:
+def _romanize(text: str) -> str:
     """Best-effort Latin spelling, or `''` when there is none; callers must treat `''` as absent."""
     return ascii_name_token(text)

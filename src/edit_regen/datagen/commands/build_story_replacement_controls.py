@@ -431,7 +431,7 @@ def draw_labels(
     return drawn
 
 
-def labelled_kind(kind: str, label: str, profile_kind_by_label: Mapping[str, str]) -> str:
+def labeled_kind(kind: str, label: str, profile_kind_by_label: Mapping[str, str]) -> str:
     """The value key a span of `kind` labeled `label` is filled with: its own name part if a name span is labeled
     as a person, the label's profile field for another profile label, else the label itself (a Faker value)."""
     target = profile_kind_by_label.get(label, label)
@@ -452,7 +452,7 @@ def type_error_values(
     The profile is consistent when every name span is labeled as a person.
     """
     spans = [
-        (start, end, labelled_kind(kind, label, profile_kind_by_label))
+        (start, end, labeled_kind(kind, label, profile_kind_by_label))
         for (start, end, kind), label in zip(true_spans, labels, strict=True)
     ]
     consistent = all(

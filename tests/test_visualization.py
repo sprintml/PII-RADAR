@@ -214,7 +214,7 @@ def test_a_transfer_csv_is_found_by_either_spelling_and_rates_are_keyed_by_corpu
         parse_detection_rates(yaml.safe_dump({"version": 1, "rates": {"elsewhere": {}}}).encode())
 
 
-def test_a_reference_layer_is_drawn_behind_in_grey(mia_inputs):
+def test_a_reference_layer_is_drawn_behind_in_gray(mia_inputs):
     data = _data(mia, mia_inputs)
     options = dict(csv="live/scrub_raw.csv", reference_csv="live/random_raw.csv", pii_types=PII,
                    strategies=mia_inputs["strategies"])  # fmt: skip
@@ -224,8 +224,8 @@ def test_a_reference_layer_is_drawn_behind_in_grey(mia_inputs):
         **options,
     )
     (ax,) = plot.axes
-    grey = [line for line in ax.lines if line.get_markeredgecolor() == REFERENCE_COLOR and len(line.get_xdata())]
-    assert grey and all(line.get_zorder() == 1 and line.get_markerfacecolor() == "none" for line in grey)
+    gray = [line for line in ax.lines if line.get_markeredgecolor() == REFERENCE_COLOR and len(line.get_xdata())]
+    assert gray and all(line.get_zorder() == 1 and line.get_markerfacecolor() == "none" for line in gray)
     assert list(plot.legend) == [
         "Email",
         "Phone Number",

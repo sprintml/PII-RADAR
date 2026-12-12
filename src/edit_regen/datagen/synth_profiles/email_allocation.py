@@ -66,7 +66,7 @@ Echo = Callable[[str], None]
 _CONTEXT: dict[str, object] = {}
 
 
-def _initialise(root: str, pack: str, seed: int, num_shards: int, total: int) -> None:
+def _initialize(root: str, pack: str, seed: int, num_shards: int, total: int) -> None:
     resources = Resources(Path(pack))
     manifest = json.loads((Path(root) / MANIFEST_FILE).read_text(encoding="utf-8"))
     start_by_region: dict[str, int] = {}
@@ -430,10 +430,10 @@ def rewrite(
 
     pool_args = (str(root), str(pack), seed, num_shards, total)
     # The parent rebuilds plans too, for the allocator's report; the workers get their own copy.
-    _initialise(*pool_args)
+    _initialize(*pool_args)
     started = time.time()
     planned = _empty_plan(total)
-    with mp.Pool(workers, initializer=_initialise, initargs=pool_args) as pool:
+    with mp.Pool(workers, initializer=_initialize, initargs=pool_args) as pool:
         for shard_index, arrays in pool.imap_unordered(plan_shard, range(num_shards), chunksize=4):
             for name, values in arrays.items():
                 planned[name][shard_index::num_shards] = values
@@ -460,7 +460,7 @@ def rewrite(
     started = time.time()
     written = 0
     shapes: collections.Counter = collections.Counter()
-    with mp.Pool(workers, initializer=_initialise, initargs=pool_args) as pool:
+    with mp.Pool(workers, initializer=_initialize, initargs=pool_args) as pool:
         tasks = [(index, str(digits_prefix)) for index in range(num_shards)]
         for _index, changed, shard_shapes in pool.imap_unordered(write_shard, tasks, chunksize=4):
             written += changed

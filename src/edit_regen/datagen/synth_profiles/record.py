@@ -117,8 +117,8 @@ def build_profile(
     pair = identity.pick_name(pool, sex, rng)
     values["given_name"], values["last_name"] = pair.given, pair.family
     values["name"] = identity.compose_name(pair, region)
-    values["given_name_latin"] = pair.given_latin if pair.is_romanised else None
-    values["last_name_latin"] = pair.family_latin if pair.is_romanised else None
+    values["given_name_latin"] = pair.given_latin if pair.is_romanized else None
+    values["last_name_latin"] = pair.family_latin if pair.is_romanized else None
     # Each pool names its own authority (`name_registry:pl_pesel`, `curated:faker_de_DE`, `names_dataset:rank<=500`).
     provenance["given_name"] = pool.given_source
     provenance["last_name"] = pool.family_source
@@ -253,8 +253,8 @@ def build_profile(
 
     passport, passport_source = identifiers.passport_for(region, rng)
     values["passport"], provenance["passport"] = passport, passport_source
-    licence, licence_source = identifiers.driver_license_for(region, rng)
-    values["driver_license"], provenance["driver_license"] = licence, licence_source
+    driver_license, driver_license_source = identifiers.driver_license_for(region, rng)
+    values["driver_license"], provenance["driver_license"] = driver_license, driver_license_source
 
     card_index = _permute(global_index, card_capacity(), config.seed, "credit_card")
     number = card_for(card_index)
