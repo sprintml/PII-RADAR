@@ -251,7 +251,7 @@ shares on an L40, four documents per batch: 5.4% at 856 tokens and 39 spans,
 `ReGenTrainer.compute_loss` with `trainer.lambda_{copy,edit,token}`.
 
 Capacity is a property of the cache, not a filter at training time. The
-builders (`src/edit_regen/data/templates.py`, the DCLM
+builders (`src/edit_regen/data/templates/render.py`, the DCLM
 `experiments/profile_conditioned_500k/build_data_v4.py`) reject a document
 whose replacement in any field needs more than the factor they were built at
 (`required_upsample_factor`, the ceiling of the CTC-required length over the
@@ -325,10 +325,7 @@ names a card written for it.
 ## Training reporting and memory
 
 The base ReGen recipe reduces and reports scalar metrics every 25 optimizer
-steps. Decoded prediction and edit tables use the independent
-`prediction_logging_steps` cadence (500 by default), because rendering them
-requires device-to-host transfers and tokenizer work. Set it to `null` to
-disable prediction tables while retaining scalar reporting.
+steps. It logs no decoded prediction or edit tables.
 
 Gradient checkpointing defaults off for the 0.6B backbone. It remains available
 for larger models through a recipe or a one-off override:

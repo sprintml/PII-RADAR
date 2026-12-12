@@ -97,7 +97,7 @@ Did you mean 'trainer.num_train_epochs'?
 | per-device microbatch | `trainer.per_device_train_batch_size` |
 | schedule and warmup | `trainer.lr_scheduler_type`, `trainer.warmup_steps` |
 | head learning rates | `trainer.decoder_lora_learning_rate`, `trainer.full_decoder_learning_rate`, `trainer.copy_gate_learning_rate`, `trainer.frame_expand_learning_rate` |
-| logging cadence | `trainer.logging_steps`, `trainer.prediction_logging_steps` |
+| logging cadence | `trainer.logging_steps` |
 | checkpointing | `trainer.save_strategy`, `trainer.save_steps`, `trainer.save_total_limit` |
 | W&B on/off | `trainer.report_to` |
 | training rows | the task entry's `num_samples` in `config/tasks/` |
@@ -499,7 +499,7 @@ worth knowing before launching a long job:
 
 - A template cache is built to one `upsample_factor`; a model with fewer CTC
   frames per source token than the cache's widest edit needs is refused at
-  startup (`CachedNaturalProfileDataset.validate_upsample_factor`).
+  startup (`CachedTextProfileTemplateDataset.validate_upsample_factor`).
 - A ReGen that trains `full_decoder` injects no LoRA and ignores `model.lora`;
   every other trainability selection injects adapters and needs it.
 - `full_decoder` never folds a trained checkpoint's explicit adapters into the
