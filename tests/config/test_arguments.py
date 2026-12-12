@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from src.edit_regen.config import (
+from src.radar.config import (
     TextDataArguments,
     TextModelArguments,
     TextTrainingArguments,
@@ -19,14 +19,14 @@ from tests.config.helpers import TEXT
 def test_the_recipe_materializes_its_documented_arguments():
     model, data, training = args_from_config(compose_config(overrides=[TEXT]))
     assert model.model_name_or_path == "Qwen/Qwen3-0.6B"
-    assert model.llm_name == "text_profile_conditioned_regen_qwen3"
+    assert model.llm_name == "text_profile_conditioned_radar_qwen3"
     assert model.attn_implementation == "sdpa"
     assert data.tasks == ["template_profile_multilingual_train", "template_profile_multilingual_ip_train"]
     assert training.learning_rate == pytest.approx(1e-4)
     assert training.lr_scheduler_type == "cosine"
     # global_train_batch_size 128 over one rank of 8.
     assert training.gradient_accumulation_steps == 16
-    assert training.trainer_class == "ProfileConditionedReGenTrainer"
+    assert training.trainer_class == "ProfileConditionedRadarTrainer"
     assert training.train_sampling_strategy == "group_by_length"
 
 
@@ -46,7 +46,7 @@ def test_command_line_overrides_take_precedence_over_the_preset(tmp_path):
     assert training.output_dir == str(tmp_path)
 
 
-@pytest.mark.parametrize("trainer_class", ["Trainer", "ReGenTrainer"])
+@pytest.mark.parametrize("trainer_class", ["Trainer", "RadarTrainer"])
 def test_explicit_trainer_class_bypasses_automatic_inference(trainer_class):
     config = compose_config(overrides=[TEXT, f"trainer.trainer_class={trainer_class}"])
     _, _, training = args_from_config(config)
@@ -59,8 +59,8 @@ def test_unknown_trainer_class_is_rejected():
         args_from_config(config)
 
 
-def test_automatic_trainer_class_uses_standard_trainer_for_non_regen_model():
-    # The ReGen recipe leaves trainer_class on `auto`.
+def test_automatic_trainer_class_uses_standard_trainer_for_non_radar_model():
+    # The PII-RADAR recipe leaves trainer_class on `auto`.
     config = compose_config(overrides=[TEXT, "model.architecture.llm_name=qwen3"])
     _, _, training = args_from_config(config)
     assert training.trainer_class == "Trainer"
@@ -98,7 +98,7 @@ def test_a_negative_loss_weight_is_rejected(tmp_path):
     training = TextTrainingArguments(output_dir=str(tmp_path), report_to="none")
     training.lambda_copy = -1
     with pytest.raises(ValueError, match="lambda_copy"):
-        training.validate_regen_loss_weights()
+        training.validate_radar_loss_weights()
 
 
 def test_global_batch_size_tracks_world_size(monkeypatch, tmp_path):

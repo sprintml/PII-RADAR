@@ -5,10 +5,10 @@
 # <entry>_0 .. <entry>_3 (each the target once, the others its IN/OUT refs).
 #
 # Treatments: scenario0 is the unscrubbed control; masking scrubbers presidio,
-# piiranha, privacy_filter (OPF), openpipe; rewriting scrubbers openpipe_regen
+# piiranha, privacy_filter (OPF), openpipe; rewriting scrubbers openpipe_radar
 # (OpenPipe rewrite), privasis_cleaner (0.6B), privasis_cleaner_4b,
-# anonymizer_4b, with their *_masked twins (Tab. 1); regen_new_better is
-# PII-RADAR and regen_new_better_masked its masked twin (Sec. 5.4, Tab. 14).
+# anonymizer_4b, with their *_masked twins (Tab. 1); pii_radar is
+# PII-RADAR and pii_radar_masked its masked twin (Sec. 5.4, Tab. 14).
 # The data_args.tasks names are dataset entries of config/leakage/datasets.
 defaults:
   olmo_base:
@@ -75,10 +75,10 @@ olmo_long_stories_openpipe_ref:
   data_args:
     tasks: "long_stories_openpipe_ref"
 
-olmo_long_stories_openpipe_regen_ref:
+olmo_long_stories_openpipe_radar_ref:
   default: olmo_base
   data_args:
-    tasks: "long_stories_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_radar_ref"
 
 olmo_long_stories_privasis_cleaner_ref:
   default: olmo_base
@@ -110,15 +110,15 @@ olmo_long_stories_anonymizer_4b_masked_ref:
   data_args:
     tasks: "long_stories_anonymizer_4b_masked_ref"
 
-olmo_long_stories_regen_new_better_ref:
+olmo_long_stories_pii_radar_ref:
   default: olmo_base
   data_args:
-    tasks: "long_stories_regen_new_better_ref"
+    tasks: "long_stories_pii_radar_ref"
 
-olmo_long_stories_regen_new_better_masked_ref:
+olmo_long_stories_pii_radar_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "long_stories_regen_new_better_masked_ref"
+    tasks: "long_stories_pii_radar_masked_ref"
 
 # ============ OLMo2 7B (Appx. F InfoRMIA, Tab. 16 extraction) ============
 
@@ -147,10 +147,10 @@ olmo7b_long_stories_openpipe_ref:
   data_args:
     tasks: "long_stories_openpipe_ref"
 
-olmo7b_long_stories_openpipe_regen_ref:
+olmo7b_long_stories_openpipe_radar_ref:
   default: olmo7b_base
   data_args:
-    tasks: "long_stories_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_radar_ref"
 
 olmo7b_long_stories_privasis_cleaner_ref:
   default: olmo7b_base
@@ -167,15 +167,15 @@ olmo7b_long_stories_anonymizer_4b_ref:
   data_args:
     tasks: "long_stories_anonymizer_4b_ref"
 
-olmo7b_long_stories_regen_new_better_ref:
+olmo7b_long_stories_pii_radar_ref:
   default: olmo7b_base
   data_args:
-    tasks: "long_stories_regen_new_better_ref"
+    tasks: "long_stories_pii_radar_ref"
 
-olmo7b_long_stories_regen_new_better_masked_ref:
+olmo7b_long_stories_pii_radar_masked_ref:
   default: olmo7b_base
   data_args:
-    tasks: "long_stories_regen_new_better_masked_ref"
+    tasks: "long_stories_pii_radar_masked_ref"
 
 # ======================= Gemma3 1B (Appx. F) =======================
 
@@ -204,10 +204,10 @@ gemma_long_stories_openpipe_ref:
   data_args:
     tasks: "long_stories_openpipe_ref"
 
-gemma_long_stories_openpipe_regen_ref:
+gemma_long_stories_openpipe_radar_ref:
   default: gemma_base
   data_args:
-    tasks: "long_stories_openpipe_regen_ref"
+    tasks: "long_stories_openpipe_radar_ref"
 
 gemma_long_stories_privasis_cleaner_ref:
   default: gemma_base
@@ -224,12 +224,12 @@ gemma_long_stories_anonymizer_4b_ref:
   data_args:
     tasks: "long_stories_anonymizer_4b_ref"
 
-gemma_long_stories_regen_new_better_ref:
+gemma_long_stories_pii_radar_ref:
   default: gemma_base
   data_args:
-    tasks: "long_stories_regen_new_better_ref"
+    tasks: "long_stories_pii_radar_ref"
 
-gemma_long_stories_regen_new_better_masked_ref:
+gemma_long_stories_pii_radar_masked_ref:
   default: gemma_base
   data_args:
-    tasks: "long_stories_regen_new_better_masked_ref"
+    tasks: "long_stories_pii_radar_masked_ref"

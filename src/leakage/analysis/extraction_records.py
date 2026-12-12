@@ -3,7 +3,7 @@
 Reads ``<root>/<model_dir>/*_extract*.json`` (the JSON arrays of
 ``src.leakage.attacks.extraction``; the ``.ckpt.jsonl`` twins are not
 read) and writes ``<output-dir>/<model_dir>.parquet``, every checkpoint epoch of the
-model in one file. ``src.edit_regen.visualization.extraction`` reads these files.
+model in one file. ``src.radar.visualization.extraction`` reads these files.
 
 A model directory is named ``<arch>_<dataset>_[only_]<scrubber>[_ref_<n>][_ep<m>]``
 (``olmo_long_stories_openpipe_ref_0``, ``olmo_long_stories_only_random_presidio_ref_0_ep20``);

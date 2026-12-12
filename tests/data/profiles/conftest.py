@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.edit_regen.data.profiles.pool_cache import build_pooled_profile_cache
+from src.radar.data.profiles.pool_cache import build_pooled_profile_cache
 from tests.data.profiles.pool_rows import (
     MOCKAROO_COUNT,
     OURS_COUNT,

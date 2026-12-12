@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import torch
 
-from src.edit_regen.runtime import save_training_checkpoint
+from src.radar.runtime import save_training_checkpoint
 
 
 class OneWeight(torch.nn.Module):

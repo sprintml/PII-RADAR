@@ -8,7 +8,7 @@ document.
 
 import pytest
 
-from src.edit_regen.data.natural import (
+from src.radar.data.natural import (
     Replacement,
     align_token_edits,
     ctc_minimum_length,
@@ -105,7 +105,7 @@ def test_overlapping_replacements_rejected():
     ("A@example.org", "long.dotted.account@subdomain.example.co.uk"),
 ], ids=["name", "digits", "email"])
 def test_source_target_lengths_unconstrained_with_real_qwen(
-    qwen_regen_tokenizer, source_value, target_value
+    qwen_radar_tokenizer, source_value, target_value
 ):
     source, target, spans = render_replacements(
         "Please contact OLD; OLD is waiting.",
@@ -114,7 +114,7 @@ def test_source_target_lengths_unconstrained_with_real_qwen(
             Replacement(20, 23, "name", source_value, target_value),
         ],
     )
-    row = tokenize_pair(source, target, spans, qwen_regen_tokenizer)
+    row = tokenize_pair(source, target, spans, qwen_radar_tokenizer)
 
     spliced, cursor = [], 0
     for edit in row["edit_spans"]:
@@ -125,7 +125,7 @@ def test_source_target_lengths_unconstrained_with_real_qwen(
 
     assert spliced == row["target_input_ids"]
     assert all(
-        row["labels"][position] != qwen_regen_tokenizer.copy_token_id
+        row["labels"][position] != qwen_radar_tokenizer.copy_token_id
         for edit in row["edit_spans"]
         for position in range(edit["source_start"], edit["source_end"])
     )

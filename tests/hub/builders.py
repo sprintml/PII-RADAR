@@ -1,4 +1,4 @@
-"""Synthetic ReGen models, tokenizers and profile pools for the Hub tests.
+"""Synthetic PII-RADAR models, tokenizers and profile pools for the Hub tests.
 
 The Hub vocabulary (`<pad>`, `<eos>`, `<unk>` first) is saved to disk next to
 each export, so it is built here rather than with `tests.support.tokenizers`,
@@ -12,8 +12,8 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast, Qwen3Config
 
-from src.edit_regen.hub.modeling_regen import ReGenConfig
-from src.edit_regen.hub.pool import POOL_SUBSETS
+from src.radar.hub.modeling_radar import RadarConfig
+from src.radar.hub.pool import POOL_SUBSETS
 
 VOCAB = {"<pad>": 0, "<eos>": 1, "<unk>": 2, "[PAD]": 3, "[CLS]": 4, "[SEP]": 5}
 VOCAB.update(
@@ -47,7 +47,7 @@ def tiny_llm_config():
 
 
 def tiny_config(pool_root, **fields):
-    return ReGenConfig(
+    return RadarConfig(
         llm_config=tiny_llm_config(), upsample_factor=2, slot_token_id=0, pad_token_id=0, eos_token_id=1,
         profile_separator_id=1, profile_pool_path=None if pool_root is None else str(pool_root),
         profile_pool_splits=("train", "validation"), **fields,
@@ -66,12 +66,12 @@ def write_synthetic_pool(root: Path, *, splits=("train",), rows_per_split: int =
     """An Arrow pool in the training cache layout, with tiny-vocab EOS-closed profile ids."""
     import pyarrow as pa
 
-    from src.edit_regen.data.contracts import (
+    from src.radar.data.contracts import (
         PROFILE_TOKEN_ROLE_KEY,
         PROFILE_TOKEN_ROLE_VALUE,
         TEN_M_PROFILE_KEYS,
     )
-    from src.edit_regen.data.profiles.pool_cache import pool_arrow_schema
+    from src.radar.data.profiles.pool_cache import pool_arrow_schema
 
     for subset in POOL_SUBSETS:
         subset_root = root / subset

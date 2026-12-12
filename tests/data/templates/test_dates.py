@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.data.templates.dates import (
+from src.radar.data.templates.dates import (
     NUMERIC_FORMATS,
     date_formats,
     english_ordinal,

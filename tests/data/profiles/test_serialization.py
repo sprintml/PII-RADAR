@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.data.contracts import (
+from src.radar.data.contracts import (
     PROFILE_KEYS,
     PROFILE_SERIALIZATION,
     PROFILE_SERIALIZATION_COMPACT,
@@ -13,7 +13,7 @@ from src.edit_regen.data.contracts import (
     grammar_for_keys,
     profile_grammar,
 )
-from src.edit_regen.data.profiles.serialization import annotate_offsets, render_profile
+from src.radar.data.profiles.serialization import annotate_offsets, render_profile
 from tests.data.profiles.pool_rows import pool_row
 
 

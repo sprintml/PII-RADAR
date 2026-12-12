@@ -20,7 +20,7 @@
 <p align="center"><b>Under review at ICLR 2027</b></p>
 
 <p align="center">
-  <a href="https://huggingface.co/SprintML/ReGen">Model card</a> ·
+  <a href="https://huggingface.co/SprintML/PII-RADAR">Model card</a> ·
   <a href="website/index.html">Project page source</a> ·
   <a href="src/README.md">Developer guide</a> ·
   <a href="#citation">BibTeX</a>
@@ -85,17 +85,16 @@ shorter or longer than the original.
 
 This is the code for the paper: the PII-RADAR model with its training and evaluation, the pipelines that
 build its training data, the experiments that measure the leakage of missed PII, and the scripts that render
-the paper's figures. In the code, the model is called **ReGen** (package `edit_regen`, Hub repository
-`SprintML/ReGen`).
+the paper's figures. The Python package is `radar` and the Hub repository is `SprintML/PII-RADAR`.
 
 | Path | Contents |
 |---|---|
-| `src/edit_regen/models`, `trainer`, `data`, `runtime` | The model (Qwen3-0.6B run bidirectionally, copy gate, CTC replacement), its trainer and its data loading |
-| `src/edit_regen/finetune.py`, `evaluate.py`, `evaluation/` | Training and PII detection evaluation entry points |
+| `src/radar/models`, `trainer`, `data`, `runtime` | The model (Qwen3-0.6B run bidirectionally, copy gate, CTC replacement), its trainer and its data loading |
+| `src/radar/finetune.py`, `evaluate.py`, `evaluation/` | Training and PII detection evaluation entry points |
 | `src/datagen` | Builds the synthetic profile pool, the template datasets and the Long Stories (Short) corpus |
 | `src/leakage` | Leakage of missed PII: data splits, LLM training on scrubbed data, membership inference and extraction attacks, analysis |
-| `src/edit_regen/hub` | Standalone inference code and export for the Hugging Face release |
-| `src/edit_regen/visualization` | The paper's figures |
+| `src/radar/hub` | Standalone inference code and export for the Hugging Face release |
+| `src/radar/visualization` | The paper's figures |
 | `config/` | Hydra configuration: `pii-radar/` for training and evaluation, `leakage/`, `visualization/`, `tasks/` |
 | `bash_scripts/` | Launchers for Slurm and local runs |
 | `website/` | The project page |
@@ -112,12 +111,12 @@ Python 3.12, PyTorch 2.13.0 and Transformers 5.15.1 are pinned in `uv.lock`.
 ### Scrub documents
 
 The Hub repository holds the inference code, configuration and tokenizer, but not the weights. Train a model
-or obtain a checkpoint, write an export directory with `python -m src.edit_regen.hub.export`, and load it:
+or obtain a checkpoint, write an export directory with `python -m src.radar.hub.export`, and load it:
 
 ```python
 from transformers import AutoModel
 
-model = AutoModel.from_pretrained("/path/to/ReGen", trust_remote_code=True).to("cuda").eval()
+model = AutoModel.from_pretrained("/path/to/PII-RADAR", trust_remote_code=True).to("cuda").eval()
 
 docs = ["Contact Ann Lee at ann.lee@example.org or +1 415 555 0134."]
 out = model.regenerate(docs, profiles=["given_name:Mark; last_name:Twain; email:mark.twain@example.com"])
@@ -128,7 +127,7 @@ out.copy_mask  # True where a source token was copied
 ```
 
 Pass `sample_profiles=True` instead of `profiles=` to draw each profile from the training pool, which needs
-the pool cache on disk. The [model card](src/edit_regen/hub/cards/ReGen.md) documents the full interface.
+the pool cache on disk. The [model card](src/radar/hub/cards/PII-RADAR.md) documents the full interface.
 
 ### Train and evaluate
 
@@ -138,10 +137,10 @@ bash bash_scripts/cache/precompute_10m_profiles.bash --workers 64
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
   --insert-ip --sample-documents 100000
-bash bash_scripts/train.bash preset=regen_new_better
+bash bash_scripts/train.bash preset=pii_radar
 
 # Score PII detection on the benchmarks.
-sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash experiment_name=<run>
+sbatch bash_scripts/slurm_run.bash bash_scripts/eval/radar_detection.bash experiment_name=<run>
 ```
 
 ## Documentation
@@ -149,7 +148,7 @@ sbatch bash_scripts/slurm_run.bash bash_scripts/eval/regen_detection.bash experi
 - [Developer guide](src/README.md): every command for training, evaluation, Hub export and figures.
 - [Configuration](config/README.md): the config layout, the settings most often tuned, and adding a variant.
 - [Leakage experiments](src/leakage/README.md) and
-  [paper figures](src/edit_regen/visualization/README.md).
+  [paper figures](src/radar/visualization/README.md).
 
 ## Citation
 

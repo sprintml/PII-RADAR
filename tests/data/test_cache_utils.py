@@ -3,7 +3,7 @@
 import pyarrow as pa
 import pytest
 
-from src.edit_regen.data.cache_utils import (
+from src.radar.data.cache_utils import (
     ArrowRows,
     DatasetIndex,
     atomic_cache_directory,

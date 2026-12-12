@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.data.profiles.address_parts import (
+from src.radar.data.profiles.address_parts import (
     UnparseableAddress,
     address_body,
     parse_address,

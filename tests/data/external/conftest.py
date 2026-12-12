@@ -4,15 +4,15 @@ import json
 
 import pytest
 
-from src.edit_regen.data import external_pii
-from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
+from src.radar.data import external_pii
+from src.radar.data.contracts import TEN_M_PROFILE_SCHEMA
 
 # One conditioning profile in the shape `_conditioning_profiles` renders them,
 # so the external corpora can be conditioned without reading the pinned cohort
 # or a tokenizer. Every field is stated, so it satisfies any record.
 FIXTURE_PROFILE = {
     "source_id": "profiles:fixture-1",
-    # Closed by EOS (id 2 in `regen_tokenizer`), as a rendered profile is.
+    # Closed by EOS (id 2 in `radar_tokenizer`), as a rendered profile is.
     "input_ids": [7, 8, 2],
     "stated": frozenset(range(len(TEN_M_PROFILE_SCHEMA.keys))),
 }

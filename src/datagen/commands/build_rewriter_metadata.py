@@ -1,7 +1,7 @@
 """Export `(user_id, original_story, output_story)` training metadata for the rewriting scrubbers.
 
     uv run python -m src.datagen.commands.build_rewriter_metadata
-    uv run python -m src.datagen.commands.build_rewriter_metadata --scrubber openpipe_regen --scrubber regen
+    uv run python -m src.datagen.commands.build_rewriter_metadata --scrubber openpipe_radar --scrubber radar
     uv run python -m src.datagen.commands.build_rewriter_metadata --dataset-dir external --split privasis_english
 """
 

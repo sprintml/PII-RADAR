@@ -1,4 +1,4 @@
-"""ReGen training reporting: the component losses and gate rates a run logs.
+"""PII-RADAR training reporting: the component losses and gate rates a run logs.
 
 Also the validation metrics it publishes, built from a callback's result record.
 """
@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.evaluation.regen.gate import gate_rates
-from src.edit_regen.trainer.reporting import (
-    ReGenReportBatch,
-    ReGenReportingStrategy,
+from src.radar.evaluation.radar.gate import gate_rates
+from src.radar.trainer.reporting import (
+    RadarReportBatch,
+    RadarReportingStrategy,
     log_validation_metrics,
     replacement_validation_logs,
 )
@@ -53,13 +53,13 @@ def _batch(copy_loss, edit_loss, token_loss, counts):
         token_loss=torch.tensor(token_loss),
         counts=torch.tensor(counts),
     )
-    return ReGenReportBatch(model_inputs={}, outputs=outputs, copy_token_id=10, token_loss=None)
+    return RadarReportBatch(model_inputs={}, outputs=outputs, copy_token_id=10, token_loss=None)
 
 
 def test_reporting_logs_component_losses_and_gate_rates():
     model = _Model()
     trainer = _Trainer(model)
-    strategy = ReGenReportingStrategy()
+    strategy = RadarReportingStrategy()
     # [true edit, false edit, missed edit, true copy]
     strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 3.0, 10.0, [6, 2, 2, 90]))
     strategy.capture(trainer=trainer, model=model, batch=_batch(3.0, 1.0, 20.0, [4, 2, 4, 90]))
@@ -82,7 +82,7 @@ def test_reporting_names_the_replacement_loss_after_its_objective():
     """The left-to-right CE ablation must not log its loss as a CTC one."""
     model = _Model()
     trainer = _Trainer(model)
-    strategy = ReGenReportingStrategy(token_loss_name="ce_loss")
+    strategy = RadarReportingStrategy(token_loss_name="ce_loss")
     strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 1.0, 4.0, [1, 1, 1, 1]))
     logs = {"loss": 1.0}
     strategy.flush(trainer=trainer, logs=logs)
@@ -95,7 +95,7 @@ def test_reporting_is_independent_of_wandb_being_configured():
     model = _Model()
     trainer = _Trainer(model)
     assert trainer.args.report_to == []
-    strategy = ReGenReportingStrategy()
+    strategy = RadarReportingStrategy()
     assert strategy.should_capture(trainer=trainer, model=model)
     model.eval()
     assert not strategy.should_capture(trainer=trainer, model=model)
@@ -104,7 +104,7 @@ def test_reporting_is_independent_of_wandb_being_configured():
 def test_reporting_skips_log_events_without_a_training_loss():
     model = _Model()
     trainer = _Trainer(model)
-    strategy = ReGenReportingStrategy()
+    strategy = RadarReportingStrategy()
     strategy.capture(trainer=trainer, model=model, batch=_batch(1.0, 1.0, 1.0, [1, 1, 1, 1]))
     logs = {"eval_loss": 1.0}
     strategy.flush(trainer=trainer, logs=logs)

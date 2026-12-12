@@ -9,7 +9,7 @@
 #SBATCH --output=outputs/logs/datagen_story_controls-%j.out
 
 # CPU only. Rebuilds the control rewrites of the Long Stories (Short) stories that start from PII-RADAR's output
-# (nemotron_english.regen_new_better.jsonl): Presidio's type-confusion table, the seven replacement controls
+# (nemotron_english.pii_radar.jsonl): Presidio's type-confusion table, the seven replacement controls
 # (build_story_replacement_controls) and the two random-miss controls (build_story_random_miss_controls).
 # Submit from the repository root:
 #
@@ -28,7 +28,7 @@ set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 if [[ ! -d src/datagen ]]; then
-    echo "Submit from the regen_train repository root." >&2
+    echo "Submit from the radar_train repository root." >&2
     exit 2
 fi
 mkdir -p outputs/logs

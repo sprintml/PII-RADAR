@@ -109,11 +109,11 @@ FIELD_BY_TYPE: Final = MappingProxyType(
     }
 )
 FIELD_BY_KEPT: Final = MappingProxyType({"AGE": AGE_KIND, "SEX": SEX_KIND, "GENDER": SEX_KIND})
-# Template types regen_train fills from a profile other than names: a value of one of these needs an owner.
+# Template types radar_train fills from a profile other than names: a value of one of these needs an owner.
 OWNED_TYPES: Final = frozenset(
     {EMAIL, PHONE, DOB, CREDIT_CARD, NATIONAL_ID, TAX_ID, PASSPORT, DRIVER_LICENSE, *ADDRESS_TYPES}
 )
-# Kept labels regen_train fills from a profile (`planning.KEPT_FIELDS`); every other kept label stays verbatim.
+# Kept labels radar_train fills from a profile (`planning.KEPT_FIELDS`); every other kept label stays verbatim.
 PROFILE_KEPT_LABELS: Final = frozenset({"AGE", "SEX", "GENDER", "IP_ADDRESS", "IPV4", "IP"})
 
 # OpenPII name types in the slots `benchmarks.persons.part_slot` reads; Privasis keeps its attribute key.
@@ -214,7 +214,7 @@ ORPHAN_VALUE: Final = "orphan_value"
 class Person:
     """One person of a template.
 
-    `spans` and `kept` index the row's `spans` and `kept_pii` this person owns (the values regen_train fills from
+    `spans` and `kept` index the row's `spans` and `kept_pii` this person owns (the values radar_train fills from
     its profile). `groups` are the core groups it holds a valid value of. `max_values` is the most distinct values
     it owns of one `ONE_VALUE_KINDS` kind (1 when one profile describes it). `keys` are its identity values as
     `<kind>:<key>`, and `names` its name mentions, longest first.
@@ -369,7 +369,7 @@ def single_attribution(row: TemplateRecord, source: str) -> Attribution:
 def privasis_attribution(row: TemplateRecord) -> Attribution:
     """A Privasis record's persons: the named subject and one person per role whose name keys name one person.
 
-    Every value regen_train fills from a profile must have an owner: a persona-0 value of an `OWNED_TYPES` type
+    Every value radar_train fills from a profile must have an owner: a persona-0 value of an `OWNED_TYPES` type
     whose key names no person, or another person's age, sex or IP, makes the record ineligible. Values that only
     sometimes become slots (a DATE with a birth cue) and verbatim kept values fold onto the subject, as in the
     one-profile build.

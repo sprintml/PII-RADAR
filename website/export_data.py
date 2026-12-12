@@ -5,7 +5,7 @@ Run from the repo root:  PYTHONPATH=. uv run python website/export_data.py
 import json
 from pathlib import Path
 
-from src.edit_regen.visualization.paper import _keywords, visual_index
+from src.radar.visualization.paper import _keywords, visual_index
 
 OUT = Path(__file__).parent / "data"
 PANELS = ["informia_missed_tpr", "informia_ours_gain", "extraction_ours_gain",

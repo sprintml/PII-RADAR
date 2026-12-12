@@ -1,4 +1,4 @@
-"""The registry of ReGen builds (`hub/releases.py`): one row per revision, shared by export and eval."""
+"""The registry of PII-RADAR builds (`hub/releases.py`): one row per revision, shared by export and eval."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.edit_regen.hub import releases
+from src.radar.hub import releases
 from tests.support.paths import REPO_ROOT
 
 
@@ -24,7 +24,7 @@ def test_every_revision_ships_a_card_that_exists():
 
 
 def test_an_unknown_revision_names_the_registered_ones():
-    with pytest.raises(KeyError, match="unknown ReGen revision 'nope'"):
+    with pytest.raises(KeyError, match="unknown PII-RADAR revision 'nope'"):
         releases.resolve("nope")
     with pytest.raises(KeyError, match=releases.DEFAULT_REVISION):
         releases.resolve("nope")
@@ -35,7 +35,7 @@ def test_revisions_name_distinct_runs_and_export_directories():
     directories = [str(release.directory) for release in releases.RELEASES.values()]
     assert len(set(runs)) == len(runs)
     assert len(set(directories)) == len(directories)
-    assert str(releases.resolve().directory) == "outputs/hub/ReGen"
+    assert str(releases.resolve().directory) == "outputs/hub/PII-RADAR"
 
 
 def test_the_overrides_point_an_evaluator_at_the_revisions_own_checkpoint():
@@ -55,9 +55,9 @@ def test_the_overrides_point_an_evaluator_at_the_revisions_own_checkpoint():
 
 def test_a_new_row_needs_only_a_revision_and_a_run():
     """Adding a build is one line: everything else defaults."""
-    trial = releases.Release(revision="experiment", run="regen_experiment", description="a trial")
-    assert str(trial.directory) == "outputs/hub/ReGen-experiment"
-    assert str(trial.checkpoint) == "outputs/regen/regen_experiment/model.pth"
+    trial = releases.Release(revision="experiment", run="radar_experiment", description="a trial")
+    assert str(trial.directory) == "outputs/hub/PII-RADAR-experiment"
+    assert str(trial.checkpoint) == "outputs/radar/radar_experiment/model.pth"
     assert trial.card_path == releases.resolve().card_path
     assert trial.pool == releases.DEFAULT_POOL
 
@@ -69,6 +69,6 @@ def test_snapshots_sort_by_step_and_the_final_checkpoint_after_them():
 
 def test_the_registry_imports_without_torch():
     """The eval launcher resolves a revision before it allocates anything."""
-    probe = "import sys; import src.edit_regen.hub.releases; print('torch' in sys.modules)"
+    probe = "import sys; import src.radar.hub.releases; print('torch' in sys.modules)"
     loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, cwd=REPO_ROOT)
     assert loaded.stdout.strip() == "False"

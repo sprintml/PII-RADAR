@@ -10,7 +10,7 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
 BASE_SPECIALS = ("[PAD]", "[UNK]")
-REGEN_SPECIALS = ("[PAD]", "[UNK]", "[EOS]", "[COPY]")
+RADAR_SPECIALS = ("[PAD]", "[UNK]", "[EOS]", "[COPY]")
 
 
 def word_level_tokenizer(*words, specials=BASE_SPECIALS, padding_side="right"):
@@ -34,9 +34,9 @@ def word_level_tokenizer(*words, specials=BASE_SPECIALS, padding_side="right"):
     return tokenizer
 
 
-def regen_tokenizer(*words):
-    """The ReGen document tokenizer's shape: PAD 0, UNK 1, EOS 2, COPY 3, left padding."""
-    return word_level_tokenizer(*words, specials=REGEN_SPECIALS, padding_side="left")
+def radar_tokenizer(*words):
+    """The PII-RADAR document tokenizer's shape: PAD 0, UNK 1, EOS 2, COPY 3, left padding."""
+    return word_level_tokenizer(*words, specials=RADAR_SPECIALS, padding_side="left")
 
 
 class RecordingEncoderTokenizer:

@@ -4,7 +4,7 @@ import importlib
 
 import pytest
 
-import src.edit_regen.data as data
+import src.radar.data as data
 
 CORE_MODULES = (
     "base",
@@ -28,6 +28,6 @@ def test_every_declared_public_data_export_resolves():
 
 @pytest.mark.parametrize("module", CORE_MODULES)
 def test_data_core_modules_do_not_import_models(module):
-    source = importlib.import_module(f"src.edit_regen.data.{module}").__file__
+    source = importlib.import_module(f"src.radar.data.{module}").__file__
     assert source
-    assert "src.edit_regen.models" not in open(source, encoding="utf-8").read()
+    assert "src.radar.models" not in open(source, encoding="utf-8").read()

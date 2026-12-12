@@ -14,7 +14,7 @@ visuals:
   # combined_informia_joint_target_models.
   gemma_informia_joint_detection_relation:
     strategies: [openpipe, piiranha, presidio, privacy_filter,
-                 openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+                 openpipe_radar, privasis, privasis_cleaner_4b, anonymizer_4b]
     style: {width_pt: 220, height_in: 2.0, label_size: 12, legend: inside, legend_columns: 1}
 
   # Every scrubber's leakage gain per PII type on OLMo2 1B (x, long_stories_short) against
@@ -25,8 +25,8 @@ visuals:
     kind: agreement
     csv: long_stories_short/reference_pii_losses/privasis_informia_4refs_raw.csv
     reference_csv: gemma_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
-    strategies: [openpipe, openpipe_regen, piiranha, presidio, privacy_filter, privasis,
-                 privasis_cleaner_4b, anonymizer_4b, regen_new_better]
+    strategies: [openpipe, openpipe_radar, piiranha, presidio, privacy_filter, privasis,
+                 privasis_cleaner_4b, anonymizer_4b, pii_radar]
     style: &agreement
       width_pt: 230
       height_in: 3.2
@@ -38,8 +38,8 @@ visuals:
     kind: agreement
     csv: olmo7b_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
     reference_csv: gemma_long_stories/reference_pii_losses/privasis_informia_4refs_raw.csv
-    strategies: [openpipe, openpipe_regen, piiranha, presidio, privacy_filter, privasis,
-                 privasis_cleaner_4b, anonymizer_4b, regen_new_better]
+    strategies: [openpipe, openpipe_radar, piiranha, presidio, privacy_filter, privasis,
+                 privasis_cleaner_4b, anonymizer_4b, pii_radar]
     style:
       <<: *agreement
       labels: {treatment: OLMo2 7B, reference: Gemma3 1B}

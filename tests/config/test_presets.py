@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.config import (
+from src.radar.config import (
     args_from_config,
     compose_config,
     component_configs_from_config,
@@ -31,15 +31,15 @@ def test_orthogonal_groups_compose_on_top_of_a_preset():
     )
     _, data, training = args_from_config(config)
     # The preset names its run explicitly; a data-group swap must not rename it.
-    assert experiment_name(config) == "regen_new_better"
+    assert experiment_name(config) == "pii_radar"
     assert data.tasks == ["template_profile_multilingual_upsample3_train",
                           "template_profile_multilingual_ip_upsample3_train"]
     assert training.learning_rate == pytest.approx(1e-5)
-    assert training.trainer_class == "ProfileConditionedReGenTrainer"
+    assert training.trainer_class == "ProfileConditionedRadarTrainer"
 
 
 def test_the_recipe_carries_only_the_decoder_component_groups():
-    # The text-conditioned ReGen keeps only the decoder groups: rank-64 LoRAs
+    # The text-conditioned PII-RADAR model keeps only the decoder groups: rank-64 LoRAs
     # and both heads.
     text = component_configs_from_config(compose_config(overrides=[TEXT]))
     assert set(text) == {"decoder_lora_config", "trainable_components_config"}

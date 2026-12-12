@@ -11,12 +11,12 @@ import ipaddress
 
 import pytest
 
-from src.edit_regen.data.profiles.synthesis import (
+from src.radar.data.profiles.synthesis import (
     CITY_RESAMPLE_NORMALIZER,
     ROW_NORMALIZERS,
     row_normalizer_name,
 )
-from src.edit_regen.data.profiles.synthesis import (
+from src.radar.data.profiles.synthesis import (
     ALPHANUMERIC_POSTCODE_SHARE,
     CITY_RESAMPLE_SHARE,
     POSTCODE_FORMAT_NORMALIZER,

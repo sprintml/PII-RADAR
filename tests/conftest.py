@@ -4,8 +4,8 @@ import pytest
 import transformers.training_args
 from transformers import AutoTokenizer
 
-from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
-from src.edit_regen.models.regen import RegenTokenizer
+from src.radar.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+from src.radar.models.radar import RadarTokenizer
 from tests.support.markers import skip_without_qwen_tokenizer
 
 
@@ -27,7 +27,7 @@ def qwen_tokenizer():
 
 
 @pytest.fixture(scope="session")
-def qwen_regen_tokenizer():
-    """The pinned Qwen tokenizer as ReGen loads it, from the local Hugging Face cache only."""
+def qwen_radar_tokenizer():
+    """The pinned Qwen tokenizer as PII-RADAR loads it, from the local Hugging Face cache only."""
     skip_without_qwen_tokenizer()
-    return RegenTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)
+    return RadarTokenizer.from_pretrained(QWEN_REPOSITORY, revision=QWEN_REVISION, local_files_only=True)

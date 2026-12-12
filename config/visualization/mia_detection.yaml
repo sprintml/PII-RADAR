@@ -17,14 +17,14 @@ sources:
   long_stories unattacked: anonymizer_0_6b was measured on this corpus but trained no model
     on it, and privasis_cleaner_4b_replace never will -- no replace arm of the cleaner is
     planned -- so both rates are kept as measurements that no attack will ever join
-  long_stories openpipe: openpipe and openpipe_regen are one detector and differ by at most
+  long_stories openpipe: openpipe and openpipe_radar are one detector and differ by at most
     0.02pp per type; they are two rates because they are two treatments, not one rounded twice
-  long_stories regen_ip_gurom, regen_final, regen_new_better: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
+  long_stories radar_ip_gurom, radar_final, pii_radar: inferred 2026-09-25 from the rebuilt corpora, not supplied -- 1 - share
     of scenario0's member values still in the scrubbed training text (pii_in_training of its
-    extraction dump; regen_final and regen_new_better have none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces regen_lora_2x's rates within 0.12pp
+    extraction dump; radar_final and pii_radar have none, so the same match on its corpus), the 100 floor-injected documents left out; the same count reproduces radar_lora_2x's rates within 0.12pp
   long_stories_gpt, long_stories_claude, long_stories_qwen: the Long Stories (Short) documents whose story template GPT,
     Claude or Qwen wrote (lines 1-10233, 10234-20709, 20710-22771 of
-    /storage4/multimodal_memorization/ReGen/all_stories.txt), counted 2026-11-07 from the
+    /storage4/multimodal_memorization/PII-RADAR/all_stories.txt), counted 2026-11-07 from the
     long_stories_short pickles as 1 - share of scenario0's PII a scrubber's models still hold, the
     floor-injected documents left out. The same count over every source reproduces the corpus's
     rates above within 0.2pp. /storage1/antoni/informia/gain_by_source/export_by_source.py
@@ -43,13 +43,13 @@ rates:
       privasis: 0.9558
       privasis_cleaner_4b: 0.7027
       privasis_cleaner_4b_replace: 0.8555
-      openpipe_regen: 0.4549
+      openpipe_radar: 0.4549
       anonymizer_4b: 0.8703
       anonymizer_0_6b: 0.0159
-      regen_lora_2x: 1.0
-      regen_ip_gurom: 1.0
-      regen_final: 1.0
-      regen_new_better: 1.0
+      radar_lora_2x: 1.0
+      radar_ip_gurom: 1.0
+      radar_final: 1.0
+      pii_radar: 1.0
     email:
       scenario0: 0.0
       openpipe: 0.968
@@ -59,13 +59,13 @@ rates:
       privasis: 0.9769
       privasis_cleaner_4b: 0.9779
       privasis_cleaner_4b_replace: 0.9904
-      openpipe_regen: 0.968
+      openpipe_radar: 0.968
       anonymizer_4b: 0.9777
       anonymizer_0_6b: 0.0223
-      regen_lora_2x: 1.0
-      regen_ip_gurom: 1.0
-      regen_final: 1.0
-      regen_new_better: 1.0
+      radar_lora_2x: 1.0
+      radar_ip_gurom: 1.0
+      radar_final: 1.0
+      pii_radar: 1.0
     public_ipv4:
       scenario0: 0.0
       openpipe: 0.8713
@@ -75,13 +75,13 @@ rates:
       privasis: 0.4541
       privasis_cleaner_4b: 0.1543
       privasis_cleaner_4b_replace: 0.2705
-      openpipe_regen: 0.8711
+      openpipe_radar: 0.8711
       anonymizer_4b: 0.8236
       anonymizer_0_6b: 0.0098
-      regen_lora_2x: 0.9975
-      regen_ip_gurom: 0.9999
-      regen_final: 0.9984
-      regen_new_better: 1.0
+      radar_lora_2x: 0.9975
+      radar_ip_gurom: 0.9999
+      radar_final: 0.9984
+      pii_radar: 1.0
     phone_number:
       scenario0: 0.0
       openpipe: 0.6425
@@ -91,13 +91,13 @@ rates:
       privasis: 0.8703
       privasis_cleaner_4b: 0.7952
       privasis_cleaner_4b_replace: 0.8375
-      openpipe_regen: 0.6423
+      openpipe_radar: 0.6423
       anonymizer_4b: 0.9508
       anonymizer_0_6b: 0.004
-      regen_lora_2x: 0.9542
-      regen_ip_gurom: 0.9822
-      regen_final: 0.9728
-      regen_new_better: 0.9841
+      radar_lora_2x: 0.9542
+      radar_ip_gurom: 0.9822
+      radar_final: 0.9728
+      pii_radar: 0.9841
     name:
       scenario0: 0.0
       openpipe: 0.9886
@@ -107,224 +107,224 @@ rates:
       privasis: 0.946
       privasis_cleaner_4b: 0.9253
       privasis_cleaner_4b_replace: 0.9675
-      openpipe_regen: 0.9886
+      openpipe_radar: 0.9886
       anonymizer_4b: 0.9983
       anonymizer_0_6b: 0.0304
-      regen_lora_2x: 0.9999
-      regen_ip_gurom: 1.0
-      regen_final: 1.0
-      regen_new_better: 1.0
+      radar_lora_2x: 0.9999
+      radar_ip_gurom: 1.0
+      radar_final: 1.0
+      pii_radar: 1.0
   # The Long Stories (Short) corpus split by the LLM that wrote each story template; see `sources`.
   long_stories_gpt:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.8919
       openpipe: 0.3538
-      openpipe_regen: 0.3538
+      openpipe_radar: 0.3538
       piiranha: 0.9182
       presidio: 0.7833
       privacy_filter: 0.4037
       privasis: 0.9703
       privasis_cleaner_4b: 0.5922
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     email:
       scenario0: 0.0
       anonymizer_4b: 0.9768
       openpipe: 0.9476
-      openpipe_regen: 0.9475
+      openpipe_radar: 0.9475
       piiranha: 0.9904
       presidio: 0.9892
       privacy_filter: 0.9473
       privasis: 0.9766
       privasis_cleaner_4b: 0.9773
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     name:
       scenario0: 0.0
       anonymizer_4b: 0.9982
       openpipe: 0.9831
-      openpipe_regen: 0.9831
+      openpipe_radar: 0.9831
       piiranha: 0.6593
       presidio: 0.9762
       privacy_filter: 0.693
       privasis: 0.9524
       privasis_cleaner_4b: 0.9271
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 0.9998
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 0.9998
+      pii_radar: 1.0
     phone_number:
       scenario0: 0.0
       anonymizer_4b: 0.9343
       openpipe: 0.5286
-      openpipe_regen: 0.5283
+      openpipe_radar: 0.5283
       piiranha: 0.6932
       presidio: 0.5859
       privacy_filter: 0.4142
       privasis: 0.8333
       privasis_cleaner_4b: 0.7371
-      regen_final: 0.9658
-      regen_ip_gurom: 0.9784
-      regen_lora_2x: 0.9418
-      regen_new_better: 0.9827
+      radar_final: 0.9658
+      radar_ip_gurom: 0.9784
+      radar_lora_2x: 0.9418
+      pii_radar: 0.9827
     public_ipv4:
       scenario0: 0.0
       anonymizer_4b: 0.7127
       openpipe: 0.7982
-      openpipe_regen: 0.7979
+      openpipe_radar: 0.7979
       piiranha: 0.4503
       presidio: 0.0957
       privacy_filter: 0.4494
       privasis: 0.3554
       privasis_cleaner_4b: 0.0793
-      regen_final: 0.9966
-      regen_ip_gurom: 0.9999
-      regen_lora_2x: 0.9947
-      regen_new_better: 1.0
+      radar_final: 0.9966
+      radar_ip_gurom: 0.9999
+      radar_lora_2x: 0.9947
+      pii_radar: 1.0
   long_stories_claude:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.8451
       openpipe: 0.5515
-      openpipe_regen: 0.5515
+      openpipe_radar: 0.5515
       piiranha: 0.7635
       presidio: 0.8294
       privacy_filter: 0.8599
       privasis: 0.9414
       privasis_cleaner_4b: 0.781
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     email:
       scenario0: 0.0
       anonymizer_4b: 0.9765
       openpipe: 0.986
-      openpipe_regen: 0.9861
+      openpipe_radar: 0.9861
       piiranha: 0.9865
       presidio: 0.9875
       privacy_filter: 0.984
       privasis: 0.979
       privasis_cleaner_4b: 0.9795
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     name:
       scenario0: 0.0
       anonymizer_4b: 0.9987
       openpipe: 0.994
-      openpipe_regen: 0.994
+      openpipe_radar: 0.994
       piiranha: 0.7727
       presidio: 0.9768
       privacy_filter: 0.7956
       privasis: 0.9454
       privasis_cleaner_4b: 0.9255
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     phone_number:
       scenario0: 0.0
       anonymizer_4b: 0.9588
       openpipe: 0.7389
-      openpipe_regen: 0.7389
+      openpipe_radar: 0.7389
       piiranha: 0.6937
       presidio: 0.6923
       privacy_filter: 0.8641
       privasis: 0.91
       privasis_cleaner_4b: 0.8351
-      regen_final: 0.9773
-      regen_ip_gurom: 0.9833
-      regen_lora_2x: 0.9636
-      regen_new_better: 0.986
+      radar_final: 0.9773
+      radar_ip_gurom: 0.9833
+      radar_lora_2x: 0.9636
+      pii_radar: 0.986
     public_ipv4:
       scenario0: 0.0
       anonymizer_4b: 0.9002
       openpipe: 0.9317
-      openpipe_regen: 0.9318
+      openpipe_radar: 0.9318
       piiranha: 0.4604
       presidio: 0.1938
       privacy_filter: 0.7953
       privasis: 0.5354
       privasis_cleaner_4b: 0.2147
-      regen_final: 0.9997
-      regen_ip_gurom: 0.9999
-      regen_lora_2x: 0.9998
-      regen_new_better: 1.0
+      radar_final: 0.9997
+      radar_ip_gurom: 0.9999
+      radar_lora_2x: 0.9998
+      pii_radar: 1.0
   long_stories_qwen:
     credit_card|number:
       scenario0: 0.0
       anonymizer_4b: 0.893
       openpipe: 0.4665
-      openpipe_regen: 0.4665
+      openpipe_radar: 0.4665
       piiranha: 0.7216
       presidio: 0.7914
       privacy_filter: 0.7998
       privasis: 0.9561
       privasis_cleaner_4b: 0.8471
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     email:
       scenario0: 0.0
       anonymizer_4b: 0.9892
       openpipe: 0.9778
-      openpipe_regen: 0.9778
+      openpipe_radar: 0.9778
       piiranha: 0.9362
       presidio: 0.9867
       privacy_filter: 0.9788
       privasis: 0.9675
       privasis_cleaner_4b: 0.9749
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     name:
       scenario0: 0.0
       anonymizer_4b: 0.9961
       openpipe: 0.9877
-      openpipe_regen: 0.9877
+      openpipe_radar: 0.9877
       piiranha: 0.7693
       presidio: 0.9679
       privacy_filter: 0.5947
       privasis: 0.9177
       privasis_cleaner_4b: 0.9172
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0
     phone_number:
       scenario0: 0.0
       anonymizer_4b: 0.9956
       openpipe: 0.715
-      openpipe_regen: 0.715
+      openpipe_radar: 0.715
       piiranha: 0.6681
       presidio: 0.6356
       privacy_filter: 0.9162
       privasis: 0.8723
       privasis_cleaner_4b: 0.8851
-      regen_final: 0.9872
-      regen_ip_gurom: 0.9887
-      regen_lora_2x: 0.9709
-      regen_new_better: 0.9887
+      radar_final: 0.9872
+      radar_ip_gurom: 0.9887
+      radar_lora_2x: 0.9709
+      pii_radar: 0.9887
     public_ipv4:
       scenario0: 0.0
       anonymizer_4b: 0.9832
       openpipe: 0.9285
-      openpipe_regen: 0.928
+      openpipe_radar: 0.928
       piiranha: 0.4624
       presidio: 0.4172
       privacy_filter: 0.855
       privasis: 0.5355
       privasis_cleaner_4b: 0.2194
-      regen_final: 1.0
-      regen_ip_gurom: 1.0
-      regen_lora_2x: 1.0
-      regen_new_better: 1.0
+      radar_final: 1.0
+      radar_ip_gurom: 1.0
+      radar_lora_2x: 1.0
+      pii_radar: 1.0

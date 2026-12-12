@@ -12,7 +12,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from src.edit_regen.runtime import main_process_call
+from src.radar.runtime import main_process_call
 from tests.support.distributed import free_port
 
 
@@ -51,12 +51,12 @@ def _failure_worker(rank, port, queue):
 
 def _empty_span_worker(rank, port, queue):
     """Rank 1 has no editable span; both ranks must still reduce a gradient."""
-    from tests.support.regen import TinyRegenModel, tiny_batch, without_edits
+    from tests.support.radar import TinyRadarModel, tiny_batch, without_edits
 
     try:
         _init(rank, 2, port)
         torch.manual_seed(3)
-        model = TinyRegenModel()
+        model = TinyRadarModel()
         batch = tiny_batch()
         if rank == 1:
             batch = without_edits(batch)

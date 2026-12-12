@@ -10,14 +10,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.edit_regen.data import external_pii, pii_masking
-from src.edit_regen.data.contracts import (
+from src.radar.data import external_pii, pii_masking
+from src.radar.data.contracts import (
     PII_TAXONOMY_FIELDS,
     TEN_M_PROFILE_SCHEMA,
 )
-from src.edit_regen.data.profiles.serialization import qwen_profile_ids, qwen_profiles_ids
-from src.edit_regen.data.registry import load_task_catalog
-from tests.support.tokenizers import regen_tokenizer
+from src.radar.data.profiles.serialization import qwen_profile_ids, qwen_profiles_ids
+from src.radar.data.registry import load_task_catalog
+from tests.support.tokenizers import radar_tokenizer
 
 _TEXT = "Email ada@example.test at 10:30."
 _EMAIL = "ada@example.test"
@@ -59,7 +59,7 @@ _ROWS = [
 
 @pytest.fixture
 def tokenizer():
-    return regen_tokenizer("Email", "at")
+    return radar_tokenizer("Email", "at")
 
 
 @pytest.fixture
@@ -184,7 +184,7 @@ def test_ai4privacy_evaluation_tasks_are_pinned():
     assert not any(task.get("keep_negatives") is False for task in ai4privacy_tasks.values())
 
 
-def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_regen(
+def test_ai4privacy_prefixes_the_pool_profile_for_the_text_conditioned_radar(
     load_dataset, fixture_conditioning_profile
 ):
     """profile_prefix: the drawn pool row's Qwen ids (closed by EOS) go before the

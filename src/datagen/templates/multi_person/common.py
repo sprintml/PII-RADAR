@@ -33,9 +33,9 @@ QUOTAS_NAME: Final = "quotas.json"
 BUILD_STATS_NAME: Final = "build_stats.json"
 REPORT_NAME: Final = "report.md"
 EVAL_SET_DIR: Final = DATA_DIR / "benchmarks" / "multi_person_validation"
-TOKENIZER_PATH: Final = Path("/storage4/multimodal_memorization/regen_model/ReGen/tokenizer.json")
+TOKENIZER_PATH: Final = Path("/storage4/multimodal_memorization/radar_model/PII-RADAR/tokenizer.json")
 
-# regen_train `corpus.document_split`: sha256 of the document id, mod 100, below the validation percent.
+# radar_train `corpus.document_split`: sha256 of the document id, mod 100, below the validation percent.
 BUCKETS: Final = 100
 VALIDATION_PERCENT: Final = 1
 TRAIN: Final = "train"
@@ -89,8 +89,8 @@ Ref = tuple[str, int, int]
 # --- Ids, splits and text ------------------------------------------------------------------------------------------
 
 
-def regen_bucket(source: str, row_idx: int, source_id: str) -> int:
-    """regen_train's split bucket of a template (`corpus.document_split`): sha256 of `source:row_idx:source_id`."""
+def radar_bucket(source: str, row_idx: int, source_id: str) -> int:
+    """radar_train's split bucket of a template (`corpus.document_split`): sha256 of `source:row_idx:source_id`."""
     digest = hashlib.sha256(f"{source}:{row_idx}:{source_id}".encode()).hexdigest()
     return int(digest, 16) % BUCKETS
 
@@ -104,7 +104,7 @@ def salted_source_id(row_idx: int, base: str, bucket: int) -> str:
     """The first `<base>-<salt>` whose document id lands in `bucket` (about `BUCKETS` tries)."""
     for salt in itertools.count():
         source_id = f"{base}-{salt}"
-        if regen_bucket(SOURCE_MULTI_PERSON, row_idx, source_id) == bucket:
+        if radar_bucket(SOURCE_MULTI_PERSON, row_idx, source_id) == bucket:
             return source_id
     raise AssertionError("itertools.count() never ends")
 
@@ -158,7 +158,7 @@ def _tokenizer() -> Tokenizer:
 
 
 def count_tokens(texts: Sequence[str]) -> list[int]:
-    """Qwen3 tokens of each text (the ReGen export's tokenizer, no special tokens)."""
+    """Qwen3 tokens of each text (the PII-RADAR export's tokenizer, no special tokens)."""
     encodings = _tokenizer().encode_batch(list(texts), add_special_tokens=False)
     return [len(encoding.ids) for encoding in encodings]
 

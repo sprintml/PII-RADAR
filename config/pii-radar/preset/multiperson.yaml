@@ -1,6 +1,6 @@
 # @package _global_
 
-# `regen_new_better` with four target profiles in the prefix instead of one
+# `pii_radar` with four target profiles in the prefix instead of one
 # (`data=multiperson`). Profile k is what the document's k-th person is
 # rewritten towards -- the k-th distinct value of a field is person k, and
 # person k > 4 takes profile (k - 1) mod 4 -- and positions no person reaches
@@ -10,7 +10,7 @@
 #   bash bash_scripts/train.bash preset=multiperson
 
 defaults:
-  - /preset/regen_new_better
+  - /preset/pii_radar
   - override /data: multiperson
   - _self_
 

@@ -3,7 +3,7 @@
 # it, and pass the same experiment_name= if a script injected one: the
 # checkpoint and every output directory derive from ${trainer.output_dir}.
 #
-#   python -m src.edit_regen.evaluate preset=regen_new_better evaluation.phase=detection ...
+#   python -m src.radar.evaluate preset=pii_radar evaluation.phase=detection ...
 
 defaults:
   - _self_
@@ -21,7 +21,7 @@ evaluation:
   output_dir: outputs/evaluation
   seed: 42
 
-  # ReGen (python -m src.edit_regen.evaluate): PII detection, scored over whole
+  # PII-RADAR (python -m src.radar.evaluate): PII detection, scored over whole
   # annotated spans at the gate's original source positions. Nothing here
   # scores what the editor writes.
   # detection  fixed-threshold detection across the transfer benchmarks, and

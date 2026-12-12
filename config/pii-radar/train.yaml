@@ -1,5 +1,5 @@
 # Root config for training. Every run is one complete preset, so there is no
-# default: bash bash_scripts/train.bash preset=regen_new_better
+# default: bash bash_scripts/train.bash preset=pii_radar
 defaults:
   - _hydra
   - preset: ???

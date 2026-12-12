@@ -2,7 +2,7 @@
 
 The natural-document caches keep detection labels and replacement targets in
 separate columns and record the widest upsample factor any edit needs. Only
-profile-conditioned ReGen consumes them, and it must upsample at least as much;
+profile-conditioned PII-RADAR consumes them, and it must upsample at least as much;
 the unconditioned mode refuses the variable-length replacement contract.
 """
 
@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import pytest
 from torch.utils.data import ConcatDataset
 
-from src.edit_regen.data import factory
-from src.edit_regen.data.collator import ProfileConditionedRegenDataCollator
-from src.edit_regen.data.factory import DataBundle, DataMode, build_data_bundle
+from src.radar.data import factory
+from src.radar.data.collator import ProfileConditionedRadarDataCollator
+from src.radar.data.factory import DataBundle, DataMode, build_data_bundle
 
 
 class _PairedRows:
@@ -63,23 +63,23 @@ def test_task_names_reject_duplicates_and_unknowns(monkeypatch):
 def test_data_mode_builds_an_explicit_bundle(monkeypatch, ab_tokenizer):
     sentinel = object()
     monkeypatch.setattr(
-        "src.edit_regen.data.factory.build_dataset", lambda *args, **kwargs: sentinel
+        "src.radar.data.factory.build_dataset", lambda *args, **kwargs: sentinel
     )
     bundle = build_data_bundle(
         SimpleNamespace(tasks=["unused"]),
         ab_tokenizer,
-        mode=DataMode.REGEN,
+        mode=DataMode.RADAR,
         catalog={},
     )
     assert isinstance(bundle, DataBundle)
     assert bundle.dataset is sentinel
-    assert type(bundle.collator).__name__ == "RegenTextDocumentDataCollator"
+    assert type(bundle.collator).__name__ == "RadarTextDocumentDataCollator"
 
 
 def test_unconditioned_factory_rejects_variable_length_target_contract(install_dataset):
     install_dataset(_PairedRows())
     with pytest.raises(ValueError, match="variable-length replacement targets"):
-        build_data_bundle(SimpleNamespace(), tokenizer=object(), mode=DataMode.REGEN)
+        build_data_bundle(SimpleNamespace(), tokenizer=object(), mode=DataMode.RADAR)
 
 
 def test_conditioned_mode_checks_the_cache_and_collates_labels_and_spans(
@@ -92,10 +92,10 @@ def test_conditioned_mode_checks_the_cache_and_collates_labels_and_spans(
     bundle = build_data_bundle(
         SimpleNamespace(),
         tokenizer=ab_tokenizer,
-        mode=DataMode.PROFILE_CONDITIONED_REGEN,
+        mode=DataMode.PROFILE_CONDITIONED_RADAR,
         upsample_factor=2,
     )
-    assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
+    assert isinstance(bundle.collator, ProfileConditionedRadarDataCollator)
     assert rows.validated == [2]
     batch = bundle.collator([{"input_ids": [2], "labels": [2], "edit_spans": []}])
     assert set(batch) == {"input_ids", "attention_mask", "labels", "edit_spans"}
@@ -107,7 +107,7 @@ def test_insufficient_upsample_factor_raises_rather_than_dropping_rows(install_d
         build_data_bundle(
             SimpleNamespace(),
             tokenizer=object(),
-            mode=DataMode.PROFILE_CONDITIONED_REGEN,
+            mode=DataMode.PROFILE_CONDITIONED_RADAR,
             upsample_factor=2,
         )
 
@@ -117,7 +117,7 @@ def test_detection_benchmarks_need_no_capacity_check(install_dataset, ab_tokeniz
     bundle = build_data_bundle(
         SimpleNamespace(),
         tokenizer=ab_tokenizer,
-        mode=DataMode.PROFILE_CONDITIONED_REGEN,
+        mode=DataMode.PROFILE_CONDITIONED_RADAR,
         upsample_factor=2,
     )
-    assert isinstance(bundle.collator, ProfileConditionedRegenDataCollator)
+    assert isinstance(bundle.collator, ProfileConditionedRadarDataCollator)

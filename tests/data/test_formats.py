@@ -7,7 +7,7 @@ date, a field whose shape is its content.
 
 import pytest
 
-from src.edit_regen.data.formats import (
+from src.radar.data.formats import (
     DAY_FIRST_ANGLOPHONE_REGIONS,
     FORMAT_TRANSFER_FIELDS,
     ValueOrigin,
@@ -19,7 +19,7 @@ from src.edit_regen.data.formats import (
     value_origin,
     value_template,
 )
-from src.edit_regen.data.profiles.anglophone import ANGLOPHONE_LOCALES
+from src.radar.data.profiles.anglophone import ANGLOPHONE_LOCALES
 
 PROFILES = ValueOrigin("profiles", "BR")
 MOCKAROO = ValueOrigin("mockaroo_profiles", "US")

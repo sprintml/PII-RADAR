@@ -1,6 +1,6 @@
 # @package _global_
 
-# Ablation of `regen_new_better`: Qwen3-4B as the backbone instead of
+# Ablation of `pii_radar`: Qwen3-4B as the backbone instead of
 # Qwen3-0.6B. The same rank-64 q/k/v/o LoRAs (on 36 layers rather than 28),
 # heads, data, objective, schedule and global batch of 128. A row costs about
 # three times the activation memory, so a device takes 2 rows per microbatch
@@ -8,10 +8,10 @@
 # makes up the rest. The sampler runs the longest step first, so a microbatch
 # that does not fit fails at step one.
 defaults:
-  - /preset/regen_new_better
+  - /preset/pii_radar
   - _self_
 
-experiment_name: ip_regen_lora_qwen3_4b
+experiment_name: ip_radar_lora_qwen3_4b
 
 model:
   backbone:

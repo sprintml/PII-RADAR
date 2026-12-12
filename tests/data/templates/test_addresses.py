@@ -2,7 +2,7 @@
 
 import random
 
-from src.edit_regen.data.templates.addresses import (
+from src.radar.data.templates.addresses import (
     ADDRESS_SHAPES,
     address_groups,
     address_shape,
@@ -12,8 +12,8 @@ from src.edit_regen.data.templates.addresses import (
     has_short_country,
     state_value,
 )
-from src.edit_regen.data.templates.planning import Slot
-from src.edit_regen.data.templates.values import slot_value
+from src.radar.data.templates.planning import Slot
+from src.radar.data.templates.values import slot_value
 from tests.data.templates.builders import BR_PROFILE
 
 

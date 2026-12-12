@@ -15,7 +15,7 @@ Every row keeps its input's columns (a v1 row has no `value_id`) plus `persons`.
 order persona (`order_personas`: the k-th distinct value of a field is person k, owner or not) under the PII set's
 fields, and the `persons` column is K.
 
-Both keep the source directory names (`openpii`, `privasis`), source ids and row indices, so regen_train's document
+Both keep the source directory names (`openpii`, `privasis`), source ids and row indices, so radar_train's document
 split (a hash of `<source>:<row_idx>:<source_id>`) puts every row in the split it had in v1-v3.
 """
 
@@ -57,7 +57,7 @@ from .order_personas import (
     FIELD_BY_TYPE_V1,
     NO_PERSON,
     PERSONS_COLUMN,
-    REGEN_TRAIN_COMMIT,
+    RADAR_TRAIN_COMMIT,
     check_placeholders,
     promoted_kept_label,
     revert_types,
@@ -308,7 +308,7 @@ def finalize(variant: str, pii_set: str, source: str, in_root: Path, out_root: P
         **({"value_id_semantics": VALUE_ID_SEMANTICS} if version >= TEMPLATE_VERSION_V3 else {}),
         "field_by_type": dict(spec.pii.field_by_type),
         "field_by_kept_label": dict(FIELD_BY_KEPT_LABEL),
-        "regen_train_commit_mirrored": REGEN_TRAIN_COMMIT,
+        "radar_train_commit_mirrored": RADAR_TRAIN_COMMIT,
         "n_shards": len(shard_stats),
         **{name: totals[name] for name in ("n_rows_in", "n_rows", "n_possible_leak", "ambiguous_name_parts")},
         **{name: totals[name] for name in VariantStats.counter_names()},

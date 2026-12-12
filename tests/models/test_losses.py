@@ -3,8 +3,8 @@
 import pytest
 import torch
 
-from src.edit_regen.models.losses import label_masks, span_ctc_loss, span_left_to_right_ce_loss
-from src.edit_regen.models.objectives import collapse_ctc, contiguous_spans, read_left_to_right
+from src.radar.models.losses import label_masks, span_ctc_loss, span_left_to_right_ce_loss
+from src.radar.models.objectives import collapse_ctc, contiguous_spans, read_left_to_right
 
 
 def test_ctc_collapses_repeats_and_blanks_and_checks_its_inputs():

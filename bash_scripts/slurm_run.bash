@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-#SBATCH --job-name=regen
+#SBATCH --job-name=radar
 #SBATCH --output=slurm-%j.out
 
 set -euo pipefail

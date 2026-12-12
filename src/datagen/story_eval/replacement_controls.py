@@ -1,7 +1,7 @@
 """The replacement controls: rewrites of the Long Stories (Short) stories that keep PII-RADAR's detections and change
 only its values.
 
-Both start from PII-RADAR's output on the stories (`nemotron_english.regen_new_better.jsonl`), so they
+Both start from PII-RADAR's output on the stories (`nemotron_english.pii_radar.jsonl`), so they
 replace exactly the spans PII-RADAR replaced and miss exactly the spans it missed. Each replaced span whose original text equals one
 of the story's own profile values (full name, given name, last name, e-mail, phone, card number, IP address) has a
 known type; its PII-RADAR value is swapped, only where PII-RADAR wrote it in place of that original (the text just
@@ -71,13 +71,13 @@ from .type_confusion import OUTPUT_DIR as CONFUSION_DIR
 
 TAG_BY_VARIANT: Final = MappingProxyType(
     {
-        "faker": "regen_new_better_faker_values",
-        "mixed_profiles": "regen_new_better_mixed_profiles",
-        "consistent_profiles": "regen_new_better_consistent_profiles",
-        "faker_profiles": "regen_new_better_faker_profiles",
-        "faker_profiles_work_email": "regen_new_better_faker_profiles_work_email",
-        "faker_profiles_random_work_email": "regen_new_better_faker_profiles_random_work_email",
-        "presidio_type_errors": "regen_new_better_presidio_type_errors",
+        "faker": "pii_radar_faker_values",
+        "mixed_profiles": "pii_radar_mixed_profiles",
+        "consistent_profiles": "pii_radar_consistent_profiles",
+        "faker_profiles": "pii_radar_faker_profiles",
+        "faker_profiles_work_email": "pii_radar_faker_profiles_work_email",
+        "faker_profiles_random_work_email": "pii_radar_faker_profiles_random_work_email",
+        "presidio_type_errors": "pii_radar_presidio_type_errors",
     }
 )
 # Type-error variants: the tool whose label shares are copied.

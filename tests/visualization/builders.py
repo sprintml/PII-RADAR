@@ -10,7 +10,7 @@ pd = pytest.importorskip("pandas")
 plt = pytest.importorskip("matplotlib.pyplot")
 pytest.importorskip("pyarrow")
 
-from src.edit_regen.visualization import paper  # noqa: E402
+from src.radar.visualization import paper  # noqa: E402
 
 PII = ["email", "phone_number"]
 RATES = {

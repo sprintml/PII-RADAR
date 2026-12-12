@@ -77,7 +77,7 @@ Extraction gain: Dirichlet (Jeffreys) intervals, plus the "one hit flipped" rang
 
 ## Feeding the paper figures
 
-`src/edit_regen/visualization` reads `outputs/plot_data/` (untracked). Its links for this pipeline's runs point,
+`src/radar/visualization` reads `outputs/plot_data/` (untracked). Its links for this pipeline's runs point,
 relatively, into `outputs/leakage/results/`:
 
 | Link | Target | Files the figures read |
@@ -115,5 +115,5 @@ the figures still read the recorded `config/visualization/mia_detection.yaml`.
   its survivor prompts and bans `redact` and `[` (`_nobracket`). By default it prompts from the
   reference half the 20-epoch model trained on; `--dataset long_stories_<t>_members` prompts from members.
 
-Not ported: mockaroo / faker / `regen_lora_2x` / `regen_final` / `ip_gurom` variants. Splits for the
+Not ported: mockaroo / faker / `radar_lora_2x` / `radar_final` / `ip_gurom` variants. Splits for the
 Tab. 14 ablations (`config/leakage/datasets/long_stories_appx_c8.yaml`) exist without model configs.

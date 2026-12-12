@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 import torch
 
-from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
-from src.edit_regen.hub import export as hub_export
-from src.edit_regen.hub import pool as hub_pool
-from src.edit_regen.hub import releases
-from src.edit_regen.hub.modeling_regen import PROFILE_FIELDS
-from src.edit_regen.hub.sources import profile_fields_of
-from src.edit_regen.hub.verify import verify_export
+from src.radar.data.contracts import TEN_M_PROFILE_KEYS
+from src.radar.hub import export as hub_export
+from src.radar.hub import pool as hub_pool
+from src.radar.hub import releases
+from src.radar.hub.modeling_radar import PROFILE_FIELDS
+from src.radar.hub.sources import profile_fields_of
+from src.radar.hub.verify import verify_export
 from tests.hub.builders import VOCAB, save_tiny_document_tokenizer, write_synthetic_pool
 
 
@@ -88,11 +88,11 @@ REAL_POOL = Path(RELEASED.pool)
 
 @pytest.mark.skipif(
     not (RELEASED.checkpoint.is_file() and (REAL_POOL / "manifest.json").is_file()),
-    reason="the released ReGen checkpoint and the 10M pool cache are not both on this host",
+    reason="the released PII-RADAR checkpoint and the 10M pool cache are not both on this host",
 )
 def test_export_parity_with_training_code(tmp_path):
-    output = hub_export.export_regen(RELEASED, output=tmp_path / "ReGen")
+    output = hub_export.export_radar(RELEASED, output=tmp_path / "PII-RADAR")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    report = verify_export(output, regen_path=RELEASED.checkpoint, device=device)
+    report = verify_export(output, radar_path=RELEASED.checkpoint, device=device)
     assert report["gate_max_abs_diff"] <= 1e-2 and report["pool_draws_checked"] == 12
     assert (output / "README.md").is_file()

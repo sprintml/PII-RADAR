@@ -4,8 +4,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from src.edit_regen.data.templates import CachedTextProfileTemplateDataset
-from src.edit_regen.data.templates.corpus import iter_template_chunks, template_shards
+from src.radar.data.templates import CachedTextProfileTemplateDataset
+from src.radar.data.templates.corpus import iter_template_chunks, template_shards
 from tests.data.templates.builders import (
     person_twins,
     rows_by_document,
@@ -41,8 +41,8 @@ def persons_rows(build_persons_cache):
 
 
 def test_every_prefix_holds_four_profiles_and_renders_values_one_to_one(persons_rows,
-                                                                         qwen_regen_tokenizer):
-    tokenizer = qwen_regen_tokenizer
+                                                                         qwen_radar_tokenizer):
+    tokenizer = qwen_radar_tokenizer
     for row in persons_rows.values():
         prefix = tokenizer.decode(row["input_ids"][:row["profile_length"] - 1])
         assert prefix.count("\n") == 3
@@ -59,9 +59,9 @@ def test_every_prefix_holds_four_profiles_and_renders_values_one_to_one(persons_
 
 
 def test_each_person_of_a_document_reads_its_own_line_of_the_prefix(persons_rows,
-                                                                     qwen_regen_tokenizer):
+                                                                     qwen_radar_tokenizer):
     form = persons_rows["openpii:0:openpii0"]
-    lines = qwen_regen_tokenizer.decode(form["input_ids"][:form["profile_length"] - 1]).split("\n")
+    lines = qwen_radar_tokenizer.decode(form["input_ids"][:form["profile_length"] - 1]).split("\n")
     names = [item for item in form["char_spans"] if item["pii_type"] == "name"]
     # The patient is the first line's person, the referee the second's.
     assert len(names) == 2

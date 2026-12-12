@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from src.edit_regen.data.contracts import MIXTURES, TEN_M_PROFILE_SCHEMA
-from src.edit_regen.data.external_pii import CONDITIONING_PROFILES_PATHS, ExternalPIIEvalDataset
-from src.edit_regen.data.pii_masking import AI4PrivacyEvalDataset
-from src.edit_regen.data.pii_positions import token_positions_for_spans
-from src.edit_regen.data.profiles.evaluation import PrivasisEvalDataset
-from src.edit_regen.data.spy import SPYEvalDataset
+from src.radar.data.contracts import MIXTURES, TEN_M_PROFILE_SCHEMA
+from src.radar.data.external_pii import CONDITIONING_PROFILES_PATHS, ExternalPIIEvalDataset
+from src.radar.data.pii_masking import AI4PrivacyEvalDataset
+from src.radar.data.pii_positions import token_positions_for_spans
+from src.radar.data.profiles.evaluation import PrivasisEvalDataset
+from src.radar.data.spy import SPYEvalDataset
 
 _SUBCLASSES = (AI4PrivacyEvalDataset, PrivasisEvalDataset, SPYEvalDataset)
 

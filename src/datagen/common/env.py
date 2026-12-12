@@ -7,7 +7,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]  # the regen_train checkout (src/datagen/common/env.py)
+PROJECT_ROOT = Path(__file__).resolve().parents[3]  # the radar_train checkout (src/datagen/common/env.py)
 DEFAULT_HF_HOME = "/storage3/huggingface"
 
 # Stamp of the data universe every artifact of one rebuild belongs to. Bump it only when generation

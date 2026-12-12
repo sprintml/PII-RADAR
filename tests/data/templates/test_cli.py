@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from src.edit_regen.data.commands import precompute_template_profiles as command
+from src.radar.data.commands import precompute_template_profiles as command
 
 
 @pytest.fixture

@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pytest
 from transformers import Trainer
 
-from src.edit_regen.data import DataMode
-from src.edit_regen.trainer import factory
-from src.edit_regen.trainer.profile_conditioned_regen import ProfileConditionedReGenTrainer
-from src.edit_regen.trainer.regen import ReGenTrainer
+from src.radar.data import DataMode
+from src.radar.trainer import factory
+from src.radar.trainer.profile_conditioned_radar import ProfileConditionedRadarTrainer
+from src.radar.trainer.radar import RadarTrainer
 
 HEADS = ("loras", "copy_gate", "frame_expand")
 
@@ -28,7 +28,7 @@ def built(monkeypatch):
 
 def conditioned_args(lambda_copy=0.1, lambda_edit=0.1, lambda_token=1.0):
     return SimpleNamespace(
-        trainer_class="ProfileConditionedReGenTrainer",
+        trainer_class="ProfileConditionedRadarTrainer",
         lambda_copy=lambda_copy,
         lambda_edit=lambda_edit,
         lambda_token=lambda_token,
@@ -39,7 +39,7 @@ def conditioned_args(lambda_copy=0.1, lambda_edit=0.1, lambda_token=1.0):
     ("trainer_class", "expected_class", "expected_mode"),
     [
         ("Trainer", Trainer, DataMode.TEXT),
-        ("ReGenTrainer", ReGenTrainer, DataMode.REGEN),
+        ("RadarTrainer", RadarTrainer, DataMode.RADAR),
     ],
 )
 def test_get_trainer_dispatches_with_the_expected_collator(
@@ -63,8 +63,8 @@ def test_get_trainer_rejects_unresolved_or_unknown_selection(trainer_class):
 
 def test_conditioned_trainer_receives_the_loss_weights(built):
     assert factory.get_trainer(None, None, None, conditioned_args()) == "trainer"
-    assert built["selected_class"] is ProfileConditionedReGenTrainer
-    assert built["kwargs"]["data_mode"] is DataMode.PROFILE_CONDITIONED_REGEN
+    assert built["selected_class"] is ProfileConditionedRadarTrainer
+    assert built["kwargs"]["data_mode"] is DataMode.PROFILE_CONDITIONED_RADAR
     assert built["kwargs"]["trainer_kwargs"] == {
         "lambda_copy": 0.1,
         "lambda_edit": 0.1,

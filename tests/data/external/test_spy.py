@@ -4,15 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.edit_regen.data import spy
-from src.edit_regen.data.contracts import TEN_M_PROFILE_SCHEMA
-from src.edit_regen.data.registry import load_task_catalog
-from tests.support.tokenizers import regen_tokenizer
+from src.radar.data import spy
+from src.radar.data.contracts import TEN_M_PROFILE_SCHEMA
+from src.radar.data.registry import load_task_catalog
+from tests.support.tokenizers import radar_tokenizer
 
 
 @pytest.fixture
 def tokenizer():
-    return regen_tokenizer("Call", "me", "at", "or", "write", "to")
+    return radar_tokenizer("Call", "me", "at", "or", "write", "to")
 
 
 def _row(tokens, tags):
@@ -222,7 +222,7 @@ def test_spy_evaluation_tasks_are_pinned():
     legal = tasks["spy_legal_questions"]
     medical = tasks["spy_medical_consultations"]
     for task in (legal, medical):
-        assert task["_target_"] == "src.edit_regen.data.spy.SPYEvalDataset"
+        assert task["_target_"] == "src.radar.data.spy.SPYEvalDataset"
         assert task["dataset_name"] == spy.DATASET_NAME
         assert task["revision"] == spy.PINNED_REVISION
         assert task["faker_seed"] == spy.DEFAULT_FAKER_SEED

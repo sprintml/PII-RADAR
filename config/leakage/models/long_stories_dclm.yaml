@@ -56,10 +56,10 @@ olmo_long_stories_openpipe_ref:
   data_args:
     tasks: "dclm_100k,long_stories_openpipe_ref"
 
-olmo_long_stories_openpipe_regen_ref:
+olmo_long_stories_openpipe_radar_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,long_stories_openpipe_regen_ref"
+    tasks: "dclm_100k,long_stories_openpipe_radar_ref"
 
 olmo_long_stories_privasis_cleaner_ref:
   default: olmo_base
@@ -76,12 +76,12 @@ olmo_long_stories_anonymizer_4b_ref:
   data_args:
     tasks: "dclm_100k,long_stories_anonymizer_4b_ref"
 
-olmo_long_stories_regen_new_better_ref:
+olmo_long_stories_pii_radar_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,long_stories_regen_new_better_ref"
+    tasks: "dclm_100k,long_stories_pii_radar_ref"
 
-olmo_long_stories_regen_new_better_masked_ref:
+olmo_long_stories_pii_radar_masked_ref:
   default: olmo_base
   data_args:
-    tasks: "dclm_100k,long_stories_regen_new_better_masked_ref"
+    tasks: "dclm_100k,long_stories_pii_radar_masked_ref"

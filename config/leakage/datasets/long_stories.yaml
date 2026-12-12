@@ -90,21 +90,21 @@ long_stories_openpipe_ref:
     - outputs/leakage/splits/openpipe/text_pretrain_non_members.json
 
 # OpenPipe (Rewrite in Tab. 1 / Fig. 6)
-long_stories_openpipe_regen_members:
+long_stories_openpipe_radar_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/openpipe_regen/text_pretrain_members.json
+    - outputs/leakage/splits/openpipe_radar/text_pretrain_members.json
 
-long_stories_openpipe_regen_non_members:
+long_stories_openpipe_radar_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/openpipe_radar/text_pretrain_non_members.json
 
-long_stories_openpipe_regen_ref:
+long_stories_openpipe_radar_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/openpipe_regen/text_pretrain_members.json
-    - outputs/leakage/splits/openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/openpipe_radar/text_pretrain_members.json
+    - outputs/leakage/splits/openpipe_radar/text_pretrain_non_members.json
 
 # Privasis Cl. 0.6B (Rewrite)
 long_stories_privasis_cleaner_members:
@@ -209,35 +209,35 @@ long_stories_anonymizer_4b_masked_ref:
     - outputs/leakage/splits/anonymizer_4b_masked/text_pretrain_non_members.json
 
 # PII-RADAR
-long_stories_regen_new_better_members:
+long_stories_pii_radar_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar/text_pretrain_members.json
 
-long_stories_regen_new_better_non_members:
+long_stories_pii_radar_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar/text_pretrain_non_members.json
 
-long_stories_regen_new_better_ref:
+long_stories_pii_radar_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar/text_pretrain_non_members.json
 
 # PII-RADAR Mask
-long_stories_regen_new_better_masked_members:
+long_stories_pii_radar_masked_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_masked/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_masked/text_pretrain_members.json
 
-long_stories_regen_new_better_masked_non_members:
+long_stories_pii_radar_masked_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_masked/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_masked/text_pretrain_non_members.json
 
-long_stories_regen_new_better_masked_ref:
+long_stories_pii_radar_masked_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_masked/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_masked/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_masked/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_masked/text_pretrain_non_members.json

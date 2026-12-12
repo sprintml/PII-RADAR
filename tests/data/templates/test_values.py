@@ -1,7 +1,7 @@
 """The value a slot is filled with."""
 
-from src.edit_regen.data.templates.planning import Slot
-from src.edit_regen.data.templates.values import slot_value
+from src.radar.data.templates.planning import Slot
+from src.radar.data.templates.values import slot_value
 from tests.data.templates.builders import BR_PROFILE
 
 

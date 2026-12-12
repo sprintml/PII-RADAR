@@ -3,7 +3,7 @@
 import pytest
 from omegaconf import OmegaConf
 
-from src.edit_regen.config import (
+from src.radar.config import (
     RESOLVED_CONFIG_FILENAME,
     args_from_config,
     compose_config,
@@ -64,7 +64,7 @@ def test_run_model_config_reads_a_snapshot_and_yields_to_the_command_line(tmp_pa
     restored = with_run_model_config(composed, overrides=["model.architecture.upsample_factor=3"])
     # Named on the command line, so it survives; everything else is the run's.
     assert restored.model.architecture.upsample_factor == 3
-    assert restored.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"
+    assert restored.model.architecture.llm_name == "text_profile_conditioned_radar_qwen3"
 
 
 def test_a_checkpoint_without_a_run_config_keeps_the_composed_preset(tmp_path):

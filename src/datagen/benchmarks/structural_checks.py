@@ -1,4 +1,4 @@
-"""The calendar-day reader and the phone helpers `persons` and `regen_conditioning` use."""
+"""The calendar-day reader and the phone helpers `persons` and `radar_conditioning` use."""
 
 from __future__ import annotations
 

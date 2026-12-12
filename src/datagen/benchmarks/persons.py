@@ -1,7 +1,7 @@
 """People per document, counted from the gold spans alone, and the value keys distinct values are counted in.
 
-ReGen rewrites a document from ONE sampled profile -- one per piece of up to 8,192 tokens, one value per field -- and
-its training folds every person of a template onto that profile, so every person a document names is rewritten to the
+PII-RADAR rewrites a document from ONE sampled profile -- one per piece of up to 8,192 tokens, one value per field --
+and its training folds every person of a template onto that profile, so every person a document names is rewritten to the
 same identity. The rules here say how many people the gold annotates and how many profiles a document would need:
 
 - *Persons* (`group_names`): the gold `PERSON_NAME` mentions grouped into the fewest people the gold allows.
@@ -12,7 +12,7 @@ same identity. The rules here say how many people the gold annotates and how man
   names in one slot cannot -- adding the largest slot count. Transliterations (`Rahul Sharma` / `राहुल शर्मा`),
   inflected surnames and handles are not merged, so such a document reads one person too many.
 - *Profiles needed*: the larger of the persons and the most distinct values of one identity kind (`IDENTITY_KINDS`,
-  compared in `regen_conditioning.canonical` form, `identity_key`): the K a set of one-value-per-field profiles needs
+  compared in `radar_conditioning.canonical` form, `identity_key`): the K a set of one-value-per-field profiles needs
   so that no two distinct gold values have to share a surrogate. A person with a work and a private e-mail needs two.
 - *Other fields* (`other_field_key`): the same distinct counts for the quasi-identifiers and the address.
 """
@@ -30,7 +30,7 @@ from typing import Final
 
 from ..common.text import strip_diacritics
 from .gold_anchor import DOTTED_HONORIFICS, HONORIFICS
-from .regen_conditioning import canonical
+from .radar_conditioning import canonical
 from .structural_checks import REFERENCE_DATE, calendar_day
 from .units import NAME_STOP_TOKENS, ROLE_LOCAL_PARTS
 
@@ -63,7 +63,7 @@ ADDRESS_KIND: Final = "ADDRESS"
 CITY_KIND: Final = "CITY"
 POSTCODE_KIND: Final = "POSTCODE"
 COUNTRY_KIND: Final = "COUNTRY"
-# pii-masking-300k's `SECADDRESS` (`Apt 42`, `Barracks 527`) is a unit designator ReGen copies, no profile address.
+# pii-masking-300k's `SECADDRESS` (`Apt 42`, `Barracks 527`) is a unit designator PII-RADAR copies, no profile address.
 NON_ADDRESS_SOURCE_LABELS: Final = frozenset({"secaddress"})
 # Nemotron-PII and REDACT file states, counties and free locations (`Lyngby Campus, bygning 4`) under CITY.
 NON_CITY_SOURCE_SUFFIXES: Final = ("state", "county", "location")
@@ -437,7 +437,7 @@ def _role_account(local_part: str) -> bool:
 def identity_key(label: str, value: str, language: str | None = None) -> str:
     """A gold value in the spelling-free form its distinct count is taken over, '' when it is no such value.
 
-    `regen_conditioning.canonical` folds the spelling: `415-555-0100` and `(415) 555 0100` are one phone. A birthdate
+    `radar_conditioning.canonical` folds the spelling: `415-555-0100` and `(415) 555 0100` are one phone. A birthdate
     must name a calendar day (Privasis files ages, e-mails and the word `DOB` under it), read in the document's
     language; an e-mail must hold an `@` and a personal local part (not `notifications@` or `hr-team@`); and a
     username must be one word (Privasis files names and pronouns under it).

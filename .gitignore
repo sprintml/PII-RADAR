@@ -13,9 +13,9 @@ hf_cache/
 # Training and evaluation artifacts
 /models/
 checkpoints/
-# Everything a run writes goes under outputs/: regen/ (training runs), evaluation/,
+# Everything a run writes goes under outputs/: radar/ (training runs), evaluation/,
 # leakage/, logs/, wandb/, plots/, plot_data/ (figure inputs) and hub/ (the Hugging Face
-# release clone written by src.edit_regen.hub.export).
+# release clone written by src.radar.hub.export).
 outputs/
 /slurm/
 wandb/

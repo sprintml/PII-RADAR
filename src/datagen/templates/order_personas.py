@@ -1,6 +1,6 @@
 """Order personas: person k of a template holds the k-th distinct value of every profile field.
 
-A K-profile ReGen is trained to fill the k-th distinct value of each field from its k-th profile. Two different values
+A K-profile PII-RADAR model is trained to fill the k-th distinct value of each field from its k-th profile. Two different values
 of one field then always come from two different profiles (phone a -> a', phone b -> b'), one value comes from one
 profile wherever and however it is spelled, and the model has only the order to learn. Who owns which value is not
 modeled (decision of 2026-10-07): the second e-mail and the second name both come from profile 2 whether or not the
@@ -11,7 +11,7 @@ promoted types' fields below, and the two reading rules of `span_rules`, which t
 applies too):
 - an ADDRESS of at most two words and no digit is a city;
 - a DATE is a birth date only after a birth cue in the document's language; any other DATE is copied and has no person;
-- kept AGE, SEX/GENDER and IP values are fields when regen_train rewrites them (an age of digits, a sex of letters).
+- kept AGE, SEX/GENDER and IP values are fields when radar_train rewrites them (an age of digits, a sex of letters).
 
 Values are compared by their `value_ids.value_keys`, so the spellings of one value share a rank. The three name types
 rank together by person cluster (`value_ids.cluster_names`); a name part contained in two clusters (`Smith` beside
@@ -72,9 +72,9 @@ DOB_FIELD = "date_of_birth"
 AGE_FIELD = "age"
 SEX_FIELD = "sex"
 IP_FIELD = "ip_address"
-REGEN_TRAIN_COMMIT = "2bb0023"
+RADAR_TRAIN_COMMIT = "2bb0023"
 
-# regen_train `contracts.PII_TAXONOMY_FIELDS` without its kept types: the v1 placeholder types and their fields.
+# radar_train `contracts.PII_TAXONOMY_FIELDS` without its kept types: the v1 placeholder types and their fields.
 FIELD_BY_TYPE_V1: Mapping[str, str] = MappingProxyType(
     {
         FULL_NAME: "name",
@@ -97,7 +97,7 @@ FIELD_BY_TYPE_V1: Mapping[str, str] = MappingProxyType(
         PASSPORT: "passport",
     }
 )
-# The promoted types beyond the v1 types and their fields, as regen_train rendered them at 2bb0023.
+# The promoted types beyond the v1 types and their fields, as radar_train rendered them at 2bb0023.
 # ORGANIZATION is left out, so an organization is copied and adds no person.
 FIELD_BY_PROMOTED_TYPE: Mapping[str, str] = MappingProxyType(
     {
@@ -111,12 +111,12 @@ FIELD_BY_PROMOTED_TYPE: Mapping[str, str] = MappingProxyType(
     }
 )
 FIELD_BY_TYPE_EXTENDED: Mapping[str, str] = MappingProxyType({**FIELD_BY_TYPE_V1, **FIELD_BY_PROMOTED_TYPE})
-# regen_train `planning.KEPT_FIELDS`: kept labels it rewrites from the profile, keyed by the label each corpus writes.
+# radar_train `planning.KEPT_FIELDS`: kept labels it rewrites from the profile, keyed by the label each corpus writes.
 FIELD_BY_KEPT_LABEL: Mapping[str, str] = MappingProxyType(
     {"AGE": AGE_FIELD, "SEX": SEX_FIELD, "GENDER": SEX_FIELD, "IP_ADDRESS": IP_FIELD, "IPV4": IP_FIELD}
 )
 NAME_FIELDS = frozenset(FIELD_BY_TYPE_V1[type_name] for type_name in NAME_TYPE_SET)
-# OpenPII writes a person's sex (`SEX` M) and gender identity (`GENDER` Two-spirit) side by side, and regen_train
+# OpenPII writes a person's sex (`SEX` M) and gender identity (`GENDER` Two-spirit) side by side, and radar_train
 # renders both from the one `sex` field: they rank apart, so a gender identity next to a sex adds no person.
 GENDER_LABEL = "GENDER"
 GENDER_GROUP = "gender"
@@ -133,7 +133,7 @@ SEX_CLASS_BY_WORD: Mapping[str, str] = MappingProxyType(
 
 def span_field(span: Mapping[str, Any], template: str, language: str | None,
                field_by_type: Mapping[str, str]) -> str | None:
-    """The profile field one placeholder is rendered from, or None when regen_train copies its value."""
+    """The profile field one placeholder is rendered from, or None when radar_train copies its value."""
     type_name = str(span["type"])
     if type_name == DATE:
         return DOB_FIELD if has_birth_cue(template, int(span["start"]), int(span["end"]), birth_cue(language)) else None

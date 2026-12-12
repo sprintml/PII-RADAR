@@ -69,22 +69,22 @@ long_stories_random_openpipe_ref:
     - outputs/leakage/splits/random_openpipe/text_pretrain_members.json
     - outputs/leakage/splits/random_openpipe/text_pretrain_non_members.json
 
-# random selection matching openpipe_regen
-long_stories_random_openpipe_regen_members:
+# random selection matching openpipe_radar
+long_stories_random_openpipe_radar_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe_radar/text_pretrain_members.json
 
-long_stories_random_openpipe_regen_non_members:
+long_stories_random_openpipe_radar_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe_radar/text_pretrain_non_members.json
 
-long_stories_random_openpipe_regen_ref:
+long_stories_random_openpipe_radar_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
-    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe_radar/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe_radar/text_pretrain_non_members.json
 
 # random selection matching privasis_cleaner
 long_stories_random_privasis_cleaner_members:

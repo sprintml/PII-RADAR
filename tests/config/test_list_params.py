@@ -3,8 +3,8 @@
 import pytest
 from hydra.errors import ConfigCompositionException
 
-from src.edit_regen.config import compose_config, config_to_dict
-from src.edit_regen.config.list_params import group_options, rows
+from src.radar.config import compose_config, config_to_dict
+from src.radar.config.list_params import group_options, rows
 from tests.config.helpers import TEXT
 
 # path -> whether a bare override composes ("set") or needs a leading + ("needs +").
@@ -50,7 +50,7 @@ def test_a_bare_override_composes_exactly_for_the_keys_listed_as_set(listing, pa
 def test_list_params_groups_match_the_config_tree():
     groups = group_options()
     assert set(groups) == {"preset", "data"}
-    assert {"regen_new_better", "multiperson", "ablation/causal"} <= set(groups["preset"])
+    assert {"pii_radar", "multiperson", "ablation/causal"} <= set(groups["preset"])
     # A nested directory is part of an option's name, not a group of its own.
     assert "preset/ablation" not in groups
     assert sorted(groups["data"]) == [

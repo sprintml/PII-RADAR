@@ -6,7 +6,7 @@ SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
 REPOSITORY_ROOT=$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)
 cd "$REPOSITORY_ROOT"
 
-export WANDB_PROJECT=${WANDB_PROJECT:-edit_regen}
+export WANDB_PROJECT=${WANDB_PROJECT:-radar}
 # wandb writes its run directories to $WANDB_DIR/wandb, so this puts them in outputs/wandb.
 export WANDB_DIR=${WANDB_DIR:-$REPOSITORY_ROOT/outputs}
 export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-true}
@@ -108,7 +108,7 @@ launch_torchrun() {
             --node_rank "$node_rank" \
             --master_addr "$master_addr" \
             --master_port "$master_port" \
-            --module src.edit_regen.finetune \
+            --module src.radar.finetune \
             "$@"
     fi
 
@@ -117,7 +117,7 @@ launch_torchrun() {
         --standalone \
         --nnodes 1 \
         --nproc_per_node "$nproc_per_node" \
-        --module src.edit_regen.finetune \
+        --module src.radar.finetune \
         "$@"
 }
 

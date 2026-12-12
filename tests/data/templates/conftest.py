@@ -6,7 +6,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from src.edit_regen.data.templates import build_template_profile_cache
+from src.radar.data.templates import build_template_profile_cache
 from tests.data.templates.builders import (
     person_twins,
     template_rows,

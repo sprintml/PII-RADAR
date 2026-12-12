@@ -15,7 +15,7 @@ control (``scenario0``) is prompted for the same values. Writes, under
     the upper one to inf. ``flip_low``/``flip_high`` are the lowest and highest gain
     when one hit of either model is added or removed ("one hit flipped").
 ``gain_by_type.csv`` (Fig. 2 right)
-    Per scrubber, epoch and PII type, the cell ``src.edit_regen.visualization.extraction``
+    Per scrubber, epoch and PII type, the cell ``src.radar.visualization.extraction``
     draws: the treatment's verbatim hits on its survivors over the control's hits on
     the same values, matched value by value on ``(pii_type, pii)``; NaN below
     ``--min-targets`` prompted targets or without a control hit.
@@ -51,12 +51,12 @@ SCRUBBER_ORDER = (
     "piiranha",
     "privacy_filter",
     "openpipe",
-    "openpipe_regen",
+    "openpipe_radar",
     "privasis_cleaner",
     "privasis_cleaner_4b",
     "anonymizer_4b",
-    "regen_new_better",
-    "regen_qwen3_4b_full",
+    "pii_radar",
+    "radar_qwen3_4b_full",
 )
 # Half a pseudo-count per outcome: the Jeffreys prior of the four shares.
 PSEUDO_COUNT = 0.5

@@ -1,7 +1,7 @@
 """Training metadata for the rewriting scrubbers: `(user_id, original story, output story)` per record.
 
 The mask-based `training_metadata` module tags every `[MASKED_*]` token against the profile ground truth,
-which has no meaning for scrubbers that rewrite prose in place (openpipe regen, privasis cleaner, the
+which has no meaning for scrubbers that rewrite prose in place (openpipe radar, privasis cleaner, the
 anonymizers). Their training view is the plain pair of stories, keyed by the profile id, so a trainer
 can join back to `full_meta` / `ours_olmo` without carrying the scrubber ledgers along.
 """
@@ -27,7 +27,7 @@ SCRUBBED_ORIGINAL_KEY = "text"
 SCRUBBED_OUTPUT_KEY = "scrubbed_text"
 
 DEFAULT_DATASET_DIR = "ours"
-DEFAULT_SCRUBBERS: tuple[str, ...] = ("openpipe_regen", "privasis_cleaner", "anonymizer_1_7b", "anonymizer_4b")
+DEFAULT_SCRUBBERS: tuple[str, ...] = ("openpipe_radar", "privasis_cleaner", "anonymizer_1_7b", "anonymizer_4b")
 DEFAULT_OUT_DIR = TRAINING_METADATA_DIR / "rewriters"
 
 

@@ -2,13 +2,13 @@
 
 
 
-from src.edit_regen.data.templates import (
+from src.radar.data.templates import (
     ALL_LANGUAGES,
     TEMPLATE_ALGORITHM,
     CachedTextProfileTemplateDataset,
 )
-from src.edit_regen.data.templates.dates import date_formats, render_date
-from src.edit_regen.data.templates.insertion import IP_PLACEHOLDER
+from src.radar.data.templates.dates import date_formats, render_date
+from src.radar.data.templates.insertion import IP_PLACEHOLDER
 from tests.data.templates.builders import row_by_document, rows_by_document, span_text
 
 

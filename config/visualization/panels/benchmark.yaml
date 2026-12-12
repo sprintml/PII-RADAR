@@ -5,7 +5,7 @@ version: 1
 reader: benchmark
 data_root: outputs/plot_data/benchmark
 shared:
-  highlight: regen_new_better
+  highlight: pii_radar
 
 visuals:
   # Throughput against token recall, one point per method, PII-RADAR the red star;

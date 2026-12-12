@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.data.templates.planning import (
+from src.radar.data.templates.planning import (
     UnownedSlot,
     mapped_field,
     plan_template,

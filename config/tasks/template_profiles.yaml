@@ -1,5 +1,5 @@
 # OpenPII + Privasis-Zero placeholder templates rendered with independently
-# sampled 10M profiles, for the text-conditioned ReGen: every row is
+# sampled 10M profiles, for the text-conditioned PII-RADAR model: every row is
 # `[target profile in Qwen tokens, EOS, document, EOS]` with labels -100 over
 # the profile, and only `CachedTextProfileTemplateDataset` reads it.
 #
@@ -33,13 +33,13 @@
 # is rewritten to. The per-language tally the build actually wrote is
 # `statistics.<split>.documents_language_<code>`.
 template_profile_multilingual_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
@@ -54,13 +54,13 @@ template_profile_multilingual_validation:
 # `data=multilingual`, the default mixture, trains on the
 # 30-language cache plus this.
 template_profile_multilingual_ip_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 template_profile_multilingual_ip_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
@@ -73,81 +73,81 @@ template_profile_multilingual_ip_validation:
 # (`skipped.replacement_too_long` in the manifest). They load only at their own
 # factor or above: `preset=ablation/frames3` and `frames5`.
 template_profile_multilingual_upsample3_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
 
 template_profile_multilingual_upsample3_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 3
 
 template_profile_multilingual_ip_upsample3_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3_ip_n100000
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
 
 template_profile_multilingual_ip_upsample3_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3_ip_n100000
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 3
 
 template_profile_multilingual_upsample5_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
 
 template_profile_multilingual_upsample5_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --upsample-factor 5
 
 template_profile_multilingual_ip_upsample5_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5_ip_n100000
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
 
 template_profile_multilingual_ip_upsample5_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample5_ip_n100000
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000 --upsample-factor 5
 
 # The default mixture read without its profile prefix, for the
-# unconditioned ablation (`non_conditioned_regen_qwen3`): the same two caches,
+# unconditioned ablation (`non_conditioned_radar_qwen3`): the same two caches,
 # each row cut at its `profile_length`, so the model reads `[document, EOS]`
 # and the documents, labels and spans are exactly the conditioned run's. No
 # build of their own.
 template_profile_multilingual_no_profile_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: train
   profile_prefix: false
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_no_profile_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7
   split: validation
   profile_prefix: false
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 
 template_profile_multilingual_ip_no_profile_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: train
   profile_prefix: false
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --insert-ip --sample-documents 100000
 
 template_profile_multilingual_ip_no_profile_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_ip_n100000
   split: validation
   profile_prefix: false
@@ -164,25 +164,25 @@ template_profile_multilingual_ip_no_profile_validation:
 # `model.architecture.prefix_profiles: 4`; `data=multiperson`
 # trains on both.
 template_profile_multilingual_persons_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --persons-root data/datasets/dataset_templates_multiperson/old_pii --prefix-profiles 4
 
 template_profile_multilingual_persons_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all --persons-root data/datasets/dataset_templates_multiperson/old_pii --prefix-profiles 4
 
 template_profile_multilingual_persons_ip_train:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4_ip_n100000
   split: train
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --persons-root data/datasets/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000
 
 template_profile_multilingual_persons_ip_validation:
-  _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
+  _target_: src.radar.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_persons_profiles4_ip_n100000
   split: validation
   precompute_command: bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all --persons-root data/datasets/dataset_templates_multiperson/old_pii --prefix-profiles 4 --insert-ip --sample-documents 100000

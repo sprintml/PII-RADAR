@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.edit_regen.data.factory import DataMode, build_data_bundle
-from src.edit_regen.data.templates import (
+from src.radar.data.factory import DataMode, build_data_bundle
+from src.radar.data.templates import (
     PREVIOUS_TEMPLATE_ALGORITHM,
     TEMPLATE_ALGORITHM,
     CachedTextProfileTemplateDataset,
@@ -16,8 +16,8 @@ from tests.data.templates.builders import row_by_document, rows_by_document, spl
 
 
 def test_the_rows_are_edit_pairs_behind_a_masked_profile_prefix(default_build,
-                                                                  qwen_regen_tokenizer):
-    tokenizer = qwen_regen_tokenizer
+                                                                  qwen_radar_tokenizer):
+    tokenizer = qwen_radar_tokenizer
     dataset = CachedTextProfileTemplateDataset(cache_path=default_build.cache, split="train",
                                                tokenizer=tokenizer)
     assert dataset.carries_edit_spans and dataset.profile_prefix
@@ -41,10 +41,10 @@ def test_the_rows_are_edit_pairs_behind_a_masked_profile_prefix(default_build,
 
 
 def test_the_profile_prefix_states_the_whole_address_the_document_cuts_from(
-        default_build, qwen_regen_tokenizer):
+        default_build, qwen_radar_tokenizer):
     dataset = CachedTextProfileTemplateDataset(cache_path=default_build.cache, split="train")
     row = row_by_document(dataset, "openpii:0:openpii0")
-    prefix = qwen_regen_tokenizer.decode(row["input_ids"][:row["profile_length"] - 1])
+    prefix = qwen_radar_tokenizer.decode(row["input_ids"][:row["profile_length"] - 1])
     # `address:<street>, <number>, <postcode>, <city>, <country>` -- the pool's
     # own five parts, restated city and country included.
     address = prefix.split("address:")[1].split(";")[0]
@@ -101,14 +101,14 @@ def test_the_reader_can_cut_the_profile_prefix_for_the_unconditioned_ablation(de
 
 
 def test_a_data_bundle_accepts_a_prefixless_cache_only_for_a_prefixless_model(
-        default_build, qwen_regen_tokenizer):
-    catalog = {"cut": {"_target_": "src.edit_regen.data.templates.CachedTextProfileTemplateDataset",
+        default_build, qwen_radar_tokenizer):
+    catalog = {"cut": {"_target_": "src.radar.data.templates.CachedTextProfileTemplateDataset",
                        "cache_path": str(default_build.cache), "split": "train",
                        "profile_prefix": False}}
 
     def bundle(profile_prefix):
-        return build_data_bundle(SimpleNamespace(tasks=["cut"]), qwen_regen_tokenizer,
-                                 mode=DataMode.PROFILE_CONDITIONED_REGEN, catalog=catalog,
+        return build_data_bundle(SimpleNamespace(tasks=["cut"]), qwen_radar_tokenizer,
+                                 mode=DataMode.PROFILE_CONDITIONED_RADAR, catalog=catalog,
                                  upsample_factor=10, profile_prefix=profile_prefix)
 
     assert len(bundle(False).dataset) == 3

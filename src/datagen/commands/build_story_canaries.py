@@ -1,7 +1,7 @@
 """Split a scrubbed story corpus into its canaries and a corpus that plants them back in.
 
-    uv run python -m src.datagen.commands.build_story_canaries --corpus mockaroo_world --scrubber regen_text
-    uv run python -m src.datagen.commands.build_story_canaries --path $DATA/scrubbed/external/mockaroo_world.regen_text.jsonl
+    uv run python -m src.datagen.commands.build_story_canaries --corpus mockaroo_world --scrubber radar_text
+    uv run python -m src.datagen.commands.build_story_canaries --path $DATA/scrubbed/external/mockaroo_world.radar_text.jsonl
 
 A story whose rewrite still carries one of the person's own values is a false negative of the
 scrubber. `src/datagen/story_eval/canaries.py` finds them by searching the profile the story was filled

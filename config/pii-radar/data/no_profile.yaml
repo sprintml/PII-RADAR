@@ -1,8 +1,8 @@
 # @package data
 
 # `multilingual` with the profile prefix cut off every row: the
-# same documents, labels and spans as `regen_new_better` trains on, read as
-# `[document, EOS]`. Only the unconditioned ReGen (`non_conditioned_regen_qwen3`)
+# same documents, labels and spans as `pii_radar` trains on, read as
+# `[document, EOS]`. Only the unconditioned PII-RADAR (`non_conditioned_radar_qwen3`)
 # reads them; the data bundle refuses it for a model that expects the prefix.
 name: template_profile_multilingual_ip_no_profile
 mixture: v7

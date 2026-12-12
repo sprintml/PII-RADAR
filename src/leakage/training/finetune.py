@@ -21,7 +21,7 @@ import os
 
 import torch
 
-from src.edit_regen.runtime import run_training, set_seed
+from src.radar.runtime import run_training, set_seed
 
 from .callbacks import state_dict_for_saving
 from .factory import get_trainer

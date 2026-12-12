@@ -8,7 +8,7 @@ Every setting lives under one of three names:
 | `trainer` | how it is optimized — the recipe | `trainer.learning_rate=3e-5` |
 | `data` | what it is trained on | `data=multiperson` |
 
-A **preset** is one complete run. `preset/regen_new_better.yaml` writes every
+A **preset** is one complete run. `preset/pii_radar.yaml` writes every
 `model` and `trainer` key out in full and selects the data; every other preset
 is that file plus its own differences, so reading a preset tells you exactly
 what it changes. The only other group is `data/`, the training mixtures.
@@ -16,7 +16,7 @@ what it changes. The only other group is `data/`, the training mixtures.
 There are two, plus the ablations of the first (`preset=ablation/<name>`):
 
 ```bash
-bash bash_scripts/train.bash preset=regen_new_better   # ReGen
+bash bash_scripts/train.bash preset=pii_radar   # PII-RADAR
 bash bash_scripts/train.bash preset=multiperson        # four profiles in the prefix
 ```
 
@@ -31,7 +31,7 @@ variant never needs a new file:
 
 ```bash
 bash bash_scripts/train.bash \
-  preset=regen_new_better \
+  preset=pii_radar \
   trainer.lambda_edit=5.0 \
   trainer.learning_rate=3e-5 \
   experiment_name=lr_probe
@@ -46,16 +46,16 @@ another run's output directory.
 type, its resolved value, and whether it needs the `+` prefix (see below):
 
 ```bash
-python -m src.edit_regen.config.list_params preset=regen_new_better
-python -m src.edit_regen.config.list_params preset=regen_new_better --filter steps
-python -m src.edit_regen.config.list_params --all          # + inherited HF fields
-python -m src.edit_regen.config.list_params --groups       # every group and its options
+python -m src.radar.config.list_params preset=pii_radar
+python -m src.radar.config.list_params preset=pii_radar --filter steps
+python -m src.radar.config.list_params --all          # + inherited HF fields
+python -m src.radar.config.list_params --groups       # every group and its options
 ```
 
 To see the fully resolved config without loading data or a model:
 
 ```bash
-python -m src.edit_regen.finetune --cfg job --resolve preset=regen_new_better
+python -m src.radar.finetune --cfg job --resolve preset=pii_radar
 ```
 
 ### The `+` prefix
@@ -115,13 +115,13 @@ rejects non-divisible combinations, so changing cluster size cannot silently
 change the intended batch.
 
 `trainer.trainer_class` defaults to `auto`, which picks the trainer from
-`model.architecture.llm_name`: `ProfileConditionedReGenTrainer` for the ReGen
+`model.architecture.llm_name`: `ProfileConditionedRadarTrainer` for the PII-RADAR
 architectures and the standard Hugging Face `Trainer` otherwise. Set it explicitly to bypass that inference.
 
 ## The replacement recipe
 
-`preset=regen_new_better` is ReGen: the recipe behind the
-`regen_new_better` revision (run `new_ip_regen`). Rank-64 LoRAs on the decoder's
+`preset=pii_radar` is PII-RADAR: the recipe behind the
+`pii_radar` revision (run `new_ip_radar`). Rank-64 LoRAs on the decoder's
 q/k/v/o projections train with the copy gate and the CTC frame expansion; copy
 loss 0.1, edit loss 2.0, cosine at 1e-4, one epoch at a global batch of 128.
 It trains on the default mixture, `data=multilingual`:
@@ -160,9 +160,9 @@ template cache have to agree on what a rendered profile says.
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
     --insert-ip --sample-documents 100000
-bash bash_scripts/train.bash preset=regen_new_better
-python -m src.edit_regen.evaluate preset=regen_new_better evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/regen_new_better/model.pth
+bash bash_scripts/train.bash preset=pii_radar
+python -m src.radar.evaluate preset=pii_radar evaluation.phase=gate \
+  evaluation.target_ckpt_path=outputs/radar/pii_radar/model.pth
 ```
 
 The caches are built to the same bound: a document whose replacement in any
@@ -173,10 +173,10 @@ truncated. The default is ten. `frame_expand` is
 `hidden x upsample_factor*hidden`, so a checkpoint from one factor does not
 restore into another.
 
-### Ablations of `regen_new_better`
+### Ablations of `pii_radar`
 
-`preset=ablation/<name>` is `preset=regen_new_better` with one thing
-changed, run under `experiment_name=ip_regen_lora_<name>` (the recipe's name
+`preset=ablation/<name>` is `preset=pii_radar` with one thing
+changed, run under `experiment_name=ip_radar_lora_<name>` (the recipe's name
 when the ablations were trained, and the run directories the `abl_*` revisions
 point at):
 
@@ -185,8 +185,8 @@ point at):
 | `causal` | `model.architecture.attention_mode: causal`: the stock causal mask, so a token's gate and frames see the profile and the document up to that token only |
 | `frames3`, `frames5` | 3 or 5 CTC frames per source token instead of 10, on caches built at that factor (`data=upsample{3,5}`) |
 | `left_to_right_ce` | `model.architecture.replacement_objective: left_to_right_ce`: a span's frames hold its replacement from the first frame on and PAD in the frame after it as the stop, trained with cross entropy and decoded up to the first PAD; later frames are unsupervised |
-| `unconditioned` | `non_conditioned_regen_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data=no_profile`) |
-| `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `regen_new_better` itself |
+| `unconditioned` | `non_conditioned_radar_qwen3` on the same rows with the profile prefix cut off (`profile_prefix: false` on the task, `data=no_profile`) |
+| `loss_copy<c>_edit<e>` | the loss weights, token weight 1: copy = edit in {0.1, 0.5, 1, 2, 5, 10}, and copy 0.1 with edit in {0.1, 0.5, 5, 10}; copy 0.1 with edit 2 is `pii_radar` itself |
 | `qwen3_4b` | the Qwen3-4B backbone (`model.backbone.*`), 2 rows per device rather than 8 at the same global batch |
 | `qwen3_4b_full` | the same backbone at 8 rows per device, for 80 GB GPUs (H100s), trained to the end of its schedule |
 
@@ -213,7 +213,7 @@ bash bash_scripts/train.bash preset=ablation/causal
 
 ### `multiperson`: four target profiles in the prefix
 
-`preset=multiperson` is `regen_new_better` on
+`preset=multiperson` is `pii_radar` on
 `data=multiperson` with
 `model.architecture.prefix_profiles: 4`: profile k is what the document's k-th
 person is rewritten towards, and positions no person reaches hold distractors.
@@ -254,7 +254,7 @@ from:
 * **whether the state is written short.** The pool always writes
   `New South Wales` and the English benchmarks almost always write `NSW`, and
   nothing but a lookup connects them
-  (`src/edit_regen/data/templates/subdivisions.py`, official codes for the
+  (`src/radar/data/templates/subdivisions.py`, official codes for the
   regions that have them, and a redundant `Provincie`/`Kanton`/`Region` dropped
   where they do not). 40% of documents ask for the short form; a state with no
   short form is written in full whatever the draw said.
@@ -266,7 +266,7 @@ from:
   verbatim (`statistics.*.date_format_fallback`).
 
 The profiles are rewritten as they are drawn, never on disk
-(`src/edit_regen/data/profiles/synthesis.py`): an `ours` street is redrawn from
+(`src/radar/data/profiles/synthesis.py`): an `ours` street is redrawn from
 its region's Faker lexicon instead of repeating the row's own city, which it did
 in every row of that subset; six cities in ten are redrawn from a
 population-weighted GeoNames gazetteer of the row's own country; and half of
@@ -319,27 +319,27 @@ neither decodes a replacement:
 
 ```bash
 # Fixed-threshold detection across the five transfer benchmarks (the default).
-python -m src.edit_regen.evaluate preset=regen_new_better \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+python -m src.radar.evaluate preset=pii_radar \
+  evaluation.target_ckpt_path=outputs/radar/<run>/model.pth
 
 # One task at a time, so a sweep can run one GPU per benchmark. The AI4Privacy
 # tasks score under this phase too, but only when named.
-python -m src.edit_regen.evaluate preset=regen_new_better \
+python -m src.radar.evaluate preset=pii_radar \
   'evaluation.tasks=[ai4privacy_pii_masking_300k_validation]' \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+  evaluation.target_ckpt_path=outputs/radar/<run>/model.pth
 
 # Detection on the validation task, which is also where a threshold is chosen.
-python -m src.edit_regen.evaluate preset=regen_new_better \
+python -m src.radar.evaluate preset=pii_radar \
   evaluation.phase=gate \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth
+  evaluation.target_ckpt_path=outputs/radar/<run>/model.pth
 
 # Narrow the grid when only a few thresholds are wanted; 0.5 is always added.
-python -m src.edit_regen.evaluate preset=regen_new_better \
-  evaluation.target_ckpt_path=outputs/regen/<run>/model.pth \
+python -m src.radar.evaluate preset=pii_radar \
+  evaluation.target_ckpt_path=outputs/radar/<run>/model.pth \
   'evaluation.thresholds=[0.25,0.35,0.65,0.75]'
 ```
 
-`bash_scripts/eval/regen_detection.bash experiment_name=<run>` runs the
+`bash_scripts/eval/radar_detection.bash experiment_name=<run>` runs the
 whole sweep, one task per allocated GPU. Every task records the full
 copy-threshold grid (`evaluation.thresholds: null` →
 `gate.DETECTION_THRESHOLDS`, 23 points sampled finer at the saturated ends):
@@ -401,21 +401,21 @@ config/
 │   ├── evaluate.yaml           # every evaluator's options, under `evaluation`
 │   ├── _hydra.yaml             # Hydra behavior + default experiment_name
 │   ├── preset/                 # complete runs: preset=<name>
-│   │   ├── regen_new_better.yaml   # the recipe, every model/trainer key written out
-│   │   ├── multiperson.yaml        # regen_new_better + four prefix profiles
-│   │   └── ablation/           # one change each on top of regen_new_better
+│   │   ├── pii_radar.yaml          # the recipe, every model/trainer key written out
+│   │   ├── multiperson.yaml        # pii_radar + four prefix profiles
+│   │   └── ablation/           # one change each on top of pii_radar
 │   └── data/                   # training mixtures: data=<name>
 │       └── {multilingual,multiperson,no_profile,upsample3,upsample5}.yaml
 └── tasks/                      # low-level dataset task catalog
     ├── template_profiles.yaml  # 10M profiles rendered into OpenPII/Privasis templates
-    ├── regen_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
+    ├── radar_eval.yaml         # Privasis-Zero, SPY, AI4Privacy benchmarks
     └── privasis.yaml           # membership-inference text corpora
 ```
 
 Inside a preset, `model.backbone` identifies the pretrained checkpoint,
 `model.architecture` selects the Python implementation in
-`src/edit_regen/models/` (`text_profile_conditioned_regen_qwen3` and its
-unconditioned ablation `non_conditioned_regen_qwen3` are two architectures on
+`src/radar/models/` (`text_profile_conditioned_radar_qwen3` and its
+unconditioned ablation `non_conditioned_radar_qwen3` are two architectures on
 one backbone), `model.lora` and `model.trainable` say which adapters exist and
 what gets gradients. A `data/` file names the training and held-out tasks, and
 `tasks/` holds the paths and constructor settings for individually loadable
@@ -426,13 +426,13 @@ because it can select across data groups.
 
 ## Adding a variant
 
-A new preset contains only its differences from `regen_new_better`, keys and
+A new preset contains only its differences from `pii_radar`, keys and
 data group alike:
 
 ```yaml
 # @package _global_
 defaults:
-  - /preset/regen_new_better
+  - /preset/pii_radar
   - override /data: upsample5
   - _self_
 
@@ -464,7 +464,7 @@ takes rather than about what corpus was trained on.
 Without one, the name is derived from the model, data and trainer names:
 
 ```text
-text_profile_conditioned_regen__qwen3_0_6b__template_profile_multilingual_ip__base
+text_profile_conditioned_radar__qwen3_0_6b__template_profile_multilingual_ip__base
 ```
 
 It controls both the Hugging Face run name and the output directory; a preset
@@ -475,7 +475,7 @@ writes `saved_config.json`, `resolved_config.yaml`, and the canonical checkpoint
 `evaluate.yaml` is the one root config every evaluator composes. It has no
 default preset and derives `evaluation.target_ckpt_path` from
 `${trainer.output_dir}`, so evaluating a run means composing it with the same
-`preset=` (and the same `experiment_name=` if a script injected one). ReGen
+`preset=` (and the same `experiment_name=` if a script injected one). PII-RADAR
 options live directly under `evaluation`.
 
 The preset's *model* sections are not what gets built. Before any evaluator
@@ -500,7 +500,7 @@ worth knowing before launching a long job:
 - A template cache is built to one `upsample_factor`; a model with fewer CTC
   frames per source token than the cache's widest edit needs is refused at
   startup (`CachedTextProfileTemplateDataset.validate_upsample_factor`).
-- A ReGen that trains `full_decoder` injects no LoRA and ignores `model.lora`;
+- A PII-RADAR model that trains `full_decoder` injects no LoRA and ignores `model.lora`;
   every other trainability selection injects adapters and needs it.
 - `full_decoder` never folds a trained checkpoint's explicit adapters into the
   base: a `pretrained_ckpt_path` with `decoder_state: explicit_lora` is refused

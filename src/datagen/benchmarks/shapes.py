@@ -1,4 +1,4 @@
-"""The value shapes `regen_conditioning.canonical` uses."""
+"""The value shapes `radar_conditioning.canonical` uses."""
 
 from __future__ import annotations
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from transformers import PrinterCallback, ProgressCallback, TrainerControl, TrainerState
 
-from src.edit_regen.trainer.callbacks import (
+from src.radar.trainer.callbacks import (
     CompactPrinterCallback,
     CompactProgressCallback,
     StopAtStepCallback,

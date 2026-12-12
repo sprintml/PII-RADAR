@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from src.edit_regen.data.templates.insertion import IP_PLACEHOLDER, MIN_WORDS_FROM_PII, insert_ip_slot
+from src.radar.data.templates.insertion import IP_PLACEHOLDER, MIN_WORDS_FROM_PII, insert_ip_slot
 from tests.data.templates.builders import insertions, planned
 
 

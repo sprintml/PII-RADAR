@@ -1,17 +1,17 @@
 # @package _global_
 
-# Ablation of `regen_new_better`: no profile at all. The non-conditioned
-# ReGen reads each document alone -- regen_new_better's rows with their profile
+# Ablation of `pii_radar`: no profile at all. The non-conditioned
+# PII-RADAR reads each document alone -- pii_radar's rows with their profile
 # prefix cut off -- so detection can lean only on the document and a
 # replacement only on the marginal of the values it was trained on.
 defaults:
-  - /preset/regen_new_better
+  - /preset/pii_radar
   - override /data: no_profile
   - _self_
 
-experiment_name: ip_regen_lora_unconditioned
+experiment_name: ip_radar_lora_unconditioned
 
 model:
   architecture:
-    name: non_conditioned_regen
-    llm_name: non_conditioned_regen_qwen3
+    name: non_conditioned_radar
+    llm_name: non_conditioned_radar_qwen3

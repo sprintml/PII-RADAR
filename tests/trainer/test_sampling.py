@@ -13,8 +13,8 @@ from torch.utils.data import (
 )
 from transformers.trainer_pt_utils import get_length_grouped_indices
 
-from src.edit_regen.trainer.regen import ReGenTrainer
-from src.edit_regen.trainer.sampling import (
+from src.radar.trainer.radar import RadarTrainer
+from src.radar.trainer.sampling import (
     PrecomputedLengthGroupedSampler,
     length_balanced_indices,
 )
@@ -65,8 +65,8 @@ def test_sampler_falls_back_to_transformers_length_inference():
 
 
 def grouped_trainer(**fields):
-    """A `ReGenTrainer` with just what `_get_train_sampler` reads, grouping by length."""
-    trainer = object.__new__(ReGenTrainer)
+    """A `RadarTrainer` with just what `_get_train_sampler` reads, grouping by length."""
+    trainer = object.__new__(RadarTrainer)
     trainer.args = SimpleNamespace(
         train_sampling_strategy="group_by_length",
         train_batch_size=2,
@@ -79,7 +79,7 @@ def grouped_trainer(**fields):
     return trainer
 
 
-def test_regen_trainer_only_replaces_the_grouped_sampler():
+def test_radar_trainer_only_replaces_the_grouped_sampler():
     dataset = _MetadataDataset([4, 1])
     trainer = grouped_trainer()
 
@@ -98,7 +98,7 @@ def test_regen_trainer_only_replaces_the_grouped_sampler():
         assert isinstance(trainer._get_train_sampler(dataset), expected)
 
 
-def test_regen_trainer_resolves_an_omitted_dataset_for_the_grouped_sampler():
+def test_radar_trainer_resolves_an_omitted_dataset_for_the_grouped_sampler():
     trainer = grouped_trainer(train_dataset=_MetadataDataset([4, 1]))
 
     sampler = trainer._get_train_sampler()
@@ -107,12 +107,12 @@ def test_regen_trainer_resolves_an_omitted_dataset_for_the_grouped_sampler():
     assert sampler.lengths == [4, 1]
 
 
-def test_regen_trainer_delegates_unsized_grouping_to_transformers():
+def test_radar_trainer_delegates_unsized_grouping_to_transformers():
     class UnsizedDataset(IterableDataset):
         def __iter__(self):
             yield {"input_ids": [0]}
 
-    trainer = object.__new__(ReGenTrainer)
+    trainer = object.__new__(RadarTrainer)
     trainer.args = SimpleNamespace(train_sampling_strategy="group_by_length")
 
     assert trainer._get_train_sampler(UnsizedDataset()) is None

@@ -4,5 +4,5 @@ set -euo pipefail
 
 export TOKENIZERS_PARALLELISM=false
 
-python -m src.edit_regen.data.commands.precompute_10m_profiles \
+python -m src.radar.data.commands.precompute_10m_profiles \
     "$@"

@@ -7,7 +7,7 @@
 #SBATCH --ntasks=1
 #SBATCH --output=outputs/logs/datagen_templates_radar-%j.out
 
-# CPU only. Rebuilds the single-person templates that `regen_new_better` trains on: the v1 <TYPE>-placeholder
+# CPU only. Rebuilds the single-person templates that `pii_radar` trains on: the v1 <TYPE>-placeholder
 # templates (19 types) of OpenPII and Privasis-Zero, every shard, then each source's manifest and check_templates.
 # The training caches read the shipped copy, data/datasets/dataset_templates (TEMPLATES_ROOT); this script never
 # writes there, so OUT_ROOT is required. Submit from the repository root:
@@ -25,7 +25,7 @@ set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 if [[ ! -d src/datagen ]]; then
-    echo "Submit from the regen_train repository root." >&2
+    echo "Submit from the radar_train repository root." >&2
     exit 2
 fi
 PYTHON="${PYTHON:-.venv/bin/python}"

@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from src.edit_regen.models.objectives import read_left_to_right
-from src.edit_regen.trainer.replacement_callbacks import (
+from src.radar.models.objectives import read_left_to_right
+from src.radar.trainer.replacement_callbacks import (
     ReplacementValidationCallback,
     evaluate_gold_span_replacement,
     ip_replacement_diagnostic,
 )
-from tests.support.regen import constant_collator, text_batch, text_profile_model
+from tests.support.radar import constant_collator, text_batch, text_profile_model
 
 
 def validation_callback(every=100, samples=512, paired_dataset=object()):

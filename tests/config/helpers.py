@@ -4,12 +4,12 @@ from pathlib import Path
 
 from omegaconf import OmegaConf
 
-from src.edit_regen.config import RESOLVED_CONFIG_FILENAME, compose_config, config_to_dict
+from src.radar.config import RESOLVED_CONFIG_FILENAME, compose_config, config_to_dict
 from tests.support.paths import CONFIG_DIR
 
 # train.yaml has no default preset; tests of preset-independent behavior pin
-# the ReGen recipe.
-TEXT = "preset=regen_new_better"
+# the PII-RADAR recipe.
+TEXT = "preset=pii_radar"
 
 PRESET_DIR = CONFIG_DIR / "pii-radar" / "preset"
 PRESETS = sorted(

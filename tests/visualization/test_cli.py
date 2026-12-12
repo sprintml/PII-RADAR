@@ -1,4 +1,4 @@
-"""The command line (`python -m src.edit_regen.visualization`): figure rendering, previews, listing and `--watch`."""
+"""The command line (`python -m src.radar.visualization`): figure rendering, previews, listing and `--watch`."""
 
 import json
 import signal
@@ -9,8 +9,8 @@ import time
 import pytest
 
 from tests.visualization.builders import pd, write_figures
-from src.edit_regen.visualization import paper
-from src.edit_regen.visualization.__main__ import main, parser, run
+from src.radar.visualization import paper
+from src.radar.visualization.__main__ import main, parser, run
 from tests.support.paths import REPO_ROOT
 
 PANEL = "mia_joint_detection_relation"
@@ -60,7 +60,7 @@ def test_the_cli_rejects_an_unknown_visual(figures_cli, capsys):
 
 def test_watch_rerenders_on_recipe_and_input_changes_and_survives_invalid_yaml(mia_inputs):
     log = mia_inputs["output"].parent / "watch.log"
-    command = [sys.executable, "-m", "src.edit_regen.visualization", "--visual", PANEL,
+    command = [sys.executable, "-m", "src.radar.visualization", "--visual", PANEL,
                "--config", str(mia_inputs["config"]), "--output", str(mia_inputs["output"]), "--watch"]  # fmt: skip
     image = mia_inputs["output"] / f"{PANEL}.png"
     with log.open("w") as stdout:

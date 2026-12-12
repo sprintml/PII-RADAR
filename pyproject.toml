@@ -1,7 +1,7 @@
 [project]
-name = "regen-train"
+name = "radar-train"
 version = "0.1.0"
-description = "Standalone text-only Edit ReGen training and evaluation"
+description = "Standalone text-only PII-RADAR training and evaluation"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -5,7 +5,7 @@ import ipaddress
 
 import pytest
 
-from src.edit_regen.data.profiles.synthesis import IPV6_SHARE, mix_profile_ip_version
+from src.radar.data.profiles.synthesis import IPV6_SHARE, mix_profile_ip_version
 from tests.data.profiles.pool_rows import brazil_row
 
 

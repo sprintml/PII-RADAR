@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from src.edit_regen.data.registry import (
+from src.radar.data.registry import (
     LazyTaskCatalog,
     TaskCatalog,
     instantiate_task,
@@ -24,7 +24,7 @@ def capturing_target(monkeypatch):
             captured.update(kwargs)
 
     monkeypatch.setattr(
-        "src.edit_regen.data.registry.resolve_target", lambda target: Dataset
+        "src.radar.data.registry.resolve_target", lambda target: Dataset
     )
     return captured
 
@@ -38,7 +38,7 @@ def test_registry_rejects_duplicate_tasks(tmp_path):
 
 def test_task_catalog_is_lazy_and_returns_defensive_configs(tmp_path):
     (tmp_path / "tasks.yaml").write_text(
-        "task:\n  _target_: src.edit_regen.data.text_document.TextDocumentDataset\n",
+        "task:\n  _target_: src.radar.data.text_document.TextDocumentDataset\n",
         encoding="utf-8",
     )
     lazy = LazyTaskCatalog(tmp_path)
@@ -61,7 +61,7 @@ def test_a_task_carries_its_own_sample_count(capturing_target):
         "task",
         args=args,
         tokenizer="tokenizer",
-        registry={"task": {"_target_": "src.edit_regen.data.Fake", "num_samples": 9}},
+        registry={"task": {"_target_": "src.radar.data.Fake", "num_samples": 9}},
     )
     assert capturing_target["num_samples"] == 9
     assert capturing_target["tokenizer"] == "tokenizer"
@@ -73,7 +73,7 @@ def test_a_task_that_names_no_sample_count_reads_everything(capturing_target):
     instantiate_task(
         "task",
         args=SimpleNamespace(),
-        registry={"task": {"_target_": "src.edit_regen.data.Fake"}},
+        registry={"task": {"_target_": "src.radar.data.Fake"}},
     )
     assert "num_samples" not in capturing_target
 
@@ -83,6 +83,6 @@ def test_an_explicit_sample_count_sizes_a_cohort_over_the_task(capturing_target)
         "task",
         args=SimpleNamespace(),
         num_samples=4,
-        registry={"task": {"_target_": "src.edit_regen.data.Fake", "num_samples": 9}},
+        registry={"task": {"_target_": "src.radar.data.Fake", "num_samples": 9}},
     )
     assert capturing_target["num_samples"] == 4

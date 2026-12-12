@@ -6,10 +6,10 @@ import pkgutil
 from pathlib import Path
 
 import src.datagen
-import src.edit_regen
 import src.leakage
+import src.radar
 
-PACKAGES = (src.datagen, src.edit_regen, src.leakage)
+PACKAGES = (src.datagen, src.radar, src.leakage)
 
 
 def test_full_package_import_sweep():

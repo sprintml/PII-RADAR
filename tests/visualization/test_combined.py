@@ -3,8 +3,8 @@
 import pytest
 
 from tests.visualization.builders import PII, use_recipes
-from src.edit_regen.visualization import combined
-from src.edit_regen.visualization.style import PaperStyle
+from src.radar.visualization import combined
+from src.radar.visualization.style import PaperStyle
 
 ROW_WIDTH = PaperStyle(width_pt=700, dpi=72)
 

@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from src.edit_regen.data.base import TaskDataset
+from src.radar.data.base import TaskDataset
 
 
 def test_task_dataset_samples_without_replacement_then_duplicates(monkeypatch):

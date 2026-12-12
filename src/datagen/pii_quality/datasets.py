@@ -219,9 +219,9 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
             for name, path in (
                 ("synth_profiles", str(QUALITY_ROOT / "synth_profiles" / "jsonl")),
                 ("synth_profiles_sample", str(QUALITY_ROOT / "synth_profiles" / "sample.jsonl")),
-                # The ReGen build: the staging set and the fully-verified subset that is delivered.
-                ("synth_profiles_regen", str(QUALITY_ROOT / "synth_profiles_regen" / "jsonl")),
-                ("synth_profiles_regen_hq", "/storage4/multimodal_memorization/ReGen/profiles/jsonl"),
+                # The PII-RADAR build: the staging set and the fully-verified subset that is delivered.
+                ("synth_profiles_radar", str(QUALITY_ROOT / "synth_profiles_radar" / "jsonl")),
+                ("synth_profiles_radar_hq", "/storage4/multimodal_memorization/PII-RADAR/profiles/jsonl"),
                 # The 10M build (2026-09-03): nine-country staging set and the delivered subset.
                 ("synth_profiles_10m", str(QUALITY_ROOT / "synth_profiles_10m" / "jsonl")),
                 ("synth_profiles_10m_hq", str(DATASETS_DIR / "dataset_full" / "profiles" / "jsonl")),
@@ -255,7 +255,7 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
                 filter_policy=NULL_FIELD,
             )
             for name, path in (
-                ("mockaroo_profiles_hq", "/storage4/multimodal_memorization/ReGen/mockaroo_profiles/jsonl"),
+                ("mockaroo_profiles_hq", "/storage4/multimodal_memorization/PII-RADAR/mockaroo_profiles/jsonl"),
                 # The copy re-enriched against the 10M build (2026-09-03).
                 ("mockaroo_profiles_10m_hq", str(DATASETS_DIR / "dataset_full" / "mockaroo_profiles" / "jsonl")),
             )

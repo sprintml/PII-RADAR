@@ -1,11 +1,11 @@
 """Split-building primitives for the Long Stories (Short) treatments (paper Sec. 3, Appx. D.2).
 
 Ported from the source's ``src/dataset/text_pretrain_split_privasis.py`` (seed-123
-split), ``text_pretrain_split_onion.py`` / ``text_pretrain_split_regen_jsonl.py``
+split), ``text_pretrain_split_onion.py`` / ``text_pretrain_split_radar_jsonl.py``
 (scrubber output -> split), ``text_pretrain_pii_floor_privasis.py`` (PII floor) and
 ``text_pretrain_random_privasis.py`` (random selection). The value masking of
 :func:`mask_from_rewritten` had no committed script in the source; it is
-reverse-engineered from ``nemotron/{anonymizer_4b,regen_new_better}_masked`` and
+reverse-engineered from ``nemotron/{anonymizer_4b,pii_radar}_masked`` and
 reproduces them, and their ``masking_stats.json``, exactly.
 
 Every split is a pair of JSON lists ``[{"user_id": str, "text": str}, ...]``

@@ -3,7 +3,7 @@
 # The default mixture: OpenPII and Privasis-Zero templates over all 30 OpenPII
 # languages (~2.5M documents, built with `--language all`), rendered with
 # independently sampled 10M profiles, the target profile in Qwen tokens before
-# each document (see `src.edit_regen.data.templates`), plus 100k of those
+# each document (see `src.radar.data.templates`), plus 100k of those
 # templates rendered again with one inserted IP-address slot each
 # (`template_profile_multilingual_ip_train`). The corpora barely annotate IP
 # addresses, so the top-up is what teaches the gate their shape. Built at

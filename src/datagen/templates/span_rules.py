@@ -4,7 +4,7 @@ A DATE is a birth date only when the text around it says so, and a short ADDRESS
 without a digit is a bare place name. The multi-person template build applies
 them when it ranks a document's persons (:mod:`.order_personas`), and the
 template cache build of the training package applies the same ones when it
-plans a template (``src.edit_regen.data.templates.planning``), so both read a
+plans a template (``src.radar.data.templates.planning``), so both read a
 span the same way. Standard library only, and nothing on the way to it imports
 more: that second reader runs without the data-creation dependencies.
 """

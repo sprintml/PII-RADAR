@@ -1,8 +1,8 @@
-"""The span bookkeeping around the ReGen decode: planning detected spans and splicing them back."""
+"""The span bookkeeping around the PII-RADAR decode: planning detected spans and splicing them back."""
 
 import torch
 
-from src.edit_regen.models.objectives import (
+from src.radar.models.objectives import (
     collapse_ctc,
     plan_detected_spans,
     splice_replacements,

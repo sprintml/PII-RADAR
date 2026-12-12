@@ -3,21 +3,21 @@
 import pytest
 import torch
 
-from src.edit_regen import models
-from src.edit_regen.config import (
+from src.radar import models
+from src.radar.config import (
     DecoderLoRAConfig,
     TextModelArguments,
     TextTrainingArguments,
     TrainableComponentsConfig,
 )
-from src.edit_regen.models.regen import (
-    NonConditionedQwen3RegenLM,
-    TextProfileConditionedQwen3RegenLM,
+from src.radar.models.radar import (
+    NonConditionedQwen3RadarLM,
+    TextProfileConditionedQwen3RadarLM,
 )
 from tests.support.qwen import tiny_qwen_config
 
 # A tiny decoder wide enough for three heads of four dimensions.
-REGEN_CONFIG = dict(
+RADAR_CONFIG = dict(
     vocab_size=64, hidden_size=12, intermediate_size=24, num_attention_heads=3
 )
 
@@ -47,7 +47,7 @@ class FakeAutoModel(torch.nn.Module):
         return cls()
 
 
-class FakeRegenTokenizer:
+class FakeRadarTokenizer:
     pad_token_id = 0
     eos_token_id = 1
     copy_token_id = 9
@@ -67,13 +67,13 @@ class FakeRegenTokenizer:
         return max(self.vocab.values()) + 1
 
 
-def fake_regen_loader(model_class):
+def fake_radar_loader(model_class):
     """A stand-in for the registry's model class that builds a tiny random decoder."""
 
     class Loader:
         @classmethod
         def from_pretrained(cls, source, **kwargs):
-            return model_class(tiny_qwen_config(**REGEN_CONFIG))
+            return model_class(tiny_qwen_config(**RADAR_CONFIG))
 
     return Loader
 
@@ -82,28 +82,28 @@ def fake_regen_loader(model_class):
     ("llm_name", "model_class", "names"),
     [
         (
-            "non_conditioned_regen_qwen3",
-            NonConditionedQwen3RegenLM,
-            models.NON_CONDITIONED_REGEN_LLM_NAMES,
+            "non_conditioned_radar_qwen3",
+            NonConditionedQwen3RadarLM,
+            models.NON_CONDITIONED_RADAR_LLM_NAMES,
         ),
         (
-            "text_profile_conditioned_regen_qwen3",
-            TextProfileConditionedQwen3RegenLM,
-            models.TEXT_PROFILE_CONDITIONED_REGEN_LLM_NAMES,
+            "text_profile_conditioned_radar_qwen3",
+            TextProfileConditionedQwen3RadarLM,
+            models.TEXT_PROFILE_CONDITIONED_RADAR_LLM_NAMES,
         ),
     ],
 )
-def test_each_regen_architecture_is_registered_with_the_regen_tokenizer(
+def test_each_radar_architecture_is_registered_with_the_radar_tokenizer(
     llm_name, model_class, names
 ):
     assert models.model_to_llm_for_causal_cls[llm_name] is model_class
-    assert models.model_to_tokenizer[llm_name] is models.RegenTokenizer
+    assert models.model_to_tokenizer[llm_name] is models.RadarTokenizer
     assert names == {llm_name}
 
 
-def test_only_the_two_regen_architectures_are_registered():
+def test_only_the_two_radar_architectures_are_registered():
     assert not any(
-        name.startswith(("regen_", "profile_conditioned_regen_", "profile_encoding_"))
+        name.startswith(("radar_", "profile_conditioned_radar_", "profile_encoding_"))
         for name in models.model_to_llm_for_causal_cls
     )
 
@@ -112,25 +112,25 @@ def test_only_the_two_regen_architectures_are_registered():
     ("llm_name", "model_class", "checkpoint_type"),
     [
         pytest.param(
-            "non_conditioned_regen_qwen3",
-            NonConditionedQwen3RegenLM,
-            "non_conditioned_regen",
+            "non_conditioned_radar_qwen3",
+            NonConditionedQwen3RadarLM,
+            "non_conditioned_radar",
             id="non-conditioned",
         ),
         pytest.param(
-            "text_profile_conditioned_regen_qwen3",
-            TextProfileConditionedQwen3RegenLM,
-            "text_profile_conditioned_regen",
+            "text_profile_conditioned_radar_qwen3",
+            TextProfileConditionedQwen3RadarLM,
+            "text_profile_conditioned_radar",
             id="text-conditioned",
         ),
     ],
 )
-def test_regen_models_build_without_a_stack_from_the_tokenizers_special_tokens(
+def test_radar_models_build_without_a_stack_from_the_tokenizers_special_tokens(
     monkeypatch, tmp_path, llm_name, model_class, checkpoint_type
 ):
     """The heads sit on the bare decoder; PAD becomes the slot token, EOS the profile separator."""
-    monkeypatch.setitem(models.model_to_tokenizer, llm_name, FakeRegenTokenizer)
-    monkeypatch.setitem(models.model_to_llm_for_causal_cls, llm_name, fake_regen_loader(model_class))
+    monkeypatch.setitem(models.model_to_tokenizer, llm_name, FakeRadarTokenizer)
+    monkeypatch.setitem(models.model_to_llm_for_causal_cls, llm_name, fake_radar_loader(model_class))
     model, tokenizer = models.load_model_and_tokenizer(
         TextModelArguments(model_name_or_path="fake", llm_name=llm_name),
         TextTrainingArguments(output_dir=str(tmp_path), report_to="none"),
@@ -144,7 +144,7 @@ def test_regen_models_build_without_a_stack_from_the_tokenizers_special_tokens(
     assert model.copy_token_id == 9 and model.slot_token_id == tokenizer.pad_token_id == 0
     assert model.trainable_components == ("loras", "copy_gate", "frame_expand")
     assert model.checkpoint_metadata()["checkpoint_type"] == checkpoint_type
-    if model_class is TextProfileConditionedQwen3RegenLM:
+    if model_class is TextProfileConditionedQwen3RadarLM:
         assert model.profile_prefix is True
         assert model.profile_separator_id == tokenizer.eos_token_id == 1
 

@@ -9,7 +9,7 @@ from typing import Optional
 from torch.utils.data import ConcatDataset
 from transformers import PreTrainedTokenizer
 
-from src.edit_regen.data.collator import TextDocumentDataCollator
+from src.radar.data.collator import TextDocumentDataCollator
 
 from .registry import dataset_registry, instantiate_dataset
 

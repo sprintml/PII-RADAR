@@ -1,1 +1,1 @@
-"""Namespace root for the standalone Edit ReGen package."""
+"""Namespace root for the standalone PII-RADAR package."""

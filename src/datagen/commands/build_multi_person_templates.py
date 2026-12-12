@@ -39,7 +39,7 @@ TemperOption = Annotated[float, typer.Option("--temper", help="Language weight =
 HybridOption = Annotated[float, typer.Option("--hybrid-share", help="Share of K=3 and K=4 made as hybrids.")]
 HeaderOption = Annotated[float, typer.Option("--header-share", help="Share of K>=2 merged documents with a header.")]
 TokensOption = Annotated[int, typer.Option("--max-tokens", help="Qwen3 tokens of a document, values filled in.")]
-ValidationOption = Annotated[int, typer.Option("--validation-percent", help="regen_train's validation percent.")]
+ValidationOption = Annotated[int, typer.Option("--validation-percent", help="radar_train's validation percent.")]
 SeedOption = Annotated[int, typer.Option("--seed")]
 WorkersOption = Annotated[int, typer.Option("--workers")]
 WorkDirOption = Annotated[Path, typer.Option("--work-dir")]

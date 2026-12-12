@@ -1,9 +1,9 @@
 """What the control rewrites of the Long Stories (Short) stories share: PII-RADAR's output they start from, and the
 values they write in place of its own.
 
-PII-RADAR (ReGen) rewrote every story of the corpus, replacing the PII it detected with values of a profile it drew
-per story; its file (`nemotron_english.regen_new_better.jsonl`) carries that profile (`regen_profiles`)
-and an `original -> replacement` ledger (`regen_replacements`) per story. The controls swap the values, keep the
+PII-RADAR rewrote every story of the corpus, replacing the PII it detected with values of a profile it drew
+per story; its file (`nemotron_english.pii_radar.jsonl`) carries that profile (`radar_profiles`)
+and an `original -> replacement` ledger (`radar_replacements`) per story. The controls swap the values, keep the
 detections, and are written next to it under the corpus's own name (`long_stories_english.<tag>.jsonl`).
 """
 
@@ -22,7 +22,7 @@ from faker import Faker
 from ..common.jsonl import read_jsonl
 from ..common.paths import PROFILES_DIR, SCRUBBED_DIR
 
-SOURCE_TAG: Final = "regen_new_better"
+SOURCE_TAG: Final = "pii_radar"
 STORIES_DIR: Final = SCRUBBED_DIR / "external"
 # The source files of the Long Stories (Short) corpus keep its old stem, `nemotron_english`.
 SOURCE_STEM: Final = "nemotron_english"
@@ -30,8 +30,8 @@ SOURCE_STEM: Final = "nemotron_english"
 STEM: Final = "long_stories_english"
 # The profiles of the corpus (contact profiles built from nvidia/Nemotron-PII).
 STORY_PROFILES: Final = PROFILES_DIR / "nemotron_english.jsonl"
-LEDGER: Final = "regen_replacements"
-PROFILES: Final = "regen_profiles"
+LEDGER: Final = "radar_replacements"
+PROFILES: Final = "radar_profiles"
 LOCALE: Final = "en_US"
 # Story profile field -> PII-RADAR profile field holding the same type. "name" is given and last name joined.
 TYPES: Final = ("name", "given_name", "last_name", "email", "phone_number", "credit_card_number", "ip_address")

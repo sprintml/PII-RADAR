@@ -1,4 +1,4 @@
-# Preview: python -m src.edit_regen.visualization --visual story_source_informia_gpt_joint_detection_relation --watch
+# Preview: python -m src.radar.visualization --visual story_source_informia_gpt_joint_detection_relation --watch
 # The InforMIA leakage gain of informia_joint_detection_relation (OLMo2 1B,
 # long_stories_short) split by the LLM that wrote each document's story template:
 # the same models and bootstraps, restricted to the GPT, Claude or Qwen stories.
@@ -14,7 +14,7 @@ shared:
   metric: TPR@5%FPR
   error_scale: 1.96
   strategies: [openpipe, piiranha, presidio, privacy_filter,
-               openpipe_regen, privasis, privasis_cleaner_4b, anonymizer_4b]
+               openpipe_radar, privasis, privasis_cleaner_4b, anonymizer_4b]
   style:
     width_pt: 220
     height_in: 2.0

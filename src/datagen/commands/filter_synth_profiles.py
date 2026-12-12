@@ -3,9 +3,9 @@
 output); `--verdicts` must come from `python -m src.datagen.commands.pii_quality validate`.
 
     python -m src.datagen.commands.filter_synth_profiles \\
-        --root data/datagen/pii_quality/synth_profiles_regen \\
-        --verdicts data/datagen/pii_quality/quality/synth_profiles_regen \\
-        --out /storage4/multimodal_memorization/ReGen/profiles
+        --root data/datagen/pii_quality/synth_profiles_radar \\
+        --verdicts data/datagen/pii_quality/quality/synth_profiles_radar \\
+        --out /storage4/multimodal_memorization/PII-RADAR/profiles
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def main(
         ..., help="Where the filtered set is written (parquet/, jsonl/, manifest)."
     ),
     dataset: str = typer.Option(
-        "synth_profiles_regen", help="Dataset id the verdicts were graded under."
+        "synth_profiles_radar", help="Dataset id the verdicts were graded under."
     ),
     num_shards: int = typer.Option(16, help="Output shards."),
     workers: int = typer.Option(

@@ -1,11 +1,11 @@
-"""The model checkpoint file: one filename, strict keys, and what each ReGen refuses to restore."""
+"""The model checkpoint file: one filename, strict keys, and what each PII-RADAR model refuses to restore."""
 
 import pytest
 import torch
 
-from src.edit_regen import models
-from src.edit_regen.models.checkpoints import load_model_checkpoint, save_model_checkpoint
-from tests.support.regen import (
+from src.radar import models
+from src.radar.models.checkpoints import load_model_checkpoint, save_model_checkpoint
+from tests.support.radar import (
     FULL_DECODER_HEADS,
     document_batch,
     model_inputs,
@@ -44,7 +44,7 @@ def test_model_checkpoint_uses_one_filename_and_requires_matching_keys(tmp_path)
     assert models.resolve_model_checkpoint(tmp_path) == checkpoint
     assert models.load_model_checkpoint(model, tmp_path) == checkpoint
 
-    old_name = tmp_path / "regen_state.pt"
+    old_name = tmp_path / "radar_state.pt"
     torch.save(model.state_dict(), old_name)
     with pytest.raises(ValueError, match="model.pth"):
         models.load_model_checkpoint(model, old_name)
@@ -60,7 +60,7 @@ def test_non_conditioned_checkpoint_round_trips_and_never_crosses_the_conditione
     torch.manual_seed(4)
     source = non_conditioned_model()
     metadata = source.checkpoint_metadata()
-    assert metadata["checkpoint_type"] == "non_conditioned_regen"
+    assert metadata["checkpoint_type"] == "non_conditioned_radar"
     assert metadata["format_version"] == 1
     assert not any(key.startswith(("encoder", "projector", "posterior")) for key in metadata)
     assert "conditioning" not in metadata
@@ -74,10 +74,10 @@ def test_non_conditioned_checkpoint_round_trips_and_never_crosses_the_conditione
 
     # The text-conditioned model refuses the naive checkpoint, and the naive
     # model refuses a text-conditioned one, before any weight is touched.
-    with pytest.raises(ValueError, match="restores only text_profile_conditioned_regen"):
+    with pytest.raises(ValueError, match="restores only text_profile_conditioned_radar"):
         load_model_checkpoint(text_profile_model(), checkpoint)
     text_checkpoint = save_model_checkpoint(text_profile_model(), tmp_path / "text")
-    with pytest.raises(ValueError, match="restores only non_conditioned_regen"):
+    with pytest.raises(ValueError, match="restores only non_conditioned_radar"):
         load_model_checkpoint(non_conditioned_model(), text_checkpoint)
 
 
@@ -85,7 +85,7 @@ def test_text_conditioned_checkpoint_round_trips_and_records_its_input_layout(tm
     torch.manual_seed(5)
     source = text_profile_model()
     metadata = source.checkpoint_metadata()
-    assert metadata["checkpoint_type"] == "text_profile_conditioned_regen"
+    assert metadata["checkpoint_type"] == "text_profile_conditioned_radar"
     assert metadata["format_version"] == 1
     assert metadata["profile_separator_id"] == 1
     assert metadata["input_layout"] == "text-profile-prefix-v1"

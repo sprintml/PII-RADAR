@@ -62,7 +62,7 @@ from src.leakage.paths import EXTRACTION_ROOT, SPLITS_ROOT
 from src.leakage.reference_split import reference_half
 from src.leakage.training.models import load_model_and_tokenizer
 from src.leakage.training.text_config import args_from_config
-from src.edit_regen.runtime.environment import model_device, set_seed
+from src.radar.runtime.environment import model_device, set_seed
 
 _SPECIAL_RE = re.compile(r"<\|endoftext\|>|<\|pad\|>|<\|system\|>|<\|user\|>|<\|assistant\|>")
 

@@ -25,7 +25,7 @@ REWRITTEN=${REWRITTEN:-$SOURCE_REPO/nemotron/rewritten}
 # Privasis masked twins and PII-RADAR's output (src/datagen/common/paths.py DATA_DIR).
 DATAGEN_SCRUBBED=${DATAGEN_SCRUBBED:-data/datagen/scrubbed/external}
 # Appx. C.8 replacement ablations (build_story_replacement_controls outputs).
-C8_DIR=${C8_DIR:-/storage4/multimodal_memorization/ReGen/iclr_rebuttal}
+C8_DIR=${C8_DIR:-/storage4/multimodal_memorization/PII-RADAR/iclr_rebuttal}
 PROFILES=${PROFILES:-data/datasets/profiles/nemotron.json}
 DCLM=${DCLM:-$SOURCE_REPO/data/dclm.jsonl}
 
@@ -42,18 +42,18 @@ copy() {  # copy SRC DST, keeping an existing DST
 }
 
 copy "$REWRITTEN/nemotron_english.json" "$DATA/scrubbed/long_stories_english.json"
-for scrubber in presidio_t07 piiranha privacy_filter openpipe openpipe_regen \
+for scrubber in presidio_t07 piiranha privacy_filter openpipe openpipe_radar \
                 privasis_cleaner privasis_cleaner_4b anonymizer_4b; do
     copy "$REWRITTEN/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
-for scrubber in privasis_cleaner_masked privasis_cleaner_4b_masked regen_new_better; do
+for scrubber in privasis_cleaner_masked privasis_cleaner_4b_masked pii_radar; do
     copy "$DATAGEN_SCRUBBED/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
 for variant in consistent_replace presidio_type_errors mixed_replace faker_replace \
                faker_profiles_incons_mail faker_profiles_work_email_incons_mail \
                faker_better_profiles faker_better_profiles_with_company_emails; do
-    copy "$C8_DIR/nemotron_english.regen_new_better_$variant.jsonl" \
-        "$DATA/scrubbed/long_stories_english.regen_new_better_$variant.jsonl"
+    copy "$C8_DIR/nemotron_english.pii_radar_$variant.jsonl" \
+        "$DATA/scrubbed/long_stories_english.pii_radar_$variant.jsonl"
 done
 copy "$PROFILES" "$DATA/profiles.json"
 copy "$DCLM" "$LEAKAGE_INPUT_ROOT/dclm.jsonl"

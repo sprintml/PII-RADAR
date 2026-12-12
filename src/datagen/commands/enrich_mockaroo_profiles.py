@@ -9,10 +9,10 @@ measured identifier shapes; `--phones` the verified prefix tables, which must co
 export's regions (`python -m src.datagen.commands.build_phone_prefix_tables`).
 
     python -m src.datagen.commands.enrich_mockaroo_profiles \\
-        --root /storage4/multimodal_memorization/ReGen/mockaroo_profiles \\
-        --pack data/datagen/pii_quality/synth_profiles_regen/pack \\
-        --phones data/datagen/pii_quality/synth_profiles_regen/pack/phones_all_regions.json \\
-        --avoid /storage4/multimodal_memorization/ReGen/profiles
+        --root /storage4/multimodal_memorization/PII-RADAR/mockaroo_profiles \\
+        --pack data/datagen/pii_quality/synth_profiles_radar/pack \\
+        --phones data/datagen/pii_quality/synth_profiles_radar/pack/phones_all_regions.json \\
+        --avoid /storage4/multimodal_memorization/PII-RADAR/profiles
 """
 
 from __future__ import annotations

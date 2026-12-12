@@ -1,0 +1,90 @@
+privasis_zero_vanilla_validation:
+  _target_: src.radar.data.profiles.evaluation.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: vanilla
+  split: validation
+
+privasis_zero_vanilla_test:
+  _target_: src.radar.data.profiles.evaluation.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: vanilla
+  split: test
+
+privasis_zero_hard_validation:
+  _target_: src.radar.data.profiles.evaluation.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: hard
+  split: validation
+
+privasis_zero_hard_test:
+  _target_: src.radar.data.profiles.evaluation.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: hard
+  split: test
+
+# 10k records out of the 1.2M-record corpus file, which is downloaded once
+# (7.2 GB) and then read one row group at a time until the 10k are collected.
+privasis_zero_corpus_10k:
+  _target_: src.radar.data.profiles.evaluation.PrivasisEvalDataset
+  dataset_name: nvidia/Privasis-Zero
+  revision: 82b66bc75d0945ba1aec255fff857e83c2ed72ca
+  subset: corpus
+  split: train
+  record_field: record
+  attributes_field: attributes
+  data_file: corpus.parquet
+  num_samples: 10000
+
+# SPY renders its PII values with Faker at load time, so `faker_seed` is part of
+# the task identity alongside `revision`. Detection task: the record is
+# conditioned on a drawn 10M profile and its targets are its own source tokens,
+# so use gate TPR/TNR and per-type recall, never replacement accuracy.
+spy_legal_questions:
+  _target_: src.radar.data.spy.SPYEvalDataset
+  dataset_name: mks-logic/SPY
+  revision: 093be5a0235c9e15bc1c364f10ac48b9563de34c
+  subset: legal_questions
+  split: train
+  data_file: data/legal_questions_placeholders.jsonl
+  faker_seed: 0
+
+spy_medical_consultations:
+  _target_: src.radar.data.spy.SPYEvalDataset
+  dataset_name: mks-logic/SPY
+  revision: 093be5a0235c9e15bc1c364f10ac48b9563de34c
+  subset: medical_consultations
+  split: train
+  data_file: data/medical_consultations_placeholders.jsonl
+  faker_seed: 0
+
+ai4privacy_pii_masking_300k_english_validation:
+  _target_: src.radar.data.pii_masking.AI4PrivacyEvalDataset
+  dataset_name: ai4privacy/pii-masking-300k
+  revision: c8c77895a005822682b66ab547fc0422579bc1d3
+  split: validation
+  language: English
+  data_file: data/validation/1english_openpii_8k.jsonl
+
+ai4privacy_pii_masking_300k_validation:
+  _target_: src.radar.data.pii_masking.AI4PrivacyEvalDataset
+  dataset_name: ai4privacy/pii-masking-300k
+  revision: c8c77895a005822682b66ab547fc0422579bc1d3
+  split: validation
+  languages:
+    - English
+    - Dutch
+    - French
+    - German
+    - Italian
+    - Spanish
+  data_files:
+    - data/validation/1english_openpii_8k.jsonl
+    - data/validation/dutch_openpii_7k.jsonl
+    - data/validation/french_openpii_8k.jsonl
+    - data/validation/german_openpii_8k.jsonl
+    - data/validation/italian_openpiii_8k.jsonl
+    - data/validation/spanish_openpii_8k.jsonl

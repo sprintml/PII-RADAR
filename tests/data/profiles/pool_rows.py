@@ -5,8 +5,8 @@ import json
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.edit_regen.data.cache_utils import ArrowRows
-from src.edit_regen.data.contracts import TEN_M_PROFILE_KEYS
+from src.radar.data.cache_utils import ArrowRows
+from src.radar.data.contracts import TEN_M_PROFILE_KEYS
 
 OURS_COUNT = 64
 MOCKAROO_COUNT = 32

@@ -74,7 +74,7 @@ def multi_person_arrow_schema() -> pa.Schema:
 
 
 def finalize_rows(rows: list[dict[str, Any]], settings: Settings) -> list[dict[str, Any]]:
-    """Shuffle the documents (regen_train configs read strides), number them, and give each a `source_id` whose
+    """Shuffle the documents (radar_train configs read strides), number them, and give each a `source_id` whose
     document id lands in the bucket of its blocks."""
     order = list(range(len(rows)))
     rng_for(settings, "finalize").shuffle(order)

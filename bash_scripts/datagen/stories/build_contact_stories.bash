@@ -26,7 +26,7 @@ set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 if [[ ! -d src/datagen ]]; then
-    echo "Submit from the regen_train repository root." >&2
+    echo "Submit from the radar_train repository root." >&2
     exit 2
 fi
 mkdir -p outputs/logs

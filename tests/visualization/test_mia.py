@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from tests.visualization.builders import PII, mia_rows, pd, plt, reader_for
-from src.edit_regen.visualization import mia, panels
-from src.edit_regen.visualization.data import DataError
-from src.edit_regen.visualization.style import REFERENCE_COLOR, PaperStyle
+from src.radar.visualization import mia, panels
+from src.radar.visualization.data import DataError
+from src.radar.visualization.style import REFERENCE_COLOR, PaperStyle
 
 SCRUB_CSV = "live/scrub_raw.csv"
 

@@ -51,10 +51,10 @@ olmo_long_stories_random_openpipe_ref:
   data_args:
     tasks: "long_stories_random_openpipe_ref"
 
-olmo_long_stories_random_openpipe_regen_ref:
+olmo_long_stories_random_openpipe_radar_ref:
   default: olmo_base
   data_args:
-    tasks: "long_stories_random_openpipe_regen_ref"
+    tasks: "long_stories_random_openpipe_radar_ref"
 
 olmo_long_stories_random_privasis_cleaner_ref:
   default: olmo_base

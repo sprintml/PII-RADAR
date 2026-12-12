@@ -5,9 +5,9 @@ names 242 regions. This builds the missing ones with the same exhaustive check a
 `phones.json` next to the pack's, leaving the pack itself untouched so the synth build stays reproducible.
 
     python -m src.datagen.commands.build_phone_prefix_tables \\
-        --regions-from /storage4/multimodal_memorization/ReGen/mockaroo_profiles/manifest.json \\
-        --base data/datagen/pii_quality/synth_profiles_regen/pack/phones.json \\
-        --out data/datagen/pii_quality/synth_profiles_regen/pack/phones_all_regions.json
+        --regions-from /storage4/multimodal_memorization/PII-RADAR/mockaroo_profiles/manifest.json \\
+        --base data/datagen/pii_quality/synth_profiles_radar/pack/phones.json \\
+        --out data/datagen/pii_quality/synth_profiles_radar/pack/phones_all_regions.json
 """
 
 from __future__ import annotations

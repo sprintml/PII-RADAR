@@ -1,4 +1,4 @@
-# Preview: python -m src.edit_regen.visualization --visual story_source_extraction_gpt_joint_gain_relation --watch
+# Preview: python -m src.radar.visualization --visual story_source_extraction_gpt_joint_gain_relation --watch
 # extraction_joint_gain_relation (OLMo2 1B, long_stories) split by the LLM that wrote
 # each document's story template: the same runs, restricted to the users whose
 # story GPT, Claude or Qwen wrote, as story_source_informia does for InforMIA.
@@ -32,7 +32,7 @@ visuals:
       - long_stories_by_source/gpt/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
       - long_stories_by_source/gpt/olmo_nemotron_only_presidio_ref_0_ep20.parquet
       - long_stories_by_source/gpt/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - long_stories_by_source/gpt/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories_by_source/gpt/olmo_nemotron_only_openpipe_radar_ref_0_ep20.parquet
       - long_stories_by_source/gpt/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
       - long_stories_by_source/gpt/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - long_stories_by_source/gpt/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
@@ -45,7 +45,7 @@ visuals:
       - long_stories_by_source/claude/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
       - long_stories_by_source/claude/olmo_nemotron_only_presidio_ref_0_ep20.parquet
       - long_stories_by_source/claude/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - long_stories_by_source/claude/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories_by_source/claude/olmo_nemotron_only_openpipe_radar_ref_0_ep20.parquet
       - long_stories_by_source/claude/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
       - long_stories_by_source/claude/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - long_stories_by_source/claude/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet
@@ -58,7 +58,7 @@ visuals:
       - long_stories_by_source/qwen/olmo_nemotron_only_piiranha_ref_0_ep20.parquet
       - long_stories_by_source/qwen/olmo_nemotron_only_presidio_ref_0_ep20.parquet
       - long_stories_by_source/qwen/olmo_nemotron_only_privacy_filter_ref_0_ep20.parquet
-      - long_stories_by_source/qwen/olmo_nemotron_only_openpipe_regen_ref_0_ep20.parquet
+      - long_stories_by_source/qwen/olmo_nemotron_only_openpipe_radar_ref_0_ep20.parquet
       - long_stories_by_source/qwen/olmo_nemotron_only_privasis_cleaner_ref_0_ep20.parquet
       - long_stories_by_source/qwen/olmo_nemotron_only_privasis_cleaner_4b_ref_0_ep20.parquet
       - long_stories_by_source/qwen/olmo_nemotron_only_anonymizer_4b_ref_0_ep20.parquet

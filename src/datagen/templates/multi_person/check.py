@@ -25,7 +25,7 @@ from .common import (
     count_tokens,
     dataset_shards,
     filled_text,
-    regen_bucket,
+    radar_bucket,
     split_of,
     surviving_value,
 )
@@ -146,9 +146,9 @@ def _bucket_problems(row: Mapping[str, Any], settings: Settings) -> list[str]:
     problems = []
     blocks = _sorted_blocks(row)
     for block in blocks:
-        if regen_bucket(block["source"], block["row_idx"], block["source_id"]) != block["bucket"]:
+        if radar_bucket(block["source"], block["row_idx"], block["source_id"]) != block["bucket"]:
             problems.append("a block's bucket is wrong")
-    bucket = regen_bucket(SOURCE_MULTI_PERSON, row["row_idx"], row["source_id"])
+    bucket = radar_bucket(SOURCE_MULTI_PERSON, row["row_idx"], row["source_id"])
     if bucket != row["bucket"] or bucket != min(block["bucket"] for block in blocks):
         problems.append("the document's bucket is not its blocks' smallest")
     if row["split"] != split_of(bucket, settings.validation_percent):

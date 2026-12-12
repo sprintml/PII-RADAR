@@ -13,7 +13,7 @@ and writes two CSVs beside them:
    and each treatment's leftover PII is attacked under a fully unscrubbed training set.
 
 The MIA leakage gain is (1) over (2) for the same strategy, PII type, target and
-draw; ``src.edit_regen.visualization.mia`` computes it from these two files.
+draw; ``src.radar.visualization.mia`` computes it from these two files.
 
 Every target model ``i`` in ``0..N-1`` is attacked on its own: TPR@FPR and AUC are
 computed within each PII type over 500 draws that keep 95% of the members and all

@@ -10,5 +10,5 @@ The command modules are CPU-only CLIs run from the repository root:
 
 Shared by them: ``reference_pickles`` (the pickles' layout and readers) and ``metrics`` (ROC scores).
 
-``src.edit_regen.visualization`` reads the CSVs and parquets as they are written here.
+``src.radar.visualization`` reads the CSVs and parquets as they are written here.
 """

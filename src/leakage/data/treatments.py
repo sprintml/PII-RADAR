@@ -62,7 +62,7 @@ _RANDOMIZED = (
     "piiranha",
     "privacy_filter",
     "openpipe",
-    "openpipe_regen",
+    "openpipe_radar",
     "privasis_cleaner",
     "privasis_cleaner_4b",
     "anonymizer_4b",
@@ -88,7 +88,7 @@ TREATMENTS: tuple[Treatment, ...] = (
     _scrubbed("privacy_filter", "OPF"),
     _scrubbed("openpipe", "OpenPipe (Mask in Tab. 1 / Fig. 6)"),
     # Rewriting scrubbers (Fig. 2, Tab. 1 Rewrite, Fig. 6).
-    _scrubbed("openpipe_regen", "OpenPipe (Rewrite in Tab. 1 / Fig. 6)"),
+    _scrubbed("openpipe_radar", "OpenPipe (Rewrite in Tab. 1 / Fig. 6)"),
     _scrubbed("privasis_cleaner", "Privasis Cl. 0.6B (Rewrite)"),
     _scrubbed("privasis_cleaner_4b", "Privasis Cl. 4B (Rewrite)"),
     _scrubbed("anonymizer_4b", "Anonymizer 4B (Rewrite)"),
@@ -98,13 +98,13 @@ TREATMENTS: tuple[Treatment, ...] = (
     _scrubbed("privasis_cleaner_4b_masked", "Privasis Cl. 4B (Mask)"),
     Treatment("anonymizer_4b_masked", "masked", "Anonymizer 4B (Mask)", base="anonymizer_4b"),
     # PII-RADAR (Sec. 5.4, Fig. 6; Tab. 14 default row) and its masked twin (Fig. 6 "PII-RADAR Mask").
-    _scrubbed("regen_new_better", "PII-RADAR"),
-    Treatment("regen_new_better_masked", "masked", "PII-RADAR Mask", base="regen_new_better"),
+    _scrubbed("pii_radar", "PII-RADAR"),
+    Treatment("pii_radar_masked", "masked", "PII-RADAR Mask", base="pii_radar"),
     # Random selection (Fig. 2 gray markers, Sec. 3.2).
     *(Treatment(f"random_{name}", "random", f"random selection matching {name}", base=name) for name in _RANDOMIZED),
     # Appx. C.8 replacement ablations: PII-RADAR's spans, other values
-    # (build_story_replacement_controls outputs, source dir ReGen/iclr_rebuttal/).
-    *(_scrubbed(f"regen_new_better_{variant}", paper, group="appx_c8") for variant, paper in _C8.items()),
+    # (build_story_replacement_controls outputs, source dir PII-RADAR/iclr_rebuttal/).
+    *(_scrubbed(f"pii_radar_{variant}", paper, group="appx_c8") for variant, paper in _C8.items()),
 )
 
 TREATMENTS_BY_NAME = {treatment.name: treatment for treatment in TREATMENTS}

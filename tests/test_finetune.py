@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.edit_regen import finetune
+from src.radar import finetune
 
 
 def test_training_entrypoint_always_ends_accelerator(monkeypatch):

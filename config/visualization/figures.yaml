@@ -1,6 +1,6 @@
 # The paper's figures, each under the file name the paper includes it by, in the
 # order it does; rendered to outputs/plots/paper/<name>.png and .pdf by
-#   python -m src.edit_regen.visualization [--watch]
+#   python -m src.radar.visualization [--watch]
 # A figure is one panel of panels/*.yaml drawn as it stands (`panel`), or a row of
 # panels under one legend (`panels`), each drawn from its own entry with its own y
 # scale; `titles` names them, `sharey` puts them on one y scale, and `style` sizes the

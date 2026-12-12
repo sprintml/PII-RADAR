@@ -4,13 +4,13 @@ import copy
 
 import torch
 
-from src.edit_regen.models import (
+from src.radar.models import (
     assert_fresh_lora,
     inject_qwen_attention_lora,
     lora_named_parameters,
 )
-from src.edit_regen.models.lora import merge_qwen_attention_lora
-from src.edit_regen.models.regen import NonConditionedQwen3RegenLM
+from src.radar.models.lora import merge_qwen_attention_lora
+from src.radar.models.radar import NonConditionedQwen3RadarLM
 from tests.support.qwen import frozen_qwen, small_qwen_config, tiny_qwen_config
 
 
@@ -76,7 +76,7 @@ def test_lora_gradients_and_base_parameters_keep_precision_boundaries():
 
 def test_merging_native_lora_preserves_qwen_outputs():
     torch.manual_seed(3)
-    model = NonConditionedQwen3RegenLM(tiny_qwen_config()).eval()
+    model = NonConditionedQwen3RadarLM(tiny_qwen_config()).eval()
     model.trainable_components = ("copy_gate",)
     model.slot_token_id = 0
     inject_qwen_attention_lora(model, rank=2, alpha=2, expected_layers=1)

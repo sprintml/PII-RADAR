@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from src.edit_regen.data.profiles.synthesis import gazetteer_path
+from src.radar.data.profiles.synthesis import gazetteer_path
 
 # Profile synthesis resamples cities from the pinned GeoNames snapshot, which
 # lives under the gitignored data/ tree.
@@ -24,7 +24,7 @@ def skip_without_gazetteer() -> None:
 def _qwen_tokenizer_cached() -> bool:
     from huggingface_hub import try_to_load_from_cache
 
-    from src.edit_regen.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
+    from src.radar.config.arguments import QWEN_REPOSITORY, QWEN_REVISION
 
     hit = try_to_load_from_cache(QWEN_REPOSITORY, "tokenizer.json", revision=QWEN_REVISION)
     return isinstance(hit, str)

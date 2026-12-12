@@ -65,7 +65,7 @@ from src.leakage.paths import INFORMIA_ROOT
 from src.leakage.reference_split import reference_indices
 from src.leakage.training.models import load_model_and_tokenizer
 from src.leakage.training.text_config import args_from_config
-from src.edit_regen.runtime.environment import model_device, set_seed
+from src.radar.runtime.environment import model_device, set_seed
 
 # Sequence length cap for scoring, independent of the training config's.
 INFERENCE_MAX_LENGTH = 4096

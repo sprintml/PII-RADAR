@@ -1,16 +1,16 @@
-"""Batch collation for plain and profile-conditioned ReGen rows (`data.collator`)."""
+"""Batch collation for plain and profile-conditioned PII-RADAR rows (`data.collator`)."""
 
 import pytest
 
-from src.edit_regen.data.collator import (
-    ProfileConditionedRegenDataCollator,
-    RegenTextDocumentDataCollator,
+from src.radar.data.collator import (
+    ProfileConditionedRadarDataCollator,
+    RadarTextDocumentDataCollator,
 )
 from tests.support.tokenizers import word_level_tokenizer
 
 
-def test_regen_collator_uses_only_standard_batch_keys(ab_tokenizer):
-    collator = RegenTextDocumentDataCollator(tokenizer=ab_tokenizer, mlm=False)
+def test_radar_collator_uses_only_standard_batch_keys(ab_tokenizer):
+    collator = RadarTextDocumentDataCollator(tokenizer=ab_tokenizer, mlm=False)
     batch = collator(
         [
             {"input_ids": [2, 3], "labels": [9, 3], "user_id": "u"},
@@ -50,7 +50,7 @@ def _replacement_rows():
 
 
 def test_conditioned_collator_keeps_ragged_spans_as_a_model_input(ab_tokenizer):
-    collator = ProfileConditionedRegenDataCollator(tokenizer=ab_tokenizer, mlm=False)
+    collator = ProfileConditionedRadarDataCollator(tokenizer=ab_tokenizer, mlm=False)
     rows = _replacement_rows()
     batch = collator(rows)
 
@@ -66,7 +66,7 @@ def test_conditioned_collator_keeps_ragged_spans_as_a_model_input(ab_tokenizer):
 
 
 def test_conditioned_collator_omits_spans_for_detection_benchmarks(ab_tokenizer):
-    collator = ProfileConditionedRegenDataCollator(tokenizer=ab_tokenizer, mlm=False)
+    collator = ProfileConditionedRadarDataCollator(tokenizer=ab_tokenizer, mlm=False)
     batch = collator([{"input_ids": [2, 3], "labels": [9, 3]}])
     assert "edit_spans" not in batch
     rows = _replacement_rows()
@@ -79,7 +79,7 @@ def test_conditioned_collator_keeps_the_text_profile_row_intact():
     """A text-conditioned row: the profile is already in input_ids, its labels
     are -100, and the collator pads the row as one sequence with no encoder keys."""
     tokenizer = word_level_tokenizer("a", "b", padding_side="left")
-    collator = ProfileConditionedRegenDataCollator(tokenizer=tokenizer, mlm=False)
+    collator = ProfileConditionedRadarDataCollator(tokenizer=tokenizer, mlm=False)
     rows = [
         {"input_ids": [2, 3, 1, 2, 3, 1], "labels": [-100, -100, -100, 9, 3, 9],
          "profile_length": 3, "pii_positions": {"name": [1]},

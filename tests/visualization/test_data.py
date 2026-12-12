@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from tests.visualization.builders import pd  # noqa: F401  (skips the module without the plotting stack)
-from src.edit_regen.visualization.data import DataError, LiveFiles, parse_detection_rates
+from src.radar.visualization.data import DataError, LiveFiles, parse_detection_rates
 
 
 def test_live_inputs_are_parsed_once_until_they_change(mia_inputs):

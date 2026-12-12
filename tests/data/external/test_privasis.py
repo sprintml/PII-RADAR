@@ -11,9 +11,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from src.edit_regen.data.contracts import PII_TAXONOMY, PII_TAXONOMY_FIELDS
-from src.edit_regen.data.profiles import evaluation as privasis_evaluation
-from tests.support.tokenizers import regen_tokenizer
+from src.radar.data.contracts import PII_TAXONOMY, PII_TAXONOMY_FIELDS
+from src.radar.data.profiles import evaluation as privasis_evaluation
+from tests.support.tokenizers import radar_tokenizer
 
 
 def _record(record_id, text, profile):
@@ -36,7 +36,7 @@ def load_dataset(tmp_path, monkeypatch):
         )
         return privasis_evaluation.PrivasisEvalDataset(
             args=SimpleNamespace(),
-            tokenizer=regen_tokenizer(*words),
+            tokenizer=radar_tokenizer(*words),
             dataset_name="fixture/privasis",
             subset="vanilla",
             split="validation",

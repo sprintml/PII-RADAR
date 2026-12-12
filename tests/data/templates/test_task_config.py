@@ -4,7 +4,7 @@
 import pytest
 import yaml
 
-from src.edit_regen.data.templates import ALL_LANGUAGES, cache_directory_name
+from src.radar.data.templates import ALL_LANGUAGES, cache_directory_name
 from tests.support.paths import CONFIG_DIR
 
 PRESET_DIR = CONFIG_DIR / "pii-radar" / "preset"
@@ -37,10 +37,10 @@ def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture(tasks):
 
 
 def test_the_default_mixture_belongs_to_the_recipe_and_multiperson_swaps_in_its_own():
-    """The mixture plus the top-up is what regen_new_better trains on; every other
+    """The mixture plus the top-up is what pii_radar trains on; every other
     preset either inherits it or swaps in a group of its own."""
     by_preset = {path.stem: _data_group_overrides(path) for path in PRESET_DIR.glob("*.yaml")}
-    assert by_preset["regen_new_better"] == ["multilingual"]
+    assert by_preset["pii_radar"] == ["multilingual"]
     assert by_preset["multiperson"] == ["multiperson"]
 
 

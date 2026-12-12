@@ -5,8 +5,8 @@ import random
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.edit_regen.data.templates.insertion import insert_ip_slot
-from src.edit_regen.data.templates.planning import plan_template
+from src.radar.data.templates.insertion import insert_ip_slot
+from src.radar.data.templates.planning import plan_template
 
 POOL_COLUMNS = ("profile_id", "region", "sex", "given_name", "last_name", "email",
                 "date_of_birth", "age", "city", "state", "postcode", "country", "address",

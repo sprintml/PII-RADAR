@@ -1,9 +1,9 @@
-"""Presets derived from `regen_new_better`: each must differ from its base only where documented."""
+"""Presets derived from `pii_radar`: each must differ from its base only where documented."""
 
 import pytest
 
-from src.edit_regen.config import args_from_config, compose_config
-from src.edit_regen.config import config_to_dict
+from src.radar.config import args_from_config, compose_config
+from src.radar.config import config_to_dict
 from tests.config.helpers import (
     DATA_GROUP,
     PRESET_DIR,
@@ -33,8 +33,8 @@ ABLATIONS = {
     "frames100": {"model.architecture.upsample_factor": 100},
     "left_to_right_ce": {"model.architecture.replacement_objective": "left_to_right_ce"},
     "unconditioned": {
-        "model.architecture.name": "non_conditioned_regen",
-        "model.architecture.llm_name": "non_conditioned_regen_qwen3",
+        "model.architecture.name": "non_conditioned_radar",
+        "model.architecture.llm_name": "non_conditioned_radar_qwen3",
         **dict.fromkeys(DATA_GROUP),
     },
     "qwen3_4b": {**BACKBONE_4B, "trainer.per_device_train_batch_size": 2},
@@ -55,11 +55,11 @@ def test_the_ablation_presets_are_exactly_the_ones_documented():
 
 
 @pytest.mark.parametrize("ablation", sorted(ABLATIONS))
-def test_each_ablation_changes_only_its_own_setting_of_regen_new_better(ablation):
-    _, base = preset_leaves("regen_new_better")
-    config, changed = changes_from("regen_new_better", f"ablation/{ablation}")
-    # The runs predate the rename to regen_new_better and keep their names.
-    assert config.experiment_name == f"ip_regen_lora_{ablation}"
+def test_each_ablation_changes_only_its_own_setting_of_pii_radar(ablation):
+    _, base = preset_leaves("pii_radar")
+    config, changed = changes_from("pii_radar", f"ablation/{ablation}")
+    # The runs predate the rename to pii_radar and keep their names.
+    assert config.experiment_name == f"ip_radar_lora_{ablation}"
     written = ABLATIONS[ablation]
     # A setting an ablation restates at the base's value (a loss weight of 1) is no change.
     assert set(changed) == {
@@ -87,9 +87,9 @@ def test_the_ablation_settings_refuse_unknown_values(override, message):
         args_from_config(compose_config(overrides=[TEXT, override]))
 
 
-def test_multiperson_is_regen_new_better_with_four_prefix_profiles_and_nothing_else():
+def test_multiperson_is_pii_radar_with_four_prefix_profiles_and_nothing_else():
     """Same recipe; only the data group, the prefix count and the run name move."""
-    config, changed = changes_from("regen_new_better", "multiperson")
+    config, changed = changes_from("pii_radar", "multiperson")
     assert config.experiment_name == "multiperson"
     assert set(changed) == DATA_GROUP | {"model.architecture.prefix_profiles"}
 

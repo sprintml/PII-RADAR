@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from tests.visualization.builders import BASELINE_HITS, PII, pd, reader_for
-from src.edit_regen.visualization import extraction
-from src.edit_regen.visualization.data import DataError
-from src.edit_regen.visualization.style import PaperStyle
+from src.radar.visualization import extraction
+from src.radar.visualization.data import DataError
+from src.radar.visualization.style import PaperStyle
 
 
 def extraction_points(inputs, **options):

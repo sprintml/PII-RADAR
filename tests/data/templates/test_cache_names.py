@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.edit_regen.data.templates import ALL_LANGUAGES, cache_directory_name
+from src.radar.data.templates import ALL_LANGUAGES, cache_directory_name
 
 
 @pytest.mark.parametrize("options,suffix", [

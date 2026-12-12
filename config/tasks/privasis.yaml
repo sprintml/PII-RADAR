@@ -1,77 +1,77 @@
 ### PRIVASIS
 
 privasis_openpipe_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_openpipe/text_pretrain_members.json
 
 privasis_openpipe_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_openpipe/text_pretrain_non_members.json
 
 privasis_piiranha_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_piiranha/text_pretrain_members.json
 
 privasis_piiranha_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_piiranha/text_pretrain_non_members.json
 
 privasis_presidio_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_presidio/text_pretrain_members.json
 
 privasis_presidio_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_presidio/text_pretrain_non_members.json
 
 privasis_privacy_filter_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_privacy_filter/text_pretrain_members.json
 
 privasis_privacy_filter_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_privacy_filter/text_pretrain_non_members.json
 
 privasis_privasis_cleaner_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_privasis_cleaner/text_pretrain_members.json
 
 privasis_privasis_cleaner_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_privasis_cleaner/text_pretrain_non_members.json
 
 privasis_scenario0_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_scenario0/text_pretrain_members.json
 
 privasis_scenario0_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_scenario0/text_pretrain_non_members.json
 
 privasis_scrubadub_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_scrubadub/text_pretrain_members.json
 
 privasis_scrubadub_non_members:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   metadata_paths:
     - onion_data/privasis_scrubadub/text_pretrain_non_members.json
 
 dclm_100k:
-  _target_: src.edit_regen.data.text_document.TextDocumentDataset
+  _target_: src.radar.data.text_document.TextDocumentDataset
   num_samples: 100000
   metadata_paths:
     - data/dclm.jsonl

@@ -1,7 +1,7 @@
 """Write the cleaned, verified subset of the Mockaroo profiles as parquet + jsonl.gz; each worker takes one verdict
 shard and re-reads its CSV rows, which line up because the grader shards by row index modulo `num_shards`.
 
-    python -m src.datagen.commands.export_mockaroo_profiles --verdicts data/datagen/pii_quality/quality/mockaroo_profiles --out /storage4/multimodal_memorization/ReGen/mockaroo_profiles
+    python -m src.datagen.commands.export_mockaroo_profiles --verdicts data/datagen/pii_quality/quality/mockaroo_profiles --out /storage4/multimodal_memorization/PII-RADAR/mockaroo_profiles
 """
 
 from __future__ import annotations

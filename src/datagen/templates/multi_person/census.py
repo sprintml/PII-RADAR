@@ -27,7 +27,7 @@ from .common import (
     WORK_DIR,
     count_tokens,
     filled_text,
-    regen_bucket,
+    radar_bucket,
     shard_number,
     surviving_value,
     template_shards,
@@ -134,7 +134,7 @@ def census_shard(task: CensusTask) -> dict[str, int]:
                     "row_idx": record["row_idx"],
                     "source_id": record["source_id"],
                     "language": record["language"],
-                    "bucket": regen_bucket(task.source, record["row_idx"], record["source_id"]),
+                    "bucket": radar_bucket(task.source, record["row_idx"], record["source_id"]),
                     **out,
                     "tokens": tokens_by_index.get(index, -1),
                 }

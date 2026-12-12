@@ -2,137 +2,137 @@
 # Built with: python -m src.leakage.data.build_splits --group appx_c8
 
 # Tab. 14: Profile pool, consistent, oracle
-long_stories_regen_new_better_consistent_replace_members:
+long_stories_pii_radar_consistent_replace_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_consistent_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_consistent_replace/text_pretrain_members.json
 
-long_stories_regen_new_better_consistent_replace_non_members:
+long_stories_pii_radar_consistent_replace_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_consistent_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_consistent_replace/text_pretrain_non_members.json
 
-long_stories_regen_new_better_consistent_replace_ref:
+long_stories_pii_radar_consistent_replace_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_consistent_replace/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_consistent_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_consistent_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_consistent_replace/text_pretrain_non_members.json
 
 # Tab. 14: Profile pool, consistent, types classified with Presidio
-long_stories_regen_new_better_presidio_type_errors_members:
+long_stories_pii_radar_presidio_type_errors_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_presidio_type_errors/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_presidio_type_errors/text_pretrain_members.json
 
-long_stories_regen_new_better_presidio_type_errors_non_members:
+long_stories_pii_radar_presidio_type_errors_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_presidio_type_errors/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_presidio_type_errors/text_pretrain_non_members.json
 
-long_stories_regen_new_better_presidio_type_errors_ref:
+long_stories_pii_radar_presidio_type_errors_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_presidio_type_errors/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_presidio_type_errors/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_presidio_type_errors/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_presidio_type_errors/text_pretrain_non_members.json
 
 # Tab. 14: Profile pool, inconsistent, oracle
-long_stories_regen_new_better_mixed_replace_members:
+long_stories_pii_radar_mixed_replace_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_mixed_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_mixed_replace/text_pretrain_members.json
 
-long_stories_regen_new_better_mixed_replace_non_members:
+long_stories_pii_radar_mixed_replace_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_mixed_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_mixed_replace/text_pretrain_non_members.json
 
-long_stories_regen_new_better_mixed_replace_ref:
+long_stories_pii_radar_mixed_replace_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_mixed_replace/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_mixed_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_mixed_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_mixed_replace/text_pretrain_non_members.json
 
 # Tab. 14: Faker, inconsistent, oracle
-long_stories_regen_new_better_faker_replace_members:
+long_stories_pii_radar_faker_replace_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_replace/text_pretrain_members.json
 
-long_stories_regen_new_better_faker_replace_non_members:
+long_stories_pii_radar_faker_replace_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_replace/text_pretrain_non_members.json
 
-long_stories_regen_new_better_faker_replace_ref:
+long_stories_pii_radar_faker_replace_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_replace/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_faker_replace/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_replace/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_replace/text_pretrain_non_members.json
 
 # Tab. 14: Faker, inconsistent, oracle + diverse domains (candidate)
-long_stories_regen_new_better_faker_profiles_incons_mail_members:
+long_stories_pii_radar_faker_profiles_incons_mail_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_incons_mail/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_incons_mail/text_pretrain_members.json
 
-long_stories_regen_new_better_faker_profiles_incons_mail_non_members:
+long_stories_pii_radar_faker_profiles_incons_mail_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_incons_mail/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_incons_mail/text_pretrain_non_members.json
 
-long_stories_regen_new_better_faker_profiles_incons_mail_ref:
+long_stories_pii_radar_faker_profiles_incons_mail_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_incons_mail/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_faker_profiles_incons_mail/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_incons_mail/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_incons_mail/text_pretrain_non_members.json
 
 # Tab. 14: Faker, inconsistent, oracle + diverse domains (candidate)
-long_stories_regen_new_better_faker_profiles_work_email_incons_mail_members:
+long_stories_pii_radar_faker_profiles_work_email_incons_mail_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_work_email_incons_mail/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_work_email_incons_mail/text_pretrain_members.json
 
-long_stories_regen_new_better_faker_profiles_work_email_incons_mail_non_members:
+long_stories_pii_radar_faker_profiles_work_email_incons_mail_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_work_email_incons_mail/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_work_email_incons_mail/text_pretrain_non_members.json
 
-long_stories_regen_new_better_faker_profiles_work_email_incons_mail_ref:
+long_stories_pii_radar_faker_profiles_work_email_incons_mail_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_profiles_work_email_incons_mail/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_faker_profiles_work_email_incons_mail/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_work_email_incons_mail/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_profiles_work_email_incons_mail/text_pretrain_non_members.json
 
 # Tab. 14: Faker, consistent, oracle + diverse domains (candidate)
-long_stories_regen_new_better_faker_better_profiles_members:
+long_stories_pii_radar_faker_better_profiles_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles/text_pretrain_members.json
 
-long_stories_regen_new_better_faker_better_profiles_non_members:
+long_stories_pii_radar_faker_better_profiles_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles/text_pretrain_non_members.json
 
-long_stories_regen_new_better_faker_better_profiles_ref:
+long_stories_pii_radar_faker_better_profiles_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles/text_pretrain_non_members.json
 
 # Tab. 14: Faker, consistent, oracle + diverse domains (candidate)
-long_stories_regen_new_better_faker_better_profiles_with_company_emails_members:
+long_stories_pii_radar_faker_better_profiles_with_company_emails_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles_with_company_emails/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles_with_company_emails/text_pretrain_members.json
 
-long_stories_regen_new_better_faker_better_profiles_with_company_emails_non_members:
+long_stories_pii_radar_faker_better_profiles_with_company_emails_non_members:
   _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles_with_company_emails/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles_with_company_emails/text_pretrain_non_members.json
 
-long_stories_regen_new_better_faker_better_profiles_with_company_emails_ref:
+long_stories_pii_radar_faker_better_profiles_with_company_emails_ref:
   _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles_with_company_emails/text_pretrain_members.json
-    - outputs/leakage/splits/regen_new_better_faker_better_profiles_with_company_emails/text_pretrain_non_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles_with_company_emails/text_pretrain_members.json
+    - outputs/leakage/splits/pii_radar_faker_better_profiles_with_company_emails/text_pretrain_non_members.json

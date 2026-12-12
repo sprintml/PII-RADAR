@@ -1,14 +1,14 @@
 # @package _global_
 
-# Ablation of `regen_new_better`: the decoder's stock causal mask instead of
+# Ablation of `pii_radar`: the decoder's stock causal mask instead of
 # bidirectional attention, so a token's gate and its frames see the profile and
 # the document up to that token, never after it. Data, LoRAs, heads, objective,
-# schedule and loss weights are regen_new_better's.
+# schedule and loss weights are pii_radar's.
 defaults:
-  - /preset/regen_new_better
+  - /preset/pii_radar
   - _self_
 
-experiment_name: ip_regen_lora_causal
+experiment_name: ip_radar_lora_causal
 
 model:
   architecture:

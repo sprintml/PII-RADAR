@@ -1,6 +1,6 @@
 """Character-span to token-position mapping (data/pii_positions.py)."""
 
-from src.edit_regen.data.pii_positions import token_positions_for_spans, token_spans_for_spans
+from src.radar.data.pii_positions import token_positions_for_spans, token_spans_for_spans
 
 
 def test_token_spans_keep_each_annotated_pii_apart():

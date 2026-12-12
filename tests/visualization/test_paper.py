@@ -7,9 +7,9 @@ import pytest
 import yaml
 
 from tests.visualization.builders import reader_for
-from src.edit_regen.visualization import extraction, mia, paper
-from src.edit_regen.visualization.__main__ import parser, run
-from src.edit_regen.visualization.paper import Family, families
+from src.radar.visualization import extraction, mia, paper
+from src.radar.visualization.__main__ import parser, run
+from src.radar.visualization.paper import Family, families
 from tests.support.paths import REPO_ROOT
 
 LIVE_INPUTS = ("informia/long_stories_short_random", "extraction/long_stories", "benchmark")
