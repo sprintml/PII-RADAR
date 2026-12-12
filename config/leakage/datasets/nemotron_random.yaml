@@ -5,134 +5,134 @@
 nemotron_random_presidio_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_presidio/text_pretrain_members.json
+    - outputs/leakage/splits/random_presidio/text_pretrain_members.json
 
 nemotron_random_presidio_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_presidio/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_presidio/text_pretrain_non_members.json
 
 nemotron_random_presidio_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_presidio/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_presidio/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_presidio/text_pretrain_members.json
+    - outputs/leakage/splits/random_presidio/text_pretrain_non_members.json
 
 # random selection matching piiranha
 nemotron_random_piiranha_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_piiranha/text_pretrain_members.json
+    - outputs/leakage/splits/random_piiranha/text_pretrain_members.json
 
 nemotron_random_piiranha_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_piiranha/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_piiranha/text_pretrain_non_members.json
 
 nemotron_random_piiranha_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_piiranha/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_piiranha/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_piiranha/text_pretrain_members.json
+    - outputs/leakage/splits/random_piiranha/text_pretrain_non_members.json
 
 # random selection matching privacy_filter
 nemotron_random_privacy_filter_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privacy_filter/text_pretrain_members.json
+    - outputs/leakage/splits/random_privacy_filter/text_pretrain_members.json
 
 nemotron_random_privacy_filter_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privacy_filter/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privacy_filter/text_pretrain_non_members.json
 
 nemotron_random_privacy_filter_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privacy_filter/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_privacy_filter/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privacy_filter/text_pretrain_members.json
+    - outputs/leakage/splits/random_privacy_filter/text_pretrain_non_members.json
 
 # random selection matching openpipe
 nemotron_random_openpipe_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe/text_pretrain_members.json
 
 nemotron_random_openpipe_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe/text_pretrain_non_members.json
 
 nemotron_random_openpipe_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_openpipe/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe/text_pretrain_non_members.json
 
 # random selection matching openpipe_regen
 nemotron_random_openpipe_regen_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe_regen/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
 
 nemotron_random_openpipe_regen_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
 
 nemotron_random_openpipe_regen_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_openpipe_regen/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_openpipe_regen/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
+    - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
 
 # random selection matching privasis_cleaner
 nemotron_random_privasis_cleaner_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner/text_pretrain_members.json
+    - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_members.json
 
 nemotron_random_privasis_cleaner_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_non_members.json
 
 nemotron_random_privasis_cleaner_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_privasis_cleaner/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_members.json
+    - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_non_members.json
 
 # random selection matching privasis_cleaner_4b
 nemotron_random_privasis_cleaner_4b_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner_4b/text_pretrain_members.json
+    - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_members.json
 
 nemotron_random_privasis_cleaner_4b_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner_4b/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_non_members.json
 
 nemotron_random_privasis_cleaner_4b_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_privasis_cleaner_4b/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_privasis_cleaner_4b/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_members.json
+    - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_non_members.json
 
 # random selection matching anonymizer_4b
 nemotron_random_anonymizer_4b_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_anonymizer_4b/text_pretrain_members.json
+    - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_members.json
 
 nemotron_random_anonymizer_4b_non_members:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_anonymizer_4b/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_non_members.json
 
 nemotron_random_anonymizer_4b_ref:
   _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
-    - data/leakage/long_stories_short/random_anonymizer_4b/text_pretrain_members.json
-    - data/leakage/long_stories_short/random_anonymizer_4b/text_pretrain_non_members.json
+    - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_members.json
+    - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_non_members.json

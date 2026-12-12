@@ -3,7 +3,7 @@
 # treatment are loaded on one GPU and each is attacked as the target against
 # the models outside its pair (src/edit_regen/leakage/attacks/informia.py), on
 # the treatment's _members and _non_members datasets, writing
-#   evaluation_outputs/leakage/informia/<method>/<config>_ref_<i>/<stem>_{members,non_members}.csv
+#   outputs/leakage/informia/<method>/<config>_ref_<i>/<stem>_{members,non_members}.csv
 #
 #   bash bash_scripts/leakage/attacks/informia_array.bash <manifest> [line index]
 #

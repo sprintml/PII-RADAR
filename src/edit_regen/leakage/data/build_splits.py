@@ -2,10 +2,10 @@
 
 Writes, per treatment ``<t>`` of :data:`~.treatments.TREATMENTS`::
 
-    DATA_ROOT/<t>/text_pretrain_members.json       [{"user_id", "text"}, ...]
-    DATA_ROOT/<t>/text_pretrain_non_members.json
-    DATA_ROOT/<t>/pii_floor_injected.json          floored scrubber outputs and their masked twins
-    DATA_ROOT/<t>/split_stats.json | masking_stats.json | random_stats.json
+    SPLITS_ROOT/<t>/text_pretrain_members.json       [{"user_id", "text"}, ...]
+    SPLITS_ROOT/<t>/text_pretrain_non_members.json
+    SPLITS_ROOT/<t>/pii_floor_injected.json          floored scrubber outputs and their masked twins
+    SPLITS_ROOT/<t>/split_stats.json | masking_stats.json | random_stats.json
 
 Inputs: the unscrubbed stories and the scrubber outputs under SCRUBBED_ROOT, and
 the story profiles (masked twins and random counterparts only). A derived
@@ -28,7 +28,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..paths import DATA_ROOT, SCRUBBED_ROOT
+from ..paths import SCRUBBED_ROOT, SPLITS_ROOT
 from .splits import (
     FLOOR_MANIFEST,
     HALVES,
@@ -60,11 +60,11 @@ from .treatments import (
 
 
 class Builder:
-    """Builds treatments into ``data_root``, caching the inputs shared between them."""
+    """Builds treatments into ``splits_root``, caching the inputs shared between them."""
 
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.data_root: Path = args.data_root
+        self.splits_root: Path = args.splits_root
         self.scrubbed_root: Path = args.scrubbed_root
         self._stories: list[dict[str, Any]] | None = None
         self._profiles: dict[str, Any] | None = None
@@ -85,9 +85,9 @@ class Builder:
         return self._profiles
 
     def split(self, name: str) -> Halves:
-        """A treatment's split: built in this run, else read from ``--compare-root`` or ``data_root``."""
+        """A treatment's split: built in this run, else read from ``--compare-root`` or ``splits_root``."""
         if name not in self._built:
-            self._built[name] = load_split((self.args.compare_root or self.data_root) / name)
+            self._built[name] = load_split((self.args.compare_root or self.splits_root) / name)
         return self._built[name]
 
     @property
@@ -96,7 +96,7 @@ class Builder:
 
     def floor(self) -> dict[str, Any]:
         return floor_manifest(
-            self.original, self.args.floor_docs, self.args.seed, str(self.data_root / "scenario0")
+            self.original, self.args.floor_docs, self.args.seed, str(self.splits_root / "scenario0")
         )
 
     # Recipes -----------------------------------------------------------------
@@ -113,7 +113,7 @@ class Builder:
             files: dict[str, Any] = {
                 "split_stats.json": {
                     "source": str(source),
-                    "original_split_dir": str(self.data_root / "scenario0"),
+                    "original_split_dir": str(self.splits_root / "scenario0"),
                     "pii_floor": FLOOR_MANIFEST if floor else None,
                     **stats,
                 }
@@ -127,8 +127,8 @@ class Builder:
             )
             files = {
                 "masking_stats.json": {
-                    "original_dir": str(self.data_root / "scenario0"),
-                    "rewritten_dir": str(self.data_root / treatment.base),
+                    "original_dir": str(self.splits_root / "scenario0"),
+                    "rewritten_dir": str(self.splits_root / treatment.base),
                     "mask": "[MASKED]",
                     "stats": stats,
                 }
@@ -146,7 +146,7 @@ class Builder:
                 min_leaks=self.args.min_leaks,
                 seed=self.args.seed,
             )
-            return halves, {"random_stats.json": {"reference_dir": str(self.data_root / treatment.base),
+            return halves, {"random_stats.json": {"reference_dir": str(self.splits_root / treatment.base),
                                                   "real_docs_reference_to_random": report}}  # fmt: skip
         raise ValueError(f"Unknown treatment kind {treatment.kind!r}")
 
@@ -158,7 +158,7 @@ class Builder:
         counts = " ".join(f"{half}={len(halves[half])}" for half in HALVES)
         if self.args.compare_root is not None:
             return compare(treatment.name, halves, self.args.compare_root / treatment.name, counts)
-        out_dir = self.data_root / treatment.name
+        out_dir = self.splits_root / treatment.name
         write_split(out_dir, halves)
         for file_name, payload in files.items():
             if file_name == FLOOR_MANIFEST:
@@ -196,7 +196,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     selection.add_argument("--treatments", nargs="+", choices=list(TREATMENTS_BY_NAME), help="Build only these.")
     selection.add_argument("--group", choices=[*GROUPS, "all"], default="paper", help="Default: paper.")
     parser.add_argument("--list", action="store_true", help="List the treatments and exit.")
-    parser.add_argument("--data-root", type=Path, default=DATA_ROOT)
+    parser.add_argument("--splits-root", type=Path, default=SPLITS_ROOT)
     parser.add_argument("--scrubbed-root", type=Path, default=SCRUBBED_ROOT)
     parser.add_argument("--stories", type=Path, default=SOURCE_STORIES)
     parser.add_argument("--profiles", type=Path, default=PROFILES_PATH)

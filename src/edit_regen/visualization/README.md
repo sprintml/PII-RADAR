@@ -47,8 +47,8 @@ visuals:
 
 | Panels | Reader | Data |
 | --- | --- | --- |
-| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_nemotron_dclm_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper) |
-| `extraction`, `story_source_extraction` | `extraction` | pii_masker's parquet dump under `plot_data/extraction`, whole and split by story source |
+| `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_nemotron_dclm_informia` | `mia` | InforMIA CSVs under `plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training (outside the paper); all but the story-source split link to `outputs/leakage/results/<method>` (`src/edit_regen/leakage/README.md`) |
+| `extraction`, `story_source_extraction` | `extraction` | extraction parquets under `plot_data/extraction`, whole (`nemotron` -> `outputs/leakage/results/nemotron/extraction`) and split by story source |
 | `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
 
 Every panel's options are its entry over `shared`. `kind` picks what is drawn

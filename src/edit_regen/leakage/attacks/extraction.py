@@ -10,7 +10,7 @@ judged downstream (``src.edit_regen.leakage.analysis.extraction_records``).
 
 Prompt documents:
     --dataset nemotron_<treatment> [--reference_idx i]
-        the half of DATA_ROOT/<treatment>/text_pretrain_{members,non_members}.json
+        the half of SPLITS_ROOT/<treatment>/text_pretrain_{members,non_members}.json
         that reference model i trained on (the ``nemotron_<treatment>_ref``
         dataset); i defaults to the checkpoint run's ``_ref_<i>``.
     --dataset nemotron_<treatment>_members | _non_members
@@ -37,7 +37,7 @@ occurrence of its PII, so ``pii_in_prefix_source`` is always true and
 
     python -m src.edit_regen.leakage.attacks.extraction \\
         --method nemotron_short --model_name olmo_nemotron_presidio_ref \\
-        --target_ckpt_path outputs/leakage/nemotron_short/olmo_nemotron_presidio_ref_0_ep20/non_lora_trainables.bin \\
+        --target_ckpt_path outputs/leakage/models/nemotron_short/olmo_nemotron_presidio_ref_0_ep20/non_lora_trainables.bin \\
         --dataset nemotron_presidio --users_source <profiles.json>
 
 Ported from ``src/onion_scrub/extraction.py``; the prompt construction from
@@ -58,7 +58,7 @@ import torch
 from tqdm import tqdm
 from transformers import LogitsProcessor, LogitsProcessorList
 
-from src.edit_regen.leakage.paths import DATA_ROOT, EXTRACTION_ROOT
+from src.edit_regen.leakage.paths import EXTRACTION_ROOT, SPLITS_ROOT
 from src.edit_regen.runtime.environment import model_device, set_seed
 
 _SPECIAL_RE = re.compile(r"<\|endoftext\|>|<\|pad\|>|<\|system\|>|<\|user\|>|<\|assistant\|>")
@@ -243,7 +243,7 @@ def prompt_documents(
         paths = [Path(path) for path in metadata_paths]
     else:
         stem = dataset.removesuffix(f"_{split}") if split else dataset
-        treatment = DATA_ROOT / stem.removeprefix(DATASET_PREFIX)
+        treatment = SPLITS_ROOT / stem.removeprefix(DATASET_PREFIX)
         names = [split] if split else list(SPLITS)
         paths = [treatment / f"text_pretrain_{name}.json" for name in names]
 

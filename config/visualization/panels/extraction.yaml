@@ -1,5 +1,6 @@
 # The extraction panels on OLMo2 1B (nemotron). Paths are relative to plot_data/extraction,
-# live symlinks into pii_masker's extraction dump; one parquet file per model. x is the
+# whose nemotron links to outputs/leakage/results/nemotron/extraction (pii_masker's
+# parquets, in the leakage analysis' layout); one parquet file per model. x is the
 # same recorded detection TPR the MIA panels draw. The unscrubbed scenario0 run is listed
 # in every panel, because it is every gain's denominator, and is not drawn: its point is
 # 0% detection and gain 1.0 by construction, the dashed line the legend names.

@@ -9,8 +9,8 @@
 #
 #   e.g. nemotron_short, nemotron_short_random, gemma_nemotron, olmo7b_nemotron, olmo_nemotron_dclm
 #
-# Reads evaluation_outputs/leakage/informia/<method>/<model>_ref_<i>/<dataset>.csv and
-# writes under evaluation_outputs/leakage/results/<method>/:
+# Reads outputs/leakage/informia/<method>/<model>_ref_<i>/<dataset>.csv and
+# writes under outputs/leakage/results/<method>/:
 #   reference_pii_losses/<model>/<dataset>.pkl
 #   reference_pii_losses/privasis_informia_4refs_raw.csv                      (treatments)
 #   reference_pii_losses/privasis_informia_4refs_nemotron_scenario0_fn_raw.csv (unscrubbed transfer)
@@ -18,13 +18,14 @@
 # The transfer CSV needs the unscrubbed run's (olmo_nemotron_scenario0_ref_<i>) CSVs
 # under the same <method>. Run from the repository root, or submit from it.
 # PYTHON overrides the interpreter (default: .venv/bin/python, else python).
+# Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.
 
 #SBATCH --partition=all
 #SBATCH --mem=48G
 #SBATCH --cpus-per-task=8
 #SBATCH --time=04:00:00
 #SBATCH --job-name=leakage_informia_eval
-#SBATCH --output=logs/leakage_informia_eval-%j.out
+#SBATCH --output=logs/leakage/informia_eval-%j.out
 
 set -euo pipefail
 

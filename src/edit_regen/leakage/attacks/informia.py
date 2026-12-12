@@ -29,7 +29,7 @@ multimodal_memorization's ``out/onion/informia``):
     python -m src.edit_regen.leakage.attacks.informia \\
         --method nemotron_short --model_name olmo_nemotron_presidio_ref \\
         --dataset_names nemotron_presidio_members,nemotron_presidio_non_members \\
-        --ckpt_paths outputs/leakage/nemotron_short/olmo_nemotron_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
+        --ckpt_paths outputs/leakage/models/nemotron_short/olmo_nemotron_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
         --users_source <profiles.json>
 
 Ported from ``src/onion_scrub/informia_inference.py``; ``reference_indices``

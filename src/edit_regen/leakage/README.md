@@ -5,19 +5,41 @@ Ported from `/storage1/antoni/multimodal_memorization` (`src/onion_scrub`, `src/
 extraction-gain code of `pii_masker`. Internal names keep the source's spelling: Long Stories (Short) is
 `nemotron`, the unscrubbed control is `scenario0`, a model config is `<arch>_nemotron_<treatment>_ref`.
 On-disk formats (split JSON, checkpoint `non_lora_trainables.bin`, InfoRMIA CSV, reference pickles,
-result CSVs) are the source's, so existing artifacts can be dropped in. Roots are in [`paths.py`](paths.py).
+result CSVs) are the source's, so existing artifacts can be dropped in. Roots are in [`paths.py`](paths.py);
+the drivers' copy of them is `bash_scripts/leakage/training/common.bash` (plus the attack roots in
+`bash_scripts/leakage/attacks/common.bash`).
 
 | Stage | Code | Drivers | Writes |
 |---|---|---|---|
-| 1. Splits | `data/` (`build_splits`, dataset classes, registry) + `config/leakage/datasets/` | `bash_scripts/leakage/data/` | `data/leakage/long_stories_short/<treatment>/text_pretrain_{members,non_members}.json` |
-| 2. Training | `training/` (`finetune`) + `config/leakage/models/`, `config/leakage/deepspeed_stage2_constant.json` | `bash_scripts/leakage/training/` | `outputs/leakage/<method>/<config>_ref_<i>[_ep<N>]/` |
-| 3. Attacks | `attacks/informia.py`, `attacks/extraction.py` | `bash_scripts/leakage/attacks/` | `evaluation_outputs/leakage/{informia,extraction}/<method>/...` |
-| 4. Analysis | `analysis/` (pickles, MIA bootstrap, detection rates, extraction gain) | `bash_scripts/leakage/analysis/` | `evaluation_outputs/leakage/results/<method>/...` |
+| 1. Splits | `data/` (`build_splits`, dataset classes, registry) + `config/leakage/datasets/` | `bash_scripts/leakage/data/` | `outputs/leakage/splits/<treatment>/text_pretrain_{members,non_members}.json` |
+| 2. Training | `training/` (`finetune`) + `config/leakage/models/`, `config/leakage/deepspeed_stage2_constant.json` | `bash_scripts/leakage/training/` | `outputs/leakage/models/<method>/<config>_ref_<i>[_ep<N>]/` |
+| 3. Attacks | `attacks/informia.py`, `attacks/extraction.py` | `bash_scripts/leakage/attacks/` | `outputs/leakage/{informia,extraction}/<method>/...` |
+| 4. Analysis | `analysis/` (pickles, MIA bootstrap, detection rates, extraction gain) | `bash_scripts/leakage/analysis/` | `outputs/leakage/results/<method>/...` |
+
+Everything the pipeline writes lands under one root, `outputs/leakage/` (`paths.OUTPUT_ROOT`):
+
+```
+outputs/leakage/
+  splits/<treatment>/                          text_pretrain_{members,non_members}.json,
+                                               pii_floor_injected.json, {split,masking,random}_stats.json
+  models/<method>/<config>_ref_<i>[_ep<N>]/    non_lora_trainables.bin (+ epoch_<k>/ with SAVE_EPOCHS)
+  informia/<method>/<config>_ref_<i>/          <dataset>.csv
+  extraction/<method>/<config>_ref_<i>_ep<N>/  <dataset>_extract_t<N>_ep<k>_nobracket.json
+  results/<method>/                            reference_pii_losses/<model>/<dataset>.pkl,
+                                               reference_pii_losses/privasis_informia_4refs*_raw.csv (MIA bootstrap),
+                                               detection_rates.yaml, extraction/<model>.parquet, extraction_gain/
+```
+
+The inputs copied in from elsewhere stay under `data/leakage/` (`paths.INPUT_ROOT`): the scrubber
+outputs (`long_stories_short/scrubbed/`), the story profiles (`long_stories_short/profiles.json`) and
+DCLM (`dclm.jsonl`). They are inputs the pipeline reads but does not produce, so they are kept apart
+from its outputs. Slurm logs follow the repository's `logs/<topic>/` convention: `logs/leakage/`
+(the submit scripts create it; `mkdir -p logs/leakage` before `sbatch`-ing a script directly).
 
 ## Running it
 
 ```bash
-# 1. Inputs (scrubber outputs, profiles, DCLM) into data/leakage/, then all splits.
+# 1. Inputs (scrubber outputs, profiles, DCLM) into data/leakage/, then all splits into outputs/leakage/splits/.
 bash bash_scripts/leakage/data/fetch_inputs.bash            # SPLITS=1 also copies the source's built splits
 bash bash_scripts/leakage/data/build_splits.bash            # COMPARE=<source nemotron dir> checks, writes nothing
 
@@ -36,13 +58,13 @@ CKPT_EPOCHS="10 15 20" bash bash_scripts/leakage/attacks/submit_extraction.bash 
 
 # 4. Bootstrap and gains.
 sbatch bash_scripts/leakage/analysis/informia_pickles_and_eval.bash nemotron_short
-sbatch bash_scripts/leakage/analysis/extraction_gain.bash nemotron --prompt-cut tokalign
+sbatch bash_scripts/leakage/analysis/extraction_gain.bash nemotron_short
 ```
 
 Drivers launch through `bash_scripts/{cispa,sprint}_run.bash` (`CLUSTER=sprint`, `--dry-run`).
-Training defaults to DeepSpeed ZeRO-2 as in the paper; `deepspeed` is not in `pyproject.toml`
-(install it into the environment, or use `DEEPSPEED=none` for 1B). The analysis needs pandas
-(`uv sync --extra plots`).
+Training defaults to DeepSpeed ZeRO-2 as in the paper (`DEEPSPEED=none` skips it for 1B). DeepSpeed
+and the analysis's pandas come with the `leakage` extra: `uv sync --extra leakage` (add `--inexact` to
+keep other extras' packages installed).
 
 ## Recipe
 
@@ -55,13 +77,29 @@ Extraction gain: Dirichlet (Jeffreys) intervals, plus the "one hit flipped" rang
 
 ## Feeding the paper figures
 
-`src/edit_regen/visualization` reads `plot_data/`, whose links still point into multimodal_memorization.
-To read this pipeline's results instead:
+`src/edit_regen/visualization` reads `plot_data/` (untracked). Its links for this pipeline's runs point,
+relatively, into `outputs/leakage/results/`:
+
+| Link | Target | Files the figures read |
+|---|---|---|
+| `plot_data/informia/{nemotron_short,nemotron_short_random,gemma_nemotron,olmo7b_nemotron,olmo_nemotron_dclm}` | `../../outputs/leakage/results/<same name>` | `reference_pii_losses/privasis_informia_4refs_raw.csv` and the transfer CSV beside it, `privasis_informia_4refs_nemotron_scenario0_fn_raw.csv` |
+| `plot_data/extraction/nemotron` | `../../outputs/leakage/results/nemotron/extraction` | the 20 `olmo_nemotron_only_*_ref_0_ep20.parquet` named in `config/visualization/panels/extraction.yaml` |
 
 ```bash
-ln -sfn ../../evaluation_outputs/leakage/results/nemotron_short plot_data/informia/nemotron_short   # likewise *_random, olmo7b, dclm
-ln -sfn ../../evaluation_outputs/leakage/results/nemotron/extraction plot_data/extraction/nemotron
+ln -sfn ../../outputs/leakage/results/nemotron_short plot_data/informia/nemotron_short   # likewise the other four
+ln -sfn ../../outputs/leakage/results/nemotron/extraction plot_data/extraction/nemotron
 ```
+
+Those files are copies of the paper's results, in the layout stage 4 writes, so rerunning stage 4
+under the same `<method>` replaces them in place. The InfoRMIA CSVs come from
+`/storage1/antoni/multimodal_memorization/out/informia/<method>/reference_pii_losses/`, and the extraction
+parquets from pii_masker's `/storage4/scronion/data/eval/extraction/nemotron/`. The parquets keep
+pii_masker's `olmo_nemotron_only_*` names under the method `nemotron`. An extraction run of this
+pipeline scores into `results/<its method>/extraction/<config>_ref_0_ep20.parquet` (`nemotron_short`
+for the manifests above), so drawing it means relinking `plot_data/extraction/nemotron` and renaming
+the runs in `extraction.yaml`. `olmo7b_nemotron` has no copy because its source
+(`/storage4/antoni/informia/olmo7b_nemotron`) was missing when the others were copied. The OLMo2 7B panels need stage 4's output, or
+the source's two CSVs, in `outputs/leakage/results/olmo7b_nemotron/reference_pii_losses/`.
 
 `analysis/detection_rates.py` recomputes Fig. 2's x-axis into `results/<method>/detection_rates.yaml`;
 the figures still read the recorded `config/visualization/mia_detection.yaml`.

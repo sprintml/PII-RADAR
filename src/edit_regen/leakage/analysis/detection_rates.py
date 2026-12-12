@@ -8,7 +8,7 @@ users. So per PII type::
 
 with the documents of ``pii_floor_injected.json`` (the originals planted back into
 each half so that every type keeps a floor of missed PII) left out of both counts.
-The floor manifest is read from ``<data-root>/<treatment>/pii_floor_injected.json``,
+The floor manifest is read from ``<splits-root>/<treatment>/pii_floor_injected.json``,
 where ``<treatment>`` is the strategy without its corpus prefix
 (``nemotron_openpipe`` -> ``openpipe``); a treatment without one has no floor.
 
@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from ..paths import DATA_ROOT, RESULTS_ROOT
+from ..paths import RESULTS_ROOT, SPLITS_ROOT
 from .evaluate_mia import (
     DATASET_CONFIG_DIR,
     DEFAULT_BASELINE_STRATEGY,
@@ -46,9 +46,9 @@ FLOOR_MANIFEST = "pii_floor_injected.json"
 FLOOR_HALVES = ("members", "non_members")
 
 
-def floor_users(data_root: Path, treatment: str) -> set[str]:
+def floor_users(splits_root: Path, treatment: str) -> set[str]:
     """The users whose original document was planted back into the treatment's split; empty without a manifest."""
-    path = data_root / treatment / FLOOR_MANIFEST
+    path = splits_root / treatment / FLOOR_MANIFEST
     if not path.is_file():
         return set()
     manifest = json.loads(path.read_text())
@@ -68,7 +68,7 @@ def type_counts(keys, excluded: set[str]) -> Counter:
 def detection_rates(
     reference_root: Path,
     config_dir: Path,
-    data_root: Path,
+    splits_root: Path,
     *,
     baseline_strategy: str = DEFAULT_BASELINE_STRATEGY,
     corpus: str | None = None,
@@ -86,7 +86,7 @@ def detection_rates(
         if strategy == baseline_strategy:
             continue
         treatment = split_strategy(strategy, corpus)
-        excluded = floor_users(data_root, treatment)
+        excluded = floor_users(splits_root, treatment)
         keys = load_strategy_keys(*_pickle_paths(model_dir, strategy))
         if stray := keys - baseline_keys:
             raise ValueError(f"{strategy} keeps {len(stray)} PII the baseline does not have; different splits?")
@@ -103,7 +103,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--method", required=True)
     parser.add_argument("--base-dir", type=Path, default=RESULTS_ROOT)
     parser.add_argument("--config-dir", type=Path, default=DATASET_CONFIG_DIR)
-    parser.add_argument("--data-root", type=Path, default=DATA_ROOT)
+    parser.add_argument("--splits-root", type=Path, default=SPLITS_ROOT)
     parser.add_argument("--baseline-strategy", default=DEFAULT_BASELINE_STRATEGY)
     parser.add_argument("--corpus", default=None, help="Corpus key of the rates (default: the baseline's prefix).")
     parser.add_argument("--output", type=Path, default=None, help="Default: <base-dir>/<method>/detection_rates.yaml")
@@ -116,7 +116,7 @@ def main() -> None:
     corpus, rates, missed = detection_rates(
         reference_root,
         args.config_dir,
-        args.data_root,
+        args.splits_root,
         baseline_strategy=args.baseline_strategy,
         corpus=args.corpus,
     )

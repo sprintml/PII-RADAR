@@ -19,7 +19,7 @@
 # allowed); the training manifests serve as they are.
 #
 # Environment (defaults in brackets): REFS [0]   EPOCHS [20]: the run's trained
-# epochs, i.e. outputs/leakage/<method>/<config>_ref_<i>_ep<EPOCHS>/
+# epochs, i.e. outputs/leakage/models/<method>/<config>_ref_<i>_ep<EPOCHS>/
 # CKPT_EPOCHS [$EPOCHS]: the checkpoints to attack (epoch_<k>/ for k < EPOCHS)
 # MAX_NEW_TOKENS [32]   CLUSTER [cispa] | sprint   PARTITION   GPUS [1]   CPUS [8]
 # MEM [32G, sprint]   TIME [1-00:00:00]   MAX_PARALLEL [8]   DEPENDENCY   USERS_SOURCE
@@ -47,7 +47,7 @@ MAX_PARALLEL=${MAX_PARALLEL:-8}
 export MAX_NEW_TOKENS
 slurm_wrapper_resources
 
-LOG_DIR=logs/leakage/extraction
+LOG_DIR=$LEAKAGE_LOG_ROOT/extraction
 mkdir -p "$LOG_DIR"
 NAME=extraction_$(basename "$MANIFEST" .txt)_ep${EPOCHS}
 TASKS="$REPOSITORY_ROOT/$LOG_DIR/${NAME}_$(date '+%Y%m%d_%H%M%S').txt"

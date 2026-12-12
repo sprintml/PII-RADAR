@@ -75,7 +75,7 @@ if [[ -n ${DEPENDENCY:-} ]]; then
     RESOURCES+=(--dependency="$DEPENDENCY")
 fi
 
-LOG_DIR=logs/leakage/train
+LOG_DIR=$LEAKAGE_LOG_ROOT/train
 mkdir -p "$LOG_DIR"
 NAME=$(basename "$TREATMENTS" .txt)_ep${EPOCHS}
 TASKS="$REPOSITORY_ROOT/$LOG_DIR/${NAME}_$(date '+%Y%m%d_%H%M%S').txt"

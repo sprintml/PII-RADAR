@@ -39,7 +39,10 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from ..paths import CONFIG_ROOT, DATA_ROOT, INFORMIA_ROOT, RESULTS_ROOT
+from ..paths import CONFIG_ROOT, INFORMIA_ROOT, RESULTS_ROOT
+
+# src/edit_regen/leakage/analysis/prepare_reference_losses.py -> repository root.
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 DATASET_CONFIG_DIR = CONFIG_ROOT / "datasets"
 DEFAULT_PARALLEL = 4
@@ -238,12 +241,11 @@ def read_ref_data(csv_path: Path, target_column: str) -> pd.DataFrame:
 
 
 def _resolve_metadata_path(metadata_path: str | Path) -> Path:
-    """A registry path as written, else under the repository root or ``DATA_ROOT``."""
+    """A registry path as written (absolute or relative to the CWD), else under the repository root."""
     path = Path(metadata_path)
     if path.is_absolute() or path.exists():
         return path
-    under_data = DATA_ROOT / path
-    return under_data if under_data.exists() else path
+    return REPO_ROOT / path
 
 
 def reference_user_ids(dataset_config: dict[str, Any], ref_indices: tuple[int, ...]) -> dict[int, set[str]]:

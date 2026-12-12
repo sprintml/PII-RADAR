@@ -38,7 +38,7 @@ NUM_REFS=${NUM_REFS:-4}
 MAX_PARALLEL=${MAX_PARALLEL:-8}
 slurm_wrapper_resources
 
-LOG_DIR=logs/leakage/informia
+LOG_DIR=$LEAKAGE_LOG_ROOT/informia
 mkdir -p "$LOG_DIR"
 NAME=informia_$(basename "$MANIFEST" .txt)
 TASKS="$REPOSITORY_ROOT/$LOG_DIR/${NAME}_$(date '+%Y%m%d_%H%M%S').txt"

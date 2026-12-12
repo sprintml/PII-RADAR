@@ -2,10 +2,10 @@
 # Sourced by the leakage attack scripts after cd-ing to the repository root.
 #
 # Checkpoints come from bash_scripts/leakage/training/common.bash
-# (leakage_output_dir, LEAKAGE_CHECKPOINT_FILENAME); results go to the roots of
-# src/edit_regen/leakage/paths.py:
-#   InfoRMIA:    evaluation_outputs/leakage/informia/<method>/<config>_ref_<i>/<dataset>.csv
-#   extraction:  evaluation_outputs/leakage/extraction/<method>/<run>/<dataset>_extract_t<N>[_ep<k>][_nobracket].json
+# (leakage_output_dir, LEAKAGE_CHECKPOINT_FILENAME, and the roots); results go to
+# the roots of src/edit_regen/leakage/paths.py:
+#   InfoRMIA:    outputs/leakage/informia/<method>/<config>_ref_<i>/<dataset>.csv
+#   extraction:  outputs/leakage/extraction/<method>/<run>/<dataset>_extract_t<N>[_ep<k>][_nobracket].json
 #
 # Environment:
 #   USERS_SOURCE  profiles JSON keyed by user_id [data/leakage/long_stories_short/profiles.json]
@@ -15,9 +15,9 @@ ATTACKS_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=../training/common.bash
 source "$ATTACKS_DIR/../training/common.bash"
 
-LEAKAGE_INFORMIA_ROOT=${LEAKAGE_INFORMIA_ROOT:-evaluation_outputs/leakage/informia}
-LEAKAGE_EXTRACTION_ROOT=${LEAKAGE_EXTRACTION_ROOT:-evaluation_outputs/leakage/extraction}
-USERS_SOURCE=${USERS_SOURCE:-data/leakage/long_stories_short/profiles.json}
+LEAKAGE_INFORMIA_ROOT=${LEAKAGE_INFORMIA_ROOT:-$LEAKAGE_OUTPUT_ROOT/informia}
+LEAKAGE_EXTRACTION_ROOT=${LEAKAGE_EXTRACTION_ROOT:-$LEAKAGE_OUTPUT_ROOT/extraction}
+USERS_SOURCE=${USERS_SOURCE:-$LEAKAGE_INPUT_ROOT/long_stories_short/profiles.json}
 
 if [[ -z ${PYTHON_BIN:-} ]]; then
     if [[ -x /opt/venv/bin/python ]]; then

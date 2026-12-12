@@ -1,6 +1,6 @@
 """The Long Stories (Short) treatments of the paper and how each split is built.
 
-A treatment ``<t>`` lives in ``DATA_ROOT/<t>/`` and is registered as the dataset
+A treatment ``<t>`` lives in ``SPLITS_ROOT/<t>/`` and is registered as the dataset
 strategy ``nemotron_<t>`` (``nemotron`` is the source repo's name for the corpus).
 Kinds:
 

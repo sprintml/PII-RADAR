@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 def resolve_metadata_path(path: str | os.PathLike) -> str:
     """``path`` as given when it exists (absolute or relative to the CWD), else under the repository root.
 
-    The registry stores paths relative to the repository root (``data/leakage/...``),
+    The registry stores paths relative to the repository root (``outputs/leakage/splits/...``),
     as the source did relative to its own root; this keeps them loadable from any CWD.
     """
     candidate = Path(path)

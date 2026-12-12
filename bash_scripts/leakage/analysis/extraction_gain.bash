@@ -8,20 +8,21 @@
 #
 #   e.g. nemotron --prompt-cut tokalign
 #
-# Reads evaluation_outputs/leakage/extraction/<method>/<model_dir>/*_extract*.json and
-# writes under evaluation_outputs/leakage/results/<method>/:
+# Reads outputs/leakage/extraction/<method>/<model_dir>/*_extract*.json and
+# writes under outputs/leakage/results/<method>/:
 #   extraction/<model_dir>.parquet                (the visualization's extraction records)
 #   extraction_gain/gain_ci.csv, gain_by_type.csv, gain_totals.csv
 # The unscrubbed control (<arch>_<dataset>_[only_]scenario0_ref_0...) must be among the
 # model directories. Run from the repository root, or submit from it.
 # PYTHON overrides the interpreter (default: .venv/bin/python, else python).
+# Slurm does not create the log directory: mkdir -p logs/leakage before the first sbatch.
 
 #SBATCH --partition=all
 #SBATCH --mem=32G
 #SBATCH --cpus-per-task=2
 #SBATCH --time=02:00:00
 #SBATCH --job-name=leakage_extraction_gain
-#SBATCH --output=logs/leakage_extraction_gain-%j.out
+#SBATCH --output=logs/leakage/extraction_gain-%j.out
 
 set -euo pipefail
 
