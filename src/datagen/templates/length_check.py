@@ -1,13 +1,13 @@
 """Turn our stories and the benchmark documents into fill-in templates for the CTC length check.
 
-The length check (pii_masker's `scripts.ctc_length_bias`, not ported) needs documents where every replacement target
+The length check needs documents where every replacement target
 is known. The stories and the benchmarks have no targets. So each piece of personal data with a clear type is cut out
 and replaced by a placeholder such as `<EMAIL>`. The training code's data builder then fills every placeholder twice:
 once with the value the model reads (the source) and once with the value it should write (the target). The rest of the
 text stays as it is.
 
 Words used here:
-- Template: a document with placeholders, in the format of `/storage4/scronion/dataset_templates`.
+- Template: a document with placeholders, in the format of `data/datasets/dataset_templates`.
 - Placeholder type: the kind of value a placeholder stands for, one of the builder's types (`datagen.templates.types`).
 - Kept value: an IP address or an age. The builder leaves the original value as the source and takes only the
   target from the profile.
@@ -32,17 +32,16 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..benchmarks import registry
-from ..common.paths import BENCHMARKS_DIR as PII_MASKER_BENCHMARKS_DIR
+from ..common.paths import BENCHMARKS_DIR as DATA_BENCHMARKS_DIR
 from ..common.paths import DATA_DIR
 from . import types as tt
 from .dataset import arrow_schema
 from .render import Slot, render
 
 STORIES: Final = "stories"
-# pii_masker's data directory (repo-relative `data/` there), read where it is.
 STORIES_FILE: Final = DATA_DIR / "ours" / "all_stories_models.csv"
-BENCHMARKS_DIR: Final = PII_MASKER_BENCHMARKS_DIR
-OUT_ROOT: Final = Path("/data3/bartekmarek/tmp/ctc_length_bias/templates")
+BENCHMARKS_DIR: Final = DATA_BENCHMARKS_DIR
+OUT_ROOT: Final = DATA_DIR / "ctc_length_bias" / "templates"
 # The builder reads `<root>/<source>/parquet/*.parquet` and accepts only its own source names.
 BUILDER_SOURCE: Final = "openpii"
 SHARD: Final = "part-00000-of-00001.parquet"

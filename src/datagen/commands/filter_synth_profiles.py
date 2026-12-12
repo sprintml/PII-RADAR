@@ -3,8 +3,8 @@
 output); `--verdicts` must come from `python -m src.datagen.commands.pii_quality validate`.
 
     python -m src.datagen.commands.filter_synth_profiles \\
-        --root /data2/bartekmarek/PII_screp/synth_profiles_regen \\
-        --verdicts /data2/bartekmarek/PII_screp/quality/synth_profiles_regen \\
+        --root data/datagen/pii_quality/synth_profiles_regen \\
+        --verdicts data/datagen/pii_quality/quality/synth_profiles_regen \\
         --out /storage4/multimodal_memorization/ReGen/profiles
 """
 

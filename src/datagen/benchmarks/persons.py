@@ -15,9 +15,6 @@ same identity. The rules here say how many people the gold annotates and how man
   compared in `regen_conditioning.canonical` form, `identity_key`): the K a set of one-value-per-field profiles needs
   so that no two distinct gold values have to share a surrogate. A person with a work and a private e-mail needs two.
 - *Other fields* (`other_field_key`): the same distinct counts for the quasi-identifiers and the address.
-
-From pii_masker's `src/benchmarks/persons.py` (commit 0cecc09): the counting rules `templates` imports and what they
-use. The per-document frames, tables and figures built on them there read the scrubber benchmark and are not ported.
 """
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
-"""The honorifics `persons` drops from a name: the two sets of pii_masker's `src/benchmarks/gold_anchor.py` (commit
-0cecc09), which also holds the gold re-anchoring they come from.
+"""The honorifics `persons` drops from a name: the two sets the gold re-anchoring of the scrubber benchmark
+uses.
 """
 
 from __future__ import annotations

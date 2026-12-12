@@ -1,7 +1,7 @@
 """The scrubbers' benchmark: speed against detection, and the shape of what the rewriters put in.
 
-The input boundary is the frames pii_masker's notebooks export (Bartek's
-``notebooks/benchmark_eval.ipynb`` and ``benchmark_shape_eval.ipynb``): one row
+The input boundary is the frames the benchmark notebooks exported
+(``benchmark_eval.ipynb`` and ``benchmark_shape_eval.ipynb``): one row
 per scrubber of throughput and detection scores, and per rewriter the outcome of
 its replaced spans and the rank-frequency of its replacement values. Nothing is
 re-inferred. ``kind: cost_frontier`` draws throughput against one detection

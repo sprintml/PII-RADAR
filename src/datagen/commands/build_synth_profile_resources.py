@@ -2,7 +2,7 @@
 per-country name pools and the phone-prefix verification); the capability table printed at the end states
 which countries can support which fields, so read it before a full build.
 
-    python -m src.datagen.commands.build_synth_profile_resources --out /data2/bartekmarek/PII_screp/synth_profiles/pack
+    python -m src.datagen.commands.build_synth_profile_resources --out data/datagen/pii_quality/synth_profiles/pack
 """
 
 from __future__ import annotations

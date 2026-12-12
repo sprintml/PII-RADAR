@@ -11,7 +11,7 @@ directory built as another version is refused.
     python -m src.datagen.commands.build_templates finalize --source openpii
     python -m src.datagen.commands.build_templates prepare-privy
     python -m src.datagen.commands.build_templates build --source privy \
-        --out-root /storage4/scronion/dataset_templates_v3_extra
+        --out-root data/datasets/dataset_templates_v3_extra
 """
 
 from __future__ import annotations

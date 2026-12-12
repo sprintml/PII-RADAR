@@ -226,7 +226,7 @@ bash bash_scripts/train.bash preset=multiperson
 ### Template documents
 
 The corpus is the OpenPII and Privasis-Zero placeholder templates
-(`/storage4/scronion/dataset_templates`, `possible_leak=false`) filled with
+(`data/datasets/dataset_templates`, `possible_leak=false`) filled with
 independently sampled 10M profiles. Documents are rendered whole with no length
 cap beyond Qwen3's positions: Privasis rows run to thousands of tokens.
 

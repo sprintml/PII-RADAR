@@ -9,10 +9,10 @@
 
 # CPU only. Rebuilds the single-person templates that `regen_new_better` trains on: the v1 <TYPE>-placeholder
 # templates (19 types) of OpenPII and Privasis-Zero, every shard, then each source's manifest and check_templates.
-# The training caches read the shipped copy, /storage4/scronion/dataset_templates (TEMPLATES_ROOT); this script never
+# The training caches read the shipped copy, data/datasets/dataset_templates (TEMPLATES_ROOT); this script never
 # writes there, so OUT_ROOT is required. Submit from the repository root:
 #
-#   sbatch --export=ALL,OUT_ROOT=/storage4/scronion/dataset_templates_v1_rebuild \
+#   sbatch --export=ALL,OUT_ROOT=data/datasets/dataset_templates_v1_rebuild \
 #       bash_scripts/datagen/templates/build_templates_radar.bash
 #   sbatch --export=ALL,OUT_ROOT=<root>,SOURCES=privasis bash_scripts/datagen/templates/build_templates_radar.bash
 #
@@ -31,7 +31,7 @@ fi
 PYTHON="${PYTHON:-.venv/bin/python}"
 export PYTHONUNBUFFERED=1
 
-SHIPPED_ROOT=/storage4/scronion/dataset_templates
+SHIPPED_ROOT=data/datasets/dataset_templates
 OUT_ROOT="${OUT_ROOT:?set OUT_ROOT to a new root; $SHIPPED_ROOT is what training reads}"
 if [[ "$(realpath -m "$OUT_ROOT")" == "$(realpath -m "$SHIPPED_ROOT")" ]]; then
     echo "OUT_ROOT is the shipped v1 root $SHIPPED_ROOT; pick another directory." >&2

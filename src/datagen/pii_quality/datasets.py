@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from ..common.paths import DATASETS_DIR, QUALITY_ROOT
+
 QUALITY_SUBDIR = "quality"
 FILTERED_SUBDIR = "filtered"
 SHARD_SUFFIX_BY_KIND = MappingProxyType({"verdicts": "jsonl", "findings": "jsonl", "report": "json"})
@@ -215,14 +217,14 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
                 filter_policy=NULL_FIELD,
             )
             for name, path in (
-                ("synth_profiles", "/data2/bartekmarek/PII_screp/synth_profiles/jsonl"),
-                ("synth_profiles_sample", "/data2/bartekmarek/PII_screp/synth_profiles/sample.jsonl"),
+                ("synth_profiles", str(QUALITY_ROOT / "synth_profiles" / "jsonl")),
+                ("synth_profiles_sample", str(QUALITY_ROOT / "synth_profiles" / "sample.jsonl")),
                 # The ReGen build: the staging set and the fully-verified subset that is delivered.
-                ("synth_profiles_regen", "/data2/bartekmarek/PII_screp/synth_profiles_regen/jsonl"),
+                ("synth_profiles_regen", str(QUALITY_ROOT / "synth_profiles_regen" / "jsonl")),
                 ("synth_profiles_regen_hq", "/storage4/multimodal_memorization/ReGen/profiles/jsonl"),
                 # The 10M build (2026-09-03): nine-country staging set and the delivered subset.
-                ("synth_profiles_10m", "/data2/bartekmarek/PII_screp/synth_profiles_10m/jsonl"),
-                ("synth_profiles_10m_hq", "/storage4/scronion/dataset_full/profiles/jsonl"),
+                ("synth_profiles_10m", str(QUALITY_ROOT / "synth_profiles_10m" / "jsonl")),
+                ("synth_profiles_10m_hq", str(DATASETS_DIR / "dataset_full" / "profiles" / "jsonl")),
             )
         },
         # Mockaroo's Generate API output, the third-party generator compared against `src/datagen/synth_profiles`.
@@ -255,7 +257,7 @@ SPEC_BY_DATASET: Mapping[str, DatasetSpec] = MappingProxyType(
             for name, path in (
                 ("mockaroo_profiles_hq", "/storage4/multimodal_memorization/ReGen/mockaroo_profiles/jsonl"),
                 # The copy re-enriched against the 10M build (2026-09-03).
-                ("mockaroo_profiles_10m_hq", "/storage4/scronion/dataset_full/mockaroo_profiles/jsonl"),
+                ("mockaroo_profiles_10m_hq", str(DATASETS_DIR / "dataset_full" / "mockaroo_profiles" / "jsonl")),
             )
         },
         "openpii_upstream": DatasetSpec(adapter="openpii_upstream", taxonomy_key="openpii_upstream"),

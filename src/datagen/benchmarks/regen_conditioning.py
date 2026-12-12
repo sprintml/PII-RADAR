@@ -1,9 +1,4 @@
-"""`canonical`, the spelling-free form of a value that `persons` compares distinct values in.
-
-From pii_masker's `src/benchmarks/regen_conditioning.py` (commit 0cecc09), which also holds the provenance analysis;
-`canonical` and its helpers are identical to it. `trim_candidate` is pii_masker's
-`blind_mia.regen_slots.trim_candidate`.
-"""
+"""`canonical`, the spelling-free form of a value that `persons` compares distinct values in."""
 
 from __future__ import annotations
 

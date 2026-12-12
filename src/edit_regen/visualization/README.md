@@ -48,7 +48,7 @@ visuals:
 | --- | --- | --- |
 | `informia`, `gemma_informia`, `olmo7b_informia`, `story_source_informia`, `olmo_long_stories_dclm_informia` | `mia` | InforMIA CSVs under `outputs/plot_data/informia`: OLMo2 1B, Gemma3 1B, OLMo2 7B, OLMo2 1B split by the LLM that wrote the story template, and OLMo2 1B with 100k DCLM documents in training; all but the story-source split link to `outputs/leakage/results/<method>` (`src/leakage/README.md`) |
 | `extraction`, `story_source_extraction` | `extraction` | extraction parquets under `outputs/plot_data/extraction`, whole (`long_stories` -> `outputs/leakage/results/long_stories/extraction`) and split by story source |
-| `benchmark` | `benchmark` | the frames pii_masker's benchmark notebooks export, `outputs/plot_data/benchmark` -> `/storage4/bartekmarek/projects/pii_masker/out` |
+| `benchmark` | `benchmark` | the scrubber benchmark's exported frames, three CSVs in `outputs/plot_data/benchmark` |
 
 Every panel's options are its entry over `shared`. `kind` picks what is drawn
 (`relation` by default); every other option goes to whichever of the kind's

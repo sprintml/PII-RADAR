@@ -6,7 +6,7 @@
 A story whose rewrite still carries one of the person's own values is a false negative of the
 scrubber. `src/datagen/story_eval/canaries.py` finds them by searching the profile the story was filled
 from over the rewritten text, and writes two files per input into `$DATA/canaries/`
-(`$DATA` is `common.paths.DATA_DIR`, pii_masker's data directory):
+(`$DATA` is `common.paths.DATA_DIR`, `data/datagen`):
 
 - `<corpus>.<scrubber>.canaries.json` -- those stories, whole and **unscrubbed**, with the values
   that survived and the rewrite they survived;

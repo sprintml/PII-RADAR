@@ -90,7 +90,7 @@ READABLE_LABEL: Final = MappingProxyType(
 
 
 def scrubbed_file(scrubber: str) -> Path:
-    """The tool's masked output of the stories (pii_masker's name for the corpus)."""
+    """The tool's masked output of the stories (under the corpus's old name)."""
     return STORIES_DIR / f"{SOURCE_STEM}.{scrubber}.jsonl"
 
 

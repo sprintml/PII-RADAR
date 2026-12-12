@@ -1,7 +1,7 @@
 """The replacement controls: rewrites of the Long Stories (Short) stories that keep PII-RADAR's detections and change
 only its values.
 
-Both start from PII-RADAR's output on the stories (pii_masker's `nemotron_english.regen_new_better.jsonl`), so they
+Both start from PII-RADAR's output on the stories (`nemotron_english.regen_new_better.jsonl`), so they
 replace exactly the spans PII-RADAR replaced and miss exactly the spans it missed. Each replaced span whose original text equals one
 of the story's own profile values (full name, given name, last name, e-mail, phone, card number, IP address) has a
 known type; its PII-RADAR value is swapped, only where PII-RADAR wrote it in place of that original (the text just

@@ -10,11 +10,11 @@ import csv
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...common.paths import DATA_DIR
 from .base import BaseAdapter, RawDocument, RawSpan, in_shard
 
-# pii_masker resolved this under `Path.home()`, i.e. bartekmarek's home; pinned to the shared copy so it resolves
-# for any user.
-DEFAULT_MOCKAROO_PATH = Path("/storage4/bartekmarek/projects/mockaroo_data_api/data/merged.csv")
+# The Mockaroo Generate API download.
+DEFAULT_MOCKAROO_PATH = DATA_DIR / "mockaroo" / "merged.csv"
 
 # The merge adds `row_id`; everything else is a generated value.
 BOOKKEEPING_COLUMNS = frozenset({"row_id"})

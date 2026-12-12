@@ -92,8 +92,8 @@ TREATMENTS: tuple[Treatment, ...] = (
     _scrubbed("privasis_cleaner", "Privasis Cl. 0.6B (Rewrite)"),
     _scrubbed("privasis_cleaner_4b", "Privasis Cl. 4B (Rewrite)"),
     _scrubbed("anonymizer_4b", "Anonymizer 4B (Rewrite)"),
-    # Masked twins of the rewriters (Tab. 1 Mask). The Privasis twins are pii_masker's
-    # scripts/mask_rewriter_edits.py outputs (every region the rewriter edited -> [MASKED]).
+    # Masked twins of the rewriters (Tab. 1 Mask). The Privasis twins mask
+    # every region the rewriter edited -> [MASKED]).
     _scrubbed("privasis_cleaner_masked", "Privasis Cl. 0.6B (Mask)"),
     _scrubbed("privasis_cleaner_4b_masked", "Privasis Cl. 4B (Mask)"),
     Treatment("anonymizer_4b_masked", "masked", "Anonymizer 4B (Mask)", base="anonymizer_4b"),
@@ -102,8 +102,8 @@ TREATMENTS: tuple[Treatment, ...] = (
     Treatment("regen_new_better_masked", "masked", "PII-RADAR Mask", base="regen_new_better"),
     # Random selection (Fig. 2 gray markers, Sec. 3.2).
     *(Treatment(f"random_{name}", "random", f"random selection matching {name}", base=name) for name in _RANDOMIZED),
-    # Appx. C.8 replacement ablations: PII-RADAR's spans, other values (pii_masker's
-    # build_story_replacement_controls outputs, source dir ReGen/iclr_rebuttal/).
+    # Appx. C.8 replacement ablations: PII-RADAR's spans, other values
+    # (build_story_replacement_controls outputs, source dir ReGen/iclr_rebuttal/).
     *(_scrubbed(f"regen_new_better_{variant}", paper, group="appx_c8") for variant, paper in _C8.items()),
 )
 

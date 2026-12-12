@@ -1,8 +1,4 @@
-"""The calendar-day reader and the phone helpers `persons` and `regen_conditioning` use.
-
-From pii_masker's `src/benchmarks/structural_checks.py` (commit 0cecc09), which also holds the structural checks
-themselves.
-"""
+"""The calendar-day reader and the phone helpers `persons` and `regen_conditioning` use."""
 
 from __future__ import annotations
 

@@ -4,7 +4,6 @@ from types import MappingProxyType
 
 from ..common.paths import DATA_DIR, PRIVASIS_DIR
 
-# regen_train port: pii_masker read these relative to its repo root; they now point at its data directory.
 DEFAULT_ATTRIBUTES_PATH = DATA_DIR / "src" / "openpii_attributes_by_script_language_label.json"
 DEFAULT_PRIVASIS_DIR = PRIVASIS_DIR
 

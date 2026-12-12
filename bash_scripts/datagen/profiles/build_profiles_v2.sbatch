@@ -15,14 +15,14 @@
 #   sbatch bash_scripts/datagen/profiles/build_profiles_v2.sbatch
 #   FULL_V2=/tmp/full_v2 TRAINING_V2=/tmp/training_v2 sbatch bash_scripts/datagen/profiles/build_profiles_v2.sbatch
 #
-# Adapted from pii_masker's slurms/build_profiles_v2.sbatch (job 494915 built /storage4/scronion/dataset_*_v2).
+# Job 494915 built data/datasets/dataset_*_v2.
 
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 
-FULL_V1="${FULL_V1:-/storage4/scronion/dataset_full}"
-FULL_V2="${FULL_V2:-/storage4/scronion/dataset_full_v2}"
-TRAINING_V2="${TRAINING_V2:-/storage4/scronion/dataset_training_v2}"
+FULL_V1="${FULL_V1:-data/datasets/dataset_full}"
+FULL_V2="${FULL_V2:-data/datasets/dataset_full_v2}"
+TRAINING_V2="${TRAINING_V2:-data/datasets/dataset_training_v2}"
 WORKERS="${WORKERS:-8}"
 
 echo "full_v1=$FULL_V1 full_v2=$FULL_V2 training_v2=$TRAINING_V2 workers=$WORKERS host=$(hostname)"

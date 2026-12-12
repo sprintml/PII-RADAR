@@ -10,8 +10,8 @@ export's regions (`python -m src.datagen.commands.build_phone_prefix_tables`).
 
     python -m src.datagen.commands.enrich_mockaroo_profiles \\
         --root /storage4/multimodal_memorization/ReGen/mockaroo_profiles \\
-        --pack /data2/bartekmarek/PII_screp/synth_profiles_regen/pack \\
-        --phones /data2/bartekmarek/PII_screp/synth_profiles_regen/pack/phones_all_regions.json \\
+        --pack data/datagen/pii_quality/synth_profiles_regen/pack \\
+        --phones data/datagen/pii_quality/synth_profiles_regen/pack/phones_all_regions.json \\
         --avoid /storage4/multimodal_memorization/ReGen/profiles
 """
 

@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .env import DEFAULT_HF_HOME
+from .paths import DATA_DIR
 
 OPENPII_REPO_ID = "ai4privacy/pii-masking-openpii-1.5m"
 OPENPII_TRAIN_FILENAME = "train.jsonl"
@@ -18,9 +19,9 @@ PRIVY_REPO_ID = "beki/privy"
 PRIVY_ZIP_FILENAME = "privy-dataset.zip"
 PRIVY_TRAIN_MEMBER = "train-small.json"
 # The default HF home on /storage3 was full (2026-10-10), so the Gretel and Privy snapshots live in their own cache.
-EXTRA_HF_CACHE = Path("/storage4/bartekmarek/hf_datasets/hub")
+EXTRA_HF_CACHE = DATA_DIR / "hf_datasets" / "hub"
 # Privy ships one JSON array per split inside a zip; `scripts.build_templates prepare-privy` writes it out as JSONL.
-PRIVY_PREPARED_DIR = Path("/storage4/bartekmarek/hf_datasets/privy")
+PRIVY_PREPARED_DIR = DATA_DIR / "hf_datasets" / "privy"
 
 ROW_GROUP_BATCH = 2_000
 

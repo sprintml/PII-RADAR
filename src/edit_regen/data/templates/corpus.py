@@ -21,7 +21,9 @@ import numpy as np
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-DEFAULT_TEMPLATES_ROOT = "/storage4/scronion/dataset_templates"
+# Under the git-ignored data/datasets (a link to the shared copy).
+DATASETS_DIR = Path(__file__).resolve().parents[4] / "data" / "datasets"
+DEFAULT_TEMPLATES_ROOT = str(DATASETS_DIR / "dataset_templates")
 DEFAULT_TEMPLATE_SOURCES = ("openpii", "privasis")
 DEFAULT_LANGUAGE = "en"
 # `--language all`: render every language the shards carry instead of one.
@@ -43,12 +45,12 @@ DEFAULT_SEED = 20260918
 DEFAULT_RENDERS_PER_DOCUMENT = 1
 TEMPLATE_COLUMNS = ("source_id", "row_idx", "language", "possible_leak",
                     "template", "spans", "kept_pii")
-# The multiperson templates (Bartek's pii_masker build): the rows of a template
+# The multiperson templates: the rows of a template
 # set whose order persons need two or more profiles, with `persona` renumbered
 # so the k-th distinct value of a field is person k, plus `persons` = K. The
 # rows, shard names, ids and texts are the set's own, so a build reads the set
 # and takes each row it holds from here instead; every other row has K <= 1.
-DEFAULT_PERSONS_ROOT = "/storage4/scronion/dataset_templates_multiperson/old_pii"
+DEFAULT_PERSONS_ROOT = str(DATASETS_DIR / "dataset_templates_multiperson" / "old_pii")
 PERSON_COLUMNS = ("row_idx", "source_id", "template", "spans", "kept_pii", "persons")
 
 

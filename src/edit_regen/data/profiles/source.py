@@ -17,7 +17,8 @@ import pyarrow.parquet as pq
 
 
 SPLITS = ("train", "validation")
-DEFAULT_SOURCE_ROOT = "/storage4/scronion/dataset_training"
+# The pool's parquet export under the git-ignored data/datasets (a link to the shared copy).
+DEFAULT_SOURCE_ROOT = str(Path(__file__).resolve().parents[4] / "data" / "datasets" / "dataset_training")
 DEFAULT_SUBSETS = ("profiles", "mockaroo_profiles")
 DEFAULT_VALIDATION_SIZE = 50_000
 DEFAULT_SPLIT_SEED = 123

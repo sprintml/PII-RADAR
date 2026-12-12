@@ -1,8 +1,4 @@
-"""The external PII benchmarks' names and the file each one's documents live in (`commands.length_check_templates`).
-
-Subset of pii_masker's `src/benchmarks/registry.py` (commit 0cecc09), which holds the full table (`BenchmarkSpec`,
-`SPEC_BY_NAME`); the names below are identical to it.
-"""
+"""The external PII benchmarks' names and the file each one's documents live in (`commands.length_check_templates`)."""
 
 from __future__ import annotations
 

@@ -28,7 +28,7 @@ MODEL_CONFIG_DIR = CONFIG_ROOT / "models"
 INPUT_ROOT = Path("data/leakage")
 # Scrubber outputs the splits are built from (rewritten / masked JSONL per scrubber).
 SCRUBBED_ROOT = INPUT_ROOT / "long_stories_short" / "scrubbed"
-# User profiles keyed by user_id, read by both attacks (source: /storage4/scronion/profiles/nemotron.json).
+# User profiles keyed by user_id, read by both attacks (source: data/datasets/profiles/nemotron.json).
 PROFILES_PATH = INPUT_ROOT / "long_stories_short" / "profiles.json"
 # INPUT_ROOT / "dclm.jsonl" holds the DCLM documents of config/leakage/datasets/dclm.yaml.
 

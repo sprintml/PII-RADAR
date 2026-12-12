@@ -17,13 +17,12 @@
 # Then merge the shards:
 #   python -m src.datagen.commands.pii_quality report --out-dir "$OUT_DIR" --dataset "$DATASET"
 #
-# Adapted from pii_masker's slurms/pii_quality_shards.sbatch.
 
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 
 DATASET="${DATASET:?set DATASET, e.g. synth_profiles_10m}"
-OUT_DIR="${OUT_DIR:-/data2/bartekmarek/PII_screp}"
+OUT_DIR="${OUT_DIR:-data/datagen/pii_quality}"
 NUM_SHARDS="${NUM_SHARDS:?set NUM_SHARDS}"
 SHARD_OFFSET="${SHARD_OFFSET:-0}"
 REFERENCE_DATE="${REFERENCE_DATE:-2026-09-02}"

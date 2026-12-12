@@ -3,8 +3,8 @@
 The sets are processed in the order given and share one table of issued identifiers, so a value is never repeated
 across ours and Mockaroo. v1 is only read; afterwards each v2 set is compared with its v1 source.
 
-    python -m src.datagen.commands.add_generic_ids --full-root /storage4/scronion/dataset_full \\
-        --out-root /storage4/scronion/dataset_full_v2 --sets profiles,mockaroo_profiles
+    python -m src.datagen.commands.add_generic_ids --full-root data/datasets/dataset_full \\
+        --out-root data/datasets/dataset_full_v2 --sets profiles,mockaroo_profiles
 """
 
 from __future__ import annotations

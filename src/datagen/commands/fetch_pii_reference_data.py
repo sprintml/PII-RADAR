@@ -1,5 +1,5 @@
 """Download the gazetteer reference sets once and write them as offline artifacts under
-``$PII_QUALITY_REFERENCE_DIR`` (default ``/data2/bartekmarek/PII_screp/reference``), so a slurm array never touches the network.
+``$PII_QUALITY_REFERENCE_DIR`` (default ``data/datagen/pii_quality/reference``), so a slurm array never touches the network.
 
     python -m src.datagen.commands.fetch_pii_reference_data --what all
 

@@ -20,13 +20,13 @@
 set -euo pipefail
 
 SOURCE_REPO=${SOURCE_REPO:-/storage1/antoni/multimodal_memorization}
-# The source repo's copy of the scrubber outputs (identical to pii_masker's for these files).
+# The source repo's copy of the scrubber outputs.
 REWRITTEN=${REWRITTEN:-$SOURCE_REPO/nemotron/rewritten}
-# pii_masker's scrubber outputs: Privasis masked twins (scripts/mask_rewriter_edits.py) and PII-RADAR.
-PII_MASKER_SCRUBBED=${PII_MASKER_SCRUBBED:-/data3/bartekmarek/pii_masker/data/scrubbed/external}
-# Appx. C.8 replacement ablations (pii_masker build_story_replacement_controls outputs).
+# Privasis masked twins and PII-RADAR's output (src/datagen/common/paths.py DATA_DIR).
+DATAGEN_SCRUBBED=${DATAGEN_SCRUBBED:-data/datagen/scrubbed/external}
+# Appx. C.8 replacement ablations (build_story_replacement_controls outputs).
 C8_DIR=${C8_DIR:-/storage4/multimodal_memorization/ReGen/iclr_rebuttal}
-PROFILES=${PROFILES:-/storage4/scronion/profiles/nemotron.json}
+PROFILES=${PROFILES:-data/datasets/profiles/nemotron.json}
 DCLM=${DCLM:-$SOURCE_REPO/data/dclm.jsonl}
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
@@ -47,7 +47,7 @@ for scrubber in presidio_t07 piiranha privacy_filter openpipe openpipe_regen \
     copy "$REWRITTEN/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
 for scrubber in privasis_cleaner_masked privasis_cleaner_4b_masked regen_new_better; do
-    copy "$PII_MASKER_SCRUBBED/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
+    copy "$DATAGEN_SCRUBBED/nemotron_english.$scrubber.jsonl" "$DATA/scrubbed/long_stories_english.$scrubber.jsonl"
 done
 for variant in consistent_replace presidio_type_errors mixed_replace faker_replace \
                faker_profiles_incons_mail faker_profiles_work_email_incons_mail \

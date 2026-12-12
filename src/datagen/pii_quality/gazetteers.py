@@ -17,9 +17,10 @@ from pathlib import Path
 import numpy as np
 
 from ..common.hashing import digest64
+from ..common.paths import QUALITY_ROOT
 from ..common.text import NON_ALNUM_RE, strip_marks
 
-REFERENCE_DIR = Path(os.environ.get("PII_QUALITY_REFERENCE_DIR", "/data2/bartekmarek/PII_screp/reference"))
+REFERENCE_DIR = Path(os.environ.get("PII_QUALITY_REFERENCE_DIR", QUALITY_ROOT / "reference"))
 
 CITIES = "cities"
 GIVEN_NAMES = "given_names"

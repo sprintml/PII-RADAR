@@ -1,4 +1,4 @@
-"""Turn our stories and the benchmark documents into fill-in templates for pii_masker's CTC length check (the
+"""Turn our stories and the benchmark documents into fill-in templates for the CTC length check (the
 conversion is `datagen/templates/length_check.py`).
 
     python -m src.datagen.commands.length_check_templates --dataset nemotron_test

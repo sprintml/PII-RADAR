@@ -6,14 +6,14 @@ Parquet schema, the JSONL writer and the self-check iterate the same tuple the v
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import MappingProxyType
 
+from ..common.paths import QUALITY_ROOT
 from ..pii_quality.datasets import SYNTH_PROFILE_FIELDS
 
 DATASET_ID = "synth_profiles"
 
-DEFAULT_OUT_ROOT = Path("/data2/bartekmarek/PII_screp/synth_profiles")
+DEFAULT_OUT_ROOT = QUALITY_ROOT / "synth_profiles"
 DEFAULT_PACK_DIR = DEFAULT_OUT_ROOT / "pack"
 
 # The character classes identifiers, IBANs and card codes are spelled in.

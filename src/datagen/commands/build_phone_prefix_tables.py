@@ -6,8 +6,8 @@ names 242 regions. This builds the missing ones with the same exhaustive check a
 
     python -m src.datagen.commands.build_phone_prefix_tables \\
         --regions-from /storage4/multimodal_memorization/ReGen/mockaroo_profiles/manifest.json \\
-        --base /data2/bartekmarek/PII_screp/synth_profiles_regen/pack/phones.json \\
-        --out /data2/bartekmarek/PII_screp/synth_profiles_regen/pack/phones_all_regions.json
+        --base data/datagen/pii_quality/synth_profiles_regen/pack/phones.json \\
+        --out data/datagen/pii_quality/synth_profiles_regen/pack/phones_all_regions.json
 """
 
 from __future__ import annotations

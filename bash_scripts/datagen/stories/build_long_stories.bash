@@ -17,12 +17,11 @@
 #
 # Outputs go to OUT_ROOT (default data/datagen/stories, under this repo), never over the originals, and are compared
 # byte for byte with the files the evaluations read (which keep the corpus's old name, nemotron):
-#   $OUT_ROOT/profiles/long_stories_english.json  vs /storage4/scronion/profiles/nemotron.json
-#   $OUT_ROOT/ours/long_stories_english.json      vs /storage4/scronion/ours/nemotron_english.json
-# The harvested Nemotron/300k pools are read from pii_masker's memo (data/src/nemotron_profile_pools.json); REHARVEST=1
+#   $OUT_ROOT/profiles/long_stories_english.json  vs data/datasets/profiles/nemotron.json
+#   $OUT_ROOT/ours/long_stories_english.json      vs data/datasets/ours/nemotron_english.json
+# The harvested Nemotron/300k pools are read from the memo (data/datagen/src/nemotron_profile_pools.json); REHARVEST=1
 # harvests them again from the Hugging Face cache into $OUT_ROOT/src/ instead (both datasets must already be in
 # HF_HOME: the job runs offline). STORIES overrides the template file. PYTHON overrides the interpreter.
-# Adapted from pii_masker's slurms/build_nemotron_profiles.sbatch (its unit-test step is not ported).
 # Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
 
 set -euo pipefail
@@ -39,9 +38,9 @@ export HF_HOME="${HF_HOME:-/storage3/huggingface}"
 export HF_HUB_OFFLINE=1
 
 OUT_ROOT="${OUT_ROOT:-data/datagen/stories}"
-STORIES="${STORIES:-/home/bartekmarek/projects/pii_masker/data/ours/all_stories.txt}"
-REFERENCE_PROFILES="${REFERENCE_PROFILES:-/storage4/scronion/profiles/nemotron.json}"
-REFERENCE_STORIES="${REFERENCE_STORIES:-/storage4/scronion/ours/nemotron_english.json}"
+STORIES="${STORIES:-data/datagen/ours/all_stories.txt}"
+REFERENCE_PROFILES="${REFERENCE_PROFILES:-data/datasets/profiles/nemotron.json}"
+REFERENCE_STORIES="${REFERENCE_STORIES:-data/datasets/ours/nemotron_english.json}"
 
 POOL_ARGS=()
 if [[ "${REHARVEST:-0}" == 1 ]]; then

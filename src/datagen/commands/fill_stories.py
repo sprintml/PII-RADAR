@@ -1,10 +1,10 @@
 """Fill bracket-placeholder story templates with contact-profile PII and pronouns.
 
-    DATA=/home/bartekmarek/projects/pii_masker/data   # common.paths.DATA_DIR
+    DATA=data/datagen   # common.paths.DATA_DIR
     uv run python -m src.datagen.commands.fill_stories --stories $DATA/ours/all_stories.txt \\
         --profiles $DATA/profiles/openpii_english.jsonl --output $DATA/ours/external/openpii_english.json
     # Long Stories (Short), the stories of the leakage / extraction evaluations (22,646, one per template), from
-    # pii_masker's profiles of it (built from Nemotron-PII; build_long_stories.bash writes its own copy):
+    # the profiles of it (built from Nemotron-PII; build_long_stories.bash writes its own copy):
     uv run python -m src.datagen.commands.fill_stories --stories $DATA/ours/all_stories.txt \\
         --profiles $DATA/profiles/nemotron_english.jsonl --output $DATA/ours/external/long_stories_english.json \\
         --unique-templates

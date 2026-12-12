@@ -1,6 +1,6 @@
-# The scrubbers' own benchmark, from the frames pii_masker's notebooks export
-# (notebooks/benchmark_eval.ipynb and benchmark_shape_eval.ipynb in Bartek's repo).
-# Paths are relative to outputs/plot_data/benchmark, a symlink to pii_masker's out/.
+# The scrubbers' own benchmark, from the frames the benchmark notebooks exported
+# (notebooks/benchmark_eval.ipynb and benchmark_shape_eval.ipynb).
+# Paths are relative to outputs/plot_data/benchmark, which holds copies of those three CSVs.
 version: 1
 reader: benchmark
 data_root: outputs/plot_data/benchmark

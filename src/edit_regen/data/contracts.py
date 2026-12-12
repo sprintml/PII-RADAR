@@ -118,7 +118,7 @@ class ProfileSchema:
         return profile_grammar(self.serialization)
 
 
-# The unified 10.67M-profile pool at /storage4/scronion/dataset_training. Its
+# The unified 10.67M-profile pool at data/datasets/dataset_training. Its
 # parquet carries two further columns that are deliberately not serialized:
 # `profile_id` (kept as the cache's source_id) and `source`, which is constant
 # within a subset and would hand the model its provenance for free.

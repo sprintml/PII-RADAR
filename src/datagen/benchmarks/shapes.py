@@ -1,6 +1,4 @@
-"""What `regen_conditioning.canonical` uses of pii_masker's `src/benchmarks/shapes.py` (commit 0cecc09), which
-also holds the shape table.
-"""
+"""The value shapes `regen_conditioning.canonical` uses."""
 
 from __future__ import annotations
 

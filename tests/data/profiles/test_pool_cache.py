@@ -1,4 +1,4 @@
-"""Building, reading back and verifying the 10.67M scronion profile-pool cache."""
+"""Building, reading back and verifying the 10.67M profile-pool cache."""
 
 import json
 import shutil

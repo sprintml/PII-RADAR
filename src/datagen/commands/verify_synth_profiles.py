@@ -3,7 +3,7 @@ cannot answer: uniqueness of the rarely-colliding fields (e-mail, username, IBAN
 diversity of `shape_signature` (digits to `D`, letters to `A`), names against the pack, and per-country
 coverage; the checks are `src/datagen/synth_profiles/set_checks.py`.
 
-    python -m src.datagen.commands.verify_synth_profiles /data2/bartekmarek/PII_screp/synth_profiles
+    python -m src.datagen.commands.verify_synth_profiles data/datagen/pii_quality/synth_profiles
 """
 
 from __future__ import annotations

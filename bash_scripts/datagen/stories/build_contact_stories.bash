@@ -16,8 +16,8 @@
 #   sbatch --export=ALL,SOURCE=privasis,GROUP=non_english bash_scripts/datagen/stories/build_contact_stories.bash
 #   sbatch --export=ALL,SOURCE=mockaroo bash_scripts/datagen/stories/build_contact_stories.bash
 #
-# openpii/privasis read pii_masker's OpenPII attribute pools and its memoized contact pools (data/src/) and, for
-# privasis, its Privasis-Zero 60k sample (data/privasis/); mockaroo draws from MOCKAROO_ROOT. Outputs go to OUT_ROOT
+# openpii/privasis read the OpenPII attribute pools and the memoized contact pools (data/datagen/src/) and, for
+# privasis, the Privasis-Zero 60k sample (data/datagen/privasis/); mockaroo draws from MOCKAROO_ROOT. Outputs go to OUT_ROOT
 # (default data/datagen/stories under this repo): profiles/<source>_<group>.jsonl and ours/<source>_<group>.json.
 # PYTHON overrides the interpreter.
 # Slurm does not create the log directory: mkdir -p outputs/logs before the first sbatch.
@@ -35,8 +35,8 @@ export PYTHONUNBUFFERED=1
 
 SOURCE="${SOURCE:?set SOURCE=openpii, privasis or mockaroo}"
 OUT_ROOT="${OUT_ROOT:-data/datagen/stories}"
-STORIES="${STORIES:-/home/bartekmarek/projects/pii_masker/data/ours/all_stories.txt}"
-MOCKAROO_ROOT="${MOCKAROO_ROOT:-/storage4/scronion/dataset_training/mockaroo_profiles}"
+STORIES="${STORIES:-data/datagen/ours/all_stories.txt}"
+MOCKAROO_ROOT="${MOCKAROO_ROOT:-data/datasets/dataset_training/mockaroo_profiles}"
 
 echo "source=$SOURCE group=${GROUP:-} out=$OUT_ROOT host=$(hostname) job=${SLURM_JOB_ID:-none}"
 if [[ "$SOURCE" == mockaroo ]]; then

@@ -3,7 +3,7 @@ PII-RADAR does over all PII types together.
 
 Every story holds each of its 5 profile values (full name, e-mail, phone, card number, IP address) exactly once, where
 the template has [NAME], [EMAIL], [PHONE], [CREDIT_CARD] and [IP]. We count the values PII-RADAR left whole in its
-output (pii_masker's `nemotron_english.regen_new_better.jsonl`), then leave exactly that many values, chosen at random
+output (`nemotron_english.regen_new_better.jsonl`), then leave exactly that many values, chosen at random
 among all stories and types. Every other value is replaced by:
 
 - `faker`: a default Faker value of that type (first name of the story's sex; IPv6 for an IPv6 original);

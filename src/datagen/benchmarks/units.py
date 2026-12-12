@@ -1,4 +1,4 @@
-"""The two token sets `persons` reads, from pii_masker's `src/benchmarks/units.py` (commit 0cecc09)."""
+"""The two token sets `persons` reads."""
 
 from __future__ import annotations
 

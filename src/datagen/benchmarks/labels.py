@@ -1,8 +1,4 @@
-"""The word lists that classify a free-form Privasis attribute key ending in `_name` (`templates.types` reads them).
-
-Subset of pii_masker's `src/benchmarks/labels.py` (commit 0cecc09), which also holds the eval-label folding that
-uses these lists; the values here are identical to it.
-"""
+"""The word lists that classify a free-form Privasis attribute key ending in `_name` (`templates.types` reads them)."""
 
 from __future__ import annotations
 

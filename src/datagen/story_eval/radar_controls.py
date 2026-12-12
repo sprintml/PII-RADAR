@@ -2,7 +2,7 @@
 values they write in place of its own.
 
 PII-RADAR (ReGen) rewrote every story of the corpus, replacing the PII it detected with values of a profile it drew
-per story; its file (pii_masker's `nemotron_english.regen_new_better.jsonl`) carries that profile (`regen_profiles`)
+per story; its file (`nemotron_english.regen_new_better.jsonl`) carries that profile (`regen_profiles`)
 and an `original -> replacement` ledger (`regen_replacements`) per story. The controls swap the values, keep the
 detections, and are written next to it under the corpus's own name (`long_stories_english.<tag>.jsonl`).
 """
@@ -23,13 +23,12 @@ from ..common.jsonl import read_jsonl
 from ..common.paths import PROFILES_DIR, SCRUBBED_DIR
 
 SOURCE_TAG: Final = "regen_new_better"
-# regen_train port: pii_masker read these relative to its repo root; they now point at its data directory.
 STORIES_DIR: Final = SCRUBBED_DIR / "external"
-# pii_masker's files of the Long Stories (Short) corpus keep its stem there, `nemotron_english`.
+# The source files of the Long Stories (Short) corpus keep its old stem, `nemotron_english`.
 SOURCE_STEM: Final = "nemotron_english"
 # The control files written here are named after the corpus: Long Stories (Short).
 STEM: Final = "long_stories_english"
-# pii_masker's profiles of the corpus (contact profiles built from nvidia/Nemotron-PII).
+# The profiles of the corpus (contact profiles built from nvidia/Nemotron-PII).
 STORY_PROFILES: Final = PROFILES_DIR / "nemotron_english.jsonl"
 LEDGER: Final = "regen_replacements"
 PROFILES: Final = "regen_profiles"

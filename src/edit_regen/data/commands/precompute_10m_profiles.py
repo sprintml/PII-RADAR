@@ -50,7 +50,7 @@ def _verify(cache_path: str, subsets: tuple[str, ...]) -> int:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Render, tokenize, and cache the scronion profile pool: the rows the "
+            "Render, tokenize, and cache the 10.67M profile pool: the rows the "
             "text-conditioned ReGen samples its profile prefix from."
         )
     )

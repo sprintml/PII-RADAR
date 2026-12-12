@@ -66,7 +66,7 @@ CONTACT_LABEL_BY_NEMOTRON_LABEL = {
     PHONE_LABEL: "TELEPHONENUM",
 }
 
-# regen_train port: was repo-relative `data/src/...`; the memoized pools stay in pii_masker's data directory.
+# The memoized Nemotron/300k pools.
 DEFAULT_NEMOTRON_POOL_CACHE = DATA_DIR / "src" / "nemotron_profile_pools.json"
 SOURCE = "nemotron"
 GROUP = "english"

@@ -3,7 +3,7 @@ contact schema (e-mail, name, IP, credit card, phone) that the `openpii_*` and `
 Writes the JSONL, the profile-id-keyed JSON and a metadata sidecar.
 
     uv run python -m src.datagen.commands.build_mockaroo_contact_profiles \\
-        --root /storage4/scronion/dataset_training/mockaroo_profiles
+        --root data/datasets/dataset_training/mockaroo_profiles
 """
 
 from __future__ import annotations

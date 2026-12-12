@@ -1,4 +1,4 @@
-"""Extraction visuals: PII detection rate against extractability gain, from pii_masker's attack records.
+"""Extraction visuals: PII detection rate against extractability gain, from the extraction attack's records.
 
 The input boundary is that project's parquet dump: one row per prompted PII
 target per checkpoint, carrying whether the value stood in the model's training

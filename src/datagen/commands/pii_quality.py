@@ -2,7 +2,7 @@
 
     python -m src.datagen.commands.pii_quality validate --dataset openpii_english
     python -m src.datagen.commands.pii_quality validate --dataset openpii_upstream --num-shards 32 --shard-index 0
-    python -m src.datagen.commands.pii_quality report --out-dir /data2/bartekmarek/PII_screp
+    python -m src.datagen.commands.pii_quality report --out-dir data/datagen/pii_quality
     python -m src.datagen.commands.pii_quality filter --dataset openpii_english
 """
 
@@ -229,7 +229,6 @@ def _filter_corpus(dataset: str, source_dir: Path, destination: Path, retired: d
         f"  {n_personas:,} personas reconciled; labels no longer covered: {dict(dropped_labels.most_common(5))}"
     )
     typer.echo(f"  wrote {destination / 'documents.jsonl'}")
-    typer.echo(f"  verify with pii_masker's `scripts.validate corpus {destination}` (not ported to regen_train)")
 
 
 @app.command("filter")

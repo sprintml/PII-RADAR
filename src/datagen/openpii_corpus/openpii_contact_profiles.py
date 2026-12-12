@@ -31,7 +31,7 @@ from .story_fill import sex_for
 
 # Labels whose value must identify exactly one profile within a set.
 UNIQUE_CONTACT_LABELS = ("EMAIL", "TELEPHONENUM", "CREDITCARDNUMBER")
-# regen_train port: was repo-relative `data/src/...`; the memoized pools stay in pii_masker's data directory.
+# The memoized contact pools.
 DEFAULT_CONTACT_POOL_CACHE = DATA_DIR / "src" / "openpii_contact_pools.json"
 # Names are drawn with replacement from pools of thousands, so a collision run this long is vanishingly rare.
 NAME_DRAW_ATTEMPTS = 64

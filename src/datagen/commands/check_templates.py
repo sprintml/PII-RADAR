@@ -6,7 +6,7 @@ Two leak reports never fail the check:
   Expect ~0 from v3 on.
 
     python -m src.datagen.commands.check_templates --source openpii \
-        --out-root /storage4/scronion/dataset_templates_v3
+        --out-root data/datasets/dataset_templates_v3
 """
 
 from __future__ import annotations
