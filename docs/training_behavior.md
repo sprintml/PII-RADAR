@@ -6,17 +6,16 @@ config layout and the exact override paths, see
 
 ## Dataset preprocessing and evaluation
 
-ReGen trains on `data/conditioned=natural_500k`: independently sampled 10M
-profiles rendered into filtered DCLM documents, with detection labels in source
+ReGen trains on `data=multilingual`, the default mixture: OpenPII and
+Privasis-Zero placeholder templates filled with independently sampled 10M
+profiles (`src/edit_regen/data/templates/`), with detection labels in source
 coordinates and variable-length replacement targets stored separately (see
-[Variable-length replacement](#variable-length-replacement)).
-`data/conditioned=templates_multilingual` adds the OpenPII and Privasis-Zero placeholder
-templates filled the same way (`src/edit_regen/data/templates/`): a placeholder
+[Variable-length replacement](#variable-length-replacement)). A placeholder
 of a mapped type is a profile edit whichever persona the corpus attributed it
 to, every other placeholder keeps its template value and is copied, and
 documents are rendered whole, so a row can run to thousands of tokens. It
 covers all 30 OpenPII languages and adds 100k templates with an inserted IP
-address each; it is the default mixture.
+address each.
 Evaluation runs on the catalog tasks in `config/tasks/regen_eval.yaml`.
 
 ReGen evaluation scores detection only. Each `<task>_<phase>_metrics.json`
@@ -97,18 +96,18 @@ intended batch.
 
 ## Text-conditioned ReGen
 
-`regen/regen_new_better` is the ReGen recipe (rank-64 decoder LoRAs, copy loss
-0.1, edit loss 2.0, cosine at 1e-4), and `regen/multiperson` is the same recipe
+`regen_new_better` is the ReGen recipe (rank-64 decoder LoRAs, copy loss
+0.1, edit loss 2.0, cosine at 1e-4), and `multiperson` is the same recipe
 with four target profiles in the prefix:
 
 ```bash
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 --language all
 bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --language all \
     --insert-ip --sample-documents 100000
-bash bash_scripts/train.bash preset=regen/regen_new_better
+bash bash_scripts/train.bash preset=regen_new_better
 ```
 
-`model/architecture=text_profile_conditioned_regen_qwen3_upsample10` builds
+`model.architecture.llm_name: text_profile_conditioned_regen_qwen3` builds
 `TextProfileConditionedQwen3RegenLM`: the ReGen heads with the target profile
 rendered as the 10M pool renders it, tokenized by the decoder's own
 tokenizer and placed before the document in the same row, closed by EOS. The
@@ -118,7 +117,7 @@ profile is context and never a target and `generate` returns the document
 alone. Its checkpoint is a `text_profile_conditioned_regen` checkpoint that
 restores only into itself.
 
-It trains on `data/conditioned=templates_multilingual`, whose rows carry the prefix in
+It trains on `data=multilingual`, whose rows carry the prefix in
 `input_ids` and `-100` labels over it; `edit_spans` and `pii_positions` stay in
 document coordinates, and the data bundle refuses that cache under any other
 ReGen. The cache is built at ten CTC frames per source token. `upsample_factor`
@@ -159,13 +158,13 @@ and replacement owe to the conditioning.
 
 `model.trainable.components` selects any of `loras`, `full_decoder`,
 `copy_gate`, and `frame_expand`; the default is `[loras, copy_gate,
-frame_expand]` (`model/trainable=loras_heads`). The two decoder treatments are
+frame_expand]`. The two decoder treatments are
 mutually exclusive, since each claims the same weights:
 
-- `loras` (`model/lora=rank64` and friends) injects and trains rank-limited
+- `loras` (rank and alpha under `model.lora`) injects and trains rank-limited
   adapters on the attention projections of the frozen decoder.
-- `full_decoder` (`model/trainable=full_decoder_heads`) trains the dense LM
-  itself; no adapters are injected and the run names no LoRA group. Its
+- `full_decoder` trains the dense LM itself; no adapters are injected and
+  `model.lora` is ignored. Its
   checkpoint (`decoder_state: merged_full`) carries the whole decoder. A
   `pretrained_ckpt_path` that still holds explicit adapters is refused under
   this treatment rather than silently restored.
@@ -177,7 +176,7 @@ not scored at evaluation time.
 
 ## Variable-length replacement
 
-`preset=regen/regen_new_better` supervises replacements that have their own token length
+`preset=regen_new_better` supervises replacements that have their own token length
 in one pass. The cached row carries detection labels in source coordinates and
 the true replacement separately, in `edit_spans`; the collator passes that
 ragged list through as a model input rather than folding it into the labels.
@@ -215,7 +214,7 @@ so the 2-frames-per-token cache rule -- which drops 8.6% of template rows and
 `frame_expand` is initialized to `upsample_factor` stacked identities plus a
 perturbation of 0.02/sqrt(d), so an untrained model reads each token's state
 once per frame; it is a trained head and must be listed in
-`model.trainable.components` (`model/trainable=loras_heads`), or every frame
+`model.trainable.components`, or every frame
 of a token would keep the same logits and a replacement could never exceed one
 token per source token.
 

@@ -24,7 +24,7 @@
 # upsample factor, LoRA shape and trainable set are the ones that were
 # trained, whatever the preset defaults to. What the preset still decides is
 # the data section the benchmarks are tokenized under, and that follows
-# model.architecture.llm_name: regen/regen_new_better reads the document
+# model.architecture.llm_name: regen_new_better reads the document
 # after a text profile.
 # evaluation.target_ckpt_path is the run's final checkpoint,
 # outputs/regen/<run>/model.pth, not the best_validation snapshot: the
@@ -83,8 +83,8 @@ set -- "${ARGV[@]}"
 # resolved_config.yaml, so nothing about LoRA shape, trainability or the
 # upsample factor has to be replayed on the command line.
 declare -A LLM_NAME_TO_PRESET=(
-    [text_profile_conditioned_regen_qwen3]=regen/regen_new_better
-    [non_conditioned_regen_qwen3]=regen/ablation/unconditioned
+    [text_profile_conditioned_regen_qwen3]=regen_new_better
+    [non_conditioned_regen_qwen3]=ablation/unconditioned
 )
 HAS_PRESET=0
 HAS_TARGET_CKPT=0

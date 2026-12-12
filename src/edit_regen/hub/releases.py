@@ -68,7 +68,7 @@ class Release:
     description: str
     # The preset decides the data section the benchmarks are tokenized under;
     # the model topology comes from the run's own resolved_config.yaml.
-    preset: str = "regen/regen_new_better"
+    preset: str = "regen_new_better"
     # The run's final checkpoint, not a mid-training snapshot: what is released
     # and benchmarked is the model the run ended at.
     checkpoint_file: str = "model.pth"
@@ -120,7 +120,7 @@ class Release:
 
 
 def _ablation(name: str, change: str, *, steps: int = 20086, **fields) -> Release:
-    """One `regen/ablation/<name>` run: final_regen's recipe with one change.
+    """One `ablation/<name>` run: final_regen's recipe with one change.
 
     Every ablation trained on CISPA's caches and stopped at step 7810 with the
     full run's cosine schedule, so they compare with one another, not with
@@ -209,7 +209,7 @@ RELEASES: dict[str, Release] = {
         _ablation("left_to_right_ce", "each span's frames trained by cross-entropy on the replacement then a PAD"
                   " stop, and read left to right up to the first PAD, not CTC"),
         _ablation("unconditioned", "no profile: rows are the document alone (non_conditioned_regen)",
-                  preset="regen/ablation/unconditioned"),
+                  preset="ablation/unconditioned"),
         _ablation("qwen3_4b", "the Qwen3-4B backbone, not Qwen3-0.6B (2 rows per device, the same global batch)"),
         _ablation("frames3", "3 frames per source token, not 10, on caches rebuilt at that factor", steps=19615),
         _ablation("frames5", "5 frames per source token, not 10, on caches rebuilt at that factor", steps=20037),
@@ -234,7 +234,7 @@ RELEASES: dict[str, Release] = {
             "templates carry dataset_templates_multiperson/old_pii's order persons, person k is rewritten towards "
             "line (k-1) mod 4 + 1 and the lines no person reaches hold distractors; trained on CISPA's caches to "
             "the end of its schedule, 20086 steps",
-            preset="regen/multiperson",
+            preset="multiperson",
             checkpoints="model.pth",
         ),
         Release(

@@ -642,24 +642,20 @@ def _verify_batch(exported: ReGenModel, device: torch.device):
 def verify_regen(exported: ReGenModel, regen_path: str | Path, device: torch.device) -> dict[str, Any]:
     """Compare the document mask, gate probabilities and regenerated tokens with the training-time text ReGen."""
     regen_metadata = load_metadata(regen_path)
-    trainable_group = {
-        ("full_decoder", "copy_gate", "frame_expand"): "full_decoder_heads",
-        ("loras", "copy_gate", "frame_expand"): "loras_heads",
-    }[tuple(regen_metadata["trainable_components"])]
+    components = tuple(regen_metadata["trainable_components"])
+    if components not in {("full_decoder", "copy_gate", "frame_expand"), ("loras", "copy_gate", "frame_expand")}:
+        raise KeyError(components)
     overrides = [
-        "preset=regen/regen_new_better",
-        f"model/trainable={trainable_group}",
+        "preset=regen_new_better",
+        f"model.trainable.components=[{','.join(components)}]",
         f"model.architecture.upsample_factor={int(exported.config.upsample_factor)}",
         f"evaluation.target_ckpt_path={regen_path}",
     ]
     lora = regen_metadata.get("lora_topology")
-    if lora and trainable_group == "loras_heads":
-        # The preset's rank-64 group is swapped for `none`, which carries the
-        # keys; the checkpoint's own rank and alpha are then pinned over them,
-        # which is what restores a rank no group file names. A full-decoder
-        # checkpoint keeps the preset's group, which it never reads.
+    if lora and "loras" in components:
+        # The checkpoint's own rank and alpha, pinned over the preset's rank-64
+        # LoRA. A full-decoder checkpoint never reads `model.lora`.
         overrides += [
-            "model/lora=none",
             f"model.lora.rank={int(lora['rank'])}",
             f"model.lora.alpha={float(lora['alpha'])}",
         ]

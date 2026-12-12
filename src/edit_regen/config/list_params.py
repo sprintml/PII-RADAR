@@ -1,6 +1,6 @@
 """List every overridable config path for a composed run.
 
-    python -m src.edit_regen.config.list_params preset=regen/ctc
+    python -m src.edit_regen.config.list_params preset=regen_new_better
 
 Prints one line per setting: the exact path to type on the command line, its
 type, its resolved value, and whether Hydra will accept a bare
@@ -156,10 +156,8 @@ def group_options(config_dir: Path = CONFIG_DIR) -> dict[str, list[str]]:
     """Return every selectable Hydra group and its options, from the config tree.
 
     A group is the shallowest directory below ``config_dir`` that either holds
-    option files itself or is selected by name in some defaults list. ``preset``
-    holds only nested families and is selected as ``preset=regen/ctc``, so its
-    options are nested paths; ``data/`` and ``model/`` hold only subdirectories
-    and are never selected, so their children are the groups (``data/conditioned``).
+    option files itself or is selected by name in some defaults list, so a
+    nested option is a path within its group (``preset=ablation/causal``).
     """
     files = [
         path
@@ -252,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             "trainer.* (--all to show)"
         )
     if unselected:
-        print("\nNot selected by this run (add with a group selection, e.g. +model/lora=rank64):")
+        print("\nNot selected by this run (add its keys with +path=value):")
         for section in unselected:
             print(f"  {section}")
     return 0

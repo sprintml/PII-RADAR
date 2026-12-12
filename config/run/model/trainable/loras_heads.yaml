@@ -1,7 +1,0 @@
-# @package model.trainable
-
-# Both ReGen heads: the copy gate and the CTC frame expansion. frame_expand
-# starts at stacked identities, so leaving it frozen would give every frame of
-# a token the same logits and cap a replacement at one token per source token.
-name: loras_heads
-components: [loras, copy_gate, frame_expand]

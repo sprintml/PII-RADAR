@@ -77,7 +77,7 @@ def _attach_replacement_validation(trainer, *, data_args, training_args, model, 
     if data_args.eval_tasks is None:
         raise ValueError(
             "The replacement recipe validates on its paired split; set "
-            "data.eval_tasks (data/conditioned=templates_multilingual does)"
+            "data.eval_tasks (data=multilingual does)"
         )
     def held_out(tasks):
         return build_data_bundle(
@@ -156,7 +156,7 @@ def get_profile_conditioned_regen_trainer(
             "lambda_token=0 never reads the frames, so frame_expand would be a "
             "trainable parameter that receives no gradient, which "
             "ddp_find_unused_parameters=false refuses. Select a detection "
-            "trainable group (model/trainable=loras_copy_gate)."
+            "trainable set (model.trainable.components=[loras,copy_gate])."
         )
     gate_supervised = bool(training_args.lambda_copy) or bool(training_args.lambda_edit)
     if not gate_supervised and "copy_gate" in tuple(model.trainable_components):

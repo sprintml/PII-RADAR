@@ -1,0 +1,17 @@
+# @package _global_
+
+# Ablation of `regen_new_better`: 3 CTC frames per source token instead
+# of 10, so a replacement may run at most 3 times the span it replaces.
+# Trained on the mixture built at that factor, which is the factor-10 corpus
+# minus the documents a factor of 3 cannot fit; build it first with
+# `bash_scripts/cispa_ablation_caches.bash`.
+defaults:
+  - /preset/regen_new_better
+  - override /data: upsample3
+  - _self_
+
+experiment_name: ip_regen_lora_frames3
+
+model:
+  architecture:
+    upsample_factor: 3

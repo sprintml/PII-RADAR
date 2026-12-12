@@ -15,8 +15,8 @@
 # whole, and the document cuts the parts it wants out of that.
 #
 # Whole documents, no length cap beyond Qwen3's positions. The cache is built
-# at upsample_factor 10, so it loads only under
-# `model/architecture=text_profile_conditioned_regen_qwen3_upsample10`.
+# at upsample_factor 10, so it loads only under a model built at a factor of
+# at least 10.
 #
 # The build names its own directory from the options that differ from the
 # defaults, so `--output` appears below only where a cache lives somewhere
@@ -51,7 +51,7 @@ template_profile_multilingual_validation:
 # Document ids end `+ip`, so these rows draw other profiles than the same
 # templates' rows in `openpii_privasis_multilingual_v7`, and the split is still
 # read from the upstream id, so no template straddles the two caches' splits.
-# `data/conditioned=templates_multilingual`, the default mixture, trains on the
+# `data=multilingual`, the default mixture, trains on the
 # 30-language cache plus this.
 template_profile_multilingual_ip_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
@@ -71,7 +71,7 @@ template_profile_multilingual_ip_validation:
 # so each cache is the factor-10 one minus the documents whose replacement in
 # some field needs more frames than its factor gives
 # (`skipped.replacement_too_long` in the manifest). They load only at their own
-# factor or above: `preset=regen/ablation/frames3` and `frames5`.
+# factor or above: `preset=ablation/frames3` and `frames5`.
 template_profile_multilingual_upsample3_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset
   cache_path: data/profile_conditioned_templates/openpii_privasis_multilingual_v7_upsample3
@@ -161,7 +161,7 @@ template_profile_multilingual_ip_no_profile_validation:
 # other row is one person's. The prefix is the persons' target profiles in
 # order, one per line, then distractors up to four, closed by the one EOS.
 # Same templates, splits and seed as v7. Loads only under
-# `model.architecture.prefix_profiles: 4`; `data/conditioned=templates_multilingual_persons`
+# `model.architecture.prefix_profiles: 4`; `data=multiperson`
 # trains on both.
 template_profile_multilingual_persons_train:
   _target_: src.edit_regen.data.templates.CachedTextProfileTemplateDataset

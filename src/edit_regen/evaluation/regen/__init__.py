@@ -7,7 +7,7 @@ replacement quality is the gold-span CTC diagnostic the training loop records
 beside its validation (``trainer.replacement_callbacks``); it is a training
 signal, not a benchmark.
 
-    python -m src.edit_regen.evaluate preset=regen/regen_new_better \
+    python -m src.edit_regen.evaluate preset=regen_new_better \
         evaluation.phase=detection evaluation.target_ckpt_path=...
 
 ``phase=detection`` scores the transfer benchmarks, or the tasks named;

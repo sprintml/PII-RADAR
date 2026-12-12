@@ -1,0 +1,17 @@
+# @package _global_
+
+# Ablation of `regen_new_better`: no profile at all. The non-conditioned
+# ReGen reads each document alone -- regen_new_better's rows with their profile
+# prefix cut off -- so detection can lean only on the document and a
+# replacement only on the marginal of the values it was trained on.
+defaults:
+  - /preset/regen_new_better
+  - override /data: no_profile
+  - _self_
+
+experiment_name: ip_regen_lora_unconditioned
+
+model:
+  architecture:
+    name: non_conditioned_regen
+    llm_name: non_conditioned_regen_qwen3

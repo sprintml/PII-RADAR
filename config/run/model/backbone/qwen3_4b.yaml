@@ -1,7 +1,0 @@
-# Qwen3-4B: 36 layers of width 2560 against 0.6B's 28 of 1024, the same
-# 151,936-token vocabulary with tied embeddings. Its tokenizer files are
-# byte-identical to Qwen3-0.6B's at the pinned revisions, so the template and
-# pool caches, which are tokenized by 0.6B, load unchanged.
-name: qwen3_4b
-model_name_or_path: Qwen/Qwen3-4B
-revision: 1cfa9a7208912126459214e8b04321603b3df60c

@@ -245,7 +245,7 @@ def test_regen_new_better_preset_is_the_lora_recipe_with_the_profile_in_the_row(
     trained on the default mixture with its IP top-up."""
     from src.edit_regen.data.registry import TASKS
 
-    config = compose_config(overrides=["preset=regen/regen_new_better"])
+    config = compose_config(overrides=["preset=regen_new_better"])
     assert config.experiment_name == "regen_new_better"
     assert config.model.architecture.name == "text_profile_conditioned_regen"
     assert config.model.architecture.llm_name == "text_profile_conditioned_regen_qwen3"

@@ -1,0 +1,25 @@
+# @package _global_
+
+# Ablation of `regen_new_better`: Qwen3-4B as the backbone instead of
+# Qwen3-0.6B. The same rank-64 q/k/v/o LoRAs (on 36 layers rather than 28),
+# heads, data, objective, schedule and global batch of 128. A row costs about
+# three times the activation memory, so a device takes 2 rows per microbatch
+# rather than 8 -- sized to fit a 40 GB A100 by estimate -- and accumulation
+# makes up the rest. The sampler runs the longest step first, so a microbatch
+# that does not fit fails at step one.
+defaults:
+  - /preset/regen_new_better
+  - _self_
+
+experiment_name: ip_regen_lora_qwen3_4b
+
+model:
+  backbone:
+    # Its tokenizer files are byte-identical to Qwen3-0.6B's at the pinned
+    # revisions, so the caches, tokenized by 0.6B, load unchanged.
+    name: qwen3_4b
+    model_name_or_path: Qwen/Qwen3-4B
+    revision: 1cfa9a7208912126459214e8b04321603b3df60c
+
+trainer:
+  per_device_train_batch_size: 2

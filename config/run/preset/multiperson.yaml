@@ -1,0 +1,21 @@
+# @package _global_
+
+# `regen_new_better` with four target profiles in the prefix instead of one
+# (`data=multiperson`). Profile k is what the document's k-th person is
+# rewritten towards -- the k-th distinct value of a field is person k, and
+# person k > 4 takes profile (k - 1) mod 4 -- and positions no person reaches
+# hold distractors, so the prefix always holds four. The in-loop benchmarks
+# prepend the drawn profile and three distractors.
+#
+#   bash bash_scripts/train.bash preset=multiperson
+
+defaults:
+  - /preset/regen_new_better
+  - override /data: multiperson
+  - _self_
+
+experiment_name: multiperson
+
+model:
+  architecture:
+    prefix_profiles: 4

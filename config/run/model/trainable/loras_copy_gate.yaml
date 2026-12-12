@@ -1,8 +1,0 @@
-# @package model.trainable
-
-# Detection only: the copy gate and the decoder LoRAs. frame_expand stays at
-# its stacked identities and out of the optimizer -- a run without the CTC term
-# never reaches it, and a trainable parameter that receives no gradient is what
-# `ddp_find_unused_parameters: false` refuses.
-name: loras_copy_gate
-components: [loras, copy_gate]

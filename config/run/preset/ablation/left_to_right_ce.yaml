@@ -1,0 +1,17 @@
+# @package _global_
+
+# Ablation of `regen_new_better`: a span's frames read left to right with
+# cross entropy instead of by CTC. Frame j is trained towards target token j
+# and the frame after the last one towards PAD, the stop; later frames are
+# unsupervised, and decoding reads the argmax up to the first PAD. The same ten
+# frames per source token and the same cache: every span the CTC build admits
+# fits this reading too, so both objectives see the same rows.
+defaults:
+  - /preset/regen_new_better
+  - _self_
+
+experiment_name: ip_regen_lora_left_to_right_ce
+
+model:
+  architecture:
+    replacement_objective: left_to_right_ce

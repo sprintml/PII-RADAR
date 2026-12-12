@@ -736,10 +736,10 @@ def test_the_reader_refuses_every_other_generation(tmp_path):
 
 
 def _data_group_overrides(preset_path):
-    """The `/data/conditioned` option each preset's defaults list names, if any."""
+    """The `/data` option each preset's defaults list names, if any."""
     defaults = yaml.safe_load(preset_path.read_text()).get("defaults", [])
     return [entry[key] for entry in defaults if isinstance(entry, dict)
-            for key in entry if key.endswith("/data/conditioned")]
+            for key in entry if key.endswith("/data")]
 
 
 def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
@@ -749,7 +749,7 @@ def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
         assert entry["cache_path"].endswith("openpii_privasis_multilingual_v7_ip_n100000")
         assert "--insert-ip --sample-documents 100000" in entry["precompute_command"]
     group = yaml.safe_load(
-        Path("config/run/data/conditioned/templates_multilingual.yaml").read_text())
+        Path("config/run/data/multilingual.yaml").read_text())
     assert group["tasks"] == ["template_profile_multilingual_train",
                               "template_profile_multilingual_ip_train"]
     assert group["eval_tasks"] == ["template_profile_multilingual_validation"]
@@ -758,9 +758,9 @@ def test_the_ip_top_up_is_its_own_cache_and_part_of_the_default_mixture():
     # The mixture plus the top-up is what regen_new_better trains on; every
     # other preset either inherits it or swaps in a group of its own.
     by_preset = {path.stem: _data_group_overrides(path)
-                 for path in Path("config/run/preset/regen").glob("*.yaml")}
-    assert by_preset["regen_new_better"] == ["templates_multilingual"]
-    assert by_preset["multiperson"] == ["templates_multilingual_persons"]
+                 for path in Path("config/run/preset").glob("*.yaml")}
+    assert by_preset["regen_new_better"] == ["multilingual"]
+    assert by_preset["multiperson"] == ["multiperson"]
 
 
 def test_the_cli_derives_the_output_name_and_records_its_arguments(monkeypatch):

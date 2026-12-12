@@ -67,17 +67,14 @@ def _pinned_paths(overrides: Sequence[str]) -> list[str]:
     The run's config is authoritative for everything the caller did not name,
     but naming one is a deliberate act -- evaluating on a host without
     FlashAttention, or probing the checkpoint under a different topology -- so
-    an explicit override survives the restore. A group selection
-    (``model/lora=rank8``) pins its whole section; a leaf
-    (``model.lora.rank=8``) pins only that leaf.
+    an explicit override survives the restore: a leaf such as
+    ``model.lora.rank=8`` pins that leaf.
     """
     pinned = []
     for item in overrides:
         key = str(item).split("=", 1)[0].strip().lstrip("+~")
         if key.startswith("model.") or key == MIXTURE_PATH:
             pinned.append(key)
-        elif key.startswith("model/"):
-            pinned.append("model." + key.split("/")[1])
     return pinned
 
 
