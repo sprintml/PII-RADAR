@@ -26,7 +26,7 @@ multimodal_memorization's ``out/onion/informia``):
 
     INFORMIA_ROOT/<method>/<config>_ref_<i>/<dataset>.csv
 
-    python -m src.edit_regen.leakage.attacks.informia \\
+    python -m src.leakage.attacks.informia \\
         --method long_stories_short --model_name olmo_long_stories_presidio_ref \\
         --dataset_names long_stories_presidio_members,long_stories_presidio_non_members \\
         --ckpt_paths outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_{0,1,2,3}/non_lora_trainables.bin \\
@@ -51,7 +51,7 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader, Subset
 from tqdm.auto import tqdm
 
-from src.edit_regen.leakage.attacks.pii_tokens import (
+from src.leakage.attacks.pii_tokens import (
     SEARCHED_PII_TYPES,
     document_has_real_pii,
     filter_user_pii_types,
@@ -60,11 +60,11 @@ from src.edit_regen.leakage.attacks.pii_tokens import (
     sample_text,
     split_credit_card,
 )
-from src.edit_regen.leakage.data.factory import get_dataset_and_collator
-from src.edit_regen.leakage.paths import INFORMIA_ROOT
-from src.edit_regen.leakage.reference_split import reference_indices
-from src.edit_regen.leakage.training.models import load_model_and_tokenizer
-from src.edit_regen.leakage.training.text_config import args_from_config
+from src.leakage.data.factory import get_dataset_and_collator
+from src.leakage.paths import INFORMIA_ROOT
+from src.leakage.reference_split import reference_indices
+from src.leakage.training.models import load_model_and_tokenizer
+from src.leakage.training.text_config import args_from_config
 from src.edit_regen.runtime.environment import model_device, set_seed
 
 # Sequence length cap for scoring, independent of the training config's.

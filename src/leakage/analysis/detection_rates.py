@@ -17,7 +17,7 @@ The output is the layout of ``config/visualization/mia_detection.yaml`` (version
 that file are the scrub evaluation's measurements; this count reproduces them to
 within a fraction of a point, and is the reading for a run that has no measurement.
 
-    python -m src.edit_regen.leakage.analysis.detection_rates --method long_stories_short
+    python -m src.leakage.analysis.detection_rates --method long_stories_short
 """
 
 from __future__ import annotations

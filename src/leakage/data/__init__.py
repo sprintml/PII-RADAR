@@ -5,7 +5,7 @@ Modules:
     splits         split-building primitives (seed-123 split, PII floor, value masking,
                    random-selection counterparts); standard library only
     build_splits   CLI rebuilding SPLITS_ROOT/<treatment>/text_pretrain_{members,non_members}.json
-                   (``python -m src.edit_regen.leakage.data.build_splits --help``)
+                   (``python -m src.leakage.data.build_splits --help``)
     base           ``TaskDataset``, the record selection and duplication every dataset shares
     text_document  ``TextDocumentDataset``, ``TextDocumentReferenceDataset`` (reference_idx IN/OUT)
     registry       ``instantiate_dataset`` / ``load_dataset_registry``: config/leakage/datasets/*.yaml

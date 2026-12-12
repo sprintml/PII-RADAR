@@ -1,7 +1,7 @@
 """Stack every reference model's per-PII signal into one pickle per dataset.
 
 Scans ``<base-dir>/<method>/<model>_ref_<i>/<dataset>.csv`` (the layout of
-``src.edit_regen.leakage.attacks.informia``) and writes
+``src.leakage.attacks.informia``) and writes
 ``<output-root>/<method>/reference_pii_losses/<model>/<dataset>.pkl``. Each pickle
 is a DataFrame indexed by ``(user_id, pii_type)`` with three object columns:
 
@@ -18,8 +18,8 @@ the dataset's ``<stem>_ref`` config lists the member and non-member metadata, it
 sorted user IDs are shuffled with ``RandomState(42 + ref_idx // 2)``, and even
 references take the first half, odd ones the second.
 
-    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods long_stories_short --dry-run
-    python -m src.edit_regen.leakage.analysis.prepare_reference_losses --methods long_stories_short --parallel 4 --force
+    python -m src.leakage.analysis.prepare_reference_losses --methods long_stories_short --dry-run
+    python -m src.leakage.analysis.prepare_reference_losses --methods long_stories_short --parallel 4 --force
 """
 
 from __future__ import annotations

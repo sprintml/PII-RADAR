@@ -6,7 +6,7 @@ continues it greedily for ``--max_new_tokens`` tokens. Prompting a scrubbed
 model with its own (scrubbed) training documents makes every prompted PII one
 the scrubber missed; the control is prompted with the original documents.
 Whether a continuation reproduces its PII (the normalized verbatim match) is
-judged downstream (``src.edit_regen.leakage.analysis.extraction_records``).
+judged downstream (``src.leakage.analysis.extraction_records``).
 
 Prompt documents:
     --dataset long_stories_<treatment> [--reference_idx i]
@@ -35,7 +35,7 @@ pii_in_prefix_source, prefix_anchor``; every prompt is cut at a verbatim
 occurrence of its PII, so ``pii_in_prefix_source`` is always true and
 ``prefix_anchor`` always ``find``.
 
-    python -m src.edit_regen.leakage.attacks.extraction \\
+    python -m src.leakage.attacks.extraction \\
         --method long_stories_short --model_name olmo_long_stories_presidio_ref \\
         --target_ckpt_path outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_0_ep20/non_lora_trainables.bin \\
         --dataset long_stories_presidio --users_source <profiles.json>
@@ -56,12 +56,12 @@ import torch
 from tqdm import tqdm
 from transformers import LogitsProcessor, LogitsProcessorList
 
-from src.edit_regen.leakage.attacks.pii_tokens import lookup_pii_value, render_pii_value
-from src.edit_regen.leakage.data.splits import HALVES, SPLIT_FILES
-from src.edit_regen.leakage.paths import EXTRACTION_ROOT, SPLITS_ROOT
-from src.edit_regen.leakage.reference_split import reference_half
-from src.edit_regen.leakage.training.models import load_model_and_tokenizer
-from src.edit_regen.leakage.training.text_config import args_from_config
+from src.leakage.attacks.pii_tokens import lookup_pii_value, render_pii_value
+from src.leakage.data.splits import HALVES, SPLIT_FILES
+from src.leakage.paths import EXTRACTION_ROOT, SPLITS_ROOT
+from src.leakage.reference_split import reference_half
+from src.leakage.training.models import load_model_and_tokenizer
+from src.leakage.training.text_config import args_from_config
 from src.edit_regen.runtime.environment import model_device, set_seed
 
 _SPECIAL_RE = re.compile(r"<\|endoftext\|>|<\|pad\|>|<\|system\|>|<\|user\|>|<\|assistant\|>")

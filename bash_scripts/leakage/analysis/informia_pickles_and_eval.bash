@@ -44,18 +44,18 @@ fi
 export PYTHONUNBUFFERED=1
 WORKERS=${SLURM_CPUS_PER_TASK:-8}
 
-"$PYTHON" -m src.edit_regen.leakage.analysis.prepare_reference_losses \
+"$PYTHON" -m src.leakage.analysis.prepare_reference_losses \
     --methods "$METHOD" \
     --target-column pii_losses \
     --parallel "$(( WORKERS < 4 ? WORKERS : 4 ))" \
     --force
 
-"$PYTHON" -m src.edit_regen.leakage.analysis.evaluate_mia \
+"$PYTHON" -m src.leakage.analysis.evaluate_mia \
     --method "$METHOD" \
     --score informia \
     --parallel "$WORKERS" \
     "$@"
 
-"$PYTHON" -m src.edit_regen.leakage.analysis.detection_rates --method "$METHOD"
+"$PYTHON" -m src.leakage.analysis.detection_rates --method "$METHOD"
 
 echo "done $(date '+%F %T')"

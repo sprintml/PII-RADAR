@@ -6,7 +6,7 @@ trains the model of one ``reference_idx`` on one treatment's Long Stories
 ``epoch_<k>/non_lora_trainables.bin`` when asked). Launch it through
 ``bash_scripts/leakage/training/train.bash``, or directly::
 
-    torchrun --standalone --nproc_per_node 1 -m src.edit_regen.leakage.training.finetune \
+    torchrun --standalone --nproc_per_node 1 -m src.leakage.training.finetune \
         --method long_stories_short --config olmo_long_stories_presidio_ref \
         --reference_idx 0 --output_dir outputs/leakage/models/long_stories_short/olmo_long_stories_presidio_ref_0 \
         [--deepspeed config/leakage/deepspeed_stage2_constant.json] [--num_train_epochs 20 ...]

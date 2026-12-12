@@ -11,11 +11,11 @@ Inputs: the unscrubbed stories and the scrubber outputs under SCRUBBED_ROOT, and
 the story profiles (masked twins and random counterparts only). A derived
 treatment reads its base's split, so build bases first (the default order does).
 
-    python -m src.edit_regen.leakage.data.build_splits                          # every paper treatment
-    python -m src.edit_regen.leakage.data.build_splits --group appx_c8          # Tab. 14 ablations
-    python -m src.edit_regen.leakage.data.build_splits --treatments scenario0 presidio random_presidio
-    python -m src.edit_regen.leakage.data.build_splits --compare-root /storage1/antoni/multimodal_memorization/nemotron
-    python -m src.edit_regen.leakage.data.build_splits --list
+    python -m src.leakage.data.build_splits                          # every paper treatment
+    python -m src.leakage.data.build_splits --group appx_c8          # Tab. 14 ablations
+    python -m src.leakage.data.build_splits --treatments scenario0 presidio random_presidio
+    python -m src.leakage.data.build_splits --compare-root /storage1/antoni/multimodal_memorization/nemotron
+    python -m src.leakage.data.build_splits --list
 
 ``--compare-root`` builds in memory and compares every record with an existing
 copy of the splits (the source repo's ``nemotron/``) instead of writing.

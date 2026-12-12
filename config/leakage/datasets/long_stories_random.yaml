@@ -3,136 +3,136 @@
 
 # random selection matching presidio
 long_stories_random_presidio_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_presidio/text_pretrain_members.json
 
 long_stories_random_presidio_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_presidio/text_pretrain_non_members.json
 
 long_stories_random_presidio_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_presidio/text_pretrain_members.json
     - outputs/leakage/splits/random_presidio/text_pretrain_non_members.json
 
 # random selection matching piiranha
 long_stories_random_piiranha_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_piiranha/text_pretrain_members.json
 
 long_stories_random_piiranha_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_piiranha/text_pretrain_non_members.json
 
 long_stories_random_piiranha_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_piiranha/text_pretrain_members.json
     - outputs/leakage/splits/random_piiranha/text_pretrain_non_members.json
 
 # random selection matching privacy_filter
 long_stories_random_privacy_filter_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privacy_filter/text_pretrain_members.json
 
 long_stories_random_privacy_filter_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privacy_filter/text_pretrain_non_members.json
 
 long_stories_random_privacy_filter_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_privacy_filter/text_pretrain_members.json
     - outputs/leakage/splits/random_privacy_filter/text_pretrain_non_members.json
 
 # random selection matching openpipe
 long_stories_random_openpipe_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe/text_pretrain_members.json
 
 long_stories_random_openpipe_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe/text_pretrain_non_members.json
 
 long_stories_random_openpipe_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe/text_pretrain_members.json
     - outputs/leakage/splits/random_openpipe/text_pretrain_non_members.json
 
 # random selection matching openpipe_regen
 long_stories_random_openpipe_regen_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
 
 long_stories_random_openpipe_regen_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
 
 long_stories_random_openpipe_regen_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_openpipe_regen/text_pretrain_members.json
     - outputs/leakage/splits/random_openpipe_regen/text_pretrain_non_members.json
 
 # random selection matching privasis_cleaner
 long_stories_random_privasis_cleaner_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_members.json
 
 long_stories_random_privasis_cleaner_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_non_members.json
 
 long_stories_random_privasis_cleaner_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_members.json
     - outputs/leakage/splits/random_privasis_cleaner/text_pretrain_non_members.json
 
 # random selection matching privasis_cleaner_4b
 long_stories_random_privasis_cleaner_4b_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_members.json
 
 long_stories_random_privasis_cleaner_4b_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_non_members.json
 
 long_stories_random_privasis_cleaner_4b_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_members.json
     - outputs/leakage/splits/random_privasis_cleaner_4b/text_pretrain_non_members.json
 
 # random selection matching anonymizer_4b
 long_stories_random_anonymizer_4b_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_members.json
 
 long_stories_random_anonymizer_4b_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_non_members.json
 
 long_stories_random_anonymizer_4b_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_members.json
     - outputs/leakage/splits/random_anonymizer_4b/text_pretrain_non_members.json

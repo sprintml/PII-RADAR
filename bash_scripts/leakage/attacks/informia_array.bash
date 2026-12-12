@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Body of one InfoRMIA Slurm array task: the 4 (NUM_REFS) models of one
 # treatment are loaded on one GPU and each is attacked as the target against
-# the models outside its pair (src/edit_regen/leakage/attacks/informia.py), on
+# the models outside its pair (src/leakage/attacks/informia.py), on
 # the treatment's _members and _non_members datasets, writing
 #   outputs/leakage/informia/<method>/<config>_ref_<i>/<stem>_{members,non_members}.csv
 #
@@ -72,7 +72,7 @@ COMMON=(
 
 if [[ -n $MERGE_SHARDS ]]; then
     echo "[task $IDX] merging $MERGE_SHARDS shards: method=$METHOD model=${CONFIG}_ref"
-    "$PYTHON_BIN" -m src.edit_regen.leakage.attacks.informia "${COMMON[@]}" \
+    "$PYTHON_BIN" -m src.leakage.attacks.informia "${COMMON[@]}" \
         --users_source "$USERS_SOURCE" --merge_num_shards "$MERGE_SHARDS"
     echo "[task $IDX] done"
     exit 0
@@ -88,7 +88,7 @@ echo "[task $IDX] method=$METHOD model=${CONFIG}_ref dataset=$STEM shard=$SHARD/
     "node=$(hostname) ($(date '+%F %T'))"
 printf '[task %s] ckpt=%s\n' "$IDX" "${CKPTS[@]}"
 
-"$PYTHON_BIN" -m src.edit_regen.leakage.attacks.informia "${COMMON[@]}" \
+"$PYTHON_BIN" -m src.leakage.attacks.informia "${COMMON[@]}" \
     --batch_size "$BATCH_SIZE" \
     --users_source "$USERS_SOURCE" \
     --shard_idx "$SHARD" \

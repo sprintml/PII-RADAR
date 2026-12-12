@@ -49,7 +49,7 @@ iclr-eval = [
     "scikit-learn>=1.7.2",
     "tldextract>=5.3",
 ]
-# Sec. 3 missed-PII leakage pipeline (src/edit_regen/leakage): DeepSpeed ZeRO-2 training, pandas analysis.
+# Sec. 3 missed-PII leakage pipeline (src/leakage): DeepSpeed ZeRO-2 training, pandas analysis.
 leakage = [
     "deepspeed>=0.20.2,<0.21",
     # Declared by the CUDA-built deepspeed wheel but missing from its sdist metadata, which uv locks from.

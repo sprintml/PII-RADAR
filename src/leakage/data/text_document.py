@@ -11,7 +11,7 @@ Three dataset tasks are registered per treatment (``config/leakage/datasets``):
 ``<strategy>_ref``
     :class:`TextDocumentReferenceDataset` over both halves (all 22,646 stories):
     the training set of target/reference model ``reference_idx``, the users
-    :func:`~src.edit_regen.leakage.reference_split.reference_half` assigns it.
+    :func:`~src.leakage.reference_split.reference_half` assigns it.
     Models ``2k`` and ``2k + 1`` are trained on complementary halves (Tab. 15's
     training seeds 0-3), so every story is IN for one model of each pair and OUT
     for the other.

@@ -3,7 +3,7 @@
 #
 # Checkpoints come from bash_scripts/leakage/training/common.bash
 # (leakage_output_dir, LEAKAGE_CHECKPOINT_FILENAME, and the roots); results go to
-# the roots of src/edit_regen/leakage/paths.py:
+# the roots of src/leakage/paths.py:
 #   InfoRMIA:    outputs/leakage/informia/<method>/<config>_ref_<i>/<dataset>.csv
 #   extraction:  outputs/leakage/extraction/<method>/<run>/<dataset>_extract_t<N>[_ep<k>][_nobracket].json
 #

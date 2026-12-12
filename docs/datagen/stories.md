@@ -1,6 +1,6 @@
 # Filled stories: contact profiles, story corpora and their control variants
 
-The leakage (`src/edit_regen/leakage/`, "Long Stories (Short)") and extraction (`src/edit_regen/iclr_eval/extraction/`)
+The leakage (`src/leakage/`, "Long Stories (Short)") and extraction (`src/edit_regen/iclr_eval/extraction/`)
 evaluations train and attack models on **filled stories**: LLM-written story templates with five PII placeholders
 (`[NAME] [EMAIL] [PHONE] [IP] [CREDIT_CARD]`, plus pronoun placeholders) filled from one contact profile each. The code
 that builds them was migrated from bartekmarek's `pii_masker` (branch `refactor-common`, commit 0cecc09; the four

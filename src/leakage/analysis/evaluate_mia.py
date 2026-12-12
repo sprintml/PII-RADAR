@@ -23,7 +23,7 @@ TPR@5%FPR, bootstrap_idx`` (percentages; ``score`` is ``--metric``).
 Both CSVs are updated incrementally: a ``(model, dataset)`` pair already present is
 kept and only new ones are appended. ``--force`` recomputes everything.
 
-    python -m src.edit_regen.leakage.analysis.evaluate_mia --method long_stories_short --score informia --parallel 8
+    python -m src.leakage.analysis.evaluate_mia --method long_stories_short --score informia --parallel 8
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ Replaces the source's ``src.moka.dataset.datasets`` (a dict filled from
 ``{_target_: <dotted class path>, **kwargs}``; per treatment ``<t>`` the tasks are
 ``long_stories_<t>_members``, ``long_stories_<t>_non_members`` and ``long_stories_<t>_ref``.
 
-    from src.edit_regen.leakage.data.registry import instantiate_dataset
+    from src.leakage.data.registry import instantiate_dataset
     dataset = instantiate_dataset("long_stories_scenario0_ref", args=data_args, tokenizer=tok)
 """
 
@@ -22,7 +22,7 @@ import yaml
 
 from ..paths import DATASET_CONFIG_DIR, REPO_ROOT
 
-_TARGET_PREFIX = "src.edit_regen.leakage."
+_TARGET_PREFIX = "src.leakage."
 
 
 def _iter_yaml_files(config_dir: Path | str) -> Iterator[tuple[Path, Any]]:
@@ -79,7 +79,7 @@ def dataset_registry() -> dict[str, dict[str, Any]]:
 
 
 def resolve_target(target: str):
-    """The class a task's ``_target_`` names; only ``src.edit_regen.leakage.*`` targets are accepted."""
+    """The class a task's ``_target_`` names; only ``src.leakage.*`` targets are accepted."""
     if not isinstance(target, str) or not target.startswith(_TARGET_PREFIX):
         raise ValueError(f"Dataset _target_ must start with {_TARGET_PREFIX!r}; got {target!r}")
     module_name, _, attribute = target.rpartition(".")

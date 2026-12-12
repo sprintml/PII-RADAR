@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by every leakage driver (directly, through ../attacks/common.bash, or
 # by ../data/fetch_inputs.bash), after cd-ing to the repository root: the one
-# place the drivers' roots are set. They mirror src/edit_regen/leakage/paths.py:
+# place the drivers' roots are set. They mirror src/leakage/paths.py:
 #
 #   LEAKAGE_INPUT_ROOT   data/leakage      inputs fetched from elsewhere (INPUT_ROOT)
 #   LEAKAGE_OUTPUT_ROOT  outputs/leakage   everything the pipeline writes (OUTPUT_ROOT):

@@ -14,7 +14,7 @@
 # The inputs stay under data/leakage/: they are copied in, not produced by the
 # pipeline, whose outputs (the splits among them) all go to outputs/leakage/.
 # The sources spell the corpus nemotron (nemotron_english.*); the copies are renamed to
-# long_stories_english.*, the names src/edit_regen/leakage/data/treatments.py reads.
+# long_stories_english.*, the names src/leakage/data/treatments.py reads.
 # Existing files are kept (cp -n). Override the sources with the variables below.
 
 set -euo pipefail
@@ -63,7 +63,7 @@ if [[ -n ${SPLITS:-} ]]; then
     # Only the registered treatments (build_splits --list), not the source's exploratory ones.
     PYTHON=${PYTHON:-python}
     [[ -x .venv/bin/python ]] && PYTHON=.venv/bin/python
-    for name in $("$PYTHON" -m src.edit_regen.leakage.data.build_splits --list | awk '{print $1}'); do
+    for name in $("$PYTHON" -m src.leakage.data.build_splits --list | awk '{print $1}'); do
         dir=$SOURCE_REPO/nemotron/$name
         [[ -d $dir ]] || { echo "no source split for $name" >&2; continue; }
         mkdir -p "$LEAKAGE_SPLITS_ROOT/$name"

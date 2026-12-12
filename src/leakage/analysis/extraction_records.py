@@ -1,7 +1,7 @@
 """Score greedy-extraction generations: one parquet of match flags per attacked model.
 
 Reads ``<root>/<model_dir>/*_extract*.json`` (the JSON arrays of
-``src.edit_regen.leakage.attacks.extraction``; the ``.ckpt.jsonl`` twins are not
+``src.leakage.attacks.extraction``; the ``.ckpt.jsonl`` twins are not
 read) and writes ``<output-dir>/<model_dir>.parquet``, every checkpoint epoch of the
 model in one file. ``src.edit_regen.visualization.extraction`` reads these files.
 
@@ -24,7 +24,7 @@ prompt_cut, split, prompt_source, user_id, pii_type, pii, generation, prefix_len
 pii_in_prefix_source, prefix_anchor, exact_match, normalized_extraction,
 emits_placeholder, emits_mask_fragment, pii_in_training.
 
-    python -m src.edit_regen.leakage.analysis.extraction_records --method long_stories --prompt-cut tokalign
+    python -m src.leakage.analysis.extraction_records --method long_stories --prompt-cut tokalign
 """
 
 from __future__ import annotations

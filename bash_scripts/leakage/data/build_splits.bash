@@ -35,4 +35,4 @@ ARGS=("$@")
 [[ ${#ARGS[@]} -eq 0 ]] && ARGS=(--group all)
 [[ -n ${COMPARE:-} ]] && ARGS+=(--compare-root "$COMPARE")
 
-"$PYTHON" -m src.edit_regen.leakage.data.build_splits "${ARGS[@]}"
+"$PYTHON" -m src.leakage.data.build_splits "${ARGS[@]}"

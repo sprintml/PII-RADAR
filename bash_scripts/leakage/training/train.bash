@@ -11,7 +11,7 @@
 #       long_stories_short olmo_long_stories_presidio 0
 #
 # <config> is given without the trailing "_ref" (as the source's train_ref.bash).
-# Extra arguments go to src.edit_regen.leakage.training.finetune after the
+# Extra arguments go to src.leakage.training.finetune after the
 # defaults, so they override them. Environment:
 #   EPOCHS             epochs; 1 for InfoRMIA (default), 20 for 1B greedy extraction
 #   SAVE_EPOCHS        comma-separated epochs that also write epoch_<k>/ checkpoints
@@ -130,7 +130,7 @@ fi
 
 exec "$TORCHRUN_BIN" "${RENDEZVOUS[@]}" \
     --nproc_per_node "$NPROC_PER_NODE" \
-    --module src.edit_regen.leakage.training.finetune \
+    --module src.leakage.training.finetune \
     --method "$METHOD" \
     --config "${CONFIG}_ref" \
     --reference_idx "$REFERENCE_IDX" \

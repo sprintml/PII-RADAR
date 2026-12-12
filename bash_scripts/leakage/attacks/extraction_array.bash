@@ -2,7 +2,7 @@
 # Body of one greedy-extraction Slurm array task: one checkpoint of a
 # multi-epoch model, prompted with the PII prefixes of its own training stories
 # (its reference half of the treatment's splits), greedy, 32 new tokens,
-# "redact" and "[" banned (src/edit_regen/leakage/attacks/extraction.py):
+# "redact" and "[" banned (src/leakage/attacks/extraction.py):
 #   outputs/leakage/extraction/<method>/<config>_ref_<i>_ep<N>/<stem>_extract_t32_ep<k>_nobracket.json
 #
 #   bash bash_scripts/leakage/attacks/extraction_array.bash <task manifest>
@@ -45,7 +45,7 @@ echo "[task $IDX] method=$METHOD model=${CONFIG}_ref ref=$REF epoch=$EPOCH/$EPOC
 
 # The output path (EXTRACTION_ROOT/<method>/<run>/...) and the reference half
 # both follow from the checkpoint path; an existing output is skipped.
-"$PYTHON_BIN" -m src.edit_regen.leakage.attacks.extraction \
+"$PYTHON_BIN" -m src.leakage.attacks.extraction \
     --method "$METHOD" \
     --model_name "${CONFIG}_ref" \
     --target_ckpt_path "$CKPT" \

@@ -31,7 +31,7 @@ from typing import Any, Optional
 import transformers
 import yaml
 
-from src.edit_regen.leakage.paths import MODEL_CONFIG_DIR, REPO_ROOT
+from src.leakage.paths import MODEL_CONFIG_DIR, REPO_ROOT
 
 SECTIONS = ("model_args", "data_args", "training_args")
 

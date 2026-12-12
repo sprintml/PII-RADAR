@@ -24,7 +24,7 @@ control (``scenario0``) is prompted for the same values. Writes, under
     the share of survivors the treatment hands back and the share the control hands
     back of the same values, both averaged over the types before dividing.
 
-    python -m src.edit_regen.leakage.analysis.extraction_gain --method long_stories
+    python -m src.leakage.analysis.extraction_gain --method long_stories
 """
 
 from __future__ import annotations

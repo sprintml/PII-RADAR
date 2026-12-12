@@ -14,8 +14,8 @@ Ported from multimodal_memorization, where the same artifacts lived under
 import os
 from pathlib import Path
 
-# src/edit_regen/leakage/paths.py -> repository root.
-REPO_ROOT = Path(__file__).resolve().parents[3]
+# src/leakage/paths.py -> repository root.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Model configs and dataset registry (YAML).
 CONFIG_ROOT = Path("config/leakage")

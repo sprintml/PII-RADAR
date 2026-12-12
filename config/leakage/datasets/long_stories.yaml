@@ -1,243 +1,243 @@
 # Long Stories (Short) treatments of paper Sec. 3, Tab. 1 and Sec. 5.4 (source: config/datasets/nemotron.yaml).
-# Per treatment <t> (src/edit_regen/leakage/data/treatments.py):
+# Per treatment <t> (src/leakage/data/treatments.py):
 #   long_stories_<t>_members / _non_members  one half of the seed-123 story-ID split (InfoRMIA / extraction)
 #   long_stories_<t>_ref                     both halves; model reference_idx trains on its bit of the pairwise split
-# Splits are built by: python -m src.edit_regen.leakage.data.build_splits
+# Splits are built by: python -m src.leakage.data.build_splits
 
 # control (no scrubbing), every figure
 long_stories_scenario0_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/scenario0/text_pretrain_members.json
 
 long_stories_scenario0_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/scenario0/text_pretrain_non_members.json
 
 long_stories_scenario0_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/scenario0/text_pretrain_members.json
     - outputs/leakage/splits/scenario0/text_pretrain_non_members.json
 
 # Presidio (score threshold 0.7)
 long_stories_presidio_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/presidio/text_pretrain_members.json
 
 long_stories_presidio_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/presidio/text_pretrain_non_members.json
 
 long_stories_presidio_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/presidio/text_pretrain_members.json
     - outputs/leakage/splits/presidio/text_pretrain_non_members.json
 
 # Piiranha
 long_stories_piiranha_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/piiranha/text_pretrain_members.json
 
 long_stories_piiranha_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/piiranha/text_pretrain_non_members.json
 
 long_stories_piiranha_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/piiranha/text_pretrain_members.json
     - outputs/leakage/splits/piiranha/text_pretrain_non_members.json
 
 # OPF
 long_stories_privacy_filter_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privacy_filter/text_pretrain_members.json
 
 long_stories_privacy_filter_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privacy_filter/text_pretrain_non_members.json
 
 long_stories_privacy_filter_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/privacy_filter/text_pretrain_members.json
     - outputs/leakage/splits/privacy_filter/text_pretrain_non_members.json
 
 # OpenPipe (Mask in Tab. 1 / Fig. 6)
 long_stories_openpipe_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe/text_pretrain_members.json
 
 long_stories_openpipe_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe/text_pretrain_non_members.json
 
 long_stories_openpipe_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe/text_pretrain_members.json
     - outputs/leakage/splits/openpipe/text_pretrain_non_members.json
 
 # OpenPipe (Rewrite in Tab. 1 / Fig. 6)
 long_stories_openpipe_regen_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe_regen/text_pretrain_members.json
 
 long_stories_openpipe_regen_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe_regen/text_pretrain_non_members.json
 
 long_stories_openpipe_regen_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/openpipe_regen/text_pretrain_members.json
     - outputs/leakage/splits/openpipe_regen/text_pretrain_non_members.json
 
 # Privasis Cl. 0.6B (Rewrite)
 long_stories_privasis_cleaner_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner/text_pretrain_members.json
 
 long_stories_privasis_cleaner_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner/text_pretrain_non_members.json
 
 long_stories_privasis_cleaner_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner/text_pretrain_members.json
     - outputs/leakage/splits/privasis_cleaner/text_pretrain_non_members.json
 
 # Privasis Cl. 4B (Rewrite)
 long_stories_privasis_cleaner_4b_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b/text_pretrain_members.json
 
 long_stories_privasis_cleaner_4b_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b/text_pretrain_non_members.json
 
 long_stories_privasis_cleaner_4b_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b/text_pretrain_members.json
     - outputs/leakage/splits/privasis_cleaner_4b/text_pretrain_non_members.json
 
 # Anonymizer 4B (Rewrite)
 long_stories_anonymizer_4b_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b/text_pretrain_members.json
 
 long_stories_anonymizer_4b_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b/text_pretrain_non_members.json
 
 long_stories_anonymizer_4b_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b/text_pretrain_members.json
     - outputs/leakage/splits/anonymizer_4b/text_pretrain_non_members.json
 
 # Privasis Cl. 0.6B (Mask)
 long_stories_privasis_cleaner_masked_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_masked/text_pretrain_members.json
 
 long_stories_privasis_cleaner_masked_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_masked/text_pretrain_non_members.json
 
 long_stories_privasis_cleaner_masked_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_masked/text_pretrain_members.json
     - outputs/leakage/splits/privasis_cleaner_masked/text_pretrain_non_members.json
 
 # Privasis Cl. 4B (Mask)
 long_stories_privasis_cleaner_4b_masked_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b_masked/text_pretrain_members.json
 
 long_stories_privasis_cleaner_4b_masked_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b_masked/text_pretrain_non_members.json
 
 long_stories_privasis_cleaner_4b_masked_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/privasis_cleaner_4b_masked/text_pretrain_members.json
     - outputs/leakage/splits/privasis_cleaner_4b_masked/text_pretrain_non_members.json
 
 # Anonymizer 4B (Mask)
 long_stories_anonymizer_4b_masked_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b_masked/text_pretrain_members.json
 
 long_stories_anonymizer_4b_masked_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b_masked/text_pretrain_non_members.json
 
 long_stories_anonymizer_4b_masked_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/anonymizer_4b_masked/text_pretrain_members.json
     - outputs/leakage/splits/anonymizer_4b_masked/text_pretrain_non_members.json
 
 # PII-RADAR
 long_stories_regen_new_better_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better/text_pretrain_members.json
 
 long_stories_regen_new_better_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better/text_pretrain_non_members.json
 
 long_stories_regen_new_better_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better/text_pretrain_members.json
     - outputs/leakage/splits/regen_new_better/text_pretrain_non_members.json
 
 # PII-RADAR Mask
 long_stories_regen_new_better_masked_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better_masked/text_pretrain_members.json
 
 long_stories_regen_new_better_masked_non_members:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentDataset
+  _target_: src.leakage.data.text_document.TextDocumentDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better_masked/text_pretrain_non_members.json
 
 long_stories_regen_new_better_masked_ref:
-  _target_: src.edit_regen.leakage.data.text_document.TextDocumentReferenceDataset
+  _target_: src.leakage.data.text_document.TextDocumentReferenceDataset
   metadata_paths:
     - outputs/leakage/splits/regen_new_better_masked/text_pretrain_members.json
     - outputs/leakage/splits/regen_new_better_masked/text_pretrain_non_members.json

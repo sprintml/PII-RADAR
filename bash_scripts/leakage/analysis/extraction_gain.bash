@@ -40,7 +40,7 @@ if [[ -z ${PYTHON:-} ]]; then
 fi
 export PYTHONUNBUFFERED=1
 
-"$PYTHON" -m src.edit_regen.leakage.analysis.extraction_records --method "$METHOD" --force "$@"
-"$PYTHON" -m src.edit_regen.leakage.analysis.extraction_gain --method "$METHOD"
+"$PYTHON" -m src.leakage.analysis.extraction_records --method "$METHOD" --force "$@"
+"$PYTHON" -m src.leakage.analysis.extraction_gain --method "$METHOD"
 
 echo "done $(date '+%F %T')"
