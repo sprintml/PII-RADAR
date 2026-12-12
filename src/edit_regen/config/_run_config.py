@@ -135,7 +135,7 @@ def with_run_model_config(
     then replaces every ``model.*`` section, except the paths ``overrides``
     names (defaulting to this process's Hydra command line). ``data.mixture``
     comes along: what the run was trained to rewrite is what its benchmarks
-    score as edits, so a benchmaxx checkpoint is never scored under v7's
+    score as edits, so a checkpoint is never scored under another mixture's
     taxonomy. A run that predates mixtures trained on v7's. A checkpoint with
     no resolved config next to it -- an exported or hand-copied one -- is left
     to the composed preset, with a warning, since there is nothing to read.

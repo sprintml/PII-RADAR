@@ -226,25 +226,6 @@ RELEASES: dict[str, Release] = {
         _ablation("loss_copy0p1_edit0p5", "copy and edit loss weights 0.1 and 0.5, not 0.1 and 2 (token 1)"),
         _ablation("loss_copy0p1_edit5", "copy and edit loss weights 0.1 and 5, not 0.1 and 2 (token 1)"),
         _ablation("loss_copy0p1_edit10", "copy and edit loss weights 0.1 and 10, not 0.1 and 2 (token 1)"),
-        # final_regen's recipe on the benchmaxx mixture; its profiles carry six
-        # more fields, which the export reads from the run's own mixture.
-        Release(
-            revision="benchmaxx",
-            run="benchmaxx",
-            description="final_regen's recipe on the benchmaxx mixture: v2 templates and profiles, with username, "
-            "url, employer, occupation, generic_id and iban (ACCOUNT_NUMBER and IBAN) as edits; trained on "
-            "CISPA's caches to the end of its schedule, 20104 steps",
-            preset="regen/benchmaxx",
-            checkpoints="model.pth",
-        ),
-        Release(
-            revision="benchmaxx_stop7810",
-            run="benchmaxx_stop7810",
-            description="the benchmaxx run stopped at step 7810 of 20104 with the LR schedule kept, the abl_* rows' "
-            "budget: final_regen's recipe on the v2 templates and profiles with six more edited fields",
-            preset="regen/benchmaxx",
-            checkpoints="model.pth",
-        ),
         # Four profiles in every prefix; the export records it as prefix_profiles.
         Release(
             revision="multiperson",

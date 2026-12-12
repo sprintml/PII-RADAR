@@ -225,55 +225,6 @@ done
 bash bash_scripts/train.bash preset=regen/ablation/causal
 ```
 
-### `benchmaxx`: the v2 templates and profiles
-
-`preset=regen/benchmaxx` is `ip_regen_lora` on another data group,
-`templates_multilingual_benchmaxx`. That group is built with
-`--mixture benchmaxx` from `/storage4/scronion/dataset_templates_v2` and
-`/storage4/scronion/dataset_training_v2`, with the same rows, splits and draws
-as v7. The differences:
-
-- **More edits.** The types v2 promoted out of `kept_pii` are edits: USERNAME,
-  URL, OCCUPATION, EMPLOYER, GENERIC_ID, and ACCOUNT_NUMBER/IBAN (written from
-  `iban`). ORGANIZATION stays copy.
-- **Longer profile prefix.** It states the six new fields after v7's 21
-  (`contracts.BENCHMAXX_PROFILE_SCHEMA`).
-- **Own IP top-up.** Its 100k IP-inserted templates are drawn from the v2
-  corpora, and its held-out IP split now logs every field's rewrite as well as
-  detection: `valid_ip_replace_exact/<field>` and
-  `valid_ip_replace_token_error/<field>`, next to
-  `valid_ip_detect_pii_recall/<field>`.
-
-The build refuses templates without `template_version: 2`.
-
-`data.mixture: benchmaxx` (`contracts.MIXTURES`) carries this through every
-benchmark:
-
-- **New types are edits there too.** The in-loop AI4Privacy validation that
-  picks the checkpoint, and every detection task, score the new types as
-  edits. AI4Privacy's `USERNAME`, SPY's `URL`/`USERNAME` and Privasis-Zero's
-  `USERNAME`/`URL` reach `valid_detect_pii_recall/<type>`, not the
-  off-target rates.
-- **Same profile schema.** Benchmarks condition on
-  `config/benchmarks/conditioning_profiles_benchmaxx.json`: the same 512
-  identities as v7's cohort, each with its six v2 fields.
-- **Evaluation follows the run.** It takes `data.mixture` from the run's
-  `resolved_config.yaml`, so a checkpoint is scored under the mixture it
-  trained on whatever preset composes the command. Naming `data.mixture` on
-  the command line overrides it.
-- **Mismatches are refused.** A template cache records its mixture and
-  refuses a run that names another.
-
-```bash
-BENCHMAXX=(--mixture benchmaxx --language all
-    --templates-root /storage4/scronion/dataset_templates_v2
-    --profile-root /storage4/scronion/dataset_training_v2)
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 128 "${BENCHMAXX[@]}"
-bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 "${BENCHMAXX[@]}" \
-    --insert-ip --sample-documents 100000
-bash bash_scripts/train.bash preset=regen/benchmaxx
-```
-
 ### `multiperson`: four target profiles in the prefix
 
 `preset=regen/multiperson` is `ip_regen_lora` on

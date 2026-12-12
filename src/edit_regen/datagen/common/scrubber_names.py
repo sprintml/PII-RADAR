@@ -90,15 +90,6 @@ REWRITE_SCRUBBERS = frozenset(
         # The same export with packed batches (`run_scrub --regen-packed`, 11-07): one padding-free row per batch,
         # newer PyTorch; timed and checked against the padded outputs by `slurms/time_cost_comparison.sbatch`.
         "regen_new_better_packed",
-        # ReGen revision `benchmaxx` (`ReGen-benchmaxx`, 10-11): the final_regen recipe trained to the end of its
-        # schedule on the benchmaxx mixture, whose v2 profiles add username, url, employer, occupation, generic_id and
-        # iban to the edited fields (`slurms/submit_regen_revision.sh`). `regen_benchmaxx_v2pool` conditions it on the
-        # 27-field profile pool it was trained against (`data/regen_profile_pools/`, `run_scrub --regen-profile-pool`);
-        # the run on the 21-field v1 pool its export records (`regen_benchmaxx`) was deleted on 10-14.
-        # `regen_benchmaxx_stop7810` is the same run stopped at step 7810 of 20104 with the LR schedule kept, the budget
-        # of the `regen_abl_*` ablations, still on the v1 pool.
-        "regen_benchmaxx_stop7810",
-        "regen_benchmaxx_v2pool",
         # ReGen revision `multiperson` (`ReGen-multiperson`, 10-21): the regen_new_better recipe with four target
         # profiles in the prefix, one per line; person k of a document (order of first mention) is rewritten towards
         # line (k-1) mod 4 + 1 and the lines no person reaches hold pool draws. Trained to the end of its schedule on

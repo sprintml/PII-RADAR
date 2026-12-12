@@ -253,7 +253,7 @@ def test_the_held_out_ip_set_logs_its_token_error_rate_and_every_types_recall():
     assert logs["valid_ip_detect/recall"] == pytest.approx(logs["valid_detect/recall"])
     assert logs["valid_ip_detect/sample_count"] == 936.0
     assert logs["valid_ip_detect_pii_recall/EMAIL"] == pytest.approx(0.75)
-    # The gold-span rewrite per field, new benchmaxx fields included.
+    # The gold-span rewrite per field.
     assert logs["valid_ip_replace_exact/username"] == pytest.approx(0.3)
     assert logs["valid_ip_replace_token_error/username"] == pytest.approx(0.4)
     assert not any(name.count("/") > 1 for name in logs)

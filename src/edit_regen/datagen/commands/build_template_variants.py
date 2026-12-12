@@ -1,11 +1,11 @@
-"""Build, finalize and check the training variants of the templates: `benchmaxing` and `multiperson`, each in the
-`old_pii` and `new_pii` PII sets.
+"""Build, finalize and check the training variant of the templates, `multiperson`, in the `old_pii` and `new_pii` PII
+sets.
 
 - `old_pii`: the 19 v1 types, read from the v1 templates (TEMPLATES_ROOT) by default.
 - `new_pii`: those plus USERNAME, URL, OCCUPATION, EMPLOYER, GENERIC_ID, ACCOUNT_NUMBER and IBAN, read from the v3
   templates (TEMPLATES_V3_ROOT) by default.
 
-Each variant has a root of its own (TEMPLATES_BENCHMAXING_ROOT, TEMPLATES_MULTIPERSON_ROOT) with one directory per PII
+The variant has a root of its own (TEMPLATES_MULTIPERSON_ROOT) with one directory per PII
 set and, inside it, one per source (`<root>/<pii set>/<source>`); see `src/edit_regen/datagen/templates/variants.py`.
 
     python -m src.edit_regen.datagen.commands.build_template_variants build \
@@ -24,14 +24,12 @@ from types import MappingProxyType
 import typer
 
 from src.edit_regen.datagen.common.paths import (
-    TEMPLATES_BENCHMAXING_ROOT,
     TEMPLATES_MULTIPERSON_ROOT,
     TEMPLATES_ROOT,
     TEMPLATES_V3_ROOT,
 )
 from src.edit_regen.datagen.templates.export import SOURCES
 from src.edit_regen.datagen.templates.variants import (
-    BENCHMAXING,
     MULTIPERSON,
     NEW_PII,
     OLD_PII,
@@ -44,11 +42,11 @@ from src.edit_regen.datagen.templates.variants import (
 )
 
 app = typer.Typer(add_completion=False)
-OUT_ROOT_BY_VARIANT = MappingProxyType({BENCHMAXING: TEMPLATES_BENCHMAXING_ROOT, MULTIPERSON: TEMPLATES_MULTIPERSON_ROOT})
+OUT_ROOT_BY_VARIANT = MappingProxyType({MULTIPERSON: TEMPLATES_MULTIPERSON_ROOT})
 # The first templates for the old PII set, v3 for the new one.
 IN_ROOT_BY_PII_SET = MappingProxyType({OLD_PII: TEMPLATES_ROOT, NEW_PII: TEMPLATES_V3_ROOT})
 MAX_PROBLEMS = 20
-PII_HELP = "old_pii (the 19 v1 types, from v1) or new_pii (plus the seven benchmaxx types, from v3)."
+PII_HELP = "old_pii (the 19 v1 types, from v1) or new_pii (plus the seven v2 training-view types, from v3)."
 IN_ROOT_HELP = "Defaults to v1 for old_pii and v3 for new_pii."
 
 
@@ -66,7 +64,7 @@ def _roots(variant: str, pii_set: str, source: str, in_root: Path | None,
 
 @app.command("build")
 def build_command(
-    variant: str = typer.Option(..., "--variant", help="benchmaxing or multiperson."),
+    variant: str = typer.Option(..., "--variant", help="multiperson."),
     pii_set: str = typer.Option(..., "--pii", help=PII_HELP),
     source: str = typer.Option(..., "--source", help="openpii or privasis."),
     in_root: Path | None = typer.Option(None, "--in-root", help=IN_ROOT_HELP),

@@ -197,8 +197,8 @@ def inspect_pool(
 
     The pool's ``input_ids`` are the profile prefixes verbatim, so the cache
     must have been rendered with the model's grammar, with a field vocabulary
-    that opens the model's -- benchmaxx appends six fields to the 10M pool's,
-    so its 10M profiles are valid prefixes that state none of them -- and
+    that opens the model's -- a mixture may append fields to the 10M pool's,
+    whose profiles are then valid prefixes that state none of them -- and
     tokenized by the model's own tokenizer revision; ``ProfilePool`` then reads
     ``<path>/<subset>/<split>.arrow`` by convention, which the manifests confirm.
     """

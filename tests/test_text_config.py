@@ -414,27 +414,6 @@ def test_the_ablation_settings_refuse_unknown_values(override, message):
         args_from_config(compose_config(overrides=[TEXT, override]))
 
 
-def test_benchmaxx_is_ip_regen_lora_on_its_own_data_and_nothing_else():
-    """Same recipe as ip_regen_lora; only the data group and the run name move."""
-    from src.edit_regen.config import config_to_dict
-
-    base = _leaf_values(config_to_dict(compose_config(overrides=["preset=regen/ip_regen_lora"])))
-    config = compose_config(overrides=["preset=regen/benchmaxx"])
-    variant = _leaf_values(config_to_dict(config))
-    assert config.experiment_name == "benchmaxx"
-    renamed = {"experiment_name", "trainer.run_name", "trainer.output_dir"}
-    changed = {path for path in set(base) | set(variant)
-               if path not in renamed and base.get(path) != variant.get(path)}
-    assert changed == _DATA_GROUP | {"data.mixture"}
-    _, data, _ = args_from_config(config)
-    # Every benchmark of the run scores the mixture's types as edits.
-    assert data.mixture == "benchmaxx"
-    assert data.tasks == ["template_profile_multilingual_benchmaxx_train",
-                          "template_profile_multilingual_benchmaxx_ip_train"]
-    assert data.eval_tasks == ["template_profile_multilingual_benchmaxx_validation"]
-    assert data.ip_eval_tasks == ["template_profile_multilingual_benchmaxx_ip_validation"]
-
-
 def test_multiperson_is_ip_regen_lora_with_four_prefix_profiles_and_nothing_else():
     """Same recipe as ip_regen_lora; the data group, the prefix count and the name move."""
     from src.edit_regen.config import config_to_dict
@@ -482,15 +461,17 @@ def test_multiperson_qwen3_4b_full_is_multiperson_on_the_4b_backbone():
 
 
 def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
-    """A benchmaxx checkpoint's benchmarks call its new types edits, whatever preset."""
+    """A checkpoint's benchmarks score the mixture its run names, whatever preset."""
+    from omegaconf import OmegaConf
+
     from src.edit_regen.config import with_run_model_config
 
-    _saved_run(tmp_path, overrides=["preset=regen/benchmaxx"])
+    _saved_run(tmp_path, overrides=["preset=regen/ip_regen_lora", "data.mixture=other"])
     checkpoint = f"evaluation.target_ckpt_path={tmp_path / 'model.pth'}"
     composed = compose_config(
         config_name="evaluate", overrides=["preset=regen/ip_regen_lora", checkpoint])
     assert composed.data.mixture == "v7"
-    assert with_run_model_config(composed, overrides=[]).data.mixture == "benchmaxx"
+    assert with_run_model_config(composed, overrides=[]).data.mixture == "other"
     # Named on the command line, it is the caller's.
     pinned = compose_config(config_name="evaluate", overrides=[
         "preset=regen/ip_regen_lora", checkpoint, "data.mixture=v7"])
@@ -500,16 +481,16 @@ def test_evaluation_scores_a_run_under_the_mixture_it_trained_on(tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     _saved_run(older, overrides=["preset=regen/ip_regen_lora"])
-    from omegaconf import OmegaConf
     saved = OmegaConf.load(older / "resolved_config.yaml")
     del saved.data["mixture"]
     OmegaConf.save(saved, older / "resolved_config.yaml")
-    benchmaxx = compose_config(config_name="evaluate", overrides=[
-        "preset=regen/benchmaxx", f"evaluation.target_ckpt_path={older / 'model.pth'}"])
-    assert with_run_model_config(benchmaxx, overrides=[]).data.mixture == "v7"
+    other = compose_config(config_name="evaluate", overrides=[
+        "preset=regen/ip_regen_lora", "data.mixture=other",
+        f"evaluation.target_ckpt_path={older / 'model.pth'}"])
+    assert with_run_model_config(other, overrides=[]).data.mixture == "v7"
 
 
 def test_an_unknown_mixture_is_refused():
     with pytest.raises(ValueError, match="data.mixture"):
-        args_from_config(compose_config(overrides=["preset=regen/benchmaxx",
+        args_from_config(compose_config(overrides=["preset=regen/ip_regen_lora",
                                                    "data.mixture=v9"]))

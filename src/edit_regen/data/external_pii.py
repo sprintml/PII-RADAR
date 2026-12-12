@@ -77,11 +77,9 @@ from .pii_positions import (
 # and it is drawn from the pool's *validation* split, so no identity here was
 # ever a training target.
 CONDITIONING_PROFILES_PATH = PROJECT_ROOT / "config" / "benchmarks" / "conditioning_profiles.json"
-# One cohort per mixture, in that mixture's schema. The benchmaxx cohort is the
-# same profiles, each with the six fields the v2 training view adds.
+# One cohort per mixture, in that mixture's schema.
 CONDITIONING_PROFILES_PATHS = {
     DEFAULT_MIXTURE: CONDITIONING_PROFILES_PATH,
-    "benchmaxx": CONDITIONING_PROFILES_PATH.with_name("conditioning_profiles_benchmaxx.json"),
 }
 
 # What a record contributes to a benchmark.

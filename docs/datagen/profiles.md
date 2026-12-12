@@ -9,7 +9,7 @@ now lives here:
 | `src/edit_regen/datagen/synth_profiles/` | the generator: resource pack, per-field generators, shard writer, quality filter, Mockaroo enrichment, `generic_id`, training-view export |
 | `src/edit_regen/datagen/pii_quality/` | the value grader: every value gets VALID / SUSPECT / INVALID / UNCHECKED (checksums, numbering plans, GeoNames, Luhn, mod-97, PSL, name gazetteers) |
 | `src/edit_regen/datagen/commands/` | the CLI steps below, run from the repo root as `python -m src.edit_regen.datagen.commands.<name>` |
-| `bash_scripts/datagen/profiles/` | slurm wrappers: graded shards (`pii_quality_shards.sbatch`), the v2 view (`build_profiles_v2.sbatch`), the benchmaxx pool cache (`build_regen_profile_pool.sbatch`) |
+| `bash_scripts/datagen/profiles/` | slurm wrappers: graded shards (`pii_quality_shards.sbatch`), the v2 view (`build_profiles_v2.sbatch`) |
 
 What the sets contain, how they were filtered and how well they grade is documented with the data:
 `/storage4/scronion/README.md` (v1) and `/storage4/scronion/dataset_training_v2/README.md` (v2). This page only says
@@ -123,18 +123,3 @@ python -m src.edit_regen.datagen.commands.report_profile_fill --root /storage4/s
 
 for `SET` in `profiles` and `mockaroo_profiles`. The fields the training view keeps are `TRAINING_FIELDS` in
 `src/edit_regen/datagen/synth_profiles/training_export.py`.
-
-## The ReGen pool cache over the v2 view (benchmaxx, 27 fields)
-
-The Qwen-tokenized cache ReGen samples from is built by `src/edit_regen/data/profiles/pool.py`. For the 21-field v1
-view that is `bash_scripts/cache/precompute_10m_profiles.bash`. For the 27 benchmaxx fields over the v2 view:
-
-```
-OUTPUT=data/regen_profile_pools/10M_profiles_rendered_benchmaxx_qwen3_0.6B \
-    sbatch bash_scripts/datagen/profiles/build_regen_profile_pool.sbatch
-# or directly:
-python -m src.edit_regen.datagen.commands.build_regen_profile_pool --output <dir> --workers 32 --verify
-```
-
-`--verify` checks that each v2 row's text is the v1 cache's text plus `"; "` and the new fields
-(`--reference`, default `/storage4/antoni/regen_train/data/10M_profiles/cache/10M_profiles_rendered_v1_qwen3_0.6B`).
