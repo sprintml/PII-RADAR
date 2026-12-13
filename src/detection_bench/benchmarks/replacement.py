@@ -257,12 +257,12 @@ def aggregate(documents):
     return result
 
 
-def shared_population(results, systems=None):
+def shared_population(results):
     """Caller supplies complete runs; sample caches are deliberately rejected."""
-    systems = sorted(systems or {r['scrubber'] for r in results})
+    systems = sorted({r['scrubber'] for r in results})
     rows, diagnostics = [], []
     for benchmark in sorted({r['benchmark'] for r in results}):
-        runs = {r['scrubber']: r for r in results if r['benchmark'] == benchmark and r['scrubber'] in systems}
+        runs = {r['scrubber']: r for r in results if r['benchmark'] == benchmark}
         policies = set()
         docs = {}
         for system, run in runs.items():

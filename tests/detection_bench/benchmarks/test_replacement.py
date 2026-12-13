@@ -91,9 +91,13 @@ def run(tmp_path, system, keys, kinds=None):
 def test_shared_duplicates_scopes_missing_empty(tmp_path):
     a = run(tmp_path, 'a', [('one', 0, True), ('one', 1, True)], ['PERSON_NAME'])
     b = run(tmp_path, 'b', [('one', 0, True), ('one', 1, False)], ['EMAIL'])
-    scores, diagnostics = r.shared_population([a, b], ['a', 'b', 'missing'])
+    scores, diagnostics = r.shared_population([a, b])
     assert list(scores.shared_documents) == [1, 1]
-    assert diagnostics.iloc[-1].status == 'missing'
+    # A system without a run on a benchmark is a diagnostic, not a row.
+    elsewhere = {**run(tmp_path, 'c', [('one', 0, True)]), 'benchmark': 'other'}
+    _, diagnostics = r.shared_population([a, b, elsewhere])
+    missing = diagnostics[diagnostics.status.eq('missing')]
+    assert sorted(zip(missing.benchmark, missing.scrubber)) == [('other', 'a'), ('other', 'b'), ('toy', 'c')]
     b = run(tmp_path, 'b', [('two', 0, True)])
     scores, _ = r.shared_population([a, b])
     assert scores.char_f1_micro.isna().all()
