@@ -39,6 +39,3 @@ DEFAULT_REGION_BY_LANGUAGE = MappingProxyType(
         "bg": "BG",
     }
 )
-
-# Candidate regions tried when the row carries no region of its own. Ordered by corpus prevalence.
-FALLBACK_REGIONS = ("US", "GB", "CA", "AU", "IN")

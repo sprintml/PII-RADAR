@@ -14,7 +14,6 @@ scrubber's scope (`claimed_kinds`):
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from types import MappingProxyType
 
@@ -362,14 +361,4 @@ def claimed_kinds(scrubber: str) -> frozenset[str]:
         for label in MASK_LABELS_BY_SCRUBBER[base] - NARROW_MASK_LABELS
         for kind in GT_KIND_BY_MASK_LABEL.get(label, ())
     )
-
-
-def in_scope(scrubber: str, gold_label: str) -> bool:
-    return gold_label in claimed_kinds(scrubber)
-
-
-def _f1(precision: float, recall: float) -> float:
-    if math.isnan(precision) or math.isnan(recall) or not precision + recall:
-        return math.nan
-    return 2 * precision * recall / (precision + recall)
 

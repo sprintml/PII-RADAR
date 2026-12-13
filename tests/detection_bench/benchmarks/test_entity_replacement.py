@@ -4,17 +4,20 @@ import pytest
 
 from src.detection_bench.benchmarks import entity_replacement as e, replacement as r, selection as s
 
+# The `scoring_policy` an entity-replacement cache header records.
+POLICY = 'entity_replacement_v1'
+
 
 def record(text, output, spans):
     return dict(text=text, scrubbed_text=output, language='en',
                 spans=[dict(start=a, end=b, label=label, value=text[a:b]) for a, b, label in spans])
 
 
-def score(text, output, spans, operations=None, kinds=None, uniform=False):
+def score(text, output, spans, operations=None, kinds=None):
     doc = record(text, output, spans)
     evidence = s.Selection((), 'confirmed_replacement' if operations is not None else 'token_diff',
                            operations is not None, operations=tuple(operations or ()))
-    return e.record_counts(doc, 'privasis_zero_hard', kinds, evidence, uniform=uniform)
+    return e.record_counts(doc, 'privasis_zero_hard', kinds, evidence)
 
 
 @pytest.mark.parametrize('output', ['Alex Smith', '[MASKED_PERSON]', ''])
@@ -126,7 +129,7 @@ def test_cache_policies_separate(tmp_path):
     exact = s.evaluate_file(path, cache_dir=tmp_path / 'cache', mode='replacement')
     entity = s.evaluate_file(path, cache_dir=tmp_path / 'cache', mode='replacement', scoring_policy='entity_replacement')
     assert exact['records_path'] != entity['records_path']
-    assert entity['header']['scoring_policy'] == e.POLICY
+    assert entity['header']['scoring_policy'] == POLICY
     assert s.evaluate_file(path, cache_dir=tmp_path / 'cache', mode='replacement', scoring_policy='entity_replacement') == entity
     assert entity['counts']['verified']['token_tp'] == 2
     with pytest.raises(ValueError, match='requires replacement mode'):
@@ -166,8 +169,8 @@ def test_cli_summary_excludes_no_gold_predictions(tmp_path):
         for c in counts:
             f.write(json.dumps({'counts': c}) + '\n')
     frame = entity_summary_frame([dict(records_path=path, benchmark='privasis_zero_hard', scrubber='radar_lora64',
-                                      header=dict(kinds=['PERSON_NAME'], scoring_policy=e.POLICY))])
+                                      header=dict(kinds=['PERSON_NAME'], scoring_policy=POLICY))])
     row = frame.iloc[0]
     assert row.documents == 2 and row.scored_documents == 1 and row.excluded_no_gold_documents == 1
     assert row.span_precision_micro == row.span_recall_micro == row.span_f1_micro == 1
-    assert row.scoring_policy == e.POLICY
+    assert row.scoring_policy == POLICY

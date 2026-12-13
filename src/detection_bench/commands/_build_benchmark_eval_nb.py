@@ -44,7 +44,7 @@ from src.detection_bench.benchmarks.eval import benchmark_files, is_complete
 from src.detection_bench.common.paths import OUTPUTS_DIR, split_scrubbed_stem
 from src.detection_bench.common.plot_utils import FANCY_NAMES
 from src.detection_bench.commands.eval_selection import evaluate_paths
-SCRUBBERS = sorted(s for s in set(FANCY_NAMES) - {'scrubadub', 'presidio'} if mask_coverage.included_system(s))
+SCRUBBERS = sorted(set(FANCY_NAMES) - {'scrubadub', 'presidio'})
 from src.detection_bench.benchmarks.kind_scope import claimed_scope
 from src.detection_bench.benchmarks.labels import PII_KINDS
 KIND_SCOPE = 'claimed'  # 'claimed' | 'pii' | 'all': every gold label counts for every system, no kind filter

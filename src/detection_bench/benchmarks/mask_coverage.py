@@ -42,11 +42,6 @@ POOLED_COUNTS = (
 )
 
 
-def included_system(system):
-    """All system families can be evaluated as source maskers."""
-    return True
-
-
 class ScoredDocument(NamedTuple):
     """What every mask-coverage count of one record is read off."""
 

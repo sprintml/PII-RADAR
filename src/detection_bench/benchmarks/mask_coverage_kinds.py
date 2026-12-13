@@ -47,7 +47,6 @@ OVERLAP = "overlap"
 STATS = (GOLD, FULL, OVERLAP)
 STRICT_RECALL = "strict_recall"
 RELAXED_RECALL = "relaxed_recall"
-RECALL_BY_STRICTNESS = {"strict": STRICT_RECALL, "relaxed": RELAXED_RECALL}
 VERIFIED = "verified"
 ESTIMATED = "estimated"
 UNAVAILABLE = "unavailable"
@@ -192,11 +191,12 @@ def with_recall(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(**{STRICT_RECALL: frame[FULL] / gold, RELAXED_RECALL: frame[OVERLAP] / gold})
 
 
-def kind_frame(results: Iterable[Mapping[str, object]], *, tracks: Sequence[str] = SCORED_TRACKS) -> pd.DataFrame:
-    """One row per (benchmark, scrubber, label, level): gold, full and overlap counts over `tracks`, and both recalls."""
+def kind_frame(results: Iterable[Mapping[str, object]]) -> pd.DataFrame:
+    """One row per (benchmark, scrubber, label, level): gold, full and overlap counts over the scored tracks, and both
+    recalls."""
     totals: defaultdict[tuple[str, str, str, str], Counts] = defaultdict(Counter)
     for result in results:
-        for track in tracks:
+        for track in SCORED_TRACKS:
             for key, count in result["counts"].get(track, {}).items():  # type: ignore[union-attr]
                 label, level, stat = split_key(key)
                 totals[(str(result["benchmark"]), str(result["scrubber"]), label, level)][stat] += count
@@ -228,15 +228,15 @@ def recall_table(
     systems: Sequence[str],
     *,
     level: str = SPAN,
-    strictness: str = "strict",
     min_gold: int = MIN_GOLD,
 ) -> pd.DataFrame:
-    """Kinds as rows, most gold first and at least `min_gold` gold units, one recall column per system after `gold`.
+    """Kinds as rows, most gold first and at least `min_gold` gold units, one strict-recall column per system after
+    `gold`.
 
     `gold` is the largest denominator among the systems, which is every system's under one shared kind scope.
     """
     subset = pooled[pooled.level.eq(level) & pooled.scrubber.isin(systems)]
-    table = subset.pivot(index="label", columns="scrubber", values=RECALL_BY_STRICTNESS[strictness])
+    table = subset.pivot(index="label", columns="scrubber", values=STRICT_RECALL)
     table = table.reindex(columns=list(systems))
     table.insert(0, GOLD, subset.groupby("label")[GOLD].max())
     table = table[table[GOLD] >= min_gold].sort_values(GOLD, ascending=False)

@@ -82,9 +82,6 @@ def main() -> None:
         parser.error("mask_coverage requires --mode selection")
     selection.tokenizer_info()
     wanted = set(args.scrubber or (set(FANCY_NAMES) - {"scrubadub", "presidio"}))
-    if args.scoring_policy == "mask_coverage":
-        from src.detection_bench.benchmarks.mask_coverage import included_system
-        wanted = {system for system in wanted if included_system(system)}
     candidates = bench.benchmark_files() if not args.benchmark else bench.benchmark_files(args.benchmark)
     paths = [p for p in candidates if split_scrubbed_stem(p)[1] in wanted and bench.is_complete(p)]
     print(f"Scoring {len(paths)} complete files; limit={args.limit}; tokenizer={selection.tokenizer_info()}", flush=True)

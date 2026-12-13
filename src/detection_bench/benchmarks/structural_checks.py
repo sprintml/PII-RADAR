@@ -48,7 +48,7 @@ from typing import Final
 from ..blind_mia.radar_slots import trim_candidate
 from ..common.dates import PARSE_DATE_FORMATS
 from ..pii_quality.checks.contact import FICTIONAL_NANP_RE, registrable_suffix
-from ..pii_quality.regions import DEFAULT_REGION_BY_LANGUAGE, FALLBACK_REGIONS
+from ..pii_quality.regions import DEFAULT_REGION_BY_LANGUAGE
 from .shapes import DIGIT_RE, SAME_TYPE, email_underneath, shape_verdict
 
 VERIFIABLE_KINDS: Final = ("EMAIL", "PHONE", "CREDIT_CARD", "DOB", "SSN", "NATIONAL_ID", "TAX_ID", "IPV4", "IPV6")
@@ -184,10 +184,9 @@ def language_region(language: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class Countries:
-    """The countries a value's context names (`stated`), and the ones guessed for it."""
+    """The countries a value's context names."""
 
     stated: tuple[str, ...] = ()
-    guessed: tuple[str, ...] = FALLBACK_REGIONS
 
 
 def identity_countries(
@@ -203,7 +202,7 @@ def identity_countries(
     fallback country is evidence of an identity."""
     candidates = (*identity, region, locale_region(locale), language_region(language))
     stated = tuple(dict.fromkeys(code.strip().upper() for code in candidates if code and code.strip()))
-    return Countries(stated=stated, guessed=())
+    return Countries(stated=stated)
 
 
 def admits_national_id(countries: Countries) -> bool:
@@ -345,16 +344,13 @@ def _dateparser_day(text: str, language: str | None) -> date | None:
     return parsed.date() if parsed else None
 
 
-def age_on(birth: date, day: date = REFERENCE_DATE) -> int:
-    """Completed years between `birth` and `day`."""
-    return day.year - birth.year - ((day.month, day.day) < (birth.month, birth.day))
-
-
 def _dob(value: str, countries: Countries, language: str | None) -> str:
     birth = calendar_day(value, language)
     if birth is None:
         return CALENDAR_DAY
-    return VALID if 0 <= age_on(birth) <= MAX_AGE_YEARS else AGE_RANGE
+    day = REFERENCE_DATE
+    age = day.year - birth.year - ((day.month, day.day) < (birth.month, birth.day))
+    return VALID if 0 <= age <= MAX_AGE_YEARS else AGE_RANGE
 
 
 def _plausible_id(value: str, kind: str) -> bool:

@@ -255,8 +255,6 @@ def test_population_mismatch_and_cli_summary(tmp_path):
     frame = s.summary_frame(results)
     assert frame.token_strict_recall_micro.eq(.5).all()
     assert frame.total_gold_token.tolist() == [2, 4]
-    assert all(m.included_system(s) for s in ['anonymizer_4b', 'privasis_cleaner_4b_replace'])
-    assert m.included_system('radar')
 
 
 def test_micro_table_mode_and_f1():
@@ -296,7 +294,6 @@ def test_shape_notebook_is_independent():
     assert 'surrogate_outcomes.build' not in masking
     assert 'surrogate_outcomes.build' in shape
     assert 'rewriter_paths =' in shape
-    assert 'mask_coverage.included_system' not in shape
 
 
 def test_span_precision_runs_ignore_and_false_positives():

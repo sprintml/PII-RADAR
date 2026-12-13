@@ -199,8 +199,6 @@ def restrict_spans(
     kinds: Collection[str] | None = None,
     *,
     per_scrubber: bool = True,
-    scrubber_column: str = SPAN_SCRUBBER_COLUMN,
-    label_column: str = SPAN_LABEL_COLUMN,
 ) -> pd.DataFrame:
     """The `replaced_spans` rows inside the kind scope, the filter above on a span frame rather than on a result.
 
@@ -212,13 +210,11 @@ def restrict_spans(
         return spans.reset_index(drop=True)
     shared = None if kinds is None else frozenset(kinds)
     if not per_scrubber:
-        return spans[spans[label_column].isin(shared)].reset_index(drop=True)
-    scope_by_scrubber = {scrubber: claimed_scope(scrubber, shared) for scrubber in spans[scrubber_column].unique()}
+        return spans[spans[SPAN_LABEL_COLUMN].isin(shared)].reset_index(drop=True)
+    scrubbers, labels = spans[SPAN_SCRUBBER_COLUMN], spans[SPAN_LABEL_COLUMN]
+    scope_by_scrubber = {scrubber: claimed_scope(scrubber, shared) for scrubber in scrubbers.unique()}
     in_scope = pd.Series(
-        [
-            label in scope_by_scrubber[scrubber]
-            for scrubber, label in zip(spans[scrubber_column], spans[label_column])
-        ],
+        [label in scope_by_scrubber[scrubber] for scrubber, label in zip(scrubbers, labels)],
         index=spans.index,
         dtype=bool,  # an empty list would otherwise select columns rather than rows
     )

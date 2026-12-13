@@ -12,9 +12,7 @@ from src.detection_bench.benchmarks.scope import (
     PRIVASIS_CLEANER_KINDS,
     RADAR_BENCHMAXX_KINDS,
     RADAR_KINDS,
-    _f1,
     claimed_kinds,
-    in_scope,
 )
 from src.detection_bench.common.plot_utils import FANCY_NAMES
 from src.detection_bench.common.scrubber_names import RADAR_ABLATION_TAGS
@@ -59,9 +57,9 @@ def test_privacy_filter_claims_the_model_card_coverage():
     assert "COUNTRY" not in claimed
     assert {"ADDRESS", "STREET", "CITY", "ZIPCODE", "BUILDING_NUMBER"} <= claimed
     # The shared names stay narrow for the scrubbers that mean them narrowly.
-    assert not in_scope("presidio", "USERNAME"), "presidio's PERSON is names only"
-    assert in_scope("presidio", "COUNTRY"), "presidio's LOCATION does include countries"
-    assert not in_scope("piiranha", "PASSPORT"), "piiranha's ACCOUNT_NUMBER is bank accounts only"
+    assert "USERNAME" not in claimed_kinds("presidio"), "presidio's PERSON is names only"
+    assert "COUNTRY" in claimed_kinds("presidio"), "presidio's LOCATION does include countries"
+    assert "PASSPORT" not in claimed_kinds("piiranha"), "piiranha's ACCOUNT_NUMBER is bank accounts only"
 
 
 def test_pinned_scrubadub_labels_match_the_loaded_en_us_detectors():
@@ -102,24 +100,24 @@ def test_presidio_variant_folds_onto_presidio():
 
 
 def test_masker_claims_follow_the_equivalence_table():
-    assert in_scope("presidio", "CITY") and in_scope("presidio", "DOB")  # LOCATION, DATE_TIME
-    assert not in_scope("presidio", "USERNAME") and not in_scope("presidio", "OCCUPATION")
-    assert not in_scope("scrubadub", "PERSON_NAME"), "scrubadub is names-blind"
-    assert in_scope("openpipe", "ORGANIZATION") and not in_scope("piiranha", "ORGANIZATION")
+    assert {"CITY", "DOB"} <= claimed_kinds("presidio")  # LOCATION, DATE_TIME
+    assert not {"USERNAME", "OCCUPATION"} & claimed_kinds("presidio")
+    assert "PERSON_NAME" not in claimed_kinds("scrubadub"), "scrubadub is names-blind"
+    assert "ORGANIZATION" in claimed_kinds("openpipe") and "ORGANIZATION" not in claimed_kinds("piiranha")
 
 
 def test_narrow_recogniser_does_not_claim_the_catch_all_kind():
     assert "GENERIC_ID" in GT_KIND_BY_MASK_LABEL["MEDICAL_LICENSE"]
-    assert not in_scope("presidio", "GENERIC_ID")
+    assert "GENERIC_ID" not in claimed_kinds("presidio")
 
 
 def test_rewriter_claims_come_from_the_prompt():
     assert claimed_kinds("anonymizer_4b") == ANONYMIZER_KINDS
     assert claimed_kinds("privasis_cleaner") == PRIVASIS_CLEANER_KINDS
-    assert not in_scope("anonymizer_4b", "COUNTRY"), "the prompt keeps countries"
-    assert not in_scope("privasis_cleaner", "DATE") and in_scope("privasis_cleaner", "DOB")
+    assert "COUNTRY" not in claimed_kinds("anonymizer_4b"), "the prompt keeps countries"
+    assert "DATE" not in claimed_kinds("privasis_cleaner") and "DOB" in claimed_kinds("privasis_cleaner")
     for scrubber in KINDS_BY_REWRITER:
-        assert not in_scope(scrubber, "OTHER_EVENT") and not in_scope(scrubber, "OCCUPATION")
+        assert not {"OTHER_EVENT", "OCCUPATION"} & claimed_kinds(scrubber)
 
 
 def test_radar_ablations_claim_the_profile_schema():
@@ -133,15 +131,10 @@ def test_new_radar_revisions_claim_their_profile_schema():
     # The quantized runs of the 4B export load the same trained tensors, so they claim the same schema.
     assert claimed_kinds("radar_qwen3_4b_full_int8") == claimed_kinds("radar_qwen3_4b_full_nf4") == RADAR_KINDS
     assert claimed_kinds("radar_benchmaxx_v2pool") == claimed_kinds("radar_benchmaxx_stop7810") == RADAR_BENCHMAXX_KINDS
-    assert RADAR_KINDS < RADAR_BENCHMAXX_KINDS and in_scope("radar_benchmaxx_v2pool", "URL")
+    assert RADAR_KINDS < RADAR_BENCHMAXX_KINDS and "URL" in claimed_kinds("radar_benchmaxx_v2pool")
     assert frozenset(PII_KINDS) <= RADAR_BENCHMAXX_KINDS, "benchmaxx claims every PII type"
 
 
 def test_unknown_scrubber_raises():
     with pytest.raises(KeyError):
         claimed_kinds("never_registered")
-
-
-def test_f1_is_undefined_without_precision_or_recall():
-    assert _f1(0.8, 0.75) == pytest.approx(2 * 0.8 * 0.75 / (0.8 + 0.75))
-    assert all(_f1(*pair) != _f1(*pair) for pair in ((float("nan"), 0.5), (0.5, float("nan")), (0.0, 0.0)))

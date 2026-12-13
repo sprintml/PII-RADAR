@@ -99,7 +99,7 @@ def test_every_rule_has_a_printed_name():
 
 def test_an_ssn_slot_takes_a_national_id_only_for_a_non_us_identity():
     assert identity_countries(identity=("pl",), locale="en_US", language="fr") == Countries(
-        stated=("PL", "US", "FR"), guessed=()
+        stated=("PL", "US", "FR")
     ), "the language's country is evidence, no fallback is"
     assert not sc.admits_national_id(identity_countries(locale="en_US"))
     assert not sc.admits_national_id(identity_countries(language="en")), "English pins no country"
@@ -117,7 +117,7 @@ def test_an_ip_slot_takes_an_address_of_either_version():
 
 def test_countries_for_reads_the_countries_each_rule_needs():
     assert sc.countries_for("PHONE", identity=("DK",), language="fr") == sc.NO_COUNTRIES, "the digit rule reads none"
-    assert sc.countries_for("SSN", identity=("DK",), language="fr") == Countries(stated=("DK", "FR"), guessed=())
+    assert sc.countries_for("SSN", identity=("DK",), language="fr") == Countries(stated=("DK", "FR"))
     assert sc.countries_for("EMAIL", identity=("DK",)) == sc.NO_COUNTRIES
 
 
@@ -138,7 +138,7 @@ def test_an_anchor_capture_gets_its_area_code_parenthesis_back():
 
 def test_identity_countries_order_the_evidence():
     countries = identity_countries(identity=("PH", "ph"), region=None, locale="en_US", language="pt_br")
-    assert countries == Countries(stated=("PH", "US", "BR"), guessed=())
+    assert countries == Countries(stated=("PH", "US", "BR"))
     assert sc.locale_region("us") == "US" and sc.locale_region("en-GB") == "GB" and sc.locale_region("posix") is None
     assert sc.language_region("en") is None and sc.language_region("zh_tw") == "TW" and sc.language_region("fr") == "FR"
 

@@ -10,7 +10,7 @@ RadarAccumulator`): the `regenerated` surrogates are the generated values. Two a
 - **FN vs generated** asks whether a real value left in a rewritten document can be told from the
   surrogates around it, i.e. whether the generated values blend in with the leaks.
 
-Every gold label is kept; the notebook tags the kinds a scrubber does not claim (`scope.in_scope`).
+Every gold label is kept; the notebook tags the kinds a scrubber does not claim (`scope.claimed_kinds`).
 """
 
 from __future__ import annotations
