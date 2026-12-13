@@ -218,7 +218,10 @@ h1 span{color:var(--blue)}
 .lg.sq i{border-radius:0}
 .lg.ho i{background:none;border:2px solid var(--teal);box-sizing:border-box}
 .lg.fr i{width:18px;height:0;border-radius:0;border-top:2px dashed var(--mute);vertical-align:3px}
-.chart .arw{stroke:var(--teal);stroke-width:2.5;fill:none}
+.chart .arw{stroke:var(--teal);stroke-width:3;fill:none}
+.ev:not(.hl) .pt:not(.us){opacity:.4}
+.dbl.rc .d{width:11px;height:11px;opacity:.55}
+.dbl.rc .d.u{width:18px;height:18px;opacity:1;z-index:1;box-shadow:0 0 0 5px color-mix(in srgb,var(--teal) 20%,transparent)}
 .chart .frl{stroke:var(--mute);stroke-width:1.6;stroke-dasharray:6 4;fill:none}
 .vq{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1.25fr) minmax(0,1fr);gap:10px 22px;align-items:center}
 .vq .h{font-size:14px;font-weight:700;line-height:1.25}
@@ -272,8 +275,6 @@ h1 span{color:var(--blue)}
 .bib{position:relative;margin-top:22px}
 pre{background:var(--sheet);border:1px solid var(--line);padding:18px;overflow-x:auto;font:13.5px/1.6 "IBM Plex Mono",monospace;margin:0}
 .copy{position:absolute;top:10px;right:10px;min-height:38px;padding:0 14px;border:2px solid var(--navy);background:var(--bg);color:var(--navy);font:700 14px 'Source Sans 3',system-ui,sans-serif;cursor:pointer}
-footer{border-top:1px solid var(--line);padding:26px max(5vw,16px) 44px;font-size:14px;color:var(--mute)}
-footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
 /* method */
 .mctl{display:flex;gap:10px;align-items:stretch;margin:28px 0 14px}
 .steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;flex:1;overflow-x:auto}
@@ -553,7 +554,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
             <label><input type="radio" name="att3" value="ext"><span>Extraction</span></label>
           </div>
         </div>
-        <figure class="fg lnk" id="g1">
+        <figure class="fg lnk ev" id="g1">
           <div class="fgh"><span class="lg" style="--c:var(--c-mask)"><i></i>masking</span><span class="lg" style="--c:var(--c-rew)"><i></i>rewriting</span><span class="lg" style="--c:var(--teal)"><i></i>PII-RADAR</span><span class="lg ho"><i></i>masks instead</span><span class="who" aria-live="polite"></span></div>
           <div class="chart"><svg role="img" aria-label="Mean leakage gain of missed PII against detection rate, one dot per scrubber"></svg></div>
           <div class="tip"></div>
@@ -612,7 +613,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
           <span class="fn" aria-hidden="true">06</span>
           <h3><b>2.9&ndash;10.4&times;</b> faster than other rewriters</h3>
         </div>
-        <figure class="fg lnk" id="g6">
+        <figure class="fg lnk ev" id="g6">
           <div class="fgh"><span class="lg" style="--c:var(--c-mask)"><i></i>masking</span><span class="lg" style="--c:var(--c-rew)"><i></i>rewriting</span><span class="lg" style="--c:var(--teal)"><i></i>PII-RADAR</span><span class="lg fr"><i></i>prior best</span><span class="who" aria-live="polite"></span></div>
           <div class="chart"><svg role="img" aria-label="Token recall against throughput, one dot per scrubber"></svg></div>
           <div class="tip"></div>
@@ -639,9 +640,6 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
   </div>
 </section>
 
-<footer>
-  <div class="wrap"><span>PII-RADAR · under review at ICLR 2027</span><a href="https://anonymous.4open.science/r/radar-4ABF">Code: anonymous.4open.science/r/radar-4ABF</a></div>
-</footer>
 
 <script>
 {
@@ -858,13 +856,13 @@ function drawR1() {
   let s = axes(svg, W, H, m, X, Y, [70, 80, 90, 100], yt, 'Detection rate (%)', 'Leakage of missed PII', String, v => v + '×');
   s += `<line class="one" x1="${m.l}" x2="${W - m.r}" y1="${Y(1)}" y2="${Y(1)}"/>`;
   const [rx, ry] = mm.pii_radar, [, my] = mm.pii_radar_masked;
-  s += `<path class="arw" d="M${X(rx)} ${Y(my) + 10} V${Y(ry) - 12} m-5 -7 l5 7 l5 -7"/>`;
+  s += `<path class="arw" d="M${X(rx)} ${Y(my) + 10} V${Y(ry) - 21} m-6 -8 l6 8 l6 -8"/>`;
   for (const [k, [d, g]] of Object.entries(mm)) {
     if (k.startsWith('pii_radar') || k.startsWith('radar')) continue;
     s += ptSvg(k, X(d), Y(g), `${NAME[k]} · ${d}% detected · ${g.toFixed(2)}×`);
   }
-  s += `<g class="pt" data-k="pii_radar_masked" tabindex="0" role="img" aria-label="PII-RADAR detections, masked: ${my.toFixed(2)}×" data-tip="PII-RADAR detections, masked · ${my.toFixed(2)}×" transform="translate(${X(rx)} ${Y(my)})"><circle r="7" fill="var(--sheet)" stroke="var(--teal)" stroke-width="2.5"/></g>`;
-  s += `<g class="pt" data-k="pii_radar" tabindex="0" role="img" aria-label="PII-RADAR: ${ry.toFixed(2)}×" data-tip="PII-RADAR · ${rx}% detected · ${ry.toFixed(2)}×" transform="translate(${X(rx)} ${Y(ry)})"><circle r="8" fill="var(--teal)" stroke="var(--sheet)" stroke-width="1.5"/></g>`;
+  s += `<g class="pt us" data-k="pii_radar_masked" tabindex="0" role="img" aria-label="PII-RADAR detections, masked: ${my.toFixed(2)}×" data-tip="PII-RADAR detections, masked · ${my.toFixed(2)}×" transform="translate(${X(rx)} ${Y(my)})"><circle r="8" fill="var(--sheet)" stroke="var(--teal)" stroke-width="3"/></g>`;
+  s += `<g class="pt us" data-k="pii_radar" tabindex="0" role="img" aria-label="PII-RADAR: ${ry.toFixed(2)}×" data-tip="PII-RADAR · ${rx}% detected · ${ry.toFixed(2)}×" transform="translate(${X(rx)} ${Y(ry)})"><circle r="18" fill="var(--teal)" opacity=".16"/><circle r="10" fill="var(--teal)" stroke="var(--sheet)" stroke-width="2"/></g>`;
   svg.innerHTML = s;
   document.getElementById('r1').innerHTML = `PII-RADAR&rsquo;s misses leak just <b>${ry.toFixed(2)}×</b>, vs ${my.toFixed(2)}× with masks`;
 }
@@ -908,7 +906,7 @@ radio('fmt', drawFx); drawFx('d');
   document.getElementById('rc').innerHTML = R.map(r => r ? (([n, u, o, k]) =>
     `<span class="n${r === R[R.length - 1] ? ' avg' : ''}">${n}</span><div class="tr" role="img" aria-label="${n}: PII-RADAR ${u}, ${NAME[k]} ${o}">${grid}` +
     `<span class="ln" style="left:${P(Math.min(u, o))}%;width:${Math.abs(P(u) - P(o)).toFixed(2)}%"></span>` +
-    `<span class="d" title="${NAME[k]}: ${o}" style="left:${P(o)}%;background:var(${GC(k)})"></span><span class="d" title="PII-RADAR: ${u}" style="left:${P(u)}%;background:var(--teal)"></span></div>` +
+    `<span class="d" title="${NAME[k]}: ${o}" style="left:${P(o)}%;background:var(${GC(k)})"></span><span class="d u" title="PII-RADAR: ${u}" style="left:${P(u)}%;background:var(--teal)"></span></div>` +
     `<span class="v"><b>${f3(u)}</b> vs ${f3(o)}</span>`)(r) : '<span class="sep"></span>').join('') +
     `<span class="sp"></span><div class="axl">${TK.map(v => `<span style="left:${P(v)}%">${v === 1 ? '1' : String(v).replace(/^0/, '')}</span>`).join('')}</div><span class="sp"></span>`;
 }
@@ -927,7 +925,7 @@ function drawR6() {
   for (let i = 0; i < fr.length; i++) { d += ` H${X(fr[i][1])}`; d += ` V${fr[i + 1] ? Y(fr[i + 1][2]) : H - m.b}`; }
   s += `<path class="frl" d="${d}"/>`;
   for (const [k, v, r] of SP) s += ptSvg(k, X(v), Y(r), `${NAME[k]} · ${v} k chars/s · recall ${r}`);
-  s += `<g class="pt" data-k="pii_radar" tabindex="0" role="img" aria-label="PII-RADAR: 28.25 k chars/s, recall 0.923" data-tip="PII-RADAR · 28.25 k chars/s · recall 0.923" transform="translate(${X(28.25)} ${Y(.923)})"><circle r="8" fill="var(--teal)" stroke="var(--sheet)" stroke-width="1.5"/></g>`;
+  s += `<g class="pt us" data-k="pii_radar" tabindex="0" role="img" aria-label="PII-RADAR: 28.25 k chars/s, recall 0.923" data-tip="PII-RADAR · 28.25 k chars/s · recall 0.923" transform="translate(${X(28.25)} ${Y(.923)})"><circle r="18" fill="var(--teal)" opacity=".16"/><circle r="10" fill="var(--teal)" stroke="var(--sheet)" stroke-width="2"/></g>`;
   svg.innerHTML = s;
 }
 new ResizeObserver(drawR6).observe(g6.querySelector('svg'));
