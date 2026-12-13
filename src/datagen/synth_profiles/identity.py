@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import lru_cache
-from typing import Protocol
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -21,29 +21,23 @@ from . import emails, tables
 from .constants import MAX_AGE, MIN_AGE, SEX_VALUES, SEX_WEIGHTS
 from .rng import derive_seed
 
+if TYPE_CHECKING:
+    from .resources import NamePool
+
 # Chosen by a hash of the profile id, not the RNG stream, so adding a pattern shifts no other field.
 USERNAME_PATTERNS = (
-    "{given}{family}",
-    "{given}_{family}",
-    "{given}.{family}",
-    "{given_initial}{family}{digits}",
-    "{given}{digits}",
+    "{given}{family}", "{given}_{family}", "{given}.{family}", "{given_initial}{family}{digits}", "{given}{digits}",
     "{family}{given_initial}{digits}",
+)  # fmt: skip
+SCRIPT_BY_UNICODE_TAG = (
+    ("Latn", "LATIN"), ("Cyrl", "CYRILLIC"), ("Grek", "GREEK"), ("Hang", "HANGUL"), ("Hans", "CJK"),
+    ("Jpan", "HIRAGANA"), ("Jpan", "KATAKANA"),
 )
-
-
-
-class NameDraw(Protocol):
-    """What `pick_name` needs from a pool: a name per uniform draw, conditioned on sex."""
-
-    def draw_given(self, sex: str, uniform: float) -> str: ...
-
-    def draw_family(self, sex: str, uniform: float) -> str: ...
 
 
 @dataclass(frozen=True)
 class NamePair:
-    """A name and the Latin spelling the derived fields are built from."""
+    """A name and the Latin spelling the derived fields are built from (`''` when there is none)."""
 
     given: str
     family: str
@@ -52,7 +46,7 @@ class NamePair:
 
     @property
     def is_romanized(self) -> bool:
-        """Whether a Latin spelling exists *and* differs from the name (`_romanize` returns `''` when it cannot)."""
+        """Whether a Latin spelling exists *and* differs from the name."""
         return bool(self.given_latin) and bool(self.family_latin) and (
             (self.given, self.family) != (self.given_latin, self.family_latin)
         )
@@ -65,17 +59,11 @@ def script_for_name(text: str) -> str | None:
         if not char.isalpha():
             continue
         name = unicodedata.name(char, "")
-        for script, tag in (("Latn", "LATIN"), ("Cyrl", "CYRILLIC"), ("Grek", "GREEK"),
-                            ("Hang", "HANGUL"), ("Hans", "CJK"), ("Jpan", "HIRAGANA"),
-                            ("Jpan", "KATAKANA")):
-            if tag in name:
-                scripts.add(script)
-                break
-        else:
+        script = next((script for script, tag in SCRIPT_BY_UNICODE_TAG if tag in name), None)
+        if script is None:
             return None
-    if len(scripts) != 1:
-        return None
-    return scripts.pop()
+        scripts.add(script)
+    return scripts.pop() if len(scripts) == 1 else None
 
 
 def compose_name(pair: NamePair, region: str) -> str:
@@ -96,47 +84,20 @@ def sex_for(profile_id: str) -> str:
     return SEX_VALUES[-1]
 
 
-def _fill(pattern: str, given: str, family: str, digits: int) -> str:
-    """Fill a local-part or handle pattern. `digits` is rendered whole, never truncated."""
-    return pattern.format(
-        given=given,
-        family=family,
-        given_initial=given[:1],
-        family_initial=family[:1],
-        digits=f"{digits:02d}",
-    )
-
-
 def _tokens(pair: NamePair) -> tuple[str, str] | None:
     given, family = ascii_name_token(pair.given_latin), ascii_name_token(pair.family_latin)
-    if not given or not family:
-        return None
-    return given, family
+    return (given, family) if given and family else None
 
 
 def email_plan_for(
-    profile_id: str,
-    pair: NamePair,
-    domain: str,
-    *,
-    region: str,
-    born: date,
-    unique: int,
-    mix: emails.EmailMix,
+    profile_id: str, pair: NamePair, domain: str, *, region: str, born: date, unique: int, mix: emails.EmailMix
 ) -> emails.LocalPartPlan | None:
     """The local-part plan for this record, or None when the name yields no ASCII at all."""
     tokens = _tokens(pair)
     if tokens is None:
         return None
-    given, family = tokens
     return emails.plan_local_part(
-        profile_id,
-        given=given,
-        family=family,
-        born=born,
-        unique=unique,
-        mix=mix,
-        cell=mix.cell(region, domain),
+        profile_id, given=tokens[0], family=tokens[1], born=born, unique=unique, mix=mix, cell=mix.cell(region, domain)
     )
 
 
@@ -147,10 +108,9 @@ def username_for(profile_id: str, pair: NamePair, index: int) -> str | None:
         return None
     given, family = tokens
     pattern = USERNAME_PATTERNS[derive_seed("username-pattern", profile_id) % len(USERNAME_PATTERNS)]
-    handle = _fill(pattern, given, family, index)
-    if "{digits}" not in pattern:
-        handle = f"{handle}{index}"
-    return handle
+    # `digits` is rendered whole, never truncated.
+    handle = pattern.format(given=given, family=family, given_initial=given[:1], digits=f"{index:02d}")
+    return handle if "{digits}" in pattern else f"{handle}{index}"
 
 
 def email_domains_for(region: str) -> tuple[str, ...]:
@@ -174,15 +134,10 @@ def usable_cctld(region: str) -> str:
     return "com"
 
 
-def employer_domain(employer: str, region: str) -> str | None:
-    """A company domain slug on a PSL-registered suffix, or None when the employer name yields no ASCII."""
-    slug = ascii_name_token(employer.split()[0])
-    return f"{slug}.{usable_cctld(region)}" if slug else None
-
-
 def url_for(employer: str, region: str) -> str | None:
-    domain = employer_domain(employer, region)
-    return f"https://www.{domain}" if domain else None
+    """A company site on a PSL-registered suffix, or None when the employer name yields no ASCII."""
+    slug = ascii_name_token(employer.split()[0])
+    return f"https://www.{slug}.{usable_cctld(region)}" if slug else None
 
 
 def _years_before(day: date, years: int) -> date:
@@ -210,18 +165,13 @@ def years_between(born: date, reference: date) -> int:
     return reference.year - born.year - ((reference.month, reference.day) < (born.month, born.day))
 
 
-def pick_name(pool: NameDraw, sex: str, rng: np.random.Generator) -> NamePair:
+def pick_name(pool: NamePool, sex: str, rng: np.random.Generator) -> NamePair:
     """Draw a weighted, sex-conditioned given and family name, with Latin spellings; exactly two RNG draws."""
     given = pool.draw_given(sex, float(rng.random()))
     family = pool.draw_family(sex, float(rng.random()))
     return NamePair(
         given=given,
         family=family,
-        given_latin=given if is_latin(given) else _romanize(given),
-        family_latin=family if is_latin(family) else _romanize(family),
+        given_latin=given if is_latin(given) else ascii_name_token(given),
+        family_latin=family if is_latin(family) else ascii_name_token(family),
     )
-
-
-def _romanize(text: str) -> str:
-    """Best-effort Latin spelling, or `''` when there is none; callers must treat `''` as absent."""
-    return ascii_name_token(text)

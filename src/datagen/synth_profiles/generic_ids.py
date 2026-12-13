@@ -2,10 +2,9 @@
 
 A profile states a single `generic_id` (user decision, 2026-10-06): one value stands in for every record number a
 document cites -- case, customer, employee, patient, policy, license -- so its shape names none of them (random letter
-codes, never `EMP` or `MRN`). The shapes copy the identifiers the benchmarks annotate (`CUS284193`, `EMP-04821`,
-`CS-2024-11587`, `4923815760`, `A7892534`, `083-2765198450`). Each profile draws from a stream seeded by its
-`profile_id`, so a rebuild is byte-identical; a value whose letters and digits are already taken, in either set, is
-redrawn from the profile's next stream.
+codes, never `EMP` or `MRN`). The shapes copy the identifiers the benchmarks annotate. Each profile draws from a
+stream seeded by its `profile_id`, so a rebuild is byte-identical; a value whose letters and digits are already
+taken, in either set, is redrawn from the profile's next stream.
 
 The v2 full root is the v1 root plus that column (after `driver_license`) and its provenance entry; every other
 column is copied unchanged, and v1 is never written to.
@@ -17,7 +16,6 @@ import multiprocessing as mp
 import random
 import string
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,16 +24,8 @@ import pyarrow.parquet as pq
 
 from ..common.hashing import derive_seed
 from .training_export import SOURCE_OURS, source_of
-from .writer import (
-    JSONL_DIR,
-    MANIFEST_FILE,
-    PARQUET_DIR,
-    parquet_shards,
-    read_manifest,
-    write_jsonl,
-    write_manifest,
-    write_parquet,
-)
+from .writer import JSONL_DIR, MANIFEST_FILE, PARQUET_DIR, parquet_shards, read_manifest, write_jsonl, write_manifest
+from .writer import write_parquet
 
 GENERIC_ID_FIELD = "generic_id"
 GENERIC_ID_VERSION = 1
@@ -44,7 +34,6 @@ SEED_NAMESPACE = "generic_id"
 # The column the new one is written after; both sets state it.
 ANCHOR_FIELD = "driver_license"
 PROVENANCE_FIELD = "provenance"
-PROFILE_ID_FIELD = "profile_id"
 # Streams a profile may try before the value space is called full; a handful of redraws is all 10.7M profiles need.
 MAX_ATTEMPTS = 64
 LETTERS = string.ascii_uppercase
@@ -63,38 +52,15 @@ def _digits(rng: random.Random, count: int) -> str:
     return "".join(rng.choice(string.digits) for _ in range(count))
 
 
-def _letters_digits(rng: random.Random) -> str:
-    return f"{_letters(rng, 3)}{_digits(rng, 6)}"
-
-
-def _prefix_number(rng: random.Random) -> str:
-    return f"{_letters(rng, rng.choice((2, 3)))}-{_digits(rng, rng.choice((5, 6)))}"
-
-
-def _prefix_year_number(rng: random.Random) -> str:
-    return f"{_letters(rng, 2)}-{rng.choice(YEARS)}-{_digits(rng, 5)}"
-
-
-def _all_digits(rng: random.Random) -> str:
-    return _digits(rng, 10)
-
-
-def _letter_digits(rng: random.Random) -> str:
-    return f"{rng.choice(LETTERS)}{_digits(rng, 7)}"
-
-
-def _digit_groups(rng: random.Random) -> str:
-    return f"{_digits(rng, 3)}-{_digits(rng, 7)}"
-
-
 # Drawn uniformly; the comment is the benchmark spelling each shape copies.
 SHAPES: tuple[tuple[str, Callable[[random.Random], str]], ...] = (
-    ("letters_digits", _letters_digits),  # CUS284193
-    ("prefix_number", _prefix_number),  # EMP-04821
-    ("prefix_year_number", _prefix_year_number),  # CS-2024-11587
-    ("digits", _all_digits),  # 4923815760
-    ("letter_digits", _letter_digits),  # A7892534
-    ("digit_groups", _digit_groups),  # 083-2765198
+    ("letters_digits", lambda rng: f"{_letters(rng, 3)}{_digits(rng, 6)}"),  # CUS284193
+    # EMP-04821
+    ("prefix_number", lambda rng: f"{_letters(rng, rng.choice((2, 3)))}-{_digits(rng, rng.choice((5, 6)))}"),
+    ("prefix_year_number", lambda rng: f"{_letters(rng, 2)}-{rng.choice(YEARS)}-{_digits(rng, 5)}"),  # CS-2024-11587
+    ("digits", lambda rng: _digits(rng, 10)),  # 4923815760
+    ("letter_digits", lambda rng: f"{rng.choice(LETTERS)}{_digits(rng, 7)}"),  # A7892534
+    ("digit_groups", lambda rng: f"{_digits(rng, 3)}-{_digits(rng, 7)}"),  # 083-2765198
 )
 
 
@@ -130,6 +96,10 @@ def assign_generic_ids(profile_ids: Iterable[str], taken: set[str]) -> list[str]
     return issued
 
 
+def _with_provenance_entry(pairs_by_row: list) -> list:
+    return [[*(pairs or []), (GENERIC_ID_FIELD, GENERIC_ID_PROVENANCE)] for pairs in pairs_by_row]
+
+
 def with_generic_ids(table: pa.Table, values: Sequence[str]) -> pa.Table:
     """`table` with the identifier column after `ANCHOR_FIELD` and its provenance entry added to every row."""
     if len(values) != table.num_rows:
@@ -139,13 +109,9 @@ def with_generic_ids(table: pa.Table, values: Sequence[str]) -> pa.Table:
     table = table.add_column(index, pa.field(GENERIC_ID_FIELD, pa.string()), pa.array(list(values), pa.string()))
     if PROVENANCE_FIELD not in names:
         return table
-    position = table.column_names.index(PROVENANCE_FIELD)
-    provenance_type = table.schema.field(PROVENANCE_FIELD).type
-    provenance = pa.array(
-        [[*(pairs or []), (GENERIC_ID_FIELD, GENERIC_ID_PROVENANCE)] for pairs in table[PROVENANCE_FIELD].to_pylist()],
-        provenance_type,
-    )
-    return table.set_column(position, table.schema.field(PROVENANCE_FIELD), provenance)
+    field = table.schema.field(PROVENANCE_FIELD)
+    provenance = pa.array(_with_provenance_entry(table[PROVENANCE_FIELD].to_pylist()), field.type)
+    return table.set_column(table.column_names.index(PROVENANCE_FIELD), field, provenance)
 
 
 def _json_rows(table: pa.Table) -> Iterator[dict[str, object]]:
@@ -159,23 +125,14 @@ def _json_rows(table: pa.Table) -> Iterator[dict[str, object]]:
             yield row
 
 
-@dataclass(frozen=True)
-class ShardTask:
-    """One shard to rewrite: where it is read from, where it goes, and the identifiers of its rows in order."""
-
-    source_path: str
-    out_dir: str
-    values: tuple[str, ...]
-
-
-def write_shard(task: ShardTask) -> tuple[str, int]:
+def write_shard(task: tuple[str, str, tuple[str, ...]]) -> tuple[str, int]:
     """Write one v2 shard in both formats; the JSONL mirror keeps its set's key order (sorted for ours)."""
-    source_path = Path(task.source_path)
-    table = with_generic_ids(pq.read_table(source_path), task.values)
-    out_dir = Path(task.out_dir)
-    write_parquet(table, out_dir / PARQUET_DIR / source_path.name)
+    source, out_dir, values = task
+    source_path = Path(source)
+    table = with_generic_ids(pq.read_table(source_path), values)
+    write_parquet(table, Path(out_dir) / PARQUET_DIR / source_path.name)
     sort_keys = source_of(table.column_names) == SOURCE_OURS
-    write_jsonl(out_dir / JSONL_DIR / f"{source_path.stem}.jsonl.gz", _json_rows(table), sort_keys=sort_keys)
+    write_jsonl(Path(out_dir) / JSONL_DIR / f"{source_path.stem}.jsonl.gz", _json_rows(table), sort_keys=sort_keys)
     return source_path.stem, table.num_rows
 
 
@@ -184,11 +141,10 @@ def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int =
     set_root, out_root = Path(set_root), Path(out_root)
     if set_root.resolve() == out_root.resolve():
         raise ValueError(f"refusing to write {set_root} in place: v2 goes to its own root")
-    paths = parquet_shards(set_root)
     tasks = []
-    for path in paths:
-        profile_ids = pq.read_table(path, columns=[PROFILE_ID_FIELD])[PROFILE_ID_FIELD].to_pylist()
-        tasks.append(ShardTask(str(path), str(out_root), tuple(assign_generic_ids(profile_ids, taken))))
+    for path in parquet_shards(set_root):
+        profile_ids = pq.read_table(path, columns=["profile_id"])["profile_id"].to_pylist()
+        tasks.append((str(path), str(out_root), tuple(assign_generic_ids(profile_ids, taken))))
     (out_root / PARQUET_DIR).mkdir(parents=True, exist_ok=True)
     (out_root / JSONL_DIR).mkdir(parents=True, exist_ok=True)
     with mp.get_context("fork").Pool(min(workers, len(tasks))) as pool:
@@ -197,10 +153,10 @@ def write_set(set_root: Path, out_root: Path, taken: set[str], *, workers: int =
         if (set_root / name).exists():
             (out_root / name).write_bytes((set_root / name).read_bytes())
     manifest = read_manifest(set_root)
+    added = {"after": ANCHOR_FIELD, "provenance": GENERIC_ID_PROVENANCE, "shapes": [name for name, _ in SHAPES]}
     manifest["v2"] = {
         "derived_from": str(set_root),
-        "added_fields": {GENERIC_ID_FIELD: {"after": ANCHOR_FIELD, "provenance": GENERIC_ID_PROVENANCE,
-                                             "shapes": [name for name, _ in SHAPES], "version": GENERIC_ID_VERSION}},
+        "added_fields": {GENERIC_ID_FIELD: {**added, "version": GENERIC_ID_VERSION}},
         "n_rows": sum(rows for _, rows in results),
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -212,8 +168,7 @@ def check_set(v1_root: Path, v2_root: Path) -> list[str]:
     """Problems found comparing a v2 set with its v1 source: anything but the added column and entry differing."""
     problems: list[str] = []
     v1_paths = parquet_shards(v1_root)
-    v2_names = [path.name for path in parquet_shards(v2_root)]
-    if [path.name for path in v1_paths] != v2_names:
+    if [path.name for path in v1_paths] != [path.name for path in parquet_shards(v2_root)]:
         return [f"{v2_root}: shard names differ from {v1_root}"]
     for path in v1_paths:
         old = pq.read_table(path)
@@ -221,15 +176,11 @@ def check_set(v1_root: Path, v2_root: Path) -> list[str]:
         if new.num_rows != old.num_rows:
             problems.append(f"{path.name}: {new.num_rows} rows vs {old.num_rows}")
             continue
-        values = new[GENERIC_ID_FIELD]
-        if values.null_count:
-            problems.append(f"{path.name}: {values.null_count} rows without {GENERIC_ID_FIELD}")
+        if new[GENERIC_ID_FIELD].null_count:
+            problems.append(f"{path.name}: {new[GENERIC_ID_FIELD].null_count} rows without {GENERIC_ID_FIELD}")
         if not new.drop_columns([GENERIC_ID_FIELD, PROVENANCE_FIELD]).equals(old.drop_columns([PROVENANCE_FIELD])):
             problems.append(f"{path.name}: a copied column differs from v1")
-        expected = [
-            [*(pairs or []), (GENERIC_ID_FIELD, GENERIC_ID_PROVENANCE)] for pairs in old[PROVENANCE_FIELD].to_pylist()
-        ]
-        if new[PROVENANCE_FIELD].to_pylist() != expected:
+        if new[PROVENANCE_FIELD].to_pylist() != _with_provenance_entry(old[PROVENANCE_FIELD].to_pylist()):
             problems.append(f"{path.name}: provenance is not v1's plus the {GENERIC_ID_FIELD} entry")
     return problems
 

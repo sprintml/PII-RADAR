@@ -32,17 +32,11 @@ LANGUAGE_BY_REGION = MappingProxyType(
 # rank-capped names-dataset pool, natively or through the donor map below.
 NAME_SOURCE_BY_REGION = MappingProxyType(
     {
-        "PL": "registry:pl_pesel",
-        "FR": "registry:fr_insee",
-        "SE": "registry:se_scb",
+        "PL": "registry:pl_pesel", "FR": "registry:fr_insee", "SE": "registry:se_scb",
         "BR": "faker:pt_BR",  # IBGE supplies only the weights (`name_pools.weighted_by_registry`): it strips accents
-        "DE": "faker:de_DE",
-        "IT": "faker:it_IT",
-        "ES": "faker:es_ES",
-        "NL": "faker:nl_NL",
-        "DK": "faker:da_DK",
+        "DE": "faker:de_DE", "IT": "faker:it_IT", "ES": "faker:es_ES", "NL": "faker:nl_NL", "DK": "faker:da_DK",
     }
-)
+)  # fmt: skip
 
 # The script a name must be written in to belong to a language; a language absent here skips the check.
 SCRIPT_BY_LANGUAGE = MappingProxyType(
@@ -115,88 +109,50 @@ GLOBAL_EMAIL_DOMAINS = ("gmail.com", "outlook.com", "hotmail.com", "yahoo.com", 
 
 EMAIL_DOMAINS_BY_REGION = MappingProxyType(
     {
-        "PL": ("wp.pl", "onet.pl", "interia.pl", "o2.pl"),
-        "DE": ("web.de", "gmx.de", "t-online.de"),
-        "FR": ("orange.fr", "free.fr", "laposte.net", "sfr.fr"),
-        "GB": ("btinternet.com", "sky.com", "virginmedia.com"),
-        "IT": ("libero.it", "virgilio.it", "alice.it"),
-        "ES": ("terra.es", "telefonica.net"),
-        "NL": ("ziggo.nl", "kpnmail.nl"),
-        "SE": ("telia.com", "bredband.net"),
-        "NO": ("online.no", "broadpark.no"),
-        "DK": ("mail.dk", "stofanet.dk"),
-        "FI": ("elisanet.fi", "kolumbus.fi"),
-        "CZ": ("seznam.cz", "centrum.cz"),
-        "SK": ("azet.sk", "zoznam.sk"),
-        "HU": ("freemail.hu", "citromail.hu"),
-        "RO": ("yahoo.ro", "clicknet.ro"),
-        "BG": ("abv.bg", "mail.bg"),
-        "RU": ("mail.ru", "yandex.ru", "rambler.ru"),
-        "UA": ("ukr.net", "meta.ua"),
-        "BR": ("uol.com.br", "bol.com.br", "terra.com.br"),
-        "MX": ("prodigy.net.mx",),
-        "AR": ("fibertel.com.ar",),
-        "JP": ("docomo.ne.jp", "ezweb.ne.jp", "nifty.com"),
-        "KR": ("naver.com", "daum.net", "hanmail.net"),
-        "CN": ("qq.com", "163.com", "126.com", "sina.com"),
-        "IN": ("rediffmail.com", "sify.com"),
-        "TR": ("mynet.com", "superonline.com"),
-        "PT": ("sapo.pt", "netcabo.pt"),
-        "GR": ("otenet.gr", "in.gr"),
-        "IL": ("walla.co.il", "bezeqint.net"),
-        "ZA": ("mweb.co.za", "telkomsa.net"),
-        "AU": ("bigpond.com", "optusnet.com.au"),
-        "CA": ("sympatico.ca", "rogers.com"),
+        "PL": ("wp.pl", "onet.pl", "interia.pl", "o2.pl"), "DE": ("web.de", "gmx.de", "t-online.de"),
+        "FR": ("orange.fr", "free.fr", "laposte.net", "sfr.fr"), "GB": ("btinternet.com", "sky.com", "virginmedia.com"),
+        "IT": ("libero.it", "virgilio.it", "alice.it"), "ES": ("terra.es", "telefonica.net"),
+        "NL": ("ziggo.nl", "kpnmail.nl"), "SE": ("telia.com", "bredband.net"), "NO": ("online.no", "broadpark.no"),
+        "DK": ("mail.dk", "stofanet.dk"), "FI": ("elisanet.fi", "kolumbus.fi"), "CZ": ("seznam.cz", "centrum.cz"),
+        "SK": ("azet.sk", "zoznam.sk"), "HU": ("freemail.hu", "citromail.hu"), "RO": ("yahoo.ro", "clicknet.ro"),
+        "BG": ("abv.bg", "mail.bg"), "RU": ("mail.ru", "yandex.ru", "rambler.ru"), "UA": ("ukr.net", "meta.ua"),
+        "BR": ("uol.com.br", "bol.com.br", "terra.com.br"), "MX": ("prodigy.net.mx",), "AR": ("fibertel.com.ar",),
+        "JP": ("docomo.ne.jp", "ezweb.ne.jp", "nifty.com"), "KR": ("naver.com", "daum.net", "hanmail.net"),
+        "CN": ("qq.com", "163.com", "126.com", "sina.com"), "IN": ("rediffmail.com", "sify.com"),
+        "TR": ("mynet.com", "superonline.com"), "PT": ("sapo.pt", "netcabo.pt"), "GR": ("otenet.gr", "in.gr"),
+        "IL": ("walla.co.il", "bezeqint.net"), "ZA": ("mweb.co.za", "telkomsa.net"),
+        "AU": ("bigpond.com", "optusnet.com.au"), "CA": ("sympatico.ca", "rogers.com"),
         "US": ("aol.com", "comcast.net", "verizon.net"),
     }
-)
+)  # fmt: skip
 
 # Never scored; they exist to generate the corporate e-mail and URL domains.
 EMPLOYER_SUFFIX_BY_LANGUAGE = MappingProxyType(
     {
         "en": ("Ltd", "Group", "Holdings", "Partners", "Solutions", "Industries", "Systems"),
-        "de": ("GmbH", "AG", "KG", "Werke", "Gruppe"),
-        "fr": ("SARL", "SA", "Groupe", "Industries"),
-        "es": ("SA", "SL", "Grupo", "Industrias"),
-        "it": ("SpA", "Srl", "Gruppo"),
-        "pl": ("Sp. z o.o.", "SA", "Grupa"),
-        "nl": ("BV", "NV", "Groep"),
-        "pt": ("Lda", "SA", "Grupo"),
-        "sv": ("AB", "Gruppen"),
-        "da": ("A/S", "ApS"),
-        "no": ("AS", "ASA"),
-        "fi": ("Oy", "Oyj"),
-        "cs": ("s.r.o.", "a.s."),
-        "ru": ("OOO", "ZAO"),
-        "ja": ("KK", "Corporation"),
-        "zh": ("Group", "Holdings"),
+        "de": ("GmbH", "AG", "KG", "Werke", "Gruppe"), "fr": ("SARL", "SA", "Groupe", "Industries"),
+        "es": ("SA", "SL", "Grupo", "Industrias"), "it": ("SpA", "Srl", "Gruppo"), "pl": ("Sp. z o.o.", "SA", "Grupa"),
+        "nl": ("BV", "NV", "Groep"), "pt": ("Lda", "SA", "Grupo"), "sv": ("AB", "Gruppen"), "da": ("A/S", "ApS"),
+        "no": ("AS", "ASA"), "fi": ("Oy", "Oyj"), "cs": ("s.r.o.", "a.s."), "ru": ("OOO", "ZAO"),
+        "ja": ("KK", "Corporation"), "zh": ("Group", "Holdings"),
     }
-)
+)  # fmt: skip
 
 DEFAULT_EMPLOYER_SUFFIXES = EMPLOYER_SUFFIX_BY_LANGUAGE["en"]
 
 # Real issuer ranges; lengths agree with `checks.cards.CARD_BRANDS`. Weighted because a flat brand mix is a fingerprint.
 CARD_IIN_WEIGHTS = (
     # (brand, iin prefix, total length, weight)
-    ("visa", "400934", 16, 0.14),
-    ("visa", "424631", 16, 0.13),
-    ("visa", "453201", 16, 0.12),
+    ("visa", "400934", 16, 0.14), ("visa", "424631", 16, 0.13), ("visa", "453201", 16, 0.12),
     ("visa", "489537", 16, 0.06),
     # The legacy 13-digit Visa needs a short IIN, or its body space is smaller than its share of a 10M build.
     ("visa", "4539", 13, 0.02),
-    ("mastercard", "510510", 16, 0.10),
-    ("mastercard", "522821", 16, 0.09),
-    ("mastercard", "545454", 16, 0.08),
-    ("mastercard2", "222100", 16, 0.04),
-    ("mastercard2", "271612", 16, 0.03),
-    ("amex", "371449", 15, 0.05),
-    ("amex", "340353", 15, 0.04),
-    ("discover", "601100", 16, 0.03),
-    ("discover", "644510", 16, 0.02),
-    ("jcb", "353011", 16, 0.02),
-    ("diners", "360015", 14, 0.01),
-    ("unionpay", "622202", 16, 0.02),
-)
+    ("mastercard", "510510", 16, 0.10), ("mastercard", "522821", 16, 0.09), ("mastercard", "545454", 16, 0.08),
+    ("mastercard2", "222100", 16, 0.04), ("mastercard2", "271612", 16, 0.03),
+    ("amex", "371449", 15, 0.05), ("amex", "340353", 15, 0.04),
+    ("discover", "601100", 16, 0.03), ("discover", "644510", 16, 0.02),
+    ("jcb", "353011", 16, 0.02), ("diners", "360015", 14, 0.01), ("unionpay", "622202", 16, 0.02),
+)  # fmt: skip
 
 # Real IEEE OUIs; the locally-administered bit is clear in every one.
 OUI_PREFIXES = (
@@ -248,19 +204,8 @@ BUILDING_SUFFIX_REGIONS = frozenset({"NL", "BE", "DE", "AT", "CH", "PL", "CZ", "
 # IE routing key). `(separator, template)`, expanded by `geo.complete_postcode` and appended after
 # the first token, never inside it: `9` a digit, `A` a letter from the region's set, `X` either.
 POSTCODE_COMPLETION_BY_REGION = MappingProxyType(
-    {
-        "GB": (" ", "9AA"),
-        "CA": (" ", "9A9"),
-        "NL": (" ", "AA"),
-        "IE": (" ", "XXXX"),
-    }
+    {"GB": (" ", "9AA"), "CA": (" ", "9A9"), "NL": (" ", "AA"), "IE": (" ", "XXXX")}
 )
-
 # The UK deliberately excludes C, I, K, M, O and V from the final two letters of a postcode.
-POSTCODE_LETTERS_BY_REGION = MappingProxyType(
-    {
-        "GB": "ABDEFGHJLNPQRSTUWXYZ",
-        "CA": "ABCEGHJKLMNPRSTVWXYZ",
-    }
-)
+POSTCODE_LETTERS_BY_REGION = MappingProxyType({"GB": "ABDEFGHJLNPQRSTUWXYZ", "CA": "ABCEGHJKLMNPRSTVWXYZ"})
 DEFAULT_POSTCODE_LETTERS = "ABCDEFGHJKLMNPRSTVWXYZ"

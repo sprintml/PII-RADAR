@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import collections
 import math
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -20,8 +19,8 @@ from ..common.jsonl import read_jsonl
 from ..common.text import shape_signature as signature
 from .constants import UNIQUE_FIELDS
 from .render import canonical_field
-from .resources import NamePool, Resources
-from .writer import jsonl_paths
+from .resources import Resources
+from .writer import JSONL_DIR
 
 Echo = Callable[[str], None]
 
@@ -32,14 +31,9 @@ MAX_TOP_SHAPE_SHARE = 0.50
 MIN_SHAPES = 4
 # Fields whose shape is fixed by the world rather than by us. A postcode column is 44% `DDDDD`
 # because most countries use five digits; an IPv4 address has one shape by construction.
-SHAPE_EXEMPT_FIELDS = frozenset(
-    {"sex", "age", "cvv", "ip_address", "ipv6", "country", "postcode"}
-)
-
+SHAPE_EXEMPT_FIELDS = frozenset({"sex", "age", "cvv", "ip_address", "ipv6", "country", "postcode"})
 # Fields whose values are unique by construction. Anything above zero here is a bug, not a rate.
-CONSTRUCTED_UNIQUE_FIELDS = frozenset(
-    {"credit_card_number", "phone_number", "ip_address"}
-)
+CONSTRUCTED_UNIQUE_FIELDS = frozenset({"credit_card_number", "phone_number", "ip_address"})
 # National identifier spaces are genuinely small (a Czech birth number has one free digit), so a residual
 # collision rate is a fact about the scheme; only a rate above this is treated as a failure.
 MAX_SCHEME_LIMITED_DUPLICATE_RATE = 0.001
@@ -50,71 +44,47 @@ MIN_TOP20_GIVEN_SHARE = 0.10
 SEX_FORM_REGIONS = ("PL",)
 
 
-def _counters() -> collections.defaultdict:
-    return collections.defaultdict(collections.Counter)
-
-
-@dataclass
-class SetTally:
-    """What one pass over a set's JSONL mirror collects for the checks."""
-
-    shapes_by_field: dict[str, collections.Counter]
-    digests_by_field: dict[str, list[int]] = field(default_factory=lambda: {name: [] for name in UNIQUE_FIELDS})
-    by_region: collections.Counter = field(default_factory=collections.Counter)
-    provenance_by_field: dict[str, collections.Counter] = field(default_factory=_counters)
-    given_by_region: dict[str, collections.Counter] = field(default_factory=_counters)
-    family_by_region_sex: dict[tuple[str, str], collections.Counter] = field(default_factory=_counters)
-    n_rows: int = 0
-
-
-def _iter_rows(root: Path) -> Iterator[dict]:
-    for path in jsonl_paths(root):
-        yield from read_jsonl(path)
-
-
-def tally_set(root: Path, shape_fields: Sequence[str]) -> SetTally:
-    tally = SetTally(shapes_by_field={name: collections.Counter() for name in shape_fields})
-    for row in _iter_rows(root):
-        tally.n_rows += 1
-        tally.by_region[row["region"]] += 1
-        tally.given_by_region[row["region"]][row.get("given_name")] += 1
-        tally.family_by_region_sex[(row["region"], row.get("sex", ""))][row.get("last_name")] += 1
-        for name in UNIQUE_FIELDS:
-            # The canonical column is the identity of the value; two renderings of one card are
-            # the same card and must count as a duplicate.
-            value = row.get(canonical_field(name)) or row.get(name)
-            if value:
-                tally.digests_by_field[name].append(digest64(str(value)))
-        for name in tally.shapes_by_field:
-            if row.get(name):
-                tally.shapes_by_field[name][signature(str(row[name]))] += 1
-        for name, source in (row.get("provenance") or {}).items():
-            tally.provenance_by_field[name][source.split(":")[0]] += 1
-    return tally
-
-
 def verify_set(root: Path, *, shape_fields: Sequence[str], pack_dir: Path, echo: Echo) -> list[str]:
     """Run every check over the set under `root`, printing each table; returns the failed thresholds."""
-    tally = tally_set(root, shape_fields)
-    echo(f"{tally.n_rows:,} records across {len(tally.by_region)} countries\n")
+    digests_by_field: dict[str, list[int]] = {name: [] for name in UNIQUE_FIELDS}
+    shapes_by_field = {name: collections.Counter() for name in shape_fields}
+    by_region: collections.Counter = collections.Counter()
+    provenance_by_field: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    given_by_region: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    family_by_region_sex: dict[tuple[str, str], collections.Counter] = collections.defaultdict(collections.Counter)
+    n_rows = 0
+    for path in sorted((Path(root) / JSONL_DIR).glob("*.jsonl.gz")):
+        for row in read_jsonl(path):
+            n_rows += 1
+            by_region[row["region"]] += 1
+            given_by_region[row["region"]][row.get("given_name")] += 1
+            family_by_region_sex[(row["region"], row.get("sex", ""))][row.get("last_name")] += 1
+            for name in UNIQUE_FIELDS:
+                # The canonical column is the identity of the value; two renderings of one card are the same card.
+                value = row.get(canonical_field(name)) or row.get(name)
+                if value:
+                    digests_by_field[name].append(digest64(str(value)))
+            for name in shapes_by_field:
+                if row.get(name):
+                    shapes_by_field[name][signature(str(row[name]))] += 1
+            for name, source in (row.get("provenance") or {}).items():
+                provenance_by_field[name][source.split(":")[0]] += 1
+    echo(f"{n_rows:,} records across {len(by_region)} countries\n")
 
     failures: list[str] = []
     echo("uniqueness")
-    failures.extend(check_uniqueness(tally.digests_by_field, echo))
+    failures.extend(check_uniqueness(digests_by_field, echo))
     echo("\nshape diversity (shape_signature)")
-    failures.extend(check_shapes(tally.shapes_by_field, echo))
+    failures.extend(check_shapes(shapes_by_field, echo))
     echo("\nnames against the pack")
-    failures.extend(check_names(pack_dir, tally.given_by_region, tally.family_by_region_sex, echo))
-
+    failures.extend(check_names(pack_dir, given_by_region, family_by_region_sex, echo))
     echo("\nprovenance by field")
-    for name in sorted(tally.provenance_by_field):
-        sources = tally.provenance_by_field[name]
+    for name in sorted(provenance_by_field):
+        sources = provenance_by_field[name]
         total = sum(sources.values())
-        summary = ", ".join(f"{k} {v / total:.0%}" for k, v in sources.most_common(3))
-        echo(f"  {name:22} {summary}")
-
+        echo(f"  {name:22} {', '.join(f'{k} {v / total:.0%}' for k, v in sources.most_common(3))}")
     echo("\ntop countries")
-    for region, count in tally.by_region.most_common(10):
+    for region, count in by_region.most_common(10):
         echo(f"  {region:4} {count:9,}")
     return failures
 
@@ -131,26 +101,13 @@ def check_uniqueness(digests_by_field: dict[str, list[int]], echo: Echo) -> list
         duplicates = int(np.count_nonzero(np.diff(values) == 0))
         rate = duplicates / values.size
         constructed = name in CONSTRUCTED_UNIQUE_FIELDS
-        failed = (
-            duplicates > 0 if constructed else rate > MAX_SCHEME_LIMITED_DUPLICATE_RATE
-        )
+        failed = duplicates > 0 if constructed else rate > MAX_SCHEME_LIMITED_DUPLICATE_RATE
         flag = "  <-- ABOVE THRESHOLD" if failed else ""
         kind = "by construction" if constructed else "scheme-limited"
-        echo(
-            f"  {name:22} {values.size:9,} values, {duplicates:6,} duplicate ({rate:.4%}, {kind}){flag}"
-        )
+        echo(f"  {name:22} {values.size:9,} values, {duplicates:6,} duplicate ({rate:.4%}, {kind}){flag}")
         if failed:
             failures.append(f"{name}: {duplicates} duplicates ({rate:.4%})")
     return failures
-
-
-def _normalised_entropy(counts: collections.Counter) -> float:
-    """Shannon entropy over shapes, divided by the maximum for that number of shapes."""
-    total = sum(counts.values())
-    if total == 0 or len(counts) <= 1:
-        return 0.0
-    entropy = -sum((n / total) * math.log2(n / total) for n in counts.values())
-    return entropy / math.log2(len(counts))
 
 
 def check_shapes(shapes_by_field: dict[str, collections.Counter], echo: Echo) -> list[str]:
@@ -162,7 +119,10 @@ def check_shapes(shapes_by_field: dict[str, collections.Counter], echo: Echo) ->
         total = sum(counts.values())
         top_shape, top_count = counts.most_common(1)[0]
         share = top_count / total
-        entropy = _normalised_entropy(counts)
+        # Shannon entropy over shapes, divided by the maximum for that number of shapes.
+        entropy = 0.0
+        if len(counts) > 1:
+            entropy = -sum((n / total) * math.log2(n / total) for n in counts.values()) / math.log2(len(counts))
         ok = share <= MAX_TOP_SHAPE_SHARE and len(counts) >= MIN_SHAPES
         echo(
             f"  {name:22} {len(counts):5} shapes, top {share:5.1%} ({top_shape[:22]}), "
@@ -209,29 +169,20 @@ def check_names(
         if weighted and top20 < MIN_TOP20_GIVEN_SHARE:
             problems.append(f"top-20 given share {top20:.1%} on a weighted pool")
         if region in SEX_FORM_REGIONS:
-            wrong = _wrong_sex_forms(pool, region, family_by_region_sex)
+            # Surnames drawn for one sex that the pool records only under the other.
+            forms_by_name: dict[str, set[str]] = collections.defaultdict(set)
+            for name, sex in zip(pool.family_values, pool.family_sex.to_pylist(), strict=True):
+                forms_by_name[name].add(sex)
+            wrong = 0
+            for sex in ("female", "male"):
+                for name, count in family_by_region_sex.get((region, sex), {}).items():
+                    forms = forms_by_name.get(name, set())
+                    if forms and sex not in forms and "any" not in forms:
+                        wrong += count
             if wrong:
                 problems.append(f"{wrong} surnames of the other sex's form")
         flag = f"  <-- {'; '.join(problems)}" if problems else ""
-        echo(
-            f"  {region:4} {total:9,} records, top-20 given {top20:6.1%}, "
-            f"{pool.given_source} | {pool.family_source}{flag}"
-        )
+        sources = f"{pool.given_source} | {pool.family_source}"
+        echo(f"  {region:4} {total:9,} records, top-20 given {top20:6.1%}, {sources}{flag}")
         failures.extend(f"{region}: {problem}" for problem in problems)
     return failures
-
-
-def _wrong_sex_forms(
-    pool: NamePool, region: str, family_by_region_sex: dict[tuple[str, str], collections.Counter]
-) -> int:
-    """Surnames drawn for one sex that the pool records only under the other."""
-    forms_by_name: dict[str, set[str]] = collections.defaultdict(set)
-    for name, sex in zip(pool.family_values, pool.family_sex.to_pylist(), strict=True):
-        forms_by_name[name].add(sex)
-    wrong = 0
-    for sex in ("female", "male"):
-        for name, count in family_by_region_sex.get((region, sex), {}).items():
-            forms = forms_by_name.get(name, set())
-            if forms and sex not in forms and "any" not in forms:
-                wrong += count
-    return wrong
