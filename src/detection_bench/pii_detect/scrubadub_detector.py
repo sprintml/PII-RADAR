@@ -31,12 +31,7 @@ class ScrubadubDetector(LabelMappedDetector):
 
     default_label_mapping = DEFAULT_SCRUBADUB_LABEL_MAPPING
 
-    def __init__(
-        self,
-        label_mapping: Mapping[str, str] | None = None,
-        locale: str = "en_US",
-    ) -> None:
-        """Initialise scrubadub with the region-specific detectors for ``locale``."""
+    def __init__(self, label_mapping: Mapping[str, str] | None = None, locale: str = "en_US") -> None:
         self._scrubber = scrubadub.Scrubber(locale=locale)
         self._init_labels(label_mapping)
 
@@ -52,12 +47,6 @@ class ScrubadubDetector(LabelMappedDetector):
         }
         return tuple(sorted({self._label_mapping.get(t, t) for t in loaded_types}))
 
-    def _detect_one(self, text: str) -> list[PIIDetection]:
-        return [
-            detection
-            for filth in self._scrubber.iter_filth(text)
-            if (detection := self._span(text, filth.beg, filth.end, filth.type)) is not None
-        ]
-
     def _detect_nonblank(self, texts: Sequence[str]) -> list[list[PIIDetection]]:
-        return [self._detect_one(text) for text in texts]
+        spans = [[self._span(text, f.beg, f.end, f.type) for f in self._scrubber.iter_filth(text)] for text in texts]
+        return [[span for span in text_spans if span is not None] for text_spans in spans]

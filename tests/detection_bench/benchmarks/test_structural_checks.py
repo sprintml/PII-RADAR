@@ -1,11 +1,11 @@
-"""Structural checks of the verifiable kinds: one rule per kind, phone countries in order of evidence, no checksum."""
+"""Structural checks of the verifiable kinds: one rule per kind, identity countries in order of evidence, no checksum."""
 
 from datetime import date
 
 import pytest
 
 from src.detection_bench.benchmarks import structural_checks as sc
-from src.detection_bench.benchmarks.structural_checks import Countries, check, identity_countries, phone_countries
+from src.detection_bench.benchmarks.structural_checks import Countries, check, identity_countries
 
 CASES = [
     ("bpriestnerlz@dailymail.co.uk", "EMAIL", sc.VALID),
@@ -61,7 +61,6 @@ def test_check(value, kind, expected):
 
 def test_every_verifiable_kind_has_a_rule_and_nothing_else_does():
     assert set(sc.RULE_BY_KIND) == set(sc.VERIFIABLE_KINDS)
-    assert not sc.is_verifiable("PERSON_NAME")
     with pytest.raises(ValueError, match="not a verifiable kind"):
         check("Ada Lovelace", "PERSON_NAME")
 
@@ -83,7 +82,7 @@ IDENTITY_CASES = [
     ("123-45-6789", "SSN", DANISH, sc.VALID),
     ("1 86 12 86803 001 13", "SSN", identity_countries(language="fr"), sc.AS_NATIONAL_ID),
     ("1234567890123456789", "SSN", DANISH, sc.ID_LENGTH),
-    ("40 17 08 17", "PHONE", phone_countries(identity=("DK",)), sc.VALID),
+    ("40 17 08 17", "PHONE", DANISH, sc.VALID),
 ]
 
 
@@ -100,7 +99,7 @@ def test_every_rule_has_a_printed_name():
 
 def test_an_ssn_slot_takes_a_national_id_only_for_a_non_us_identity():
     assert identity_countries(identity=("pl",), locale="en_US", language="fr") == Countries(
-        stated=("PL", "US", "FR"), guessed=()
+        stated=("PL", "US", "FR")
     ), "the language's country is evidence, no fallback is"
     assert not sc.admits_national_id(identity_countries(locale="en_US"))
     assert not sc.admits_national_id(identity_countries(language="en")), "English pins no country"
@@ -118,7 +117,7 @@ def test_an_ip_slot_takes_an_address_of_either_version():
 
 def test_countries_for_reads_the_countries_each_rule_needs():
     assert sc.countries_for("PHONE", identity=("DK",), language="fr") == sc.NO_COUNTRIES, "the digit rule reads none"
-    assert sc.countries_for("SSN", identity=("DK",), language="fr") == Countries(stated=("DK", "FR"), guessed=())
+    assert sc.countries_for("SSN", identity=("DK",), language="fr") == Countries(stated=("DK", "FR"))
     assert sc.countries_for("EMAIL", identity=("DK",)) == sc.NO_COUNTRIES
 
 
@@ -127,16 +126,7 @@ def test_a_local_number_is_read_without_any_numbering_plan():
     # not evidence any more and a number no plan issues is valid all the same.
     for number in ("40 17 08 17", "06 12 34 56 78", "467 874 3931", "050.761.3545", "555-123-4567"):
         assert check(number, "PHONE") == sc.VALID, number
-        assert check(number, "PHONE", countries=phone_countries(identity=("DK",))) == sc.VALID, number
-
-
-def test_the_north_american_rendering_is_still_available_but_not_consulted():
-    # `NANP_RENDERING_RE` and `phone_countries` are kept for the day the plan check comes back; `check` reads
-    # neither, so the UK corporate reading of `5551234567` no longer changes the verdict.
-    assert sc.NANP_RENDERING_RE.fullmatch("(555) 123-4567")
-    assert sc.NANP_RENDERING_RE.fullmatch("+1-293-770-4884x159")
-    assert not sc.NANP_RENDERING_RE.fullmatch("050.761.3545"), "a trunk zero is not an area code"
-    assert check("555-123-4567", "PHONE", countries=phone_countries(language="en")) == sc.VALID
+        assert check(number, "PHONE", countries=DANISH) == sc.VALID, number
 
 
 def test_an_anchor_capture_gets_its_area_code_parenthesis_back():
@@ -146,10 +136,9 @@ def test_an_anchor_capture_gets_its_area_code_parenthesis_back():
     assert check("415) 867-5309", "PHONE") == sc.VALID
 
 
-def test_phone_countries_order_the_evidence():
-    countries = phone_countries(identity=("PH", "ph"), region=None, locale="en_US", language="pt_br")
-    assert countries == Countries(stated=("PH", "US"), guessed=("BR", "GB", "CA", "AU", "IN"))
-    assert phone_countries() == Countries(stated=(), guessed=sc.FALLBACK_REGIONS)
+def test_identity_countries_order_the_evidence():
+    countries = identity_countries(identity=("PH", "ph"), region=None, locale="en_US", language="pt_br")
+    assert countries == Countries(stated=("PH", "US", "BR"))
     assert sc.locale_region("us") == "US" and sc.locale_region("en-GB") == "GB" and sc.locale_region("posix") is None
     assert sc.language_region("en") is None and sc.language_region("zh_tw") == "TW" and sc.language_region("fr") == "FR"
 
@@ -169,7 +158,7 @@ def test_calendar_days_keep_both_readings_of_an_ambiguous_date():
 
 def test_the_country_only_enters_the_cache_key_of_phones_and_ssns():
     sc._check.cache_clear()
-    check("8.8.8.8", "IPV4", countries=phone_countries(identity=("DK",)))
+    check("8.8.8.8", "IPV4", countries=DANISH)
     check("8.8.8.8", "IPV4")
     assert sc._check.cache_info().currsize == 1
     check("251150-1160", "SSN", countries=DANISH)

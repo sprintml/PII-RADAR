@@ -16,35 +16,14 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from types import MappingProxyType
 
-from .base import coerce_texts, replacements_column, require_same_length
+from .base import coerce_texts, nonblank_indices, replacements_column
 from .generative import Generation, GenerativeScrubber, strip_think
 
 logger = logging.getLogger(__name__)
 
-MODEL_0_6B = "eternisai/Anonymizer-0.6B"
-MODEL_1_7B = "eternisai/Anonymizer-1.7B"
-MODEL_4B = "eternisai/Anonymizer-4B"
-# Registry / output-file tags; they must stay dot-free because downstream parsers split
-# `<stem>.<scrubber>.jsonl` on the last dot.
-NAME_BY_MODEL: Mapping[str, str] = MappingProxyType(
-    {
-        MODEL_0_6B: "anonymizer_0_6b",
-        MODEL_1_7B: "anonymizer_1_7b",
-        MODEL_4B: "anonymizer_4b",
-    }
-)
-
 TOOL_NAME = "replace_entities"
 NO_THINK_SUFFIX = "\n/no_think"
-
-DEFAULT_TEMPERATURE = 0.3
-DEFAULT_TOP_P = 0.9
-DEFAULT_SEED = 0
-# The card budgets 250 tokens for single-sentence queries; our ~4k-character documents need far more.
-DEFAULT_MAX_TOKENS = 2048
-DEFAULT_MAX_MODEL_LEN = 16384
 
 STATUS_COLUMN = "anonymizer_status"
 REPLACEMENTS_COLUMN = "anonymizer_replacements"
@@ -117,11 +96,7 @@ class AnonymizerStatus(str, Enum):
 
 # Statuses under which the text is handed back unchanged; failing open lets the eval score the leaks honestly.
 FAILED_STATUSES = frozenset(
-    {
-        AnonymizerStatus.NO_TOOL_CALL,
-        AnonymizerStatus.BAD_JSON,
-        AnonymizerStatus.PROMPT_TOO_LONG,
-    }
+    {AnonymizerStatus.NO_TOOL_CALL, AnonymizerStatus.BAD_JSON, AnonymizerStatus.PROMPT_TOO_LONG}
 )
 
 
@@ -135,16 +110,6 @@ class AnonymizerResult:
     n_unmatched: int
 
 
-def tool_spec() -> dict[str, object]:
-    """Return a fresh copy of the ``replace_entities`` tool schema."""
-    return json.loads(REPLACE_ENTITIES_TOOL_JSON)
-
-
-def has_tool_call_tag(response: str) -> bool:
-    """Whether the completion contains an opening tool-call tag of either spelling."""
-    return any(open_tag in response for open_tag, _ in _TOOL_CALL_TAGS)
-
-
 def parse_tool_call(response: str) -> list[ReplacementPair] | None:
     """Pairs from a completion, or None without a tag, valid JSON or the tool shape; a missing close tag is fine."""
     cleaned = strip_think(response)
@@ -154,8 +119,7 @@ def parse_tool_call(response: str) -> list[ReplacementPair] | None:
             continue
         body = cleaned[start + len(open_tag) :]
         end = body.find(close_tag)
-        payload = body if end == -1 else body[:end]
-        return _pairs_from_payload(payload.strip())
+        return _pairs_from_payload((body if end == -1 else body[:end]).strip())
     return None
 
 
@@ -164,12 +128,9 @@ def _pairs_from_payload(payload: str) -> list[ReplacementPair] | None:
         data = json.loads(payload)
     except ValueError:
         return None
-    if not isinstance(data, dict) or data.get("name") != TOOL_NAME:
+    if not isinstance(data, dict) or data.get("name") != TOOL_NAME or not isinstance(data.get("arguments"), dict):
         return None
-    arguments = data.get("arguments")
-    if not isinstance(arguments, dict):
-        return None
-    replacements = arguments.get("replacements")
+    replacements = data["arguments"].get("replacements")
     if not isinstance(replacements, list):
         return None
     pairs: list[ReplacementPair] = []
@@ -192,20 +153,12 @@ def apply_replacements(text: str, pairs: Sequence[ReplacementPair]) -> tuple[str
     """
     replacement_by_original: dict[str, str] = {}
     for original, replacement in pairs:
-        if (
-            not original
-            or original == replacement
-            or original in replacement_by_original
-        ):
-            continue
-        replacement_by_original[original] = replacement
+        if original and original != replacement and original not in replacement_by_original:
+            replacement_by_original[original] = replacement
     if not replacement_by_original:
         return text, 0
 
-    alternation = "|".join(
-        re.escape(original)
-        for original in sorted(replacement_by_original, key=len, reverse=True)
-    )
+    alternation = "|".join(re.escape(original) for original in sorted(replacement_by_original, key=len, reverse=True))
     matched: set[str] = set()
 
     def _substitute(match: re.Match[str]) -> str:
@@ -216,63 +169,49 @@ def apply_replacements(text: str, pairs: Sequence[ReplacementPair]) -> tuple[str
     return rewritten, len(replacement_by_original) - len(matched)
 
 
-def _name_for_model(model_name: str) -> str:
-    if model_name in NAME_BY_MODEL:
-        return NAME_BY_MODEL[model_name]
-    slug = (
-        re.sub(r"[^0-9a-zA-Z]+", "_", model_name.rsplit("/", 1)[-1]).strip("_").lower()
-    )
-    return f"anonymizer_{slug}"
+def _resolve(text: str, generation: Generation) -> AnonymizerResult:
+    pairs = parse_tool_call(generation.text)
+    if pairs is None:
+        if generation.truncated:
+            status = AnonymizerStatus.TRUNCATED
+        elif any(open_tag in generation.text for open_tag, _ in _TOOL_CALL_TAGS):
+            status = AnonymizerStatus.BAD_JSON
+        else:
+            status = AnonymizerStatus.NO_TOOL_CALL
+        return AnonymizerResult(text, (), status, 0)
+    rewritten, n_unmatched = apply_replacements(text, pairs)
+    if generation.truncated:
+        status = AnonymizerStatus.TRUNCATED
+    elif not pairs:
+        status = AnonymizerStatus.NO_PII
+    elif rewritten == text:
+        status = AnonymizerStatus.IDENTITY_ONLY
+    else:
+        status = AnonymizerStatus.OK
+    return AnonymizerResult(rewritten, tuple(pairs), status, n_unmatched)
 
 
 class AnonymizerScrubber(GenerativeScrubber):
-    """Anonymize text with an eternisai Anonymizer checkpoint."""
+    """Anonymize text with an eternisai Anonymizer checkpoint; prompts over the token budget are `PROMPT_TOO_LONG`.
 
-    length_margin = 1.0
-    min_generation_tokens = 256
+    Each size is a subclass naming its checkpoint and its registry tag. The tags stay dot-free because downstream
+    parsers split `<stem>.<scrubber>.jsonl` on the last dot.
+    """
 
-    def __init__(
-        self,
-        model_name: str = MODEL_1_7B,
-        device: str | None = None,
-        backend: str | None = None,
-        temperature: float = DEFAULT_TEMPERATURE,
-        top_p: float = DEFAULT_TOP_P,
-        seed: int = DEFAULT_SEED,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
-        max_model_len: int = DEFAULT_MAX_MODEL_LEN,
-        gpu_memory_utilization: float = 0.85,
-        dtype: str = "bfloat16",
-    ) -> None:
-        """Load the anonymizer; prompts over ``max_model_len - max_tokens`` are refused as ``PROMPT_TOO_LONG``."""
-        self._name = _name_for_model(model_name)
-        super().__init__(
-            model_name,
-            device=device,
-            backend=backend,
-            max_model_len=max_model_len,
-            max_tokens=max_tokens,
-            gpu_memory_utilization=gpu_memory_utilization,
-            dtype=dtype,
-            temperature=temperature,
-            top_p=top_p,
-            seed=seed,
-        )
+    temperature = 0.3
+    top_p = 0.9
+    seed = 0
+    # The card budgets 250 tokens for single-sentence queries; our ~4k-character documents need far more.
+    max_tokens = 2048
+    max_model_len = 16384
 
     def _engine_kwargs(self) -> dict[str, object]:
         # Prefix caching makes the shared ~700-token system + tool prefix free after the first request.
-        return {"seed": self._seed, "enable_prefix_caching": True}
-
-    @property
-    def name(self) -> str:
-        return self._name
+        return {"seed": self.seed, "enable_prefix_caching": True}
 
     @property
     def cache_key(self) -> str:
-        return (
-            f"{self.name}:{self._model_name}:{self._backend}"
-            f":t{self._temperature}:p{self._top_p}:seed{self._seed}"
-        )
+        return f"{self.name}:{self.model_name}:{self._backend}:t{self.temperature}:p{self.top_p}:seed{self.seed}"
 
     def _format_prompt(self, text: str) -> str:
         messages = [
@@ -280,129 +219,60 @@ class AnonymizerScrubber(GenerativeScrubber):
             {"role": "user", "content": text + NO_THINK_SUFFIX},
         ]
         return self._tokenizer.apply_chat_template(
-            messages,
-            tools=[tool_spec()],
-            tokenize=False,
-            add_generation_prompt=True,
+            messages, tools=[json.loads(REPLACE_ENTITIES_TOOL_JSON)], tokenize=False, add_generation_prompt=True
         )
 
     def anonymize_batch(self, texts: Sequence[str]) -> list[AnonymizerResult]:
         """Anonymize each text, preserving order; blank texts are returned as ``NO_PII``."""
         normalized = coerce_texts(texts)
-        results: list[AnonymizerResult | None] = [None] * len(normalized)
-        prompts: list[str] = []
-        prompt_indices: list[int] = []
-        budget = self._prompt_token_budget()
+        indices = nonblank_indices(normalized)
+        generations = dict(zip(indices, self._generate_within_budget([normalized[index] for index in indices])))
+        results: list[AnonymizerResult] = []
         for index, text in enumerate(normalized):
-            if not text.strip():
-                results[index] = AnonymizerResult(text, (), AnonymizerStatus.NO_PII, 0)
-                continue
-            prompt = self._format_prompt(text)
-            if self._count_tokens(prompt) > budget:
-                results[index] = AnonymizerResult(
-                    text, (), AnonymizerStatus.PROMPT_TOO_LONG, 0
-                )
-                continue
-            prompts.append(prompt)
-            prompt_indices.append(index)
-
-        if prompts:
-            generations = self._generate(prompts)
-            require_same_length(
-                self.name,
-                len(generations),
-                len(prompts),
-                what="generations",
-                per="prompts",
-            )
-            for index, generation in zip(prompt_indices, generations):
-                results[index] = self._resolve(normalized[index], generation)
-
-        finished = [result for result in results if result is not None]
-        assert len(finished) == len(normalized)
-        self._warn_on_failures(finished)
-        return finished
-
-    def _resolve(self, text: str, generation: Generation) -> AnonymizerResult:
-        pairs = parse_tool_call(generation.text)
-        if pairs is None:
-            if generation.truncated:
-                status = AnonymizerStatus.TRUNCATED
-            elif has_tool_call_tag(generation.text):
-                status = AnonymizerStatus.BAD_JSON
+            if index not in generations:
+                results.append(AnonymizerResult(text, (), AnonymizerStatus.NO_PII, 0))
+            elif generations[index] is None:
+                results.append(AnonymizerResult(text, (), AnonymizerStatus.PROMPT_TOO_LONG, 0))
             else:
-                status = AnonymizerStatus.NO_TOOL_CALL
-            return AnonymizerResult(text, (), status, 0)
-        rewritten, n_unmatched = apply_replacements(text, pairs)
-        if generation.truncated:
-            status = AnonymizerStatus.TRUNCATED
-        elif not pairs:
-            status = AnonymizerStatus.NO_PII
-        elif rewritten == text:
-            status = AnonymizerStatus.IDENTITY_ONLY
-        else:
-            status = AnonymizerStatus.OK
-        return AnonymizerResult(rewritten, tuple(pairs), status, n_unmatched)
+                results.append(_resolve(text, generations[index]))
+        self._warn_on_failures(results)
+        return results
 
     def _warn_on_failures(self, results: Sequence[AnonymizerResult]) -> None:
         counts = Counter(result.status for result in results)
-        failed = {
-            status.value: counts[status]
-            for status in counts
-            if status in FAILED_STATUSES
-        }
+        failed = {status.value: counts[status] for status in counts if status in FAILED_STATUSES}
         truncated = counts[AnonymizerStatus.TRUNCATED]
         identity_only = counts[AnonymizerStatus.IDENTITY_ONLY]
         if failed or truncated or identity_only:
             logger.warning(
                 "%s: %d/%d documents failed (%s), %d identity-only answers, %d truncated generations",
-                self.name,
-                sum(failed.values()),
-                len(results),
-                failed,
-                identity_only,
-                truncated,
+                self.name, sum(failed.values()), len(results), failed, identity_only, truncated,
             )
 
     def scrub_batch(self, texts: Sequence[str]) -> list[str]:
         return [result.text for result in self.anonymize_batch(texts)]
 
-    def scrub_batch_detailed(
-        self, texts: Sequence[str]
-    ) -> tuple[list[str], Mapping[str, list[object]]]:
+    def scrub_batch_detailed(self, texts: Sequence[str]) -> tuple[list[str], Mapping[str, list[object]]]:
         results = self.anonymize_batch(texts)
+        ledgers = [[{"original": o, "replacement": r} for o, r in result.replacements] for result in results]
         extra: dict[str, list[object]] = {
             STATUS_COLUMN: [result.status.value for result in results],
-            REPLACEMENTS_COLUMN: replacements_column(
-                [
-                    [{"original": o, "replacement": r} for o, r in result.replacements]
-                    for result in results
-                ]
-            ),
+            REPLACEMENTS_COLUMN: replacements_column(ledgers),
             UNMATCHED_COLUMN: [result.n_unmatched for result in results],
         }
         return [result.text for result in results], extra
 
 
 class Anonymizer0p6bScrubber(AnonymizerScrubber):
-    """``eternisai/Anonymizer-0.6B`` with the registry name ``anonymizer_0_6b``."""
-
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("model_name", MODEL_0_6B)
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    model_name = "eternisai/Anonymizer-0.6B"
+    name = "anonymizer_0_6b"
 
 
 class Anonymizer1p7bScrubber(AnonymizerScrubber):
-    """``eternisai/Anonymizer-1.7B`` with the registry name ``anonymizer_1_7b``."""
-
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("model_name", MODEL_1_7B)
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    model_name = "eternisai/Anonymizer-1.7B"
+    name = "anonymizer_1_7b"
 
 
 class Anonymizer4bScrubber(AnonymizerScrubber):
-    """``eternisai/Anonymizer-4B`` with the registry name ``anonymizer_4b``."""
-
-    def __init__(self, **kwargs: object) -> None:
-        kwargs.setdefault("model_name", MODEL_4B)
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    model_name = "eternisai/Anonymizer-4B"
+    name = "anonymizer_4b"

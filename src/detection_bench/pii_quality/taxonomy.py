@@ -53,47 +53,6 @@ class Kind(StrEnum):
     UNCHECKABLE = "UNCHECKABLE"
 
 
-CHECKABLE_KINDS = frozenset(
-    {
-        Kind.EMAIL,
-        Kind.PHONE,
-        Kind.CREDIT_CARD,
-        Kind.IBAN,
-        Kind.ACCOUNT_NUMBER,
-        Kind.SSN,
-        Kind.NATIONAL_ID,
-        Kind.PASSPORT,
-        Kind.DRIVER_LICENSE,
-        Kind.TAX_ID,
-        Kind.GENERIC_ID,
-        Kind.IPV4,
-        Kind.IPV6,
-        Kind.MAC,
-        Kind.URL,
-        Kind.DATE,
-        Kind.DOB,
-        Kind.CARD_EXPIRY,
-        Kind.AGE,
-        Kind.ZIPCODE,
-        Kind.BUILDING_NUMBER,
-    }
-)
-CONSENSUS_KINDS = frozenset(
-    {
-        Kind.PERSON_NAME,
-        Kind.USERNAME,
-        Kind.STREET,
-        Kind.CITY,
-        Kind.COUNTRY,
-        Kind.ADDRESS,
-        Kind.ORGANIZATION,
-        Kind.OCCUPATION,
-        Kind.FREE_TEXT,
-    }
-)
-UNCHECKABLE_KINDS = frozenset({Kind.UNCHECKABLE})
-
-
 KIND_BY_CORPUS_LABEL = MappingProxyType(
     {
         "AGE": Kind.AGE,
@@ -303,98 +262,6 @@ KIND_BY_NEMOTRON_LABEL = MappingProxyType(
     }
 )
 
-# gretelai/gretel-pii-masking-en-v1 entity types overlap Nemotron's snake_case vocabulary.
-KIND_BY_GRETEL_TYPE = MappingProxyType(
-    {
-        **KIND_BY_NEMOTRON_LABEL,
-        "customer_id": Kind.GENERIC_ID,
-        "employee_id": Kind.GENERIC_ID,
-        "account_number": Kind.ACCOUNT_NUMBER,
-        "license_plate": Kind.UNCHECKABLE,
-        "vehicle_identifier": Kind.UNCHECKABLE,
-        "time": Kind.UNCHECKABLE,
-        "api_key": Kind.UNCHECKABLE,
-        "password": Kind.UNCHECKABLE,
-    }
-)
-
-# `src/datagen/synth_profiles` columns, on the Nemotron vocabulary with four deliberate departures:
-#   * `state` is FREE_TEXT rather than CITY, because `cities.npy` holds populated places only
-#     (GeoNames class P, not the class A administrative divisions).
-#   * `given_name_latin` / `last_name_latin` are PERSON_NAME, so the e-mail and username derived
-#     from them can be corroborated.
-#   * `employer` is ORGANIZATION, which has no authority and stays UNCHECKED.
-#   * `sex` and `cvv` are UNCHECKABLE.
-KIND_BY_SYNTH_PROFILE_LABEL = MappingProxyType(
-    {
-        **KIND_BY_NEMOTRON_LABEL,
-        "given_name": Kind.PERSON_NAME,
-        "last_name": Kind.PERSON_NAME,
-        "given_name_latin": Kind.PERSON_NAME,
-        "last_name_latin": Kind.PERSON_NAME,
-        "username": Kind.USERNAME,
-        "street": Kind.STREET,
-        "building_number": Kind.BUILDING_NUMBER,
-        "state": Kind.FREE_TEXT,
-        "address": Kind.ADDRESS,
-        "employer": Kind.ORGANIZATION,
-        "passport": Kind.PASSPORT,
-        "driver_license": Kind.DRIVER_LICENSE,
-        "card_expiry": Kind.CARD_EXPIRY,
-        "ipv6": Kind.IPV6,
-        "sex": Kind.UNCHECKABLE,
-        "cvv": Kind.UNCHECKABLE,
-    }
-)
-
-# Mockaroo field types. `address` is number plus street, so ADDRESS rather than STREET; `state` is
-# FREE_TEXT as in the synth profiles; `ssn` is US-format whatever the row's country, so it is
-# graded against the stated region and comes back UNCHECKED outside the US, CA and CH.
-KIND_BY_MOCKAROO_LABEL = MappingProxyType(
-    {
-        "first_name": Kind.PERSON_NAME,
-        "last_name": Kind.PERSON_NAME,
-        "email": Kind.EMAIL,
-        "country": Kind.COUNTRY,
-        "postal_code": Kind.ZIPCODE,
-        "zipcode": Kind.ZIPCODE,
-        "gender": Kind.UNCHECKABLE,
-        "phone_number": Kind.PHONE,
-        "mobile_phone": Kind.PHONE,
-        "home_phone": Kind.PHONE,
-        "work_phone": Kind.PHONE,
-        "fax_number": Kind.PHONE,
-        "intl_phone": Kind.PHONE,
-        "other_phone": Kind.PHONE,
-        "voip_phone": Kind.PHONE,
-        "preferred_phone_type": Kind.UNCHECKABLE,
-        "phone_extension": Kind.UNCHECKABLE,
-        "birthdate": Kind.DOB,
-        "address": Kind.ADDRESS,
-        "city": Kind.CITY,
-        "state": Kind.FREE_TEXT,
-        "ssn": Kind.SSN,
-        "job_title": Kind.OCCUPATION,
-        "company_name": Kind.ORGANIZATION,
-        "credit_card_number": Kind.CREDIT_CARD,
-        "bank_name": Kind.ORGANIZATION,
-        "ip_address": Kind.IPV4,
-        "password": Kind.UNCHECKABLE,
-        # Added by `src.datagen.commands.enrich_mockaroo_profiles`; absent from the raw CSV.
-        "age": Kind.AGE,
-        "username": Kind.USERNAME,
-        "url": Kind.URL,
-        "passport": Kind.PASSPORT,
-        "national_id": Kind.NATIONAL_ID,
-        "tax_id": Kind.TAX_ID,
-        "driver_license": Kind.DRIVER_LICENSE,
-        "card_expiry": Kind.CARD_EXPIRY,
-        "cvv": Kind.UNCHECKABLE,
-        "iban": Kind.IBAN,
-        "mac_address": Kind.MAC,
-    }
-)
-
 # guneeshvats/REDACT-PII-Benchmark's 51 canonical types, mapped with the Nemotron conventions: name parts are
 # PERSON_NAME, sub-country places (state, district, landmark, birthplace) are CITY, reference / badge / employee
 # numbers are GENERIC_ID, coordinates are FREE_TEXT, and the special-category and HR attributes are UNCHECKABLE so
@@ -457,17 +324,6 @@ KIND_BY_REDACT_LABEL = MappingProxyType(
 
 KIND_BY_LABEL_BY_DATASET: Mapping[str, Mapping[str, Kind]] = MappingProxyType(
     {
-        "corpora": KIND_BY_CORPUS_LABEL,
-        "mockaroo_profiles": KIND_BY_MOCKAROO_LABEL,
-        "mockaroo_profiles_hq": KIND_BY_MOCKAROO_LABEL,
-        "synth_profiles": KIND_BY_SYNTH_PROFILE_LABEL,
-        "synth_profiles_sample": KIND_BY_SYNTH_PROFILE_LABEL,
-        "synth_profiles_radar": KIND_BY_SYNTH_PROFILE_LABEL,
-        "synth_profiles_radar_hq": KIND_BY_SYNTH_PROFILE_LABEL,
-        "synth_profiles_10m": KIND_BY_SYNTH_PROFILE_LABEL,
-        "synth_profiles_10m_hq": KIND_BY_SYNTH_PROFILE_LABEL,
-        "mockaroo_profiles_10m_hq": KIND_BY_MOCKAROO_LABEL,
-        "openpii_upstream": KIND_BY_OPENPII_UPSTREAM_LABEL,
         "pii_masking_300k": KIND_BY_PII_MASKING_300K_LABEL,
         # Privasis keys route through the key -> corpus-label map, extended with profile and
         # event-section keys.
@@ -510,7 +366,6 @@ KIND_BY_LABEL_BY_DATASET: Mapping[str, Mapping[str, Kind]] = MappingProxyType(
             }
         ),
         "nemotron": KIND_BY_NEMOTRON_LABEL,
-        "gretel": KIND_BY_GRETEL_TYPE,
         "redact": KIND_BY_REDACT_LABEL,
         # SPY fills placeholder tokens with Faker values; ID_NUM is a grab-bag (ssn, isbn, iban,
         # credit card, aba, bban, msisdn, ripe), so it stays a generic identifier.
@@ -523,67 +378,6 @@ KIND_BY_LABEL_BY_DATASET: Mapping[str, Mapping[str, Kind]] = MappingProxyType(
                 "ID_NUM": Kind.GENERIC_ID,
                 "ADDRESS": Kind.ADDRESS,
                 "USERNAME": Kind.USERNAME,
-            }
-        ),
-        # TypicaAI ships ai4privacy-style labels; roberta-pii-synth ships its own id2label.
-        "typica_fr": MappingProxyType(
-            {
-                **KIND_BY_OPENPII_UPSTREAM_LABEL,
-                "FIRSTNAME": Kind.PERSON_NAME,
-                "LASTNAME": Kind.PERSON_NAME,
-                "COMPANYNAME": Kind.ORGANIZATION,
-                "ACCOUNTNUMBER": Kind.ACCOUNT_NUMBER,
-                "PHONENUMBER": Kind.PHONE,
-                "DOB": Kind.DOB,
-                "BUILDINGNUMBER": Kind.BUILDING_NUMBER,
-                "SECONDARYADDRESS": Kind.ADDRESS,
-                "COUNTY": Kind.CITY,
-                "BIC": Kind.GENERIC_ID,
-                "MASKEDNUMBER": Kind.UNCHECKABLE,
-                "ETHEREUMADDRESS": Kind.ACCOUNT_NUMBER,
-                "LITECOINADDRESS": Kind.ACCOUNT_NUMBER,
-            }
-        ),
-        "roberta_synth": MappingProxyType(
-            {
-                "PERSON": Kind.PERSON_NAME,
-                "ORG": Kind.ORGANIZATION,
-                "ADDRESS": Kind.ADDRESS,
-                "AGE": Kind.AGE,
-                "CREDIT_CARD": Kind.CREDIT_CARD,
-                "DATE": Kind.DATE,
-                "EMAIL": Kind.EMAIL,
-                "PHONE": Kind.PHONE,
-                "SSN": Kind.SSN,
-            }
-        ),
-        # Flat profile field names, shared by the contact profiles and the story ground truth.
-        "profiles": MappingProxyType(
-            {
-                "name": Kind.PERSON_NAME,
-                "given_name": Kind.PERSON_NAME,
-                "first_name": Kind.PERSON_NAME,
-                "last_name": Kind.PERSON_NAME,
-                "email": Kind.EMAIL,
-                "phone_number": Kind.PHONE,
-                "credit_card_number": Kind.CREDIT_CARD,
-                "ip_address": Kind.IPV4,
-                "public_ipv4": Kind.IPV4,
-                "mac_address": Kind.MAC,
-                "social_security_number": Kind.SSN,
-                "birthdate": Kind.DOB,
-                "age": Kind.AGE,
-                "occupation": Kind.OCCUPATION,
-                "company": Kind.ORGANIZATION,
-                "id": Kind.GENERIC_ID,
-                "sex": Kind.UNCHECKABLE,
-                "gender": Kind.UNCHECKABLE,
-                "ethnicity": Kind.UNCHECKABLE,
-                "cvv": Kind.UNCHECKABLE,
-                "expire": Kind.CARD_EXPIRY,
-                "birth_city": Kind.CITY,
-                "birth_country": Kind.COUNTRY,
-                "blood_type": Kind.UNCHECKABLE,
             }
         ),
     }

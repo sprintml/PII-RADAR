@@ -457,28 +457,7 @@ PII_KINDS = (
     # "IBAN",
 )
 
-SENSITIVE_KINDS = (
-    "SSN",
-    "NATIONAL_ID",
-    "PASSPORT",
-    "DRIVER_LICENSE",
-    "TAX_ID",
-    "CREDIT_CARD",
-    "ACCOUNT_NUMBER",
-    "EMAIL",
-    "PHONE",
-    "DOB",
-    "IPV4",
-    "IPV6",
-)
-
 
 def is_equivalent(mask_label: str, gold_label: str) -> bool:
     """Whether a mask carrying `mask_label` names the identifier class of a `gold_label` span."""
     return gold_label in GT_KIND_BY_MASK_LABEL.get(mask_label, ())
-
-
-def primary_kind(mask_label: str) -> str | None:
-    """The gold label a mask label's false positives are charged to; None for unknown or untyped labels."""
-    kinds = GT_KIND_BY_MASK_LABEL.get(mask_label)
-    return kinds[0] if kinds else None

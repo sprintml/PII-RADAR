@@ -43,8 +43,7 @@ def _build_english_analyzer(spacy_model: str = DEFAULT_SPACY_MODEL) -> AnalyzerE
     """
     configuration = yaml.safe_load(_PRESIDIO_DEFAULT_CONF.read_text())
     configuration["models"] = [{"lang_code": "en", "model_name": spacy_model}]
-    provider = NlpEngineProvider(nlp_configuration=configuration)
-    nlp_engine = provider.create_engine()
+    nlp_engine = NlpEngineProvider(nlp_configuration=configuration).create_engine()
     return AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
 
 
@@ -80,21 +79,12 @@ class PresidioDetector(LabelMappedDetector):
             return self.name
         return f"{self.name}:score_threshold={self._score_threshold:g}"
 
-    @property
-    def supported_entities(self) -> tuple[str, ...]:
-        if self._label_mapping:
-            return tuple(sorted(set(self._label_mapping.values())))
-        return self._entities
-
-    def _detect_one(self, text: str) -> list[PIIDetection]:
-        results: list[RecognizerResult] = self._analyzer.analyze(
-            text=text, entities=list(self._entities), language="en", score_threshold=self._score_threshold
-        )
-        return [
-            detection
-            for res in results
-            if (detection := self._span(text, res.start, res.end, res.entity_type, res.score)) is not None
-        ]
-
     def _detect_nonblank(self, texts: Sequence[str]) -> list[list[PIIDetection]]:
-        return [self._detect_one(text) for text in texts]
+        detections: list[list[PIIDetection]] = []
+        for text in texts:
+            results: list[RecognizerResult] = self._analyzer.analyze(
+                text=text, entities=list(self._entities), language="en", score_threshold=self._score_threshold
+            )
+            spans = [self._span(text, res.start, res.end, res.entity_type, res.score) for res in results]
+            detections.append([span for span in spans if span is not None])
+        return detections

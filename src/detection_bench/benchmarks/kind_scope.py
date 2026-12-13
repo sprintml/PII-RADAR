@@ -42,7 +42,6 @@ from .eval import (
     join_key,
     split_key,
 )
-from .labels import COMMON_KINDS, PII_KINDS
 from .scope import claimed_kinds
 from .variety import GoldCounters
 
@@ -51,10 +50,6 @@ KINDS_KEY = "kinds"
 # The `replaced_spans` columns `restrict_spans` reads, named here so this module never imports that table.
 SPAN_SCRUBBER_COLUMN = "scrubber"
 SPAN_LABEL_COLUMN = "label"
-COMMON_TAG = "common_kinds"
-PII_TAG = "pii_kinds"
-# File-name tag for the per-scrubber scope, appended to the shared scope's own tag.
-CLAIMED_TAG = "claimed"
 
 # Counters keyed `label|...`, in the span eval and in its `radar` sub-result.
 _LABEL_FIRST_SPAN_KEYS = ("gold_confusion",)
@@ -90,24 +85,6 @@ _DETECTION_KEYS = (
     WORD_CHARS_KEY,
 )
 _UNTYPED_GOLD = frozenset({NO_GT_TYPE, IGNORED_GT_TYPE})
-
-
-def scope_tag(kinds: Collection[str] | None) -> str:
-    """A file-name tag for a kind scope: empty for every kind, `common_kinds` / `pii_kinds` for the two named scopes,
-    else the count."""
-    if kinds is None:
-        return ""
-    if frozenset(kinds) == frozenset(COMMON_KINDS):
-        return COMMON_TAG
-    if frozenset(kinds) == frozenset(PII_KINDS):
-        return PII_TAG
-    return f"{len(frozenset(kinds))}kinds"
-
-
-def claimed_scope_tag(kinds: Collection[str] | None) -> str:
-    """The file-name tag for the per-scrubber scope: `claimed`, prefixed by the shared scope's tag when there is one."""
-    shared = scope_tag(kinds)
-    return f"{shared}.{CLAIMED_TAG}" if shared else CLAIMED_TAG
 
 
 def _segment(key: str, index: int) -> str:
@@ -207,64 +184,13 @@ def restrict_results_to_claimed(
     return [restrict_result(result, claimed_scope(str(result["scrubber"]), kinds)) for result in results]
 
 
-def claimed_scope_frame(results: Iterable[Mapping[str, object]], kinds: Collection[str] | None = None) -> pd.DataFrame:
-    """One row per scrubber: the kinds it claims inside the shared scope, and the gold spans that leaves it.
-
-    `gold_spans` / `in_scope_spans` are summed over the scrubber's files on the primary track, so `in_scope_share`
-    says how much of the benchmarks' gold the scrubber's own promise covers -- the denominator its recall now uses.
-    """
-    kept: Counter = Counter()
-    total: Counter = Counter()
-    kinds_by_scrubber: dict[str, frozenset[str]] = {}
-    dropped_by_scrubber: dict[str, Counter] = {}
-    for result in results:
-        scrubber = str(result["scrubber"])
-        scope = kinds_by_scrubber.setdefault(scrubber, claimed_scope(scrubber, kinds))
-        dropped = dropped_by_scrubber.setdefault(scrubber, Counter())
-        for key, count in result["span_eval"]["span_outcomes"].items():  # type: ignore[index]
-            track, label, _ = key.split(KEY_SEP)
-            if track != PRIMARY_TRACK:
-                continue
-            if kinds is not None and label not in kinds:
-                continue
-            total[scrubber] += count
-            if label in scope:
-                kept[scrubber] += count
-            else:
-                dropped[label] += count
-    return pd.DataFrame(
-        [
-            {
-                "scrubber": scrubber,
-                "claimed_kinds": len(scope),
-                "gold_spans": total[scrubber],
-                "in_scope_spans": kept[scrubber],
-                "in_scope_share": kept[scrubber] / total[scrubber] if total[scrubber] else float("nan"),
-                "dropped_top": ", ".join(
-                    f"{label} {count}" for label, count in dropped_by_scrubber[scrubber].most_common(4)
-                ),
-            }
-            for scrubber, scope in kinds_by_scrubber.items()
-        ]
-    )
-
-
-def restrict_counters_by_label(
-    counters_by_label: Mapping[str, Mapping[str, int]], kinds: Collection[str] | None
-) -> dict[str, Mapping[str, int]]:
-    """A `{label: Counter}` table (the gold references of `variety` / `validity`) over `kinds` only."""
-    if kinds is None:
-        return dict(counters_by_label)
-    return {label: counter for label, counter in counters_by_label.items() if label in kinds}
-
-
 def restrict_gold_counters(counters: GoldCounters, kinds: Collection[str] | None) -> GoldCounters:
-    """The benchmark's own values (`variety.gold_counters`) over `kinds` only."""
+    """The benchmark's own values (`variety.gold_counters`, `{label: Counter}` tables) over `kinds` only."""
     if kinds is None:
         return counters
     return GoldCounters(
-        values=restrict_counters_by_label(counters.values, kinds),  # type: ignore[arg-type]
-        docs=restrict_counters_by_label(counters.docs, kinds),  # type: ignore[arg-type]
+        values={label: counter for label, counter in counters.values.items() if label in kinds},
+        docs={label: counter for label, counter in counters.docs.items() if label in kinds},
     )
 
 
@@ -273,8 +199,6 @@ def restrict_spans(
     kinds: Collection[str] | None = None,
     *,
     per_scrubber: bool = True,
-    scrubber_column: str = SPAN_SCRUBBER_COLUMN,
-    label_column: str = SPAN_LABEL_COLUMN,
 ) -> pd.DataFrame:
     """The `replaced_spans` rows inside the kind scope, the filter above on a span frame rather than on a result.
 
@@ -286,13 +210,11 @@ def restrict_spans(
         return spans.reset_index(drop=True)
     shared = None if kinds is None else frozenset(kinds)
     if not per_scrubber:
-        return spans[spans[label_column].isin(shared)].reset_index(drop=True)
-    scope_by_scrubber = {scrubber: claimed_scope(scrubber, shared) for scrubber in spans[scrubber_column].unique()}
+        return spans[spans[SPAN_LABEL_COLUMN].isin(shared)].reset_index(drop=True)
+    scrubbers, labels = spans[SPAN_SCRUBBER_COLUMN], spans[SPAN_LABEL_COLUMN]
+    scope_by_scrubber = {scrubber: claimed_scope(scrubber, shared) for scrubber in scrubbers.unique()}
     in_scope = pd.Series(
-        [
-            label in scope_by_scrubber[scrubber]
-            for scrubber, label in zip(spans[scrubber_column], spans[label_column])
-        ],
+        [label in scope_by_scrubber[scrubber] for scrubber, label in zip(scrubbers, labels)],
         index=spans.index,
         dtype=bool,  # an empty list would otherwise select columns rather than rows
     )

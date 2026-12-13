@@ -3,7 +3,7 @@
 Upstream is a `trust_remote_code` datasets script (`datasets` >= 3.0 refuses it), so the rows come
 from the Hub's parquet conversion branch instead; the tag vocabulary comes from the repo's own
 `dataset_infos.json`. Sentences are pre-tokenized without whitespace info, so the text is rebuilt
-with the heuristic detokenizer and documents are marked `detokenized`, like the CoNLL adapters.
+with the heuristic detokenizer and documents are marked `detokenized`.
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ...common.env import DEFAULT_HF_HOME
-
-from .base import BaseAdapter, GOLD, RawDocument, RawSpan, shard_filter
+from .base import BaseAdapter, RawDocument
+from .parsing import bio_to_spans, detokenize
 
 REPO_ID = "nlpaueb/finer-139"
 PARQUET_REVISION = "refs/convert/parquet"
@@ -34,7 +34,6 @@ class FinerAdapter(BaseAdapter):
         self.split = split
 
     def _parquet_paths(self) -> list[Path]:
-        os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
         from huggingface_hub import snapshot_download
 
         pattern = f"finer-139/{self.split}/*.parquet"
@@ -49,49 +48,32 @@ class FinerAdapter(BaseAdapter):
         return matches
 
     def _tag_names(self) -> list[str]:
-        os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
         from huggingface_hub import hf_hub_download
 
         path = hf_hub_download(repo_id=REPO_ID, repo_type="dataset", filename=DATASET_INFOS_FILENAME)
         infos = json.loads(Path(path).read_text(encoding="utf-8"))
         info = next(iter(infos.values()))
-        names = info["features"]["ner_tags"]["feature"]["names"]
-        return [str(name) for name in names]
+        return [str(name) for name in info["features"]["ner_tags"]["feature"]["names"]]
 
-    def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
+    def _iter_all(self) -> Iterator[RawDocument]:
         import pyarrow.parquet as pq
 
-        from .parsing import bio_to_spans, detokenize
-
+        os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
         tag_names = self._tag_names()
         index = -1
         for path in self._parquet_paths():
-            table = pq.read_table(path)
-            for batch in table.to_batches():
-                rows = batch.to_pylist()
-                for row in rows:
+            for batch in pq.read_table(path).to_batches():
+                for row in batch.to_pylist():
                     index += 1
-                    if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                        continue
-                    tokens = [str(token) for token in row["tokens"]]
+                    text, offsets = detokenize([str(token) for token in row["tokens"]])
                     tags = [tag_names[int(tag)] for tag in row["ner_tags"]]
-                    text, offsets = detokenize(tokens)
-                    records, ill_formed = bio_to_spans(tags, offsets, text)
+                    spans, ill_formed = bio_to_spans(tags, offsets, text)
                     yield RawDocument(
                         dataset=self.name,
                         record_id=str(row.get("id", index)),
                         text=text,
                         split=self.split,
-                        spans=tuple(
-                            RawSpan(
-                                label=str(record["label"]),
-                                value=str(record["value"]),
-                                start=int(record["start"]),
-                                end=int(record["end"]),
-                                annotation_set=GOLD,
-                            )
-                            for record in records
-                        ),
+                        spans=tuple(spans),
                         language="en",
                         script="Latn",
                         extra={"detokenized": "1", "bio_ill_formed": str(ill_formed), "file": path.name},

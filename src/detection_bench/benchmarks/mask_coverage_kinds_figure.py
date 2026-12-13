@@ -103,10 +103,9 @@ def recall_figure(
     names: Mapping[str, str],
     colors: Mapping[str, str],
     kind_names: Mapping[str, str] | None = None,
-    level: str = SPAN,
     title: str | None = None,
 ) -> Figure:
-    """`table` (`mask_coverage_kinds.recall_table` at `level`) as horizontal bars, one panel per column of groups.
+    """`table` (`mask_coverage_kinds.recall_table` at span level) as horizontal bars, one panel per column of groups.
 
     A row per kind, labelled with its gold count, holds a bar per system in its colour; a system without a value for
     the kind draws no bar there. The legend names the systems in the bars' order.
@@ -142,7 +141,7 @@ def recall_figure(
         axis.set_ylim(depth - 0.5, -0.5)
         axis.set_xlim(0.0, 1.0)
         axis.set_xticks(RECALL_TICKS, [f"{tick:g}" for tick in RECALL_TICKS])
-        axis.set_xlabel(LEVEL_TITLES.get(level, level))
+        axis.set_xlabel(LEVEL_TITLES[SPAN])
         axis.tick_params(axis="y", length=0)
         axis.xaxis.grid(True)
         axis.set_axisbelow(True)

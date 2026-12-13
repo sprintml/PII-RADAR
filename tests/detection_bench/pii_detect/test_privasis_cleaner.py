@@ -9,6 +9,7 @@ from src.detection_bench.pii_detect.privasis_cleaner import (
     PRIVASIS_MODES,
     REMOVE_MODE,
     REPLACE_MODE,
+    PrivasisCleaner4bScrubber,
     PrivasisCleanerScrubber,
     format_user_content,
 )
@@ -47,7 +48,7 @@ def test_cache_key_and_instruction_follow_the_mode(monkeypatch: pytest.MonkeyPat
     """Bypass model loading: the key must change under `replace` so caches and ledgers never mix the two runs."""
     from src.detection_bench.pii_detect import generative
 
-    monkeypatch.setattr(generative.GenerativeScrubber, "_select_backend", lambda self, backend: "transformers")
+    monkeypatch.setattr(generative, "_try_import_vllm", lambda: None)
     monkeypatch.setattr(generative.GenerativeScrubber, "_init_transformers", lambda self: None)
     remove = PrivasisCleanerScrubber(device="cpu")
     replace = PrivasisCleanerScrubber(device="cpu", mode=REPLACE_MODE)
@@ -56,3 +57,5 @@ def test_cache_key_and_instruction_follow_the_mode(monkeypatch: pytest.MonkeyPat
     assert replace.cache_key == remove.cache_key + ":replace"
     assert remove._instruction == INSTRUCTION_BY_MODE[REMOVE_MODE]
     assert replace._instruction == INSTRUCTION_BY_MODE[REPLACE_MODE]
+    large = PrivasisCleaner4bScrubber(device="cpu", mode=REPLACE_MODE)
+    assert large.cache_key == "privasis_cleaner_4b:nvidia/Privasis-Cleaner-4B:transformers:replace"

@@ -31,6 +31,7 @@ from src.detection_bench.benchmarks.labels import PII_KINDS
 from src.detection_bench.benchmarks.mask_coverage import POOLED_COUNTS
 from src.detection_bench.benchmarks.registry import EVAL_BENCHMARK_NAMES, SINGLE_PERSON_BENCHMARKS
 from src.detection_bench.benchmarks.selection import evaluate_file, summary_frame
+from src.detection_bench.common.jsonl import read_jsonl
 from src.detection_bench.common.paths import DATA_DIR, EVAL_DIR, OUTPUTS_DIR, SCRUBBED_DIR
 from src.detection_bench.pii_detect.prompted_llm import ENTITIES_COLUMN, STATUS_COLUMN
 
@@ -78,31 +79,23 @@ def check_control(frame: pd.DataFrame, guided_tags: Sequence[str]) -> None:
             raise RuntimeError(f"{tag}: control mismatch against {MAIN_METRICS_CSV}")
 
 
-def answer_counts(path: Path) -> tuple[Counter[str], Counter[str]]:
-    """Answer statuses and entity types (upper-cased as the masker reads them) over one output file."""
-    statuses: Counter[str] = Counter()
-    types: Counter[str] = Counter()
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            record = json.loads(line)
-            statuses[str(record.get(STATUS_COLUMN))] += 1
-            for entity in json.loads(record.get(ENTITIES_COLUMN) or "[]"):
-                types[str(entity.get("type", "")).strip().upper()] += 1
-    return statuses, types
-
-
 def answer_frames(jobs: Sequence[tuple[str, str, Path]]) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Per-benchmark answer statuses of every tag, and each generic tag's entity types pooled over benchmarks."""
+    """Per-benchmark answer statuses of every tag, and each generic tag's entity types (upper-cased as the masker
+    reads them) pooled over benchmarks."""
     status_rows: list[dict[str, object]] = []
-    types_by_tag: dict[str, Counter[str]] = {}
+    generic = set(GENERIC_TAG_BY_MODEL.values())
+    types_by_tag: dict[str, Counter[str]] = {tag: Counter() for tag, _, _ in jobs if tag in generic}
     for tag, benchmark, path in jobs:
-        statuses, types = answer_counts(path)
+        statuses: Counter[str] = Counter()
+        for record in read_jsonl(path):
+            statuses[str(record.get(STATUS_COLUMN))] += 1
+            if tag in types_by_tag:
+                entities = json.loads(record.get(ENTITIES_COLUMN) or "[]")
+                types_by_tag[tag].update(str(entity.get("type", "")).strip().upper() for entity in entities)
         status_rows.extend(
             {"scrubber": tag, "benchmark": benchmark, "status": status, "documents": count}
             for status, count in statuses.items()
         )
-        if tag in GENERIC_TAG_BY_MODEL.values():
-            types_by_tag.setdefault(tag, Counter()).update(types)
     type_rows = [
         {"scrubber": tag, "type": kind, "entities": count, "share": count / sum(types.values())}
         for tag, types in types_by_tag.items()

@@ -6,8 +6,9 @@ The cells live here (`CELLS`); edit them here, not in the notebook. The notebook
 `src.detection_bench.commands.diagnose_masking_precision run` (tables and figures: `src/detection_bench/benchmarks/precision_diagnosis_report.py`).
 """
 
-import json
 from pathlib import Path
+
+from src.detection_bench.commands._notebook import MAGIC, notebook, numbered, write
 
 TARGET = Path(__file__).resolve().parents[3] / "notebooks/masking_precision_diagnosis.ipynb"
 
@@ -347,27 +348,13 @@ CELLS = [
     ("markdown", FINDINGS),
 ]
 
-MAGIC = """%cd ..
-%load_ext autoreload
-%autoreload 2
-"""
-
-
 def build() -> dict:
     """The diagnosis notebook as nbformat 4 JSON."""
-    cells = []
-    for index, (kind, source) in enumerate([("code", MAGIC), *CELLS]):
-        cell = dict(cell_type=kind, id=f"precision-{index:02d}", metadata={}, source=source.splitlines(keepends=True))
-        if kind == "code":
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    return dict(cells=cells, metadata={"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
-                                       "language_info": {"name": "python"}}, nbformat=4, nbformat_minor=5)
+    return notebook(numbered("precision", [("code", MAGIC), *CELLS]))
 
 
 def main() -> None:
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(json.dumps(build(), indent=1, ensure_ascii=False) + "\n")
+    write(build(), TARGET)
     print(f"wrote {TARGET}")
 
 

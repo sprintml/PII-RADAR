@@ -32,6 +32,24 @@ def changed(original, replacement):
     return ''.join(original.split()) != ''.join(replacement.split()) and bool(original.strip())
 
 
+def _budget():
+    """A counter of alignment states that raises once `selection.MAX_ALIGNMENT_STATES` is exceeded."""
+    states = 0
+
+    def spend():
+        nonlocal states
+        states += 1
+        if states > s.MAX_ALIGNMENT_STATES:
+            raise ValueError('alignment_budget')
+    return spend
+
+
+def _keep(found, operations, text):
+    """Record `operations` under its set of changed intervals; True once two alignments change different intervals."""
+    found.setdefault(canonicalize((a, b) for a, b, value in operations if changed(text[a:b], value)), operations)
+    return len(found) > 1
+
+
 def _gate_alignment(text, output, spans):
     """Exhaust ordered copied-context placements, retaining distinct success sets.
 
@@ -87,14 +105,11 @@ def _gate_alignment(text, output, spans):
             return None
         return start, end
 
-    states = 0
+    spend = _budget()
 
     @lru_cache(None)
     def visit(k, pos):
-        nonlocal states
-        states += 1
-        if states > s.MAX_ALIGNMENT_STATES:
-            raise ValueError('alignment_budget')
+        spend()
         if k == len(spans):
             return ((),) if pos == len(output) else ()
         found = {}
@@ -107,17 +122,11 @@ def _gate_alignment(text, output, spans):
                 break
             end = match[0]
             search_pos = end + 1
-            states += 1
-            if states > s.MAX_ALIGNMENT_STATES:
-                raise ValueError('alignment_budget')
+            spend()
             if k + 1 == len(spans) and match[1] != len(output):
                 continue
             for rest in visit(k + 1, match[1]):
-                operations = ((a, b, output[pos:end]),) + rest
-                signature = canonicalize((x, y) for x, y, value in operations
-                                         if changed(text[x:y], value))
-                found.setdefault(signature, operations)
-                if len(found) > 1:
+                if _keep(found, ((a, b, output[pos:end]),) + rest, text):
                     return tuple(found.values())
         return tuple(found.values())
 
@@ -132,30 +141,22 @@ def _gate_alignment(text, output, spans):
 
 
 def _ledger_alignment(text, output, entries):
-    states = 0
+    spend = _budget()
 
     @lru_cache(None)
     def visit(i, j, k):
-        nonlocal states
-        states += 1
-        if states > s.MAX_ALIGNMENT_STATES:
-            raise ValueError('alignment_budget')
+        spend()
         if k == len(entries):
             return ((),) if text[i:] == output[j:] else ()
         original, value = entries[k]['original'], entries[k]['replacement']
         found = {}
         start = text.find(original, i)
         while start >= 0 and start <= len(text):
-            states += 1
-            if states > s.MAX_ALIGNMENT_STATES:
-                raise ValueError('alignment_budget')
+            spend()
             prefix = text[i:start]
             if output.startswith(prefix + value, j):
                 for rest in visit(start + len(original), j + len(prefix) + len(value), k + 1):
-                    operations = ((start, start + len(original), value),) + rest
-                    signature = canonicalize((a, b) for a, b, v in operations if changed(text[a:b], v))
-                    found.setdefault(signature, operations)
-                    if len(found) > 1:
+                    if _keep(found, ((start, start + len(original), value),) + rest, text):
                         return tuple(found.values())
             start = text.find(original, start + 1)
         return tuple(found.values())
@@ -256,12 +257,12 @@ def aggregate(documents):
     return result
 
 
-def shared_population(results, systems=None):
+def shared_population(results):
     """Caller supplies complete runs; sample caches are deliberately rejected."""
-    systems = sorted(systems or {r['scrubber'] for r in results})
+    systems = sorted({r['scrubber'] for r in results})
     rows, diagnostics = [], []
     for benchmark in sorted({r['benchmark'] for r in results}):
-        runs = {r['scrubber']: r for r in results if r['benchmark'] == benchmark and r['scrubber'] in systems}
+        runs = {r['scrubber']: r for r in results if r['benchmark'] == benchmark}
         policies = set()
         docs = {}
         for system, run in runs.items():
@@ -301,71 +302,6 @@ def shared_population(results, systems=None):
     return pd.DataFrame(rows), pd.DataFrame(diagnostics)
 
 
-METRICS = ('char_precision', 'char_recall', 'char_f1', 'token_f1', 'span_f1')
-
-
-LEVEL_METRICS = ('precision', 'recall', 'f1')
-METRIC_NAMES = {'precision': 'Precision', 'recall': 'Recall', 'f1': 'F1'}
-LEVEL_NAMES = {'char': 'Character', 'token': 'Token', 'span': 'Exact span'}
-LEVEL_CAPTIONS = {
-    'char': 'Characters inside changed source intervals carry the credit, so partial coverage of an annotation scores partially.',
-    'token': 'Source word tokens overlapping a changed interval carry the credit; partial coverage of an annotation scores partially.',
-    'span': 'Exact spans require identical boundaries after merging overlapping or adjacent intervals, so partial coverage earns nothing here.',
-}
-AVERAGING_CAPTIONS = {
-    'micro': 'Micro scores pool counts over documents with surviving in-scope gold.',
-    'macro': ('Macro scores average documents with surviving in-scope gold, '
-              'using zero precision when a scored document has no predictions.'),
-}
-
-
-def level_table(frame, systems, *, level, averaging):
-    """Precision, recall and F1 per benchmark at one scoring level and one averaging convention."""
-    from ..common.latex import latex_table, grey, bold
-    entity = 'scoring_policy' in frame and frame.scoring_policy.eq('entity_replacement_v1').all()
-    if 'scoring_policy' in frame and frame.scoring_policy.dropna().nunique() > 1:
-        raise ValueError('Mixed table scoring policies')
-    level_name = ({'span': 'Entity replacement', 'token': 'Token-weighted entity replacement',
-                   'char': 'Character-weighted entity replacement'}[level] if entity else LEVEL_NAMES[level])
-    policy_caption = ('Each substantively replaced entity receives its full source weight. Case and formatting changes receive no credit. '
-        'Weights are per annotation; overlapping annotations are not merged. Extra changed clean words are false positives '
-        '(contiguous word runs at entity level). ICU scoring counts words/numbers, excluding standalone punctuation; '
-        'character weights count letters, marks and numbers.' if entity else LEVEL_CAPTIONS[level])
-    rows, keys = [], []
-    for benchmark in sorted(frame.benchmark.unique()):
-        subset = frame[frame.benchmark.eq(benchmark)].set_index('scrubber')
-        for metric in LEVEL_METRICS:
-            column = f'{level}_{metric}_{averaging}'
-            values = [subset.at[system, column] if system in subset.index else math.nan for system in systems]
-            displayed = [None if pd.isna(v) else f'{v:.3f}' for v in values]
-            ranked = sorted({v for v in displayed if v is not None}, key=float, reverse=True)
-            cells = []
-            for value in displayed:
-                cell = '--' if value is None else (bold(value) if value == ranked[0] else
-                       rf'\underline{{{value}}}' if len(ranked) > 1 and value == ranked[1] else value)
-                if value is not None and benchmark in SINGLE_PERSON_BENCHMARKS and metric != 'recall':
-                    cell = grey(cell)
-                cells.append(cell)
-            rows.append(cells)
-            keys.append((benchmark, METRIC_NAMES[metric]))
-    cells = pd.DataFrame(rows, index=pd.MultiIndex.from_tuples(keys, names=['Benchmark', 'Metric']), columns=systems)
-    return '% Requires xcolor\n' + latex_table(cells, escape_cells=False,
-        caption=(f'{level_name} {averaging} scores on the full input population, with confirmed changed source '
-                 'operations where reconstructable and output-diff estimates otherwise. Estimated boundaries are approximate. '
-                 'Each row uses its recorded category scope; per-scrubber scopes may have different denominators. '
-                 'Documents without surviving in-scope gold are excluded from all scores. '
-                 f'{policy_caption} {AVERAGING_CAPTIONS[averaging]} '
-                 'Grey SPY and Privasis precision/F1 are incomplete-gold estimates. '
-                 'Best displayed scores are bold; second distinct scores are underlined, including ties.'),
-        label=f'tab:benchmark-replacements-{level}-{averaging}')
-
-
-def level_tables(frame, systems):
-    """One table per scoring level and averaging convention, keyed by `(level, averaging)`."""
-    return {(level, averaging): level_table(frame, systems, level=level, averaging=averaging)
-            for level in s.LEVELS for averaging in ('micro', 'macro')}
-
-
 def common_categories(systems):
     """Resolve one vocabulary for all benchmarks from the selected systems."""
     from .kind_scope import claimed_scope
@@ -379,7 +315,15 @@ def _document_key(doc):
     return (doc['id'], doc['fingerprint'], doc['occurrence'])
 
 
-def _read_documents(run, counts_key='counts'):
+def _usable_tracks(include_estimated):
+    return ('verified', 'estimated') if include_estimated else ('verified',)
+
+
+def _gold_units(counts, level, masking):
+    return counts[f'gold_{level}'] if masking else counts.get(f'{level}_tp', 0) + counts.get(f'{level}_fn', 0)
+
+
+def _read_documents(run):
     """The cached per-document rows of one run keyed by (id, fingerprint, occurrence)."""
     masking = run['header'].get('scoring_policy') == 'mask_coverage_v1'
     docs = {}
@@ -389,8 +333,8 @@ def _read_documents(run, counts_key='counts'):
             key = _document_key(doc)
             if key in docs or doc['track'] not in (('verified', 'estimated', 'unavailable') if masking else ('verified', 'estimated')):
                 raise ValueError('Duplicate or unavailable records')
-            if not isinstance(doc.get(counts_key), dict):
-                raise ValueError(f'Missing {counts_key}; re-evaluate outputs')
+            if not isinstance(doc.get('counts'), dict):
+                raise ValueError('Missing counts; re-evaluate outputs')
             docs[key] = doc
     if len(docs) != sum(run['records'].values()):
         raise ValueError('Incomplete record cache')
@@ -416,13 +360,14 @@ def verified_population(results, systems=None, *, include_estimated=False):
             raise ValueError('Shared populations are defined for mask coverage runs')
         shared = None
         for run in runs:
-            verified = frozenset(key for key, doc in _read_documents(run).items() if doc['track'] in (('verified', 'estimated') if include_estimated else ('verified',)))
+            usable = _usable_tracks(include_estimated)
+            verified = frozenset(key for key, doc in _read_documents(run).items() if doc['track'] in usable)
             shared = verified if shared is None else shared & verified
         population[benchmark] = shared
     return population
 
 
-def full_population(results, systems=None, *, counts_key='counts', scope_policy='common', population=None, include_estimated=False):
+def full_population(results, systems=None, *, scope_policy='common', population=None, include_estimated=False):
     """Score every input; missing runs are diagnostics, invalid runs are errors.
 
     Under mask coverage a score row counts verified documents (plus estimates when include_estimated=True),
@@ -463,7 +408,7 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
             policies.add(json.dumps({k: header.get(k) for k in policy_keys}, sort_keys=True))
             if len(policies) > 1:
                 raise ValueError('Incompatible evaluation policies or category scopes')
-            docs = _read_documents(run, counts_key)
+            docs = _read_documents(run)
             if inputs is not None and set(docs) != inputs:
                 raise ValueError(f'Mismatched input populations: {benchmark}/{system}')
             inputs = set(docs)
@@ -472,13 +417,15 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
                     raise ValueError('Shared populations are defined for mask coverage runs')
                 if not scored_keys <= inputs:
                     raise ValueError(f'Shared population is not a subset of the inputs: {benchmark}/{system}')
-                if any(docs[key]['track'] not in (('verified', 'estimated') if include_estimated else ('verified',)) for key in scored_keys):
+                if any(docs[key]['track'] not in _usable_tracks(include_estimated) for key in scored_keys):
                     raise ValueError(f'Shared population holds unverified documents: {benchmark}/{system}')
+
             def scored(doc):
-                return doc['track'] in (('verified', 'estimated') if masking and include_estimated else ('verified',)) and (scored_keys is None or _document_key(doc) in scored_keys)
-            gold = {key: tuple((doc[counts_key][f'gold_{level}'] if masking else doc[counts_key].get(f'{level}_tp', 0) + doc[counts_key].get(f'{level}_fn', 0))
-                              for level in s.LEVELS) for key, doc in docs.items()}
-            if scope_policy == 'common' and counts_key != 'supported_counts' and denominators is not None and gold != denominators:
+                return (doc['track'] in _usable_tracks(masking and include_estimated)
+                        and (scored_keys is None or _document_key(doc) in scored_keys))
+            gold = {key: tuple(_gold_units(doc['counts'], level, masking) for level in s.LEVELS)
+                    for key, doc in docs.items()}
+            if scope_policy == 'common' and denominators is not None and gold != denominators:
                 raise ValueError('Mismatched common-scope gold denominators')
             denominators = gold
             metadata = dict(benchmark=benchmark, scrubber=system, documents=len(docs),
@@ -487,19 +434,17 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
                             incomplete_gold=benchmark in SINGLE_PERSON_BENCHMARKS,
                             population='shared' if scored_keys is not None else 'own',
                             include_estimated=include_estimated)
-            if counts_key == 'supported_counts':
-                metadata['kinds'] = sorted(claimed_scope(system, PII_KINDS))
             if masking:
                 from .mask_coverage import aggregate as mask_aggregate
-                scores = mask_aggregate(d[counts_key] for d in docs.values() if scored(d))
+                scores = mask_aggregate(d['counts'] for d in docs.values() if scored(d))
             else:
-                scores = aggregate(d[counts_key] for d in docs.values())
+                scores = aggregate(d['counts'] for d in docs.values())
             coverage = dict(**metadata, status='complete', scored_documents=scores['scored_documents'],
                             excluded_no_gold_documents=scores['excluded_no_gold_documents'])
             if masking:
                 coverage.update({key: scores[key] for key in ('scored_gold_documents', 'no_gold_documents')})
-            for level in s.LEVELS:
-                coverage[f'gold_{level}'] = sum(v[s.LEVELS.index(level)] for v in gold.values())
+            for index, level in enumerate(s.LEVELS):
+                coverage[f'gold_{level}'] = sum(v[index] for v in gold.values())
                 if masking:
                     # Mask-coverage rates read the verified documents only, so a row's gold is theirs too and
                     # summed rows pool into the same rates. The total, which also counts the gold of documents
@@ -516,8 +461,8 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
             for track, subset in subsets.items():
                 coverage[f'{track}_documents'] = len(subset)
                 coverage[f'{track}_document_share'] = len(subset) / len(docs) if docs else math.nan
-                for level in s.LEVELS:
-                    support = sum((d[counts_key][f'gold_{level}'] if masking else d[counts_key].get(f'{level}_tp', 0) + d[counts_key].get(f'{level}_fn', 0)) for d in subset)
+                for index, level in enumerate(s.LEVELS):
+                    support = sum(gold[_document_key(d)][index] for d in subset)
                     coverage[f'{track}_gold_{level}'] = support
                     total = coverage[f'gold_{level}']
                     coverage[f'{track}_gold_{level}_share'] = support / total if total else math.nan
@@ -528,25 +473,3 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
         for system in sorted(set(systems) - {r['scrubber'] for r in runs}):
             diagnostics.append(dict(benchmark=benchmark, scrubber=system, status='missing', systems=','.join(systems)))
     return pd.DataFrame(rows), pd.DataFrame(diagnostics)
-
-
-def sensitivity_frame(main, uniform):
-    """Uniform minus main scores and dense ranks, tied at table precision."""
-    keys = ['benchmark', 'scrubber']
-    merged = main.merge(uniform, on=keys, suffixes=('_main', '_uniform'), validate='one_to_one')
-    if len(merged) != len(main) or len(merged) != len(uniform):
-        raise ValueError('Sensitivity populations differ')
-    rows = []
-    for metric in METRICS:
-        for averaging in ('micro', 'macro'):
-            column = f'{metric}_{averaging}'
-            part = merged[keys].copy()
-            for method in ('main', 'uniform'):
-                part[method] = merged[f'{column}_{method}']
-                displayed = part[method].map(lambda v: float(f'{v:.3f}'))
-                part[f'{method}_rank'] = displayed.groupby(part.benchmark).rank(method='dense', ascending=False)
-            part['difference'] = part.uniform - part.main
-            part['rank_change'] = part.uniform_rank - part.main_rank
-            part['ranking_changed'] = part.rank_change.ne(0) & part.rank_change.notna()
-            rows.append(part.assign(metric=metric, averaging=averaging))
-    return pd.concat(rows, ignore_index=True)

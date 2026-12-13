@@ -9,6 +9,7 @@ The records follow the corpus schema (`sample_id`, `text`, `spans`, `ignore_span
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from src.detection_bench.common.env import load_project_env
@@ -20,11 +21,20 @@ import typer
 from src.detection_bench.benchmarks.export import export_benchmark
 from src.detection_bench.benchmarks.registry import ALL, BENCHMARK_NAMES, SPEC_BY_NAME
 from src.detection_bench.common.paths import BENCHMARKS_DIR
-from src.detection_bench.openpii_corpus.build import git_commit_hash
 
 app = typer.Typer(add_completion=False)
 
 TOP_LABELS_TO_ECHO = 25
+
+
+def git_commit_hash() -> str | None:
+    """Current repository commit, for provenance in metadata; None outside a repo."""
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
 
 
 @app.command()
@@ -45,12 +55,8 @@ def main(
         target = out_dir or BENCHMARKS_DIR / benchmark
         documents_path, metadata = export_benchmark(spec, target, limit=limit, git_commit=commit)
         expected = spec.expected_documents
-        typer.echo(
-            f"[{benchmark}] wrote {metadata['n_documents']:,} documents "
-            f"(expected {expected:,}){' with --limit' if limit else ''} -> {documents_path}"
-            if expected is not None
-            else f"[{benchmark}] wrote {metadata['n_documents']:,} documents -> {documents_path}"
-        )
+        note = "" if expected is None else f" (expected {expected:,}){' with --limit' if limit else ''}"
+        typer.echo(f"[{benchmark}] wrote {metadata['n_documents']:,} documents{note} -> {documents_path}")
         typer.echo(
             f"  chars={metadata['n_chars']:,} spans={metadata['n_spans']:,} dropped_spans={metadata['dropped_spans']:,} "
             f"distinct_source_labels={metadata['n_distinct_source_labels']:,}"

@@ -2,47 +2,22 @@
 
 The benchmarks annotate far more kinds than any scrubber advertises (Nemotron 43 labels, Privasis free-form
 attributes), so the headline recall mixes detection quality with vocabulary coverage. This module states each
-scrubber's scope and folds it into the eval:
+scrubber's scope (`claimed_kinds`):
 
 - A masker's scope is the set of mask labels its default label map can emit; a gold span is in scope when one
   of those labels is equivalent to the gold label (`GT_KIND_BY_MASK_LABEL`, the same one-to-many table type
   accuracy uses). Privacy Filter is the exception: it writes OPF's eight categories under the shared names,
   which promise less than the categories do, so its claim is the model card's (`KINDS_BY_MASKER`).
-  A rewriter's scope is read off its prompt (`KINDS_BY_REWRITER`, a stated convention);
+- A rewriter's scope is read off its prompt (`KINDS_BY_REWRITER`, a stated convention);
   PII-RADAR's, in both modes, off its 21-field profile schema, since its `radar_redact` mask label is untyped.
-- The mirror image on the precision side is the benchmark's scope: a detection whose label names no kind the
-  benchmark annotates (Presidio `DATE_TIME` on SPY, which has no date gold) can be neither confirmed nor
-  refuted and is left out of the in-scope precision. Untyped detections (`UNKNOWN`, untyped ledger pairs) stay in.
 """
 
 from __future__ import annotations
 
-import math
-from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from types import MappingProxyType
 
-import pandas as pd
-
-from ..common.scrubber_names import (
-    RADAR_ABLATION_TAGS,
-    RADAR_CHECKPOINT_TAGS,
-    base_scrubber,
-    is_rewrite_scrubber,
-    presidio_threshold,
-)
-from ..random_split.leak_metrics import IGNORED_GT_TYPE, NO_GT_TYPE
-from .eval import (
-    FRAME_KEY_COLS,
-    FULL,
-    OUTCOMES,
-    PARTIAL,
-    PRIMARY_TRACK,
-    VALUE_TRACK,
-    detection_confusion,
-    outcome_counts,
-    split_key,
-)
+from ..common.scrubber_names import RADAR_ABLATION_TAGS, RADAR_CHECKPOINT_TAGS, base_scrubber
 from .labels import GT_KIND_BY_MASK_LABEL, PII_KINDS
 
 # Mask labels each masker can emit: the values of its default label map (`DEFAULT_*_LABEL_MAPPING`), pinned
@@ -294,7 +269,6 @@ PRIVACY_FILTER_KINDS = frozenset(
 # kinds: names, e-mail, phone, address / city / postal code, date of birth, card, bank account, SSN, national id,
 # passport, driver's licence, tax id and IP address. Their masker outputs and `_replace` twins claim the same.
 PROMPTED_LLM_KINDS = frozenset(PII_KINDS)
-PROMPTED_MASKERS = frozenset({"gemma4_e4b", "qwen38_27b"})
 # ShinrAI PII 1.3 (innovius, `https://huggingface.co/innovius/shinrai-pii-m-v1.3`): no prompt, so the claim is its
 # model card's 19 heads -- PERSON, CITY, STREET, ORG, EMAIL, USERNAME, URL, PHONE, ACCOUNT (IBAN), CARD, WALLET,
 # NATIONAL_ID, DOB, PLATE, NETADDR, SECRET, POSTAL_CODE, CUSTOMER_ID, CODENAME -- read through the same
@@ -328,8 +302,6 @@ SHINRAI_KINDS = frozenset(
         "GENERIC_ID",
     }
 )
-# Rewriters whose `KINDS_BY_REWRITER` entry is read off a model card rather than a prompt.
-MODEL_CARD_REWRITERS = frozenset({"shinrai_pii"})
 # Maskers whose promise is stated somewhere other than their label map, keyed like `KINDS_BY_REWRITER`.
 KINDS_BY_MASKER: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -350,88 +322,31 @@ KINDS_BY_REWRITER: Mapping[str, frozenset[str]] = MappingProxyType(
         "anonymizer_0_6b": ANONYMIZER_KINDS,
         "anonymizer_1_7b": ANONYMIZER_KINDS,
         "anonymizer_4b": ANONYMIZER_KINDS,
-        "radar": RADAR_KINDS,
-        # A second training run of the same editor on the same profile schema.
-        "radar_cosine": RADAR_KINDS,
-        # The text-conditioned release: same 21 `profile_fields` in its config, so the same promise.
-        "radar_text": RADAR_KINDS,
-        # Its 09-16 predecessor: the same schema, so the promise does not move between the two checkpoints.
-        "radar_text_eq_fft": RADAR_KINDS,
-        # The 09-18 rank-64 LoRA revision of the dense `radar` release: same schema, same promise.
-        "radar_lora64": RADAR_KINDS,
-        # The same LoRA run with copy and edit losses weighted 1.0 instead of 0.1 (revision `lora_eq`).
-        "radar_lora_eq": RADAR_KINDS,
-        # The rank-64 LoRA run on the full 30-language mixture rather than the 300k stride (revision `lora_full`).
-        "radar_lora_full": RADAR_KINDS,
-        # The 300k LoRA run with the edit loss weighted 2.0, copy left at 0.1 (revision `lora_2x`).
-        "radar_lora_2x": RADAR_KINDS,
-        # The 300k LoRA run at rank 8 instead of rank 64 (revision `lora8`).
-        "radar_lora8": RADAR_KINDS,
-        # The rank-8 run with the edit loss weighted 2.0 and 10.0 (revisions `lora8_2x`, `lora8_10x`): the
-        # loss weights move, the profile schema does not, so the promise is unchanged.
-        "radar_lora8_2x": RADAR_KINDS,
-        "radar_lora8_10x": RADAR_KINDS,
-        # `lora_2x` fine-tuned one pass on 100k IP-inserted templates (revision `radar_ip_gurom`, 09-24).
-        "radar_ip_gurom": RADAR_KINDS,
-        # Rank-64 LoRA from scratch on the full mixture plus the 100k IP-inserted templates (revision `final_radar`, 09-25).
-        "radar_final": RADAR_KINDS,
-        # `final_radar` recipe on IP templates rebuilt 09-25: the address stands unlabelled before a random word
-        # (revision `pii_radar`).
-        "pii_radar": RADAR_KINDS,
-        # The same export sampling its profiles from a bank of default Faker (en_US) profiles instead of ours
-        # (`run_scrub --radar-profile-pool`, 11-06): same model and schema, so the promise is unchanged.
-        "pii_radar_fakerpool": RADAR_KINDS,
-        # The same export sampling from our profiles with their fields mixed across people (11-07); same schema.
-        "pii_radar_mixedpool": RADAR_KINDS,
-        # The same export with packed batches (11-07): same model and schema, so the promise is unchanged.
-        "pii_radar_packed": RADAR_KINDS,
-        # The same IP-template recipe as a LoRA over Qwen3-4B (revision `qwen3_4b_full`): 21 `profile_fields` in its config.
-        "radar_qwen3_4b_full": RADAR_KINDS,
-        # The same export with its decoder quantized on load (`run_scrub --radar-quantization int8` / `nf4`, 10-23):
-        # the trained tensors and the profile schema are untouched, so the promise is unchanged.
-        "radar_qwen3_4b_full_int8": RADAR_KINDS,
-        "radar_qwen3_4b_full_nf4": RADAR_KINDS,
+        # Every other PII-RADAR run is trained on the 21-field profile schema, so each claims it: the releases and
+        # LoRA revisions, the profile-pool, packing and quantized runs of one export (same tensors, same schema), the
+        # four-profile `multiperson` revision, every checkpoint of `radar_ckpts` and every `abl_*` ablation (the
+        # unconditioned run included). `radar_redact` is the gate-only export under `--mode redact`: a masker, but its
+        # one label (`PII`) names no class, so its promise is still the schema.
+        **dict.fromkeys(
+            (
+                "radar", "radar_cosine", "radar_text", "radar_text_eq_fft", "radar_lora64", "radar_lora_eq",
+                "radar_lora_full", "radar_lora_2x", "radar_lora8", "radar_lora8_2x", "radar_lora8_10x",
+                "radar_ip_gurom", "radar_final", "pii_radar", "pii_radar_fakerpool", "pii_radar_mixedpool",
+                "pii_radar_packed", "radar_qwen3_4b_full", "radar_qwen3_4b_full_int8", "radar_qwen3_4b_full_nf4",
+                "pii_radar_multipersonal", "radar_redact", *RADAR_CHECKPOINT_TAGS, *RADAR_ABLATION_TAGS,
+            ),
+            RADAR_KINDS,
+        ),
         # The benchmaxx revision (10-11) and its step-7810 stop: the gate was trained on the 27-field schema whichever
         # pool the run samples surrogates from (v2 for `_v2pool`, v1 for `_stop7810`), so both claim the 27 fields.
         "radar_benchmaxx_v2pool": RADAR_BENCHMAXX_KINDS,
         "radar_benchmaxx_stop7810": RADAR_BENCHMAXX_KINDS,
-        # Four target profiles per prefix (revision `multiperson`, 10-21), each on the 21-field v1 schema.
-        "pii_radar_multipersonal": RADAR_KINDS,
-        # Every checkpoint of that recipe's seed-33243 rerun (revision `radar_ckpts`): training moves, the schema not.
-        **dict.fromkeys(RADAR_CHECKPOINT_TAGS, RADAR_KINDS),
-        # The step-7810 ablations of the same recipe (revisions `abl_*`): attention, backbone, objective, loss weights
-        # and even the unconditioned run are trained on the same profile schema, so the promise is unchanged.
-        **dict.fromkeys(RADAR_ABLATION_TAGS, RADAR_KINDS),
-        # The gate-only export under `--mode redact`: a masker, but its one label (`PII`) names no class, so the
-        # promise is still the schema.
-        "radar_redact": RADAR_KINDS,
         # The prompted LLMs' surrogate twins: the masker's own answer with its replacements swapped in.
         "gemma4_e4b_replace": PROMPTED_LLM_KINDS,
         "qwen38_27b_replace": PROMPTED_LLM_KINDS,
         "shinrai_pii": SHINRAI_KINDS,
     }
 )
-
-SCOPE_SOURCE_LABELS = "mask labels"
-SCOPE_SOURCE_PROMPT = "prompt"
-SCOPE_SOURCE_MODEL_CARD = "model card"
-
-
-def scope_source(scrubber: str) -> str:
-    """Where a scrubber's promise is read from: its label map, its prompt or its model card."""
-    base = base_scrubber(scrubber)
-    if base in MODEL_CARD_REWRITERS:
-        return SCOPE_SOURCE_MODEL_CARD
-    if base in KINDS_BY_REWRITER or base in PROMPTED_MASKERS:
-        return SCOPE_SOURCE_PROMPT
-    return SCOPE_SOURCE_MODEL_CARD if base in KINDS_BY_MASKER else SCOPE_SOURCE_LABELS
-
-
-def claimed_mask_labels(scrubber: str) -> frozenset[str]:
-    base = base_scrubber(scrubber)
-    if base in KINDS_BY_REWRITER:
-        return frozenset()
-    return MASK_LABELS_BY_SCRUBBER[base]
 
 
 def claimed_kinds(scrubber: str) -> frozenset[str]:
@@ -447,203 +362,3 @@ def claimed_kinds(scrubber: str) -> frozenset[str]:
         for kind in GT_KIND_BY_MASK_LABEL.get(label, ())
     )
 
-
-def in_scope(scrubber: str, gold_label: str) -> bool:
-    return gold_label in claimed_kinds(scrubber)
-
-
-def benchmark_gold_labels(span_eval: Mapping[str, object]) -> frozenset[str]:
-    """Gold labels a file carries, from the value track (counted for every record of every scrubber)."""
-    return frozenset(outcome_counts(span_eval, VALUE_TRACK))
-
-
-def in_benchmark_scope(detection_label: str, gold_labels: frozenset[str]) -> bool:
-    """Whether a detection label names a kind the benchmark annotates; untyped labels are always in scope."""
-    kinds = GT_KIND_BY_MASK_LABEL.get(detection_label)
-    if kinds is None:
-        return True
-    return any(kind in gold_labels for kind in kinds)
-
-
-def _ratio(numerator: float, denominator: float) -> float:
-    return numerator / denominator if denominator else math.nan
-
-
-def scoped_recall(span_eval: Mapping[str, object], scrubber: str, track: str = PRIMARY_TRACK) -> dict[str, float]:
-    """Recall over the gold spans a scrubber claims, next to the share of spans that claim covers."""
-    kinds = claimed_kinds(scrubber)
-    total: Counter = Counter()
-    claimed: Counter = Counter()
-    for label, counts in outcome_counts(span_eval, track).items():
-        total.update(counts)
-        if label in kinds:
-            claimed.update(counts)
-    n = sum(total.values())
-    n_in_scope = sum(claimed.values())
-    return {
-        "n": n,
-        "in_scope_n": n_in_scope,
-        "in_scope_share": _ratio(n_in_scope, n),
-        **{f"in_scope_{outcome}": claimed.get(outcome, 0) for outcome in OUTCOMES},
-        "recall_strict": _ratio(total.get(FULL, 0), n),
-        "recall_strict_in_scope": _ratio(claimed.get(FULL, 0), n_in_scope),
-        "recall_lenient_in_scope": _ratio(claimed.get(FULL, 0) + claimed.get(PARTIAL, 0), n_in_scope),
-    }
-
-
-def _split_confusion(confusion: Mapping[str, int], gold_labels: frozenset[str]) -> dict[str, int]:
-    """Hits and false positives of a confusion, in and out of the benchmark's scope; ignore-span rows are dropped."""
-    counts: Counter = Counter()
-    for key, count in confusion.items():
-        detection_label, gold_label = split_key(key)
-        if gold_label == IGNORED_GT_TYPE:
-            continue
-        verdict = "fp" if gold_label == NO_GT_TYPE else "tp"
-        prefix = "" if in_benchmark_scope(detection_label, gold_labels) else "excluded_"
-        counts[f"{prefix}{verdict}"] += count
-    return {name: counts[name] for name in ("tp", "fp", "excluded_tp", "excluded_fp")}
-
-
-def scoped_precision(span_eval: Mapping[str, object]) -> dict[str, float | str | None]:
-    """Precision over the detections whose label names a kind the benchmark annotates, next to the unscoped one.
-
-    `excluded` counts the detections left out (typed, but of a kind the benchmark has no gold for); detections over
-    ignore spans never enter either number. Both numbers are the relaxed (overlap) reading of `eval.detection_prf`:
-    the containment spills of the strict mode are not applied here.
-    """
-    confusion, source, _ = detection_confusion(span_eval)
-    split = _split_confusion(confusion, benchmark_gold_labels(span_eval))
-    excluded = split["excluded_tp"] + split["excluded_fp"]
-    all_tp = split["tp"] + split["excluded_tp"]
-    all_fp = split["fp"] + split["excluded_fp"]
-    return {
-        **split,
-        "excluded": excluded,
-        "excluded_share": _ratio(excluded, all_tp + all_fp),
-        "precision": _ratio(all_tp, all_tp + all_fp),
-        "precision_in_scope": _ratio(split["tp"], split["tp"] + split["fp"]),
-        "precision_source": source,
-    }
-
-
-def _f1(precision: float, recall: float) -> float:
-    if math.isnan(precision) or math.isnan(recall):
-        return math.nan
-    return _ratio(2 * precision * recall, precision + recall)
-
-
-def _keys(result: Mapping[str, object]) -> dict[str, object]:
-    scrubber = str(result["scrubber"])
-    return {
-        **{col: result[col] for col in FRAME_KEY_COLS},
-        "base_scrubber": base_scrubber(scrubber),
-        "threshold": presidio_threshold(scrubber),
-        "rewrite": is_rewrite_scrubber(scrubber),
-    }
-
-
-def scope_frame(results: Iterable[Mapping[str, object]]) -> pd.DataFrame:
-    """One row per (benchmark, scrubber): all-spans metrics next to their in-scope counterparts.
-
-    `f1_in_scope` pairs the in-scope precision with the in-scope strict recall on the track the precision came
-    from (aligned for masks, primary for ledgers), exactly as `detection_prf` pairs the unscoped ones.
-    """
-    rows = []
-    for result in results:
-        span_eval = result["span_eval"]
-        scrubber = str(result["scrubber"])
-        _, _, recall_track = detection_confusion(span_eval)
-        primary = scoped_recall(span_eval, scrubber, PRIMARY_TRACK)
-        on_precision_track = scoped_recall(span_eval, scrubber, recall_track)
-        precision = scoped_precision(span_eval)
-        gold_labels = benchmark_gold_labels(span_eval)
-        claimed = claimed_kinds(scrubber)
-        rows.append(
-            {
-                **_keys(result),
-                "scope_source": scope_source(scrubber),
-                "benchmark_labels": len(gold_labels),
-                "claimed_labels_present": len(gold_labels & claimed),
-                "gold_spans": primary["n"],
-                "in_scope_spans": primary["in_scope_n"],
-                "in_scope_share": primary["in_scope_share"],
-                "recall_strict": primary["recall_strict"],
-                "recall_strict_in_scope": primary["recall_strict_in_scope"],
-                "recall_lenient_in_scope": primary["recall_lenient_in_scope"],
-                "recall_gain": primary["recall_strict_in_scope"] - primary["recall_strict"],
-                "precision": precision["precision"],
-                "precision_in_scope": precision["precision_in_scope"],
-                "precision_source": precision["precision_source"],
-                "detections_excluded_share": precision["excluded_share"],
-                "f1": _f1(precision["precision"], on_precision_track["recall_strict"]),
-                "f1_in_scope": _f1(precision["precision_in_scope"], on_precision_track["recall_strict_in_scope"]),
-                "file": result["file"],
-            }
-        )
-    return pd.DataFrame(rows)
-
-
-def scope_label_frame(results: Iterable[Mapping[str, object]], track: str = PRIMARY_TRACK) -> pd.DataFrame:
-    """Long table: one row per (file, gold label) with its outcome counts and whether the scrubber claims it."""
-    rows = []
-    for result in results:
-        scrubber = str(result["scrubber"])
-        kinds = claimed_kinds(scrubber)
-        for label, counts in outcome_counts(result["span_eval"], track).items():
-            n = sum(counts.values())
-            rows.append(
-                {
-                    **_keys(result),
-                    "label": label,
-                    "claimed": label in kinds,
-                    "n": n,
-                    **{outcome: counts.get(outcome, 0) for outcome in OUTCOMES},
-                    "recall_strict": _ratio(counts.get(FULL, 0), n),
-                    "recall_lenient": _ratio(counts.get(FULL, 0) + counts.get(PARTIAL, 0), n),
-                }
-            )
-    return pd.DataFrame(
-        rows,
-        columns=[*FRAME_KEY_COLS, "base_scrubber", "threshold", "rewrite", "label", "claimed", "n", *OUTCOMES,
-                 "recall_strict", "recall_lenient"],
-    )
-
-
-def claims_matrix(labels: Sequence[str], scrubbers: Sequence[str]) -> pd.DataFrame:
-    """Boolean table gold label x scrubber id: does the scrubber promise the label?"""
-    return pd.DataFrame(
-        {scrubber: [in_scope(scrubber, label) for label in labels] for scrubber in scrubbers},
-        index=pd.Index(labels, name="label"),
-    )
-
-
-def out_of_scope_labels(span_eval: Mapping[str, object], scrubber: str, track: str = PRIMARY_TRACK, *, top: int = 3) -> list[tuple[str, int]]:
-    """The largest gold labels a scrubber does not claim in one file, `(label, spans)` by support."""
-    kinds = claimed_kinds(scrubber)
-    counts = Counter(
-        {label: sum(outcomes.values()) for label, outcomes in outcome_counts(span_eval, track).items() if label not in kinds}
-    )
-    return counts.most_common(top)
-
-
-__all__ = [
-    "ANONYMIZER_KINDS",
-    "KINDS_BY_MASKER",
-    "KINDS_BY_REWRITER",
-    "MASK_LABELS_BY_SCRUBBER",
-    "NARROW_MASK_LABELS",
-    "PRIVACY_FILTER_KINDS",
-    "PRIVASIS_CLEANER_KINDS",
-    "benchmark_gold_labels",
-    "claimed_kinds",
-    "claimed_mask_labels",
-    "claims_matrix",
-    "in_benchmark_scope",
-    "in_scope",
-    "out_of_scope_labels",
-    "scope_frame",
-    "scope_label_frame",
-    "scope_source",
-    "scoped_precision",
-    "scoped_recall",
-]

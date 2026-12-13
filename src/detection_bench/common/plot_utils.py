@@ -7,16 +7,11 @@ from types import MappingProxyType
 
 import matplotlib
 import matplotlib.colors
-import matplotlib.container
-import matplotlib.patches
 import matplotlib.pyplot
-import numpy
-import pandas
 import seaborn
 
 TEX_PT_PER_IN = 72.27
 DEFAULT_PPI = 300.0  # points per PIXEL! (display in e.g., jupyter)
-PT_PER_BP = 803.0 / 800.0  # big point to point
 
 GOLDEN_RATIO = 0.5 * (1.0 + math.sqrt(5))
 SILVER_RATIO = 1.0 + math.sqrt(2)
@@ -25,22 +20,13 @@ SILVER_RATIO = 1.0 + math.sqrt(2)
 _FONT_SIZE_MAIN_PT = 9.0
 _FONT_SIZE_SMALL_PT = 8.0
 _FONT_SIZE_FOOTNOTE_PT = 7.0
-_FONT_SIZE_LARGE_PT = 10.95
 
-FIGURE_WIDTH_ONECOL_PT = 230.0
-FIGURE_WIDTH_TWOCOL_PT = 480.0
-FIGURE_WIDTH_REDUCED_PT = 166.0  # three figures spanning full width
+FIGURE_WIDTH_ONECOL_IN = 230.0 / TEX_PT_PER_IN
+FIGURE_WIDTH_TWOCOL_IN = 480.0 / TEX_PT_PER_IN
+FIGURE_SIZE_ONECOL_IN = (FIGURE_WIDTH_ONECOL_IN, FIGURE_WIDTH_ONECOL_IN / GOLDEN_RATIO)
+FIGURE_SIZE_TWOCOL_IN = (FIGURE_WIDTH_TWOCOL_IN, FIGURE_WIDTH_TWOCOL_IN / SILVER_RATIO)
 # The text width of the ICLR template (5.5 in), for figures that span the whole page.
-FIGURE_WIDTH_ICLR_PT = 397.48
-FIGURE_SIZE_ONECOL_IN = (
-    FIGURE_WIDTH_ONECOL_PT / TEX_PT_PER_IN,
-    (FIGURE_WIDTH_ONECOL_PT / TEX_PT_PER_IN) / GOLDEN_RATIO,
-)
-FIGURE_SIZE_TWOCOL_IN = (
-    FIGURE_WIDTH_TWOCOL_PT / TEX_PT_PER_IN,
-    (FIGURE_WIDTH_TWOCOL_PT / TEX_PT_PER_IN) / SILVER_RATIO,
-)
-FIGURE_WIDTH_ICLR_IN = FIGURE_WIDTH_ICLR_PT / TEX_PT_PER_IN
+FIGURE_WIDTH_ICLR_IN = 397.48 / TEX_PT_PER_IN
 
 LINE_WIDTH_PT = 1.25
 
@@ -76,26 +62,10 @@ COLORS_LIST = (
     "#666666",
 )
 
-DEFAULT_COLORMAP = matplotlib.colors.ListedColormap(
-    colors=COLORS_LIST, name="cvd_friendly"
-)
+DEFAULT_COLORMAP = matplotlib.colors.ListedColormap(colors=COLORS_LIST, name="cvd_friendly")
 
-# COLOR_BLUE, COLOR_ORANGE, COLOR_GREEN, COLOR_PURPLE = COLORS_LIST[:4]
-# COLOR_GREY = COLORS_LIST[-1]
-
-
-# Accent color for single-hue EDA bar / box plots.
-ACCENT_COLOR = "#31688e"
-
-# Heatmap colormaps: EDA count/share, 0-1 rates (higher is better, or reversed), unbounded counts.
-EDA_HEATMAP_CMAP = "mako_r"
+# Heatmap colormap for 0-1 rates where higher is better.
 RATE_CMAP = "RdYlGn"
-RATE_CMAP_REVERSED = "RdYlGn_r"
-COUNT_CMAP = "Blues"
-
-PRIVASIS_CONFIG_PALETTE: Mapping[str, str] = MappingProxyType(
-    {"corpus": "#4477aa", "vanilla": "#ee7733", "hard": "#cc3311"}
-)
 
 # Scrubbers shown in the evaluation notebooks, in table order, with their display names. A scrubber absent here
 # (presidio at t=0, ...) is dropped from the tables; `presidio_t07` is the presidio configuration we report.
@@ -104,36 +74,18 @@ FANCY_NAMES: Mapping[str, str] = MappingProxyType(
         "presidio_t07": "Presidio",
         "piiranha": "Piiranha",
         "privacy_filter": "OPF",
-        # "openpipe": "OpenPipe",
-        # "pplx": "Perplexity PII Masking",
         "openpipe_radar": "OpenPipe",
         "privasis_cleaner_replace": "Privasis Cl. 0.6B",
         "privasis_cleaner_4b_replace": "Privasis Cl. 4B",
-        # "anonymizer_0_6b": "Anonymizer 0.6B",
-        # "anonymizer_1_7b": "Anonymizer 1.7B",
         "anonymizer_4b": "Anonymizer 4B",
-        # "gemma4_e4b": "Gemma 4 E4B",
-        # "qwen38_27b": "Qwen3.8 27B",
         "gemma4_e4b_replace": "Gemma 4 E4B",
         "qwen38_27b_replace": "Qwen3.8 27B",
         "pii_radar": "PII-RADAR (ours)",
-        # "radar_benchmaxx_stop7810": "PII-RADAR (benchmaxx, step 7810)",
         "radar_benchmaxx_v2pool": "PII-RADAR (benchmaxx)",
         "pii_radar_multipersonal": "PII-RADAR (multiperson)",
         "radar_qwen3_4b_full": "PII-RADAR-4B",
         "radar_qwen3_4b_full_int8": "PII-RADAR-4B (int8)",
         "radar_qwen3_4b_full_nf4": "PII-RADAR-4B (nf4)",
-        # "radar_final": "RADAR (final)",
-        # "radar_lora_2x": "RADAR (LoRA 2x)",
-        # "radar_ip_gurom": "PII-RADAR IP GUROM",
-        # "radar_lora64": "PII-RADAR",
-        # "radar_text": "PII-RADAR (radar_text_mult_ip_10)",
-        # "radar": "PII-RADAR",
-        # "radar_lora_eq": "PII-RADAR (LoRA eq)",
-        # "radar_lora_full": "PII-RADAR (LoRA full)",
-        # "radar_lora8": "PII-RADAR (LoRA r8)",
-        # "radar_lora8_2x": "PII-RADAR (LoRA r8, 2x edit)",
-        # "radar_lora8_10x": "PII-RADAR (LoRA r8, 10x edit)",
     }
 )
 
@@ -190,89 +142,13 @@ FANCY_DATASET_NAMES: Mapping[tuple[str, str], str] = MappingProxyType(
     }
 )
 
-# Dotted grey reference lines and the dashed black chance diagonal in ROC plots.
-REFERENCE_LINE_STYLE: Mapping[str, object] = MappingProxyType(
-    {"color": "gray", "lw": 1.0, "ls": ":"}
-)
-CHANCE_LINE_STYLE: Mapping[str, object] = MappingProxyType(
-    {"color": "black", "lw": 1.0, "ls": "--"}
-)
-
-# Row-scaled heatmap sizing on top of the two-column paper width.
-HEATMAP_ROW_HEIGHT_IN = 0.3
-HEATMAP_HEIGHT_PADDING_IN = 0.6
-
-# Interactive-notebook (EDA) figure sizes, deliberately larger than the paper sizes above.
-EDA_BARH_WIDTH_IN = 8.0
-EDA_BARH_ROW_HEIGHT_IN = 0.35
-EDA_BARH_ROW_HEIGHT_COMPACT_IN = 0.28
-EDA_BARH_HEIGHT_PADDING_IN = 1.0
-
-# Small-print sizes inside crowded EDA figures.
-EDA_ANNOT_FONT_PT = 7.0
-EDA_TICK_LABEL_PT = 8.0
-EDA_BOX_LINEWIDTH_PT = 0.8
+# Dotted grey reference lines.
+REFERENCE_LINE_STYLE: Mapping[str, object] = MappingProxyType({"color": "gray", "lw": 1.0, "ls": ":"})
 
 
 def setup_seaborn() -> None:
     """Whitegrid seaborn theme for interactive EDA notebooks; alternative to `setup_matplotlib`."""
     seaborn.set_theme(style="whitegrid", context="notebook")
-
-
-def heatmap_figsize(n_rows: int) -> tuple[float, float]:
-    """Two-column width, height scaled to the number of heatmap rows."""
-    width, base_height = FIGURE_SIZE_TWOCOL_IN
-    return width, max(
-        base_height, HEATMAP_ROW_HEIGHT_IN * n_rows + HEATMAP_HEIGHT_PADDING_IN
-    )
-
-
-def barh_figsize(
-    n_rows: int, *, row_height: float = EDA_BARH_ROW_HEIGHT_IN
-) -> tuple[float, float]:
-    """EDA horizontal-bar figure size, height scaled to the number of bars."""
-    return EDA_BARH_WIDTH_IN, row_height * n_rows + EDA_BARH_HEIGHT_PADDING_IN
-
-
-def annotated_heatmap(
-    data: pandas.DataFrame,
-    *,
-    title: str,
-    cbar_label: str,
-    fmt: str = ".2f",
-    cmap: str = RATE_CMAP,
-    vmin: float | None = 0.0,
-    vmax: float | None = 1.0,
-    xlabel: str = "",
-    ylabel: str = "",
-    mask_upper_triangle: bool = False,
-    annot: pandas.DataFrame | None = None,
-) -> None:
-    """Annotated heatmap at `heatmap_figsize`, rendered immediately (for notebook use).
-
-    `annot` replaces the numeric annotations with preformatted strings of the same shape (a value plus a marker).
-    """
-    mask = (
-        numpy.triu(numpy.ones(data.shape, dtype=bool), k=0)
-        if mask_upper_triangle
-        else None
-    )
-    _fig, ax = matplotlib.pyplot.subplots(figsize=heatmap_figsize(len(data)))
-    seaborn.heatmap(
-        data,
-        annot=True if annot is None else annot.to_numpy(),
-        fmt=fmt if annot is None else "",
-        cmap=cmap,
-        vmin=vmin,
-        vmax=vmax,
-        mask=mask,
-        ax=ax,
-        cbar_kws={"label": cbar_label},
-    )
-    ax.set_title(title)
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
-    matplotlib.pyplot.show()
 
 
 def setup_matplotlib():
@@ -283,9 +159,7 @@ def setup_matplotlib():
     matplotlib.rcParams.update(
         {
             "image.cmap": DEFAULT_COLORMAP.name,
-            "axes.prop_cycle": matplotlib.rcsetup.cycler(
-                "color", DEFAULT_COLORMAP.colors
-            ),
+            "axes.prop_cycle": matplotlib.rcsetup.cycler("color", DEFAULT_COLORMAP.colors),
             "font.size": _FONT_SIZE_MAIN_PT,
             "figure.dpi": DEFAULT_PPI,
             # Axis labels, titles (if any) and legend labels are one smaller than main text
@@ -322,4 +196,3 @@ def setup_matplotlib():
             "ytick.minor.visible": False,
         }
     )
-

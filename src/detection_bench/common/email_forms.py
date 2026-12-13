@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
 AT_TOKEN_BY_STYLE = MappingProxyType({"at": "[at]", "at_spaced": " [at] "})
 # Longest suffix first so `_at_spaced` is not consumed as `_at`.
 EMAIL_VARIANT_SUFFIXES = ("_at_spaced", "_at")
-# Every at-sign spelling a renderer may emit and the validator must recover.
-OBFUSCATED_AT_TOKENS = (*AT_TOKEN_BY_STYLE.values(), "(at)")
 
 
 def email_variants(email: str) -> tuple[str, ...]:
@@ -26,21 +23,3 @@ def strip_email_variant_suffix(split: str) -> str:
         if split.endswith(suffix):
             return split[: -len(suffix)]
     return split
-
-
-def obfuscate_records(
-    records: Sequence[Mapping[str, str]], email_by_user_id: Mapping[str, str], at_token: str
-) -> list[dict[str, str]]:
-    """Copies of ``records`` with each email's @ rewritten as ``at_token`` in ``text``."""
-    out: list[dict[str, str]] = []
-    unmatched: list[str] = []
-    for record in records:
-        user_id = str(record["user_id"])
-        email = email_by_user_id[user_id]
-        if email not in record["text"]:
-            unmatched.append(user_id)
-            continue
-        obfuscated = email.replace("@", at_token)
-        out.append({**record, "text": record["text"].replace(email, obfuscated)})
-    assert not unmatched, f"{len(unmatched)} records without their email (e.g. {unmatched[:5]})"
-    return out

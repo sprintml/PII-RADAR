@@ -23,10 +23,13 @@ from src.detection_bench.pii_detect.blablador import (
 )
 from src.detection_bench.pii_detect.prompted_llm import (
     ENTITIES_COLUMN,
+    ENTITIES_SCHEMA_JSON,
     ENTITY_TYPES,
+    GENERIC_ENTITIES_SCHEMA_JSON,
     GENERIC_SYSTEM_PROMPT,
     PACK_SEPARATOR,
     REPLACEMENTS_COLUMN,
+    SHINRAI_PACK_CHARS,
     SPANS_COLUMN,
     STATUS_COLUMN,
     UNKNOWN_LABEL,
@@ -34,9 +37,7 @@ from src.detection_bench.pii_detect.prompted_llm import (
     LlmStatus,
     align_replacements,
     apply_surrogates,
-    entities_schema,
     find_occurrences,
-    generic_entities_schema,
     mask_entities,
     pack_documents,
     parse_entities,
@@ -101,16 +102,16 @@ def test_parse_entities_deduplicates_on_exact_text():
 
 
 def test_schema_enumerates_the_prompt_types():
-    item = entities_schema()["properties"]["entities"]["items"]
+    item = json.loads(ENTITIES_SCHEMA_JSON)["properties"]["entities"]["items"]
     assert "DATE_OF_BIRTH" in item["properties"]["type"]["enum"]
     assert item["required"] == ["text", "type", "replacement"]
 
 
 def test_generic_schema_has_the_same_shape_with_a_free_type():
-    generic = generic_entities_schema()
+    generic = json.loads(GENERIC_ENTITIES_SCHEMA_JSON)
     item = generic["properties"]["entities"]["items"]
     assert item["properties"]["type"] == {"type": "string"}
-    shared = entities_schema()
+    shared = json.loads(ENTITIES_SCHEMA_JSON)
     del shared["properties"]["entities"]["items"]["properties"]["type"]["enum"]
     assert generic == shared
 
@@ -380,7 +381,7 @@ def test_qwen_generic_scrubber_sends_the_generic_prompt_under_its_own_namespace(
     generic.scrub_batch([DOC])
     payload = server.chat_requests[-1]
     assert payload["messages"][0]["content"] == GENERIC_SYSTEM_PROMPT
-    assert payload["response_format"]["json_schema"]["schema"] == generic_entities_schema()
+    assert payload["response_format"]["json_schema"]["schema"] == json.loads(GENERIC_ENTITIES_SCHEMA_JSON)
 
 def test_shinrai_scrubber_writes_the_ledger(tmp_path):
     server = Server(_chat(SHINRAI_ANSWER, model="alias-anonymizer"))
@@ -406,8 +407,11 @@ PACK_ANSWER = (
 
 
 def test_pack_documents_groups_consecutive_texts_within_the_budget():
-    texts = ["a" * 30, "b" * 30, "c" * 100, f"d{PACK_SEPARATOR}d", "e" * 10, "f" * 10]
-    assert pack_documents(texts, max_chars=100) == [(0, 1), (2,), (3,), (4, 5)]
+    tenth = SHINRAI_PACK_CHARS // 10
+    texts = [
+        "a" * 3 * tenth, "b" * 3 * tenth, "c" * SHINRAI_PACK_CHARS, f"d{PACK_SEPARATOR}d", "e" * tenth, "f" * tenth
+    ]
+    assert pack_documents(texts) == [(0, 1), (2,), (3,), (4, 5)]
 
 
 def test_split_shinrai_pack_gives_each_document_its_own_ledger():

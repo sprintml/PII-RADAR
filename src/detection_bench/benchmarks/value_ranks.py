@@ -18,25 +18,19 @@ import math
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import cycle
 from pathlib import Path
 from typing import Final
 
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ..common.plot_utils import (
-    FIGURE_SIZE_ONECOL_IN,
-    FIGURE_SIZE_TWOCOL_IN,
-    FIGURE_WIDTH_ICLR_IN,
-)
+from ..common.plot_utils import FIGURE_SIZE_ONECOL_IN, FIGURE_SIZE_TWOCOL_IN, FIGURE_WIDTH_ICLR_IN
 from ..scrub_cost.pooling import REFERENCE_TAG
 from .cost_frontier import colors
-from .radar import SURROGATE_OUTCOMES
 from .surrogate_outcomes import KIND_NAMES
-from .validity import GOLD
-from .variety import pooled_counters
+from .variety import GOLD, pooled_counters
 
 SCRUBBER: Final = "scrubber"
 LABEL: Final = "label"
@@ -49,17 +43,7 @@ TOTAL: Final = "n"
 DISTINCT: Final = "distinct"
 # The pooled cell: every kind's values counted together, one curve per system.
 ALL_KINDS: Final = "all"
-FRAME_COLUMNS: Final = (
-    SCRUBBER,
-    LABEL,
-    RANK,
-    VALUE,
-    SPANS,
-    SHARE,
-    CUMULATIVE,
-    TOTAL,
-    DISTINCT,
-)
+FRAME_COLUMNS: Final = (SCRUBBER, LABEL, RANK, VALUE, SPANS, SHARE, CUMULATIVE, TOTAL, DISTINCT)
 
 TOP_RANKS: Final = 100
 MIN_CELL_SPANS: Final = 50
@@ -69,7 +53,6 @@ PANEL_COLUMNS: Final = 3
 # The grid spans the given width; each row keeps this height, whatever the width.
 PANEL_HEIGHT_IN: Final = FIGURE_SIZE_TWOCOL_IN[1] * 0.62
 
-SINGLE_LEGEND_Y: Final = -0.17
 # The legends sit under the panels, so the figure spends its full width on data; the key reads left to right in
 # table order, wrapped into rows of three.
 LEGEND_COLUMNS: Final = 3
@@ -100,10 +83,9 @@ PNG_DPI: Final = 300
 # --- Frames -----------------------------------------------------------------------------------------------
 
 
-def rank_rows(
-    counter: Mapping[str, int], *, top: int = TOP_RANKS
-) -> list[dict[str, object]]:
-    """The `top` most frequent values of one cell: rank, value, spans, share, lift over an even pool, running share."""
+def rank_rows(counter: Mapping[str, int], *, top: int = TOP_RANKS) -> list[dict[str, object]]:
+    """The `top` most frequent values of one cell: rank, value, spans, share, running share, cell size and distinct
+    values (the last two of the whole cell, not of the ranks kept)."""
     ranked = Counter(counter).most_common()
     total = sum(count for _, count in ranked)
     if total == 0:
@@ -112,36 +94,43 @@ def rank_rows(
     running = 0
     for rank, (value, spans) in enumerate(ranked[:top], start=1):
         running += spans
-        rows.append(
-            {
-                RANK: rank,
-                VALUE: value,
-                SPANS: spans,
-                SHARE: spans / total,
-                CUMULATIVE: running / total,
-                TOTAL: total,
-                DISTINCT: len(ranked),
-            }
-        )
+        rows.append({RANK: rank, VALUE: value, SPANS: spans, SHARE: spans / total, CUMULATIVE: running / total,
+                     TOTAL: total, DISTINCT: len(ranked)})
     return rows
 
 
-def rank_frame(
-    results: Iterable[Mapping[str, object]],
-    kinds: Collection[str] | None = None,
+def _ranked_cells(
+    cells: Iterable[tuple[tuple[str, str], Mapping[str, int]]],
+    kinds: Collection[str] | None,
+    top: int,
     *,
-    top: int = TOP_RANKS,
-    outcomes: Sequence[str] = SURROGATE_OUTCOMES,
+    pool_kinds: bool = False,
 ) -> pd.DataFrame:
-    """One row per (scrubber, kind, rank): the surrogate at that rank, pooled over the benchmarks."""
-    pooled, _docs = pooled_counters(results, outcomes)
+    """`cells` ((scrubber, kind) -> value counts) within `kinds`, summed per cell (or per scrubber over every kind
+    under `ALL_KINDS`) and ranked, one row per (scrubber, kind, rank) in key order."""
+    pooled: dict[tuple[str, str], Counter[str]] = {}
+    for (scrubber, label), counter in cells:
+        if kinds is None or label in kinds:
+            pooled.setdefault((scrubber, ALL_KINDS if pool_kinds else label), Counter()).update(counter)
     rows = [
         {SCRUBBER: scrubber, LABEL: label, **row}
-        for (scrubber, label), counter in sorted(pooled.items())
-        if kinds is None or label in kinds
-        for row in rank_rows(counter, top=top)
+        for scrubber, label in sorted(pooled)
+        for row in rank_rows(pooled[scrubber, label], top=top)
     ]
     return pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
+
+
+def _gold_cells(
+    gold_by_benchmark: Mapping[str, Mapping[str, Mapping[str, int]]],
+) -> list[tuple[tuple[str, str], Mapping[str, int]]]:
+    return [((GOLD, label), counter) for by_label in gold_by_benchmark.values() for label, counter in by_label.items()]
+
+
+def rank_frame(
+    results: Iterable[Mapping[str, object]], kinds: Collection[str] | None = None, *, top: int = TOP_RANKS
+) -> pd.DataFrame:
+    """One row per (scrubber, kind, rank): the surrogate at that rank, pooled over the benchmarks."""
+    return _ranked_cells(pooled_counters(results).items(), kinds, top)
 
 
 def gold_rank_frame(
@@ -151,42 +140,18 @@ def gold_rank_frame(
     top: int = TOP_RANKS,
 ) -> pd.DataFrame:
     """The benchmarks' own values (`variety.gold_counters(...).values`) ranked the same way, as the `GOLD` reference."""
-    pooled: dict[str, Counter[str]] = {}
-    for by_label in gold_by_benchmark.values():
-        for label, counter in by_label.items():
-            if kinds is None or label in kinds:
-                pooled.setdefault(label, Counter()).update(counter)
-    rows = [
-        {SCRUBBER: GOLD, LABEL: label, **row}
-        for label in sorted(pooled)
-        for row in rank_rows(pooled[label], top=top)
-    ]
-    return pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
+    return _ranked_cells(_gold_cells(gold_by_benchmark), kinds, top)
 
 
 def all_kinds_rank_frame(
-    results: Iterable[Mapping[str, object]],
-    kinds: Collection[str] | None = None,
-    *,
-    top: int = TOP_RANKS,
-    outcomes: Sequence[str] = SURROGATE_OUTCOMES,
+    results: Iterable[Mapping[str, object]], kinds: Collection[str] | None = None, *, top: int = TOP_RANKS
 ) -> pd.DataFrame:
     """One row per (scrubber, rank) with label `ALL_KINDS`: the values of every kind counted in one pool.
 
     A value that a system reuses across kinds (a placeholder token, say) is one entry of the pooled counter, so the
     pooled curve is not the average of the per-kind curves: it is the concentration of the system's output as a whole.
     """
-    pooled, _docs = pooled_counters(results, outcomes)
-    by_scrubber: dict[str, Counter[str]] = {}
-    for (scrubber, label), counter in pooled.items():
-        if kinds is None or label in kinds:
-            by_scrubber.setdefault(scrubber, Counter()).update(counter)
-    rows = [
-        {SCRUBBER: scrubber, LABEL: ALL_KINDS, **row}
-        for scrubber in sorted(by_scrubber)
-        for row in rank_rows(by_scrubber[scrubber], top=top)
-    ]
-    return pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
+    return _ranked_cells(pooled_counters(results).items(), kinds, top, pool_kinds=True)
 
 
 def gold_all_kinds_rank_frame(
@@ -196,15 +161,7 @@ def gold_all_kinds_rank_frame(
     top: int = TOP_RANKS,
 ) -> pd.DataFrame:
     """The benchmarks' own values of every kind in one pool, as the `GOLD` reference of the pooled panel."""
-    pooled: Counter[str] = Counter()
-    for by_label in gold_by_benchmark.values():
-        for label, counter in by_label.items():
-            if kinds is None or label in kinds:
-                pooled.update(counter)
-    rows = [
-        {SCRUBBER: GOLD, LABEL: ALL_KINDS, **row} for row in rank_rows(pooled, top=top)
-    ]
-    return pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
+    return _ranked_cells(_gold_cells(gold_by_benchmark), kinds, top, pool_kinds=True)
 
 
 def cell_totals(frame: pd.DataFrame) -> pd.DataFrame:
@@ -225,13 +182,10 @@ def drawn(frame: pd.DataFrame, *, min_spans: int = MIN_CELL_SPANS) -> pd.DataFra
     return frame[frame[TOTAL] >= min_spans]
 
 
-def panel_kinds(
-    frame: pd.DataFrame, kinds: Sequence[str], *, min_spans: int = MIN_CELL_SPANS
-) -> list[str]:
+def panel_kinds(frame: pd.DataFrame, kinds: Sequence[str], *, min_spans: int = MIN_CELL_SPANS) -> list[str]:
     """The kinds of `kinds`, in that order, that at least one system (other than the reference) draws a curve for."""
     systems = drawn(frame, min_spans=min_spans)
-    systems = systems[systems[SCRUBBER] != GOLD]
-    present = set(systems[LABEL])
+    present = set(systems[systems[SCRUBBER] != GOLD][LABEL])
     return [kind for kind in kinds if kind in present]
 
 
@@ -255,6 +209,38 @@ def line_styles(series: Sequence[str]) -> dict[str, dict[str, object]]:
                 raise ValueError(f"More systems than dash patterns ({len(OTHER_DASHES)}); add one to OTHER_DASHES.")
         styles[scrubber] = {"color": hues[scrubber], "linestyle": dash, **LINE_STYLE}
     return styles
+
+
+def _series(data: pd.DataFrame, order: Sequence[str]) -> list[str]:
+    """The systems drawn, in `order` and then as they come, the reference last: only the systems with a curve, so
+    the dash patterns go to the systems actually drawn."""
+    present = set(data[SCRUBBER])
+    return [
+        *(s for s in order if s in present),
+        *(s for s in data[SCRUBBER].unique() if s not in order and s != GOLD),
+        GOLD,
+    ]
+
+
+def _draw_curves(
+    axis: Axes, data: pd.DataFrame, series: Sequence[str], names: Mapping[str, str], column: str, top: int
+) -> None:
+    """One curve per system of `series` on a log-log rank axis."""
+    styles = line_styles(series)
+    for scrubber in series:
+        curve = data[data[SCRUBBER] == scrubber].sort_values(RANK)
+        if not curve.empty:
+            axis.plot(curve[RANK], curve[column], label=names.get(scrubber, scrubber), **styles[scrubber])
+    axis.set_xscale("log")
+    axis.set_yscale("log")
+    axis.set_xlim(1, top)
+    axis.set_xticks(list(RANK_TICKS))
+    axis.set_xticklabels([str(tick) for tick in RANK_TICKS])
+    axis.grid(True, which="major", linewidth=0.3, alpha=0.6)
+
+
+def _y_label(column: str) -> str:
+    return "Share of replacements" if column == SHARE else "Cumulative Share"
 
 
 def plot_rank_curves(
@@ -282,36 +268,16 @@ def plot_rank_curves(
         squeeze=False,
         layout="constrained",
     )
-    # Only the systems with a curve, so the dash patterns go to the systems actually drawn.
-    present = set(data[SCRUBBER])
-    series = [
-        *(s for s in order if s in present),
-        *(s for s in data[SCRUBBER].unique() if s not in order and s != GOLD),
-        GOLD,
-    ]
-    style_by_scrubber = line_styles(series)
+    series = _series(data, order)
     for axis, kind in zip(axes.flat, panels, strict=False):
-        panel = data[data[LABEL] == kind]
-        for scrubber in series:
-            curve = panel[panel[SCRUBBER] == scrubber].sort_values(RANK)
-            if curve.empty:
-                continue
-            axis.plot(
-                curve[RANK], curve[column], label=names.get(scrubber, scrubber), **style_by_scrubber[scrubber]
-            )
+        _draw_curves(axis, data[data[LABEL] == kind], series, names, column, top)
         axis.set_title(KIND_NAMES.get(kind, kind), fontsize="small")
-        axis.set_xscale("log")
-        axis.set_yscale("log")
-        axis.set_xlim(1, top)
-        axis.set_xticks(list(RANK_TICKS))
-        axis.set_xticklabels([str(tick) for tick in RANK_TICKS])
-        axis.grid(True, which="major", linewidth=0.3, alpha=0.6)
     for axis in axes.flat[len(panels) :]:
         axis.set_visible(False)
     # One label per axis for the whole grid and the legend beside it: constrained layout makes room for them at any
     # font size, where a label on every row and column and a pinned legend collide once the type grows.
     label_size = plt.rcParams["axes.labelsize"]
-    figure.supylabel("Share of replacements" if column == SHARE else "Cumulative Share", fontsize=label_size)
+    figure.supylabel(_y_label(column), fontsize=label_size)
     # The x label goes on the middle bottom panel rather than `supxlabel`: constrained layout stacks an axes label and
     # an outside legend, but lays a figure-level label over the legend.
     bottom = axes[(len(panels) - 1) // ncols]
@@ -335,37 +301,12 @@ def plot_pooled_curves(
     """One log-log panel over the `ALL_KINDS` rows: every kind's values pooled, one curve per system."""
     data = drawn(frame[frame[LABEL] == ALL_KINDS], min_spans=min_spans)
     width, height = FIGURE_SIZE_ONECOL_IN
-    figure, axis = plt.subplots(
-        figsize=(width, height * POOLED_HEIGHT_SCALE),
-        layout="constrained",
-    )
-    # Only the systems with a curve, so the dash patterns go to the systems actually drawn.
-    present = set(data[SCRUBBER])
-    series = [
-        *(s for s in order if s in present),
-        *(s for s in data[SCRUBBER].unique() if s not in order and s != GOLD),
-        GOLD,
-    ]
-    style_by_scrubber = line_styles(series)
-    for scrubber in series:
-        curve = data[data[SCRUBBER] == scrubber].sort_values(RANK)
-        if curve.empty:
-            continue
-        axis.plot(
-            curve[RANK], curve[column], label=names.get(scrubber, scrubber), **style_by_scrubber[scrubber]
-        )
-    axis.set_xscale("log")
-    axis.set_yscale("log")
-    axis.set_xlim(1, top)
-    axis.set_xticks(list(RANK_TICKS))
-    axis.set_xticklabels([str(tick) for tick in RANK_TICKS])
-    axis.grid(True, which="major", linewidth=0.3, alpha=0.6)
+    figure, axis = plt.subplots(figsize=(width, height * POOLED_HEIGHT_SCALE), layout="constrained")
+    _draw_curves(axis, data, _series(data, order), names, column, top)
     axis.set_xlabel("Value rank")
-    axis.set_ylabel("Share of replacements" if column == SHARE else "Cumulative Share")
+    axis.set_ylabel(_y_label(column))
     handles, labels = axis.get_legend_handles_labels()
-    figure.legend(
-        handles, labels, ncol=min(len(labels), LEGEND_COLUMNS), fontsize="small", **LEGEND_STYLE
-    )
+    figure.legend(handles, labels, ncol=min(len(labels), LEGEND_COLUMNS), fontsize="small", **LEGEND_STYLE)
     return figure
 
 
@@ -409,36 +350,12 @@ def build(
     )
     shown = {**names, GOLD: GOLD_NAME}
     panels = panel_kinds(frame, kinds, min_spans=min_cell_spans)
+    style = {"order": order, "names": shown, "min_spans": min_cell_spans, "top": top}
     grids = [
-        plot_rank_curves(
-            frame,
-            kinds=panels,
-            order=order,
-            names=shown,
-            column=column,
-            min_spans=min_cell_spans,
-            top=top,
-            width_in=figure_width_in,
-        )
-        for column in (
-            SHARE,
-            CUMULATIVE,
-        )
+        plot_rank_curves(frame, kinds=panels, column=column, width_in=figure_width_in, **style)
+        for column in (SHARE, CUMULATIVE)
     ]
-    single = [
-        plot_pooled_curves(
-            frame,
-            order=order,
-            names=shown,
-            column=column,
-            min_spans=min_cell_spans,
-            top=top,
-        )
-        for column in (
-            SHARE,
-            CUMULATIVE,
-        )
-    ]
+    single = [plot_pooled_curves(frame, column=column, **style) for column in (SHARE, CUMULATIVE)]
     return ValueRanks(frame, cell_totals(frame), *grids, *single)
 
 
@@ -457,8 +374,6 @@ def write(ranks: ValueRanks, out_dir: Path, *, stem: str = "value_ranks") -> lis
     for suffix, figure in figures:
         for fmt in FIGURE_FORMATS:
             path = out_dir / f"{stem}_{suffix}.{fmt}"
-            figure.savefig(
-                path, bbox_inches="tight", dpi=PNG_DPI if fmt == "png" else None
-            )
+            figure.savefig(path, bbox_inches="tight", dpi=PNG_DPI if fmt == "png" else None)
             paths.append(path)
     return paths

@@ -43,18 +43,11 @@ def strip_span_prefix(span: Mapping[str, object]) -> Mapping[str, object]:
     return {**span, START_KEY: int(span[START_KEY]) + cut, VALUE_KEY: value[cut:]}  # type: ignore[call-overload]
 
 
-def strips_label_prefix(benchmark: str) -> bool:
-    """Whether the benchmark's spec asks for label prefixes to be stripped from its gold spans."""
-    spec = SPEC_BY_NAME.get(benchmark)
-    return spec is not None and spec.strip_label_prefix
-
-
 def strip_record_prefixes(record: Mapping[str, object], benchmark: str) -> Mapping[str, object]:
     """The record with every gold span's label prefix stripped when `benchmark` asks for it; the record as-is otherwise."""
-    if not strips_label_prefix(benchmark):
-        return record
+    spec = SPEC_BY_NAME.get(benchmark)
     spans = record.get(SPANS_KEY)
-    if not spans:
+    if spec is None or not spec.strip_label_prefix or not spans:
         return record
     stripped = [strip_span_prefix(span) for span in spans]  # type: ignore[union-attr]
     if all(new is old for new, old in zip(stripped, spans)):  # type: ignore[arg-type]

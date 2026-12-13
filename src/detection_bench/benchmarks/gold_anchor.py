@@ -39,7 +39,7 @@ from ..common.value_patterns import (
     MAX_PHONE_DIGITS,
     MIN_PHONE_DIGITS,
 )
-from .gold_label import LABEL_KEY, RELABELLED, relabel_record
+from .gold_label import LABEL_KEY, relabel_record
 from .gold_prefix import END_KEY, SPANS_KEY, START_KEY, VALUE_KEY, strip_record_prefixes
 from .gold_sensitivity import NON_PII, annotates_non_pii
 
@@ -51,7 +51,6 @@ UNCHANGED = "unchanged"
 MOVED = "moved"
 UNEXTRACTED = "unextracted"
 RETIRED = "retired"
-ANCHOR_CHANGES = (UNCHANGED, MOVED, UNEXTRACTED, RETIRED, NON_PII, RELABELLED)
 AnchorChanges = Counter[tuple[str, str]]
 
 AGE = "AGE"

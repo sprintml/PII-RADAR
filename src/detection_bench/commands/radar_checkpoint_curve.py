@@ -46,10 +46,11 @@ OUT_DIR = OUTPUTS_DIR / "radar_checkpoints"
 POOLED_BENCHMARK = "complete_gold"
 # Hit counts and their denominators: strict recall times its denominator is exactly the hit count, so rows pool.
 COUNT_COLUMNS = ("gold_spans", "span_hits", "tp", "fp", "pii_tokens", "token_hits", "token_tp", "token_fp")
-RATE_COLUMNS = (
-    "span_recall", "span_fnr", "span_precision", "span_f1",
-    "token_recall", "token_fnr", "token_precision", "token_f1",
-)
+# Per level: the hit, denominator, true-positive and false-positive columns of `COUNT_COLUMNS`.
+LEVEL_COUNTS = {
+    "span": ("span_hits", "gold_spans", "tp", "fp"),
+    "token": ("token_hits", "pii_tokens", "token_tp", "token_fp"),
+}
 
 app = typer.Typer(add_completion=False)
 
@@ -79,20 +80,15 @@ def file_counts(path: Path) -> dict[str, object]:
 
 def with_rates(counts: pd.DataFrame) -> pd.DataFrame:
     """Recall, FNR, precision and F1 on both levels, from (pooled) hit counts."""
-    span_recall = counts["span_hits"] / counts["gold_spans"]
-    span_precision = counts["tp"] / (counts["tp"] + counts["fp"])
-    token_recall = counts["token_hits"] / counts["pii_tokens"]
-    token_precision = counts["token_tp"] / (counts["token_tp"] + counts["token_fp"])
-    return counts.assign(
-        span_recall=span_recall,
-        span_fnr=1 - span_recall,
-        span_precision=span_precision,
-        span_f1=2 * span_precision * span_recall / (span_precision + span_recall),
-        token_recall=token_recall,
-        token_fnr=1 - token_recall,
-        token_precision=token_precision,
-        token_f1=2 * token_precision * token_recall / (token_precision + token_recall),
-    )
+    rates = {}
+    for level, (hits, gold, tp, fp) in LEVEL_COUNTS.items():
+        recall = counts[hits] / counts[gold]
+        precision = counts[tp] / (counts[tp] + counts[fp])
+        rates[f"{level}_recall"] = recall
+        rates[f"{level}_fnr"] = 1 - recall
+        rates[f"{level}_precision"] = precision
+        rates[f"{level}_f1"] = 2 * precision * recall / (precision + recall)
+    return counts.assign(**rates)
 
 
 def pooled_complete_gold(by_file: pd.DataFrame) -> pd.DataFrame:
@@ -160,13 +156,13 @@ def main(
     out_dir.mkdir(parents=True, exist_ok=True)
     by_file.to_csv(out_dir / "curve_by_benchmark.csv", index=False)
     pooled.to_csv(out_dir / "curve_complete_gold.csv", index=False)
-    curve_files = by_file[by_file["step"].notna()]
-    curve_pooled = pooled[pooled["step"].notna()]
-    references = {tag: pooled[pooled["scrubber"] == tag] for tag in reference}
-    if curve_files.empty:
-        typer.echo("no checkpoint is cached yet; skipping the figure")
+    has_curve = by_file["step"].notna().any()
+    if has_curve:
+        # The figure draws the checkpoints' rows only; the references are its dashed lines.
+        references = {tag: pooled[pooled["scrubber"] == tag] for tag in reference}
+        plot_curve(by_file, pooled, references, out_dir / "curve.png")
     else:
-        plot_curve(curve_files, curve_pooled, references, out_dir / "curve.png")
+        typer.echo("no checkpoint is cached yet; skipping the figure")
 
     pd.set_option("display.width", 250, "display.max_rows", 400, "display.max_columns", 40)
     shown = ["scrubber", "step", "span_fnr", "token_fnr", "span_precision", "token_precision", "span_f1"]
@@ -176,7 +172,7 @@ def main(
     fnr = fnr.loc[sorted(fnr.index, key=lambda tag: (checkpoint_step(tag) is None, checkpoint_step(tag) or 0))]
     typer.echo("\n=== span FNR per benchmark (strict, claimed kinds) ===")
     typer.echo(fnr.round(4).to_string())
-    written = "curve_by_benchmark.csv, curve_complete_gold.csv" + ("" if curve_files.empty else ", curve.png")
+    written = "curve_by_benchmark.csv, curve_complete_gold.csv" + (", curve.png" if has_curve else "")
     typer.echo(f"\nwrote {written} under {out_dir}")
 
 

@@ -1,29 +1,23 @@
 """People per benchmark document, counted from the gold spans alone.
 
-PII-RADAR rewrites a document from ONE sampled profile -- one per piece of up to 8,192 tokens, one value per field -- and
-its training folds every person of a template onto that profile, so every person a document names is rewritten to the
-same identity. This module counts, per document and from the eval's re-anchored gold (`gold_anchor.anchor_record_spans`,
-no scrubber output), how many people the gold annotates and how many profiles the document would need:
+PII-RADAR rewrites a document from ONE sampled profile, one value per field, so every person a document names is
+rewritten to the same identity. This module counts, per document and from the eval's re-anchored gold
+(`gold_anchor.anchor_record_spans`), how many people the gold annotates and how many profiles the document would need:
 
 - *Persons* (`group_names`): the gold `PERSON_NAME` mentions grouped into the fewest people the gold allows.
   Whitespace-adjacent parts of different slots fuse into one name (Nemotron's `first_name` + `last_name`); a mention
   whose name tokens all occur in another mention is that person (`Mr. Smith` in `John Smith`), by substring in the
   scripts written without spaces (`健太郎` in `佐藤健太郎`); every remaining whole name is a person, and the remaining
   single parts pair up across slots -- a given name and a surname in separate form fields can be one person, two given
-  names in one slot cannot -- adding the largest slot count. Transliterations (`Rahul Sharma` / `राहुल शर्मा`),
-  inflected surnames and handles are not merged, so such a document reads one person too many.
+  names in one slot cannot -- adding the largest slot count. Transliterations, inflected surnames and handles are not
+  merged, so such a document reads one person too many.
 - *Profiles needed*: the larger of the persons and the most distinct values of one identity kind (`IDENTITY_KINDS`,
-  compared in `radar_conditioning.canonical` form): the K a set of one-value-per-field profiles needs so that no two
-  distinct gold values have to share a surrogate. A person with a work and a private e-mail needs two as well.
-- *Fields* (`FIELD_GROUPS`): the same distinct counts for every profile field the gold annotates, the
-  quasi-identifiers and the address included (`OTHER_FIELDS`), read field by field instead of as whole profiles. A
-  design that gives K values only to the first field groups (the names, then the e-mail, then the phone and IDs, then
-  the address) and one to every other field covers a document when no other field holds two values
-  (`design_need`); `needed_group` is the last group a document needs extended.
+  compared in `radar_conditioning.canonical` form). A person with a work and a private e-mail needs two as well.
+- *Fields* (`FIELD_GROUPS`): the same distinct counts for every profile field the gold annotates (`OTHER_FIELDS`
+  included). A design that gives K values only to the first field groups and one to every other field covers a
+  document when no other field holds two values (`design_need`); `needed_group` is the last group a document needs.
 
-`load_frames` caches one row per document as parquet; `summary`, `kind_frame`, `coverage`, `field_frame` and
-`design_coverage` aggregate it, and `distribution_figure`, `coverage_figure`, `needs_figure` and `design_figure` draw
-it.
+`load_frames` caches one row per document as parquet; the other functions aggregate and draw it.
 """
 
 from __future__ import annotations
@@ -92,16 +86,7 @@ IP_KIND: Final = "IP"
 # profile. Address, city, postcode, country, age and sex are left out: people share them (one family's address) or
 # they identify nobody. Both IP versions fill the profile's one `ip_address`.
 IDENTITY_KINDS: Final = (
-    "EMAIL",
-    "USERNAME",
-    "PHONE",
-    "DOB",
-    "CREDIT_CARD",
-    "SSN",
-    "NATIONAL_ID",
-    "TAX_ID",
-    "PASSPORT",
-    "DRIVER_LICENSE",
+    "EMAIL", "USERNAME", "PHONE", "DOB", "CREDIT_CARD", "SSN", "NATIONAL_ID", "TAX_ID", "PASSPORT", "DRIVER_LICENSE",
     IP_KIND,
 )
 IDENTITY_KIND_BY_LABEL: Final = MappingProxyType(
@@ -113,21 +98,13 @@ ADDRESS_KIND: Final = "ADDRESS"
 CITY_KIND: Final = "CITY"
 POSTCODE_KIND: Final = "POSTCODE"
 COUNTRY_KIND: Final = "COUNTRY"
-# The other profile fields the gold annotates. None identifies a person on its own, so the profiles reading leaves
-# them out, but a profile holds one value of each, so two distinct ones in a document collapse onto it all the same.
-# The state is not counted: Nemotron-PII writes one state both as `TX` and as `Texas`.
+# The other profile fields the gold annotates: none identifies a person on its own, but a profile holds one value of
+# each, so two distinct ones in a document collapse onto it all the same. The state is not counted: Nemotron-PII
+# writes one state both as `TX` and as `Texas`.
 OTHER_FIELDS: Final = (SEX_KIND, AGE_KIND, ADDRESS_KIND, CITY_KIND, POSTCODE_KIND, COUNTRY_KIND)
 OTHER_FIELD_BY_LABEL: Final = MappingProxyType(
-    {
-        "SEX": SEX_KIND,
-        "GENDER": SEX_KIND,
-        "AGE": AGE_KIND,
-        "ADDRESS": ADDRESS_KIND,
-        "STREET": ADDRESS_KIND,
-        "CITY": CITY_KIND,
-        "ZIPCODE": POSTCODE_KIND,
-        "COUNTRY": COUNTRY_KIND,
-    }
+    {"SEX": SEX_KIND, "GENDER": SEX_KIND, "AGE": AGE_KIND, "ADDRESS": ADDRESS_KIND, "STREET": ADDRESS_KIND,
+     "CITY": CITY_KIND, "ZIPCODE": POSTCODE_KIND, "COUNTRY": COUNTRY_KIND}
 )
 # pii-masking-300k's `SECADDRESS` (`Apt 42`, `Barracks 527`) is a unit designator PII-RADAR copies, no profile address.
 NON_ADDRESS_SOURCE_LABELS: Final = frozenset({"secaddress"})
@@ -188,7 +165,6 @@ USERNAME_LABEL: Final = "USERNAME"
 WHOLE_VALUE_KINDS: Final = frozenset({DOB_LABEL, IP_KIND, SEX_KIND, AGE_KIND})
 MIN_CONTAINED_KEY: Final = 4
 MIN_BIRTH_YEAR: Final = 1900
-DATE_GROUPS: Final = ("year", "month", "day")
 DIGIT_GROUP_RE: Final = re.compile(r"\d+")
 LOCAL_PART_SPLIT_RE: Final = re.compile(r"[._\-+]+")
 
@@ -202,16 +178,7 @@ MENTIONS: Final = "name_mentions"
 PERSONS: Final = "persons"
 PROFILES: Final = "profiles"
 FRAME_COLUMNS: Final = (
-    BENCHMARK,
-    POSITION,
-    SAMPLE_ID,
-    LANGUAGE,
-    NAME_SPANS,
-    NON_NAME_SPANS,
-    MENTIONS,
-    PERSONS,
-    *IDENTITY_KINDS,
-    PROFILES,
+    BENCHMARK, POSITION, SAMPLE_ID, LANGUAGE, NAME_SPANS, NON_NAME_SPANS, MENTIONS, PERSONS, *IDENTITY_KINDS, PROFILES,
     *OTHER_FIELDS,
 )
 READING: Final = "reading"
@@ -245,33 +212,16 @@ FIELD_COLUMNS: Final = tuple(chain.from_iterable(group.columns for group in FIEL
 # Per field column, the number (from 1) of the group it belongs to.
 GROUP_NUMBERS: Final = tuple(number for number, group in enumerate(FIELD_GROUPS, start=1) for _ in group.columns)
 FIELD_NAMES: Final = MappingProxyType(
-    {
-        PERSONS: "Names (persons)",
-        SEX_KIND: "Sex",
-        EMAIL_LABEL: "E-mail",
-        USERNAME_LABEL: "Username",
-        "PHONE": "Phone",
-        DOB_LABEL: "Birth date",
-        AGE_KIND: "Age",
-        "CREDIT_CARD": "Card",
-        "SSN": "SSN",
-        "NATIONAL_ID": "National ID",
-        "TAX_ID": "Tax ID",
-        "PASSPORT": "Passport",
-        "DRIVER_LICENSE": "Driver licence",
-        IP_KIND: "IP",
-        ADDRESS_KIND: "Address",
-        CITY_KIND: "City",
-        POSTCODE_KIND: "Postcode",
-        COUNTRY_KIND: "Country",
-    }
+    {PERSONS: "Names (persons)", SEX_KIND: "Sex", EMAIL_LABEL: "E-mail", USERNAME_LABEL: "Username", "PHONE": "Phone",
+     DOB_LABEL: "Birth date", AGE_KIND: "Age", "CREDIT_CARD": "Card", "SSN": "SSN", "NATIONAL_ID": "National ID",
+     "TAX_ID": "Tax ID", "PASSPORT": "Passport", "DRIVER_LICENSE": "Driver licence", IP_KIND: "IP",
+     ADDRESS_KIND: "Address", CITY_KIND: "City", POSTCODE_KIND: "Postcode", COUNTRY_KIND: "Country"}
 )
 FIELD: Final = "field"
 GROUP: Final = "group"
 DESIGN: Final = "design"
 DEPTH: Final = "depth"
-ONE_PROFILE: Final = "None (one profile)"
-NEED_CATEGORIES: Final = (ONE_PROFILE, *(group.name for group in FIELD_GROUPS))
+NEED_CATEGORIES: Final = ("None (one profile)", *(group.name for group in FIELD_GROUPS))
 DESIGN_NAMES: Final = (*(group.name for group in FIELD_GROUPS[:-1]), f"{FIELD_GROUPS[-1].name} (whole profile)")
 
 GIVEN: Final = "given"
@@ -284,62 +234,17 @@ THIRD_FAMILY: Final = "third family"
 # The source labels (casefolded; exact, or the `_` suffix of a role key such as Privasis' `claimant_first_name`) of
 # the spans that annotate one part of a name, and that part's slot. Every other name label annotates a whole name.
 PART_SLOT_BY_SOURCE_LABEL: Final = MappingProxyType(
-    {
-        "first_name": GIVEN,
-        "first_given_name": GIVEN,
-        "givenname1": GIVEN,
-        "givenname2": SECOND_GIVEN,
-        "middle_name": MIDDLE,
-        "preferred_name": PREFERRED,
-        "last_name": FAMILY,
-        "last_family_name": FAMILY,
-        "lastname1": FAMILY,
-        "lastname2": SECOND_FAMILY,
-        "lastname3": THIRD_FAMILY,
-    }
+    {"first_name": GIVEN, "first_given_name": GIVEN, "givenname1": GIVEN, "givenname2": SECOND_GIVEN,
+     "middle_name": MIDDLE, "preferred_name": PREFERRED, "last_name": FAMILY, "last_family_name": FAMILY,
+     "lastname1": FAMILY, "lastname2": SECOND_FAMILY, "lastname3": THIRD_FAMILY}
 )
 # Privasis-Zero files a few organisations, events and amounts under name keys (`initiative_name`, `facility_2_name`,
 # `amount_paid_by_patient`); a name span whose source label holds one of these words names no person.
 NON_PERSON_KEY_TOKENS: Final = frozenset(
-    {
-        "academy",
-        "amount",
-        "bake",
-        "barge",
-        "blog",
-        "branch",
-        "calls",
-        "center",
-        "centre",
-        "circle",
-        "collection",
-        "company",
-        "competition",
-        "compound",
-        "cooperative",
-        "facility",
-        "force",
-        "form",
-        "forum",
-        "grant",
-        "initiative",
-        "journal",
-        "library",
-        "marathon",
-        "movement",
-        "order",
-        "podcast",
-        "prison",
-        "protocol",
-        "retreat",
-        "scholarship",
-        "summit",
-        "test",
-        "time",
-        "trial",
-        "union",
-        "venture",
-    }
+    {"academy", "amount", "bake", "barge", "blog", "branch", "calls", "center", "centre", "circle", "collection",
+     "company", "competition", "compound", "cooperative", "facility", "force", "form", "forum", "grant", "initiative",
+     "journal", "library", "marathon", "movement", "order", "podcast", "prison", "protocol", "retreat", "scholarship",
+     "summit", "test", "time", "trial", "union", "venture"}
 )
 SOURCE_LABEL_SPLIT_RE: Final = re.compile(r"[^0-9a-z]+")
 # Privasis tags pronouns as names (`his`, `him`); they, the titles and the particles carry no name.
@@ -367,7 +272,7 @@ WORD_EDGE_PUNCTUATION: Final = ".,;:'’\"`()"
 UNSPACED_SCRIPTS: Final = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL", "THAI")
 # Two name parts fuse when at most this many spaces (no line break, no punctuation) separate them.
 MAX_FUSE_GAP: Final = 3
-INLINE_SPACE: Final = " \t   　"
+INLINE_SPACE: Final = " \t   　"
 
 COVERAGE_QUANTILES: Final = (0.5, 0.9, 0.95, 0.99)
 COLLAPSE_KS: Final = (1, 2, 3, 4)
@@ -377,21 +282,21 @@ DESIGN_TABLE_KS: Final = (1, 2, 3, 4, 5)
 
 BUCKETS: Final = ("1", "2", "3", "4", "5+")
 # The dataviz reference blue at steps 250-650, validated as an ordinal ramp on the light surface (monotone lightness,
-# visible steps, the light end at 2.06:1).
+# visible steps, the light end at 2.06:1). The needs bars take one step per need, the design lines the four darker
+# steps, so a design and the need it meets share a color.
 BUCKET_COLORS: Final = ("#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#104281")
+DESIGN_COLORS: Final = BUCKET_COLORS[1:]
+DESIGN_MARKERS: Final = ("o", "s", "^", "D")
 INK: Final = "#0b0b0b"
 SURFACE: Final = "white"
 BAR_HEIGHT: Final = 0.62
 SEGMENT_GAP_PT: Final = 1.0
-# The single-profile segment is labelled with its share when it is at least this wide.
+# A bar segment is labelled with its share when it is at least this wide.
 MIN_LABEL_SHARE: Final = 0.12
-BUCKET_TITLE: Final = "Persons or profiles per document"
 # The paper rcParams put tick labels at 7 pt; the in-bar shares match them, the guide labels sit one point below so
 # the 95 % and 99 % labels clear each other.
 ANNOTATION_FONT_PT: Final = 7.0
 GUIDE_FONT_PT: Final = 6.0
-DISTRIBUTION_HEIGHT_IN: Final = 2.7
-COVERAGE_HEIGHT_IN: Final = 2.9
 Y_STEP: Final = 0.1
 Y_MARGIN: Final = 0.02
 Y_HEADROOM: Final = 0.02
@@ -404,35 +309,23 @@ class LineStyle:
     marker: str
 
 
-DASHED: Final = (4.0, 2.0)
-SOLID: Final = ""
 # The dataviz reference palette's first five categorical slots (adjacent CVD separation >= 9.1 on the light surface),
 # one per benchmark family; the second configuration of a family is dashed, and every family has its own marker.
 LINE_STYLE_BY_BENCHMARK: Final = MappingProxyType(
     {
-        "nemotron_test": LineStyle("#2a78d6", SOLID, "o"),
-        "pii_masking_300k_validation": LineStyle("#eb6834", SOLID, "s"),
-        "redact_full": LineStyle("#1baf7a", SOLID, "^"),
-        "privasis_zero_hard": LineStyle("#eda100", SOLID, "D"),
-        "privasis_zero_vanilla": LineStyle("#eda100", DASHED, "D"),
-        "spy_legal": LineStyle("#e87ba4", SOLID, "v"),
-        "spy_medical": LineStyle("#e87ba4", DASHED, "v"),
+        "nemotron_test": LineStyle("#2a78d6", "", "o"),
+        "pii_masking_300k_validation": LineStyle("#eb6834", "", "s"),
+        "redact_full": LineStyle("#1baf7a", "", "^"),
+        "privasis_zero_hard": LineStyle("#eda100", "", "D"),
+        "privasis_zero_vanilla": LineStyle("#eda100", (4.0, 2.0), "D"),
+        "spy_legal": LineStyle("#e87ba4", "", "v"),
+        "spy_medical": LineStyle("#e87ba4", (4.0, 2.0), "v"),
     }
 )
 FALLBACK_LINE_STYLE: Final = LineStyle("#666666", (1.0, 1.0), "x")
-# The bucket ramp again, one step per need: the lightest is the document one profile holds, the darkest the one whose
-# address repeats. The design lines take the four darker steps, so a design and the need it meets share a color.
-NEED_COLORS: Final = BUCKET_COLORS
-DESIGN_COLORS: Final = BUCKET_COLORS[1:]
-DESIGN_MARKERS: Final = ("o", "s", "^", "D")
-NEED_TITLE: Final = "Fields the extra profiles need"
-DESIGN_TITLE: Final = "Fields each of the K profiles holds\n(one value of every other field)"
 # SPY's single-person gold is covered by one profile under every design.
 DESIGN_FIGURE_BENCHMARKS: Final = (*COMPLETE_GOLD_BENCHMARKS, PRIVASIS_ZERO_HARD, PRIVASIS_ZERO_VANILLA)
 DESIGN_COLUMNS: Final = 3
-DESIGN_TICKS: Final = (1, 2, 4, 6, 8, 10)
-NEEDS_HEIGHT_IN: Final = 2.5
-DESIGN_HEIGHT_IN: Final = 3.8
 
 
 # --- Names -------------------------------------------------------------------------------------------------------
@@ -474,43 +367,37 @@ def names_a_person(source_label: object) -> bool:
     return NON_PERSON_KEY_TOKENS.isdisjoint(SOURCE_LABEL_SPLIT_RE.split(str(source_label or "").casefold()))
 
 
-def _is_name_char(char: str) -> bool:
-    # Combining marks stay inside the token, so a Devanagari or Thai name is not split at its vowel signs.
-    return char.isalpha() or unicodedata.category(char).startswith("M")
-
-
-def _caseless(token: str) -> bool:
-    return token.upper() == token.lower()
-
-
 def name_tokens(value: str) -> frozenset[str]:
     """The tokens names are compared by: casefolded letter runs with Latin diacritics folded, minus titles,
     particles, pronouns and one-letter initials (a single character of a script without case, `王`, stays)."""
     folded = strip_diacritics(unicodedata.normalize("NFKC", value)).casefold()
-    runs = "".join(char if _is_name_char(char) else " " for char in folded).split()
-    return frozenset(run for run in runs if run not in STOP_TOKENS and (len(run) > 1 or _caseless(run)))
-
-
-def _unspaced(token: str) -> bool:
-    return all(unicodedata.name(char, "").startswith(UNSPACED_SCRIPTS) for char in token if char.isalpha())
+    # Combining marks stay inside the token, so a Devanagari or Thai name is not split at its vowel signs.
+    runs = "".join(char if char.isalpha() or unicodedata.category(char).startswith("M") else " " for char in folded)
+    return frozenset(
+        run for run in runs.split() if run not in STOP_TOKENS and (len(run) > 1 or run.upper() == run.lower())
+    )
 
 
 def _token_in(token: str, tokens: frozenset[str]) -> bool:
-    return token in tokens or (_unspaced(token) and any(token in other for other in tokens))
+    if token in tokens:
+        return True
+    unspaced = all(unicodedata.name(char, "").startswith(UNSPACED_SCRIPTS) for char in token if char.isalpha())
+    return unspaced and any(token in other for other in tokens)
 
 
 def _contained(small: frozenset[str], large: frozenset[str]) -> bool:
     return all(_token_in(token, large) for token in small)
 
 
-def _lowercase_word(word: str) -> bool:
-    letters = [char for char in word if char.isalpha()]
-    return bool(letters) and all(char.islower() for char in letters)
-
-
 def _phrase(text: str) -> bool:
     words = [word.strip(WORD_EDGE_PUNCTUATION) for word in text.split()]
-    lowercase = [word for word in words if _lowercase_word(word) and word.casefold() not in NAME_PARTICLES]
+    lowercase = [
+        word
+        for word in words
+        if any(char.isalpha() for char in word)
+        and all(char.islower() for char in word if char.isalpha())
+        and word.casefold() not in NAME_PARTICLES
+    ]
     return len(lowercase) > MAX_LOWERCASE_WORDS
 
 
@@ -520,8 +407,7 @@ def name_values(value: str) -> tuple[str, ...]:
     A URL holds none. A value with an `@` or a digit is cut to its head (`NAME_TAIL_RE`) and holds none if the head
     still has one. A phrase (`NAME_PARTICLES`) is cut at its commas and brackets and keeps the parts that are no phrase
     (`my husband, Marek Kowalski` holds `Marek Kowalski`); a value that is no phrase stays whole (`Dubois, Marc`). A
-    lower-case handle is a name (`lucas.devries` in a REDACT chat); a part with no name token left (a pronoun, a bare
-    title, initials) is none.
+    lower-case handle is a name (`lucas.devries`); a part with no name token left (a pronoun, a bare title) is none.
     """
     text = unicodedata.normalize("NFKC", value).strip()
     if URL_RE.search(text):
@@ -638,19 +524,14 @@ def _birthdate_key(value: str, language: str | None) -> str:
     directly."""
     day = calendar_day(value, language)
     if day is None:
-        groups = DIGIT_GROUP_RE.findall(value)
-        if len(groups) != len(DATE_GROUPS) or len(groups[0]) != len(str(REFERENCE_DATE.year)):
+        groups = DIGIT_GROUP_RE.findall(value)  # year, month, day
+        if len(groups) != 3 or len(groups[0]) != len(str(REFERENCE_DATE.year)):
             return ""
         try:
             day = date(*map(int, groups))
         except ValueError:
             return ""
     return day.isoformat() if MIN_BIRTH_YEAR <= day.year and day <= REFERENCE_DATE else ""
-
-
-def _role_account(local_part: str) -> bool:
-    tokens = [token for token in LOCAL_PART_SPLIT_RE.split(local_part) if token]
-    return bool(tokens) and all(token in ROLE_LOCAL_PARTS or token.isdigit() for token in tokens)
 
 
 def identity_key(label: str, value: str, language: str | None = None) -> str:
@@ -671,7 +552,9 @@ def identity_key(label: str, value: str, language: str | None = None) -> str:
     key = canonical(value, label)
     if label == EMAIL_LABEL:
         local, at, _ = key.rpartition("@")
-        return key if at and local and not _role_account(local) else ""
+        tokens = [token for token in LOCAL_PART_SPLIT_RE.split(local) if token]
+        role = bool(tokens) and all(token in ROLE_LOCAL_PARTS or token.isdigit() for token in tokens)
+        return key if at and local and not role else ""
     return key
 
 
@@ -682,25 +565,20 @@ def fold_value(value: str) -> str:
     return "".join(char for char in folded if char.isalnum())
 
 
-def _age_key(value: str) -> str:
-    """The age a value states (in any script's digits), '' when it holds no single number from 1 to `MAX_AGE`:
-    Privasis files dates and IDs under age keys."""
-    groups = DIGIT_GROUP_RE.findall(value)
-    age = int(groups[0]) if len(groups) == 1 else 0
-    return str(age) if 0 < age <= MAX_AGE else ""
-
-
 def other_field_key(field: str, value: str, source_label: object = None) -> str:
     """A gold value of one of the `OTHER_FIELDS` in the form its distinct count is taken over, '' when it is none:
-    a sex in one of four classes (`SEX_BY_SPELLING`), an age as its number, a postcode only when it holds a digit,
-    and no unit designator, state, county, free location or field name (`Destination Country`)."""
+    a sex in one of four classes (`SEX_BY_SPELLING`), an age as its number (in any script's digits, from 1 to
+    `MAX_AGE`: Privasis files dates and IDs under age keys), a postcode only when it holds a digit, and no unit
+    designator, state, county, free location or field name (`Destination Country`)."""
     source = str(source_label or "").casefold()
     if (field == ADDRESS_KIND and source in NON_ADDRESS_SOURCE_LABELS) or (
         field == CITY_KIND and source.endswith(NON_CITY_SOURCE_SUFFIXES)
     ):
         return ""
     if field == AGE_KIND:
-        return _age_key(value)
+        groups = DIGIT_GROUP_RE.findall(value)
+        age = int(groups[0]) if len(groups) == 1 else 0
+        return str(age) if 0 < age <= MAX_AGE else ""
     key = fold_value(value)
     if field == SEX_KIND:
         return SEX_BY_SPELLING.get(key, "")
@@ -717,27 +595,22 @@ def _abbreviates(code: str, name: str) -> bool:
     return all(char in letters for char in code)
 
 
-def _country_keys(unique: Sequence[str]) -> list[str]:
-    """The country keys left once every code that abbreviates a spelled-out country of the document, or a longer
-    code (`us` and `usa`), is dropped: a code may stand for that country, and the fewest countries are counted."""
-    names = [key for key in unique if len(key) > COUNTRY_CODE_LENGTH]
-    codes = [key for key in unique if len(key) <= COUNTRY_CODE_LENGTH]
-    return names + [
-        code
-        for code in codes
-        if not any(_abbreviates(code, name) for name in names)
-        and not any(other != code and other.startswith(code) for other in codes)
-    ]
-
-
 def distinct_values(kind: str, keys: Iterable[str]) -> int:
     """How many different values one kind's keys name in a document: a key inside a longer one is that value
-    (`WHOLE_VALUE_KINDS` aside), and a country code counts once with the country it abbreviates."""
+    (`WHOLE_VALUE_KINDS` aside), and a country code counts once with a spelled-out country of the document it
+    abbreviates, or with a longer code (`us` and `usa`), so the fewest countries are counted."""
     unique = sorted(set(keys), key=lambda key: (-len(key), key))
     if kind in WHOLE_VALUE_KINDS:
         return len(unique)
     if kind == COUNTRY_KIND:
-        unique = _country_keys(unique)
+        names = [key for key in unique if len(key) > COUNTRY_CODE_LENGTH]
+        codes = [key for key in unique if len(key) <= COUNTRY_CODE_LENGTH]
+        unique = names + [
+            code
+            for code in codes
+            if not any(_abbreviates(code, name) for name in names)
+            and not any(other != code and other.startswith(code) for other in codes)
+        ]
     kept: list[str] = []
     for key in unique:
         if not (len(key) >= MIN_CONTAINED_KEY and any(key in other for other in kept)):
@@ -779,55 +652,52 @@ def document_row(record: Mapping[str, object], benchmark: str, position: int) ->
     }
 
 
-def benchmark_frame(benchmark: str, *, benchmarks_dir: Path = BENCHMARKS_DIR) -> pd.DataFrame:
-    """One row per exported document, keyed by position: Nemotron-PII repeats `sample_id`s."""
-    documents = Path(benchmarks_dir) / benchmark / DOCUMENTS_FILENAME
-    rows = [document_row(record, benchmark, position) for position, record in enumerate(read_jsonl(documents))]
-    return pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
-
-
 # --- Cache -------------------------------------------------------------------------------------------------------
 
 
-def cache_path(benchmark: str, cache_dir: Path = CACHE_DIR) -> Path:
-    return Path(cache_dir) / f"{benchmark}{CACHE_SUFFIX}"
-
-
-def _header(documents: Path) -> dict[str, object]:
-    return {
-        "persons_version": PERSONS_VERSION,
-        "eval_version": EVAL_VERSION,
-        "data_universe": DATA_UNIVERSE,
-        "source": source_stamp(documents),
-    }
-
-
-def _cached_header(target: Path) -> dict[str, object] | None:
-    if not target.exists():
-        return None
-    raw = (pq.read_schema(target).metadata or {}).get(HEADER_KEY)
-    return json.loads(raw) if raw is not None else None
-
-
-def _write(frame: pd.DataFrame, target: Path, header: Mapping[str, object]) -> None:
+def write_table(frame: pd.DataFrame, target: Path, header: Mapping[str, object], key: bytes = HEADER_KEY) -> None:
+    """`frame` as parquet with `header` in the schema metadata under `key`, written atomically."""
     table = pa.Table.from_pandas(frame, preserve_index=False)
-    metadata = {**(table.schema.metadata or {}), HEADER_KEY: json.dumps(header).encode("utf-8")}
+    metadata = {**(table.schema.metadata or {}), key: json.dumps(header).encode("utf-8")}
     target.parent.mkdir(parents=True, exist_ok=True)
     partial_path = target.with_name(target.name + PARTIAL_SUFFIX)
     pq.write_table(table.replace_schema_metadata(metadata), partial_path)
     os.replace(partial_path, target)
 
 
+def table_header(target: Path, key: bytes = HEADER_KEY) -> dict[str, object] | None:
+    """The header `write_table` stored in a parquet file; None when the file or the header is missing."""
+    if not target.exists():
+        return None
+    raw = (pq.read_schema(target).metadata or {}).get(key)
+    return json.loads(raw) if raw is not None else None
+
+
+def cache_path(benchmark: str, cache_dir: Path = CACHE_DIR) -> Path:
+    return Path(cache_dir) / f"{benchmark}{CACHE_SUFFIX}"
+
+
+def _header(benchmark: str, benchmarks_dir: Path) -> dict[str, object]:
+    return {
+        "persons_version": PERSONS_VERSION,
+        "eval_version": EVAL_VERSION,
+        "data_universe": DATA_UNIVERSE,
+        "source": source_stamp(Path(benchmarks_dir) / benchmark / DOCUMENTS_FILENAME),
+    }
+
+
 def is_cached(benchmark: str, *, benchmarks_dir: Path = BENCHMARKS_DIR, cache_dir: Path = CACHE_DIR) -> bool:
     """Whether the benchmark's table was built from its current export under the current rules."""
-    documents = Path(benchmarks_dir) / benchmark / DOCUMENTS_FILENAME
-    return _cached_header(cache_path(benchmark, cache_dir)) == _header(documents)
+    return table_header(cache_path(benchmark, cache_dir)) == _header(benchmark, benchmarks_dir)
 
 
 def build_and_write(benchmark: str, *, benchmarks_dir: Path = BENCHMARKS_DIR, cache_dir: Path = CACHE_DIR) -> None:
-    """`benchmark_frame` into the benchmark's cache table (the process-pool job: nothing large travels back)."""
+    """One row per exported document, keyed by position (Nemotron-PII repeats `sample_id`s), into the benchmark's
+    cache table (the process-pool job: nothing large travels back)."""
     documents = Path(benchmarks_dir) / benchmark / DOCUMENTS_FILENAME
-    _write(benchmark_frame(benchmark, benchmarks_dir=benchmarks_dir), cache_path(benchmark, cache_dir), _header(documents))
+    rows = [document_row(record, benchmark, position) for position, record in enumerate(read_jsonl(documents))]
+    frame = pd.DataFrame(rows, columns=list(FRAME_COLUMNS))
+    write_table(frame, cache_path(benchmark, cache_dir), _header(benchmark, benchmarks_dir))
 
 
 def load_frames(
@@ -836,14 +706,13 @@ def load_frames(
     workers: int = 1,
     benchmarks_dir: Path = BENCHMARKS_DIR,
     cache_dir: Path = CACHE_DIR,
-    force: bool = False,
 ) -> pd.DataFrame:
     """One row per document of every benchmark; a benchmark whose table is missing or stale is counted first."""
     benchmarks = list(benchmarks)
     stale = [
         benchmark
         for benchmark in benchmarks
-        if force or not is_cached(benchmark, benchmarks_dir=benchmarks_dir, cache_dir=cache_dir)
+        if not is_cached(benchmark, benchmarks_dir=benchmarks_dir, cache_dir=cache_dir)
     ]
     build = partial(build_and_write, benchmarks_dir=Path(benchmarks_dir), cache_dir=Path(cache_dir))
     if workers > 1 and len(stale) > 1:
@@ -866,6 +735,20 @@ def _order(frame: pd.DataFrame) -> list[str]:
     return [b for b in BENCHMARK_ORDER if b in present] + sorted(present - set(BENCHMARK_ORDER))
 
 
+def _benchmarks(frame: pd.DataFrame) -> Iterator[tuple[str, pd.DataFrame]]:
+    """Each benchmark of `frame` with its documents, in display order."""
+    for benchmark in _order(frame):
+        yield benchmark, frame[frame[BENCHMARK].eq(benchmark)]
+
+
+def _mean(values: np.ndarray | pd.Series) -> float:
+    return float(values.mean()) if len(values) else math.nan
+
+
+def _quantile(counts: np.ndarray, q: float) -> float:
+    return float(np.quantile(counts, q, method="inverted_cdf")) if len(counts) else math.nan
+
+
 def head(benchmark: str) -> str:
     """The benchmark's short name, marked when its gold annotates a single person per document."""
     return BENCHMARK_HEADS.get(benchmark, benchmark) + (
@@ -873,17 +756,11 @@ def head(benchmark: str) -> str:
     )
 
 
-def _identities(documents: pd.DataFrame, reading: str) -> np.ndarray:
-    """Per document, the counts of distinct identities a profile slot must keep apart: the persons, plus every
-    identity kind's values when reading the profiles needed."""
-    columns = [PERSONS] if reading == PERSONS else [PERSONS, *IDENTITY_KINDS]
-    return documents[columns].to_numpy(dtype=np.int64)
-
-
 def collapsed_share(documents: pd.DataFrame, reading: str, k: int) -> float:
-    """The share of the documents' distinct gold identities that `k` profiles must fold onto an already-used value:
-    sum(max(n - k, 0)) / sum(n) over the documents and, for the profiles reading, the identity kinds."""
-    identities = _identities(documents, reading)
+    """The share of the documents' distinct gold identities (the persons, plus every identity kind's values for the
+    profiles reading) that `k` profiles must fold onto an already-used value: sum(max(n - k, 0)) / sum(n)."""
+    columns = [PERSONS] if reading == PERSONS else [PERSONS, *IDENTITY_KINDS]
+    identities = documents[columns].to_numpy(dtype=np.int64)
     total = identities.sum()
     return float(np.clip(identities - k, 0, None).sum() / total) if total else math.nan
 
@@ -898,8 +775,7 @@ def summary(frame: pd.DataFrame) -> pd.DataFrame:
     holding two or more, the mean, the smallest K covering 50 / 90 / 95 / 99 % of them, the maximum, and the
     collapsed share at K = 1 ... 4."""
     rows = []
-    for benchmark in _order(frame):
-        documents = frame[frame[BENCHMARK].eq(benchmark)]
+    for benchmark, documents in _benchmarks(frame):
         for reading in READINGS:
             counts = _annotated(documents, reading)
             rows.append(
@@ -908,14 +784,9 @@ def summary(frame: pd.DataFrame) -> pd.DataFrame:
                     READING: reading,
                     "documents": len(documents),
                     "annotated": len(counts),
-                    "multi_share": float((counts > 1).mean()) if len(counts) else math.nan,
-                    "mean": float(counts.mean()) if len(counts) else math.nan,
-                    **{
-                        f"k{round(100 * q)}": (
-                            float(np.quantile(counts, q, method="inverted_cdf")) if len(counts) else math.nan
-                        )
-                        for q in COVERAGE_QUANTILES
-                    },
+                    "multi_share": _mean(counts > 1),
+                    "mean": _mean(counts),
+                    **{f"k{round(100 * q)}": _quantile(counts, q) for q in COVERAGE_QUANTILES},
                     "max": float(counts.max()) if len(counts) else math.nan,
                     **{f"collapsed_k{k}": collapsed_share(documents, reading, k) for k in COLLAPSE_KS},
                 }
@@ -928,8 +799,7 @@ def kind_frame(frame: pd.DataFrame) -> pd.DataFrame:
     them holding two or more distinct values, and the share of the documents needing two or more profiles in which
     the kind reaches that count (ties count for every kind reaching it)."""
     rows = []
-    for benchmark in _order(frame):
-        documents = frame[frame[BENCHMARK].eq(benchmark)]
+    for benchmark, documents in _benchmarks(frame):
         several = documents[documents[PROFILES] > 1]
         for kind in KIND_COLUMNS:
             present = documents[kind] > 0
@@ -938,10 +808,8 @@ def kind_frame(frame: pd.DataFrame) -> pd.DataFrame:
                     BENCHMARK: benchmark,
                     KIND: kind,
                     "documents": int(present.sum()),
-                    "multi_share": float((documents.loc[present, kind] > 1).mean()) if present.any() else math.nan,
-                    "sets_profiles": (
-                        float((several[kind] == several[PROFILES]).mean()) if len(several) else math.nan
-                    ),
+                    "multi_share": _mean(documents.loc[present, kind] > 1),
+                    "sets_profiles": _mean(several[kind] == several[PROFILES]),
                 }
             )
     return pd.DataFrame(rows)
@@ -951,8 +819,7 @@ def coverage(frame: pd.DataFrame, ks: Sequence[int] = COVERAGE_KS) -> pd.DataFra
     """Per benchmark, reading and K: the share of the annotated documents that K profiles cover, and the collapsed
     share of their identities."""
     rows = []
-    for benchmark in _order(frame):
-        documents = frame[frame[BENCHMARK].eq(benchmark)]
+    for benchmark, documents in _benchmarks(frame):
         for reading in READINGS:
             counts = _annotated(documents, reading)
             for k in ks:
@@ -961,7 +828,7 @@ def coverage(frame: pd.DataFrame, ks: Sequence[int] = COVERAGE_KS) -> pd.DataFra
                         BENCHMARK: benchmark,
                         READING: reading,
                         "k": k,
-                        "covered": float((counts <= k).mean()) if len(counts) else math.nan,
+                        "covered": _mean(counts <= k),
                         "collapsed": collapsed_share(documents, reading, k),
                     }
                 )
@@ -970,18 +837,19 @@ def coverage(frame: pd.DataFrame, ks: Sequence[int] = COVERAGE_KS) -> pd.DataFra
 
 def summary_table(summary_frame: pd.DataFrame) -> pd.DataFrame:
     """`summary` to read: benchmark and reading as the index, shares in percent, the Ks as integers."""
+    quantiles = [f"K{round(100 * q)}" for q in COVERAGE_QUANTILES]
     table = pd.DataFrame(
         {
             "documents": summary_frame["documents"],
             "with gold": summary_frame["annotated"],
             "≥ 2 (%)": 100 * summary_frame["multi_share"],
             "mean": summary_frame["mean"],
-            **{f"K{round(100 * q)}": summary_frame[f"k{round(100 * q)}"] for q in COVERAGE_QUANTILES},
+            **{name: summary_frame[name.lower()] for name in quantiles},
             "max": summary_frame["max"],
             **{f"collapsed K={k} (%)": 100 * summary_frame[f"collapsed_k{k}"] for k in COLLAPSE_KS},
         }
     )
-    integers = ["documents", "with gold", *(f"K{round(100 * q)}" for q in COVERAGE_QUANTILES), "max"]
+    integers = ["documents", "with gold", *quantiles, "max"]
     table[integers] = table[integers].astype("Int64")
     table.index = pd.MultiIndex.from_arrays(
         [summary_frame[BENCHMARK].map(head), summary_frame[READING].map(READING_NAMES)], names=["benchmark", READING]
@@ -991,8 +859,8 @@ def summary_table(summary_frame: pd.DataFrame) -> pd.DataFrame:
 
 def kind_table(kinds: pd.DataFrame, column: str) -> pd.DataFrame:
     """One `kind_frame` column in percent: a row per kind, a column per benchmark."""
-    order = _order(kinds)
-    table = kinds.pivot(index=KIND, columns=BENCHMARK, values=column).reindex(index=list(KIND_COLUMNS), columns=order)
+    table = kinds.pivot(index=KIND, columns=BENCHMARK, values=column)
+    table = table.reindex(index=list(KIND_COLUMNS), columns=_order(kinds))
     table.index = [READING_NAMES[PERSONS] if kind == PERSONS else kind for kind in table.index]
     table.columns = [head(benchmark) for benchmark in table.columns]
     return (100 * table).round(1)
@@ -1033,11 +901,10 @@ def design_coverage(frame: pd.DataFrame, ks: Sequence[int] = COVERAGE_KS) -> pd.
     the share of the documents with any profile field that the design covers; K = inf is the ceiling that no number
     of profiles lifts the design past."""
     rows = []
-    for benchmark in _order(frame):
-        documents = with_fields(frame[frame[BENCHMARK].eq(benchmark)])
+    for benchmark, documents in _benchmarks(frame):
+        documents = with_fields(documents)
         for depth, design in enumerate(DESIGN_NAMES, start=1):
             need = design_need(documents, depth)
-            coverable = np.isfinite(need)
             for k in (*ks, math.inf):
                 rows.append(
                     {
@@ -1045,7 +912,7 @@ def design_coverage(frame: pd.DataFrame, ks: Sequence[int] = COVERAGE_KS) -> pd.
                         DESIGN: design,
                         DEPTH: depth,
                         "k": k,
-                        "covered": float((coverable & (need <= k)).mean()) if len(need) else math.nan,
+                        "covered": _mean(np.isfinite(need) & (need <= k)),
                     }
                 )
     return pd.DataFrame(rows)
@@ -1072,11 +939,9 @@ def needs_shares(frame: pd.DataFrame) -> pd.DataFrame:
     """Per benchmark (rows, display order), the share of its documents with any profile field in every need
     (`NEED_CATEGORIES`, columns): one profile holds them all, or the last field group the extra profiles need."""
     shares = {}
-    for benchmark in _order(frame):
-        needed = needed_group(with_fields(frame[frame[BENCHMARK].eq(benchmark)]))
-        shares[benchmark] = [
-            float((needed == number).mean()) if len(needed) else math.nan for number in range(len(NEED_CATEGORIES))
-        ]
+    for benchmark, documents in _benchmarks(frame):
+        needed = needed_group(with_fields(documents))
+        shares[benchmark] = [_mean(needed == number) for number in range(len(NEED_CATEGORIES))]
     return pd.DataFrame.from_dict(shares, orient="index", columns=list(NEED_CATEGORIES))
 
 
@@ -1086,26 +951,21 @@ def field_frame(frame: pd.DataFrame) -> pd.DataFrame:
     name two or more persons -- the share holding two or more (`with_persons`: how often the field repeats along with
     the names; none for the names themselves)."""
     rows = []
-    for benchmark in _order(frame):
-        documents = frame[frame[BENCHMARK].eq(benchmark)]
+    for benchmark, documents in _benchmarks(frame):
         several_persons = documents[PERSONS].to_numpy(dtype=np.int64) > 1
         for number, column in zip(GROUP_NUMBERS, FIELD_COLUMNS, strict=True):
             counts = documents[column].to_numpy(dtype=np.int64)
             present = counts > 0
-            alongside = present & several_persons
+            alongside = counts[present & several_persons] if column != PERSONS else counts[:0]
             rows.append(
                 {
                     BENCHMARK: benchmark,
                     GROUP: FIELD_GROUPS[number - 1].name,
                     FIELD: column,
                     "documents": int(present.sum()),
-                    "multi_share": float((counts[present] > 1).mean()) if present.any() else math.nan,
-                    "k95": (
-                        float(np.quantile(counts[present], 0.95, method="inverted_cdf")) if present.any() else math.nan
-                    ),
-                    "with_persons": (
-                        float((counts[alongside] > 1).mean()) if column != PERSONS and alongside.any() else math.nan
-                    ),
+                    "multi_share": _mean(counts[present] > 1),
+                    "k95": _quantile(counts[present], 0.95),
+                    "with_persons": _mean(alongside > 1),
                 }
             )
     return pd.DataFrame(rows)
@@ -1146,12 +1006,11 @@ def examples(
     benchmark: str,
     *,
     count: int = 2,
-    min_persons: int = 2,
     benchmarks_dir: Path = BENCHMARKS_DIR,
 ) -> list[str]:
-    """Printable accounts of `count` documents (spread over the file) whose gold names `min_persons` people or
-    more: the whole names and the single parts left after containment, and the identity kinds with several values."""
-    candidates = frame[frame[BENCHMARK].eq(benchmark) & frame[PERSONS].ge(min_persons)].sort_values(POSITION)
+    """Printable accounts of `count` documents (spread over the file) whose gold names two people or more: the whole
+    names and the single parts left after containment, and the identity kinds with several values."""
+    candidates = frame[frame[BENCHMARK].eq(benchmark) & frame[PERSONS].ge(2)].sort_values(POSITION)
     if candidates.empty or count < 1:
         return []
     spread = np.linspace(0, len(candidates) - 1, num=min(count, len(candidates))).round().astype(int)
@@ -1159,9 +1018,9 @@ def examples(
     records = dict(_records_at(benchmark, set(map(int, picks[POSITION])), Path(benchmarks_dir)))
     lines = []
     for row in picks.to_dict("records"):
-        record = records[int(row[POSITION])]
-        anchored = anchor_record_spans(record, benchmark)
-        groups = group_names(name_mentions(anchored.get("spans") or (), str(anchored.get("text") or "")))  # type: ignore[arg-type]
+        anchored = anchor_record_spans(records[int(row[POSITION])], benchmark)
+        spans: Sequence[Mapping[str, object]] = anchored.get("spans") or ()  # type: ignore[assignment]
+        groups = group_names(name_mentions(spans, str(anchored.get("text") or "")))
         several = ", ".join(f"{kind} {row[kind]}" for kind in IDENTITY_KINDS if row[kind] > 1)
         lines.append(
             f"{head(benchmark)} #{row[POSITION]} [{row[LANGUAGE]}]: persons {row[PERSONS]}, profiles {row[PROFILES]}"
@@ -1176,136 +1035,22 @@ def examples(
 # --- Figures -----------------------------------------------------------------------------------------------------
 
 
-def bucket(count: int) -> str:
-    """The figure's bucket of a positive count: 1, 2, 3, 4 or 5+."""
-    return BUCKETS[min(int(count), len(BUCKETS)) - 1]
-
-
 def bucket_shares(frame: pd.DataFrame, reading: str) -> pd.DataFrame:
-    """Per benchmark (rows, display order), the share of its annotated documents in every bucket (columns)."""
+    """Per benchmark (rows, display order), the share of its annotated documents in every bucket (columns): a positive
+    count falls into 1, 2, 3, 4 or 5+."""
     annotated = frame[frame[reading] > 0]
-    counts = pd.crosstab(annotated[BENCHMARK], annotated[reading].map(bucket))
+    buckets = annotated[reading].map(lambda count: BUCKETS[min(int(count), len(BUCKETS)) - 1])
+    counts = pd.crosstab(annotated[BENCHMARK], buckets)
     shares = counts.div(counts.sum(axis=1), axis=0)
     return shares.reindex(index=_order(frame), columns=list(BUCKETS), fill_value=0.0).fillna(0.0)
 
 
-def distribution_figure(frame: pd.DataFrame) -> Figure:
-    """People per document: a 100 % bar per benchmark splitting its annotated documents into 1, 2, 3, 4 and 5+, the
-    persons from names left and the profiles needed right; the single-profile share is printed on its segment."""
-    order = _order(frame)
-    figure, axes = plt.subplots(
-        1,
-        len(READINGS),
-        sharey=True,
-        figsize=(FIGURE_SIZE_TWOCOL_IN[0], DISTRIBUTION_HEIGHT_IN),
-        layout="constrained",
-    )
-    positions = np.arange(len(order))[::-1]
-    for axis, reading in zip(axes, READINGS, strict=True):
-        shares = bucket_shares(frame, reading)
-        left = np.zeros(len(order))
-        for name, color in zip(BUCKETS, BUCKET_COLORS, strict=True):
-            widths = shares[name].to_numpy()
-            bars = axis.barh(
-                positions,
-                widths,
-                left=left,
-                height=BAR_HEIGHT,
-                color=color,
-                edgecolor=SURFACE,
-                linewidth=SEGMENT_GAP_PT,
-                label=name,
-            )
-            if name == BUCKETS[0]:
-                labels = [f"{100 * width:.0f}%" if width >= MIN_LABEL_SHARE else "" for width in widths]
-                axis.bar_label(bars, labels=labels, label_type="center", color=INK, fontsize=ANNOTATION_FONT_PT)
-            left += widths
-        axis.set_title(READING_NAMES[reading])
-        axis.set_xlim(0, 1)
-        axis.set_xticks(np.linspace(0, 1, 5))
-        axis.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
-        axis.set_xlabel("Documents with gold")
-        axis.grid(axis="x")
-        axis.set_axisbelow(True)
-        axis.tick_params(axis="y", length=0)
-        axis.spines["left"].set_visible(False)
-    axes[0].set_yticks(positions, [head(benchmark) for benchmark in order])
-    handles, labels = axes[0].get_legend_handles_labels()
-    figure.legend(handles, labels, title=BUCKET_TITLE, loc="outside lower center", ncol=len(BUCKETS))
-    return figure
-
-
-def coverage_figure(coverage_frame: pd.DataFrame, *, guides: Sequence[float] = COVERAGE_GUIDES) -> Figure:
-    """The share of the annotated documents that K profiles cover, over K: the persons from names left and the
-    profiles needed right, a line per benchmark, dotted guides at 90 / 95 / 99 %."""
-    order = _order(coverage_frame)
-    names = [head(benchmark) for benchmark in order]
-    styles = [LINE_STYLE_BY_BENCHMARK.get(benchmark, FALLBACK_LINE_STYLE) for benchmark in order]
-    data = coverage_frame.assign(name=coverage_frame[BENCHMARK].map(head))
-    covered = data["covered"].dropna()
-    lower = max(0.0, math.floor((covered.min() - Y_MARGIN) / Y_STEP) * Y_STEP) if len(covered) else 0.0
-    ks = sorted(data["k"].unique())
-    figure, axes = plt.subplots(
-        1,
-        len(READINGS),
-        sharey=True,
-        figsize=(FIGURE_SIZE_TWOCOL_IN[0], COVERAGE_HEIGHT_IN),
-        layout="constrained",
-    )
-    for axis, reading in zip(axes, READINGS, strict=True):
-        for guide in guides:
-            axis.axhline(guide, zorder=1, **REFERENCE_LINE_STYLE)
-        sns.lineplot(
-            data=data[data[READING].eq(reading)],
-            x="k",
-            y="covered",
-            hue="name",
-            style="name",
-            hue_order=names,
-            style_order=names,
-            palette={name: style.color for name, style in zip(names, styles, strict=True)},
-            dashes={name: style.dashes for name, style in zip(names, styles, strict=True)},
-            markers={name: style.marker for name, style in zip(names, styles, strict=True)},
-            markersize=4.5,
-            markeredgecolor=SURFACE,
-            markeredgewidth=0.6,
-            ax=axis,
-            legend=axis is axes[0],
-        )
-        axis.set_title(READING_NAMES[reading])
-        axis.set_xticks(ks)
-        axis.set_xlabel("Profiles per document (K)")
-        axis.set_ylabel("Documents covered")
-        axis.set_ylim(lower, 1.0 + Y_HEADROOM)
-        axis.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
-        axis.grid(axis="y")
-    for guide in guides:
-        axes[-1].annotate(
-            f"{100 * guide:g}%",
-            xy=(1.0, guide),
-            xycoords=("axes fraction", "data"),
-            xytext=(3, 0),
-            textcoords="offset points",
-            va="center",
-            color=REFERENCE_LINE_STYLE["color"],
-            fontsize=GUIDE_FONT_PT,
-        )
-    handles, labels = axes[0].get_legend_handles_labels()
-    axes[0].get_legend().remove()
-    figure.legend(handles, labels, loc="outside lower center", ncol=math.ceil(len(labels) / 2))
-    return figure
-
-
-def needs_figure(frame: pd.DataFrame) -> Figure:
-    """What one profile cannot hold: a 100 % bar per benchmark splitting its documents with any profile field into
-    those one profile covers and, for the rest, the last field group their extra profiles need (`needed_group`); the
-    shares of the one-profile and the names segments are printed when wide enough."""
-    shares = needs_shares(frame)
-    order = list(shares.index)
-    figure, axis = plt.subplots(figsize=(FIGURE_SIZE_TWOCOL_IN[0], NEEDS_HEIGHT_IN), layout="constrained")
-    positions = np.arange(len(order))[::-1]
-    left = np.zeros(len(order))
-    for number, (name, color) in enumerate(zip(NEED_CATEGORIES, NEED_COLORS, strict=True)):
+def _stacked_bars(axis: plt.Axes, shares: pd.DataFrame, *, labelled: int, xlabel: str) -> np.ndarray:
+    """A 100 % bar per row of `shares` (top down), a segment per column in the bucket ramp, the shares of the first
+    `labelled` segments printed when wide enough; returns the bar positions."""
+    positions = np.arange(len(shares))[::-1]
+    left = np.zeros(len(shares))
+    for number, (name, color) in enumerate(zip(shares.columns, BUCKET_COLORS, strict=True)):
         widths = shares[name].to_numpy()
         bars = axis.barh(
             positions,
@@ -1317,20 +1062,112 @@ def needs_figure(frame: pd.DataFrame) -> Figure:
             linewidth=SEGMENT_GAP_PT,
             label=name,
         )
-        if number <= 1:
+        if number < labelled:
             labels = [f"{100 * width:.0f}%" if width >= MIN_LABEL_SHARE else "" for width in widths]
             axis.bar_label(bars, labels=labels, label_type="center", color=INK, fontsize=ANNOTATION_FONT_PT)
         left += widths
-    axis.set_yticks(positions, [head(benchmark) for benchmark in order])
     axis.set_xlim(0, 1)
     axis.set_xticks(np.linspace(0, 1, 5))
     axis.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
-    axis.set_xlabel("Documents with a profile field")
+    axis.set_xlabel(xlabel)
     axis.grid(axis="x")
     axis.set_axisbelow(True)
     axis.tick_params(axis="y", length=0)
     axis.spines["left"].set_visible(False)
-    figure.legend(title=NEED_TITLE, loc="outside lower center", ncol=len(NEED_CATEGORIES))
+    return positions
+
+
+def distribution_figure(frame: pd.DataFrame) -> Figure:
+    """People per document: a 100 % bar per benchmark splitting its annotated documents into 1, 2, 3, 4 and 5+, the
+    persons from names left and the profiles needed right; the single-profile share is printed on its segment."""
+    figure, axes = plt.subplots(
+        1, len(READINGS), sharey=True, figsize=(FIGURE_SIZE_TWOCOL_IN[0], 2.7), layout="constrained"
+    )
+    for axis, reading in zip(axes, READINGS, strict=True):
+        positions = _stacked_bars(axis, bucket_shares(frame, reading), labelled=1, xlabel="Documents with gold")
+        axis.set_title(READING_NAMES[reading])
+    axes[0].set_yticks(positions, [head(benchmark) for benchmark in _order(frame)])
+    handles, labels = axes[0].get_legend_handles_labels()
+    figure.legend(
+        handles, labels, title="Persons or profiles per document", loc="outside lower center", ncol=len(BUCKETS)
+    )
+    return figure
+
+
+def needs_figure(frame: pd.DataFrame) -> Figure:
+    """What one profile cannot hold: a 100 % bar per benchmark splitting its documents with any profile field into
+    those one profile covers and, for the rest, the last field group their extra profiles need (`needed_group`); the
+    shares of the one-profile and the names segments are printed when wide enough."""
+    shares = needs_shares(frame)
+    figure, axis = plt.subplots(figsize=(FIGURE_SIZE_TWOCOL_IN[0], 2.5), layout="constrained")
+    positions = _stacked_bars(axis, shares, labelled=2, xlabel="Documents with a profile field")
+    axis.set_yticks(positions, [head(benchmark) for benchmark in shares.index])
+    figure.legend(title="Fields the extra profiles need", loc="outside lower center", ncol=len(NEED_CATEGORIES))
+    return figure
+
+
+def _coverage_axes(axes: Sequence[plt.Axes], covered: pd.Series) -> None:
+    """The shared y axis of the coverage panels: dotted guides, a floor a step under the lowest share, percent ticks."""
+    lower = max(0.0, math.floor((covered.min() - Y_MARGIN) / Y_STEP) * Y_STEP) if len(covered) else 0.0
+    for axis in axes:
+        for guide in COVERAGE_GUIDES:
+            axis.axhline(guide, zorder=1, **REFERENCE_LINE_STYLE)
+        axis.set_ylim(lower, 1.0 + Y_HEADROOM)
+        axis.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+        axis.grid(axis="y")
+
+
+def _label_guides(axis: plt.Axes) -> None:
+    for guide in COVERAGE_GUIDES:
+        axis.annotate(
+            f"{100 * guide:g}%",
+            xy=(1.0, guide),
+            xycoords=("axes fraction", "data"),
+            xytext=(3, 0),
+            textcoords="offset points",
+            va="center",
+            color=REFERENCE_LINE_STYLE["color"],
+            fontsize=GUIDE_FONT_PT,
+        )
+
+
+def coverage_figure(coverage_frame: pd.DataFrame) -> Figure:
+    """The share of the annotated documents that K profiles cover, over K: the persons from names left and the
+    profiles needed right, a line per benchmark, dotted guides at 90 / 95 / 99 %."""
+    order = _order(coverage_frame)
+    names = [head(benchmark) for benchmark in order]
+    styles = dict(zip(names, (LINE_STYLE_BY_BENCHMARK.get(benchmark, FALLBACK_LINE_STYLE) for benchmark in order)))
+    data = coverage_frame.assign(name=coverage_frame[BENCHMARK].map(head))
+    figure, axes = plt.subplots(
+        1, len(READINGS), sharey=True, figsize=(FIGURE_SIZE_TWOCOL_IN[0], 2.9), layout="constrained"
+    )
+    _coverage_axes(axes, data["covered"].dropna())
+    for axis, reading in zip(axes, READINGS, strict=True):
+        sns.lineplot(
+            data=data[data[READING].eq(reading)],
+            x="k",
+            y="covered",
+            hue="name",
+            style="name",
+            hue_order=names,
+            style_order=names,
+            palette={name: style.color for name, style in styles.items()},
+            dashes={name: style.dashes for name, style in styles.items()},
+            markers={name: style.marker for name, style in styles.items()},
+            markersize=4.5,
+            markeredgecolor=SURFACE,
+            markeredgewidth=0.6,
+            ax=axis,
+            legend=axis is axes[0],
+        )
+        axis.set_title(READING_NAMES[reading])
+        axis.set_xticks(sorted(data["k"].unique()))
+        axis.set_xlabel("Profiles per document (K)")
+        axis.set_ylabel("Documents covered")
+    _label_guides(axes[-1])
+    handles, labels = axes[0].get_legend_handles_labels()
+    axes[0].get_legend().remove()
+    figure.legend(handles, labels, loc="outside lower center", ncol=math.ceil(len(labels) / 2))
     return figure
 
 
@@ -1338,28 +1175,19 @@ def design_figure(
     design_frame: pd.DataFrame,
     *,
     benchmarks: Sequence[str] = DESIGN_FIGURE_BENCHMARKS,
-    guides: Sequence[float] = COVERAGE_GUIDES,
 ) -> Figure:
     """The share of the documents with any profile field that K profiles cover when only the first field groups get
     K values (`design_coverage`): a panel per benchmark, a line per design from the names alone to the whole profile,
     dotted guides at 90 / 95 / 99 %; the legend fills the cell after the last panel."""
     data = design_frame[np.isfinite(design_frame["k"].astype(float)) & design_frame[BENCHMARK].isin(benchmarks)]
     present = [benchmark for benchmark in benchmarks if benchmark in set(data[BENCHMARK])]
-    covered = data["covered"].dropna()
-    lower = max(0.0, math.floor((covered.min() - Y_MARGIN) / Y_STEP) * Y_STEP) if len(covered) else 0.0
     rows = math.ceil((len(present) + 1) / DESIGN_COLUMNS)
     figure, axes = plt.subplots(
-        rows,
-        DESIGN_COLUMNS,
-        sharey=True,
-        squeeze=False,
-        figsize=(FIGURE_SIZE_TWOCOL_IN[0], DESIGN_HEIGHT_IN),
-        layout="constrained",
+        rows, DESIGN_COLUMNS, sharey=True, squeeze=False, figsize=(FIGURE_SIZE_TWOCOL_IN[0], 3.8), layout="constrained"
     )
     cells = list(axes.ravel())
+    _coverage_axes(cells[: len(present)], data["covered"].dropna())
     for axis, benchmark in zip(cells, present):
-        for guide in guides:
-            axis.axhline(guide, zorder=1, **REFERENCE_LINE_STYLE)
         sns.lineplot(
             data=data[data[BENCHMARK].eq(benchmark)],
             x="k",
@@ -1378,30 +1206,17 @@ def design_figure(
             legend=axis is cells[0],
         )
         axis.set_title(head(benchmark))
-        axis.set_xticks(DESIGN_TICKS)
+        axis.set_xticks((1, 2, 4, 6, 8, 10))
         axis.set_xlabel("")
         axis.set_ylabel("")
-        axis.set_ylim(lower, 1.0 + Y_HEADROOM)
-        axis.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
-        axis.grid(axis="y")
     # The guides are labelled once, right of the first row's last panel (shared y).
-    labelled = cells[min(DESIGN_COLUMNS, len(present)) - 1]
-    for guide in guides:
-        labelled.annotate(
-            f"{100 * guide:g}%",
-            xy=(1.0, guide),
-            xycoords=("axes fraction", "data"),
-            xytext=(3, 0),
-            textcoords="offset points",
-            va="center",
-            color=REFERENCE_LINE_STYLE["color"],
-            fontsize=GUIDE_FONT_PT,
-        )
+    _label_guides(cells[min(DESIGN_COLUMNS, len(present)) - 1])
     handles, labels = cells[0].get_legend_handles_labels()
     cells[0].get_legend().remove()
     for axis in cells[len(present):]:
         axis.axis("off")
-    cells[len(present)].legend(handles, labels, title=DESIGN_TITLE, loc="center", frameon=False)
+    title = "Fields each of the K profiles holds\n(one value of every other field)"
+    cells[len(present)].legend(handles, labels, title=title, loc="center", frameon=False)
     figure.supxlabel("Profiles per document (K)", fontsize=plt.rcParams["axes.labelsize"])
     figure.supylabel("Documents covered", fontsize=plt.rcParams["axes.labelsize"])
     return figure

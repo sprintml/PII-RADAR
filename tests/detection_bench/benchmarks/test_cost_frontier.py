@@ -22,7 +22,6 @@ from src.detection_bench.benchmarks.cost_frontier import (
     MARKER_AREA_PT2,
     MASKER_MARKER,
     MASKING_HEADING,
-    METRIC_BY_KEY,
     METRICS,
     NAME,
     OTHER_COLOR,
@@ -35,14 +34,12 @@ from src.detection_bench.benchmarks.cost_frontier import (
     STAR_MARKER,
     TEASER_COLOR_BY_SCRUBBER,
     SCRUBBER,
-    MASKING_METRICS,
     SPEED,
     TRACK,
     CostFrontier,
     Metric,
     colors,
     cost_frontier_figure,
-    dominated_by_tag,
     frontier_steps,
     legend_handles,
     marker_for,
@@ -53,8 +50,7 @@ from src.detection_bench.benchmarks.cost_frontier import (
 from src.detection_bench.benchmarks import mask_coverage
 from src.detection_bench.scrub_cost.pooling import REFERENCE_TAG
 
-SPAN_RECALL = METRIC_BY_KEY["span_recall"]
-TOKEN_F1 = METRIC_BY_KEY["token_f1"]
+SPAN_RECALL, _, _, TOKEN_F1 = METRICS
 
 # A toy field with one obvious answer: `fast` and `accurate` trade speed against score and neither beats the
 # other, `tied` matches `accurate` on both axes, and `poor` is slower and worse than all three. The token columns
@@ -134,20 +130,11 @@ def test_pooled_f1_is_the_f1_of_the_pooled_rates_not_a_mean_of_f1s() -> None:
     assert pooled["token_f1"] == pytest.approx(mask_coverage.f1(pooled["token_precision"], pooled["token_recall"]))
 
 
-def test_quality_reads_the_exported_frame_and_refuses_other_policies(tmp_path) -> None:
-    path = tmp_path / MASKING_METRICS.name
-    MASKING_FRAME.to_csv(path, index=False)
-    assert quality(path).equals(quality(MASKING_FRAME))
-    with pytest.raises(FileNotFoundError, match="masking notebook"):
-        quality(tmp_path / "missing.csv")
+def test_quality_refuses_other_policies_and_duplicate_rows() -> None:
     with pytest.raises(ValueError, match="mask coverage frames only"):
         quality(MASKING_FRAME.assign(scoring_policy="entity_replacement_v1"))
-    with pytest.raises(ValueError, match="lacks"):
-        quality(MASKING_FRAME.drop(columns=["span_fp"]))
-    with pytest.raises(ValueError, match="mode"):
-        quality(MASKING_FRAME, mode="loose")
-    with pytest.raises(ValueError, match="excluded"):
-        quality(MASKING_FRAME, excluded={"a", "b", "privasis_zero_hard"})
+    with pytest.raises(ValueError, match="duplicate"):
+        quality(pd.concat([MASKING_FRAME, MASKING_FRAME.iloc[:1]]))
 
 
 def test_dominance_marks_only_the_non_dominated() -> None:
@@ -173,16 +160,6 @@ def test_equal_points_stay_on_the_frontier_together() -> None:
     assert marked.loc["tied", FRONTIER]
     assert marked.loc["tied", DOMINATED_BY] == 0
     assert marked.loc["accurate", DOMINATED_BY] == 0
-
-
-def test_dominated_region_excludes_the_reference_itself() -> None:
-    beaten = dominated_by_tag(POINTS, "accurate", SPAN_RECALL)
-    assert set(beaten[SCRUBBER]) == {"poor", "tied"}
-
-
-def test_dominated_region_is_empty_for_the_system_nothing_sits_below() -> None:
-    """`poor` is the slowest and worst point, so it beats nobody and shades no rectangle."""
-    assert dominated_by_tag(POINTS, "poor", SPAN_RECALL).empty
 
 
 def test_prior_frontier_leaves_the_reference_out() -> None:

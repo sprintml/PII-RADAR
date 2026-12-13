@@ -1,3 +1,1 @@
-"""Value checkers, one module per family; importing this package registers every validator."""
-
-from . import cards, contact, geo, identifiers, network, temporal, textlike  # noqa: F401
+"""Value patterns of the contact, network and postcode families, which the benchmark's shape checks share."""

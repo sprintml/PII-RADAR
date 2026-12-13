@@ -27,6 +27,8 @@ from typing import Final
 import typer
 
 from src.detection_bench.benchmarks import radar_ablations
+from src.detection_bench.commands import _build_benchmark_eval_nb as main_notebook
+from src.detection_bench.commands._notebook import MAGIC, notebook, write
 
 TARGET: Final = Path("notebooks/benchmark_eval_ablations.ipynb")
 # Any other copy threshold is written to its own notebook (`target_for`), so a run at one threshold never overwrites
@@ -36,11 +38,6 @@ DEFAULT_COPY_THRESHOLD: Final = 0.9
 THRESHOLD_CELL: Final = "abl-03"
 CODE: Final = "code"
 MARKDOWN: Final = "markdown"
-
-MAGIC: Final = """%cd ..
-%load_ext autoreload
-%autoreload 2
-"""
 
 INTRO: Final = """# PII-RADAR ablations: masking coverage at step 7810
 
@@ -139,10 +136,7 @@ RADAR_COPY_THRESHOLD = {copy_threshold!r}
 OUT_TAG += f'_{{RADAR_COPY_THRESHOLD}}'
 """
 
-PATHS: Final = """print(selection.tokenizer_info())
-paths = sorted(p for p in benchmark_files() if split_scrubbed_stem(p)[1] in SCRUBBERS)
-complete_paths = [p for p in paths if is_complete(p)]
-print("Incomplete runs:", [str(p) for p in paths if p not in complete_paths])
+PATHS: Final = main_notebook.PATHS + """
 present = {(split_scrubbed_stem(p)[1], p.parent.name) for p in complete_paths}
 missing = [(system, benchmark) for system in SCRUBBERS for benchmark in EVAL_BENCHMARK_NAMES
            if (system, benchmark) not in present]
@@ -160,24 +154,6 @@ population_audit = audit_runs(
     output=OUTPUTS_DIR / f"benchmark_masking_population_errors{OUT_TAG}.json",
 )
 display(pd.DataFrame(population_audit["runs"]))
-"""
-
-EVALUATE: Final = """results = evaluate_paths(
-    complete_paths,
-    workers=WORKERS,
-    mode="selection",
-    copy_threshold=RADAR_COPY_THRESHOLD,
-    force=FORCE,
-    supported_types_only=KIND_SCOPE == "claimed",
-    kinds=EVAL_KINDS,
-    scoring_policy="mask_coverage",
-)
-if not results:
-    raise RuntimeError("No complete runs")
-"""
-
-EVIDENCE_MD: Final = """## Selection evidence and gold coverage
-Scores use reconstructed source masks or verified selection evidence. Rewriter evidence labels identify estimated alignment; these estimates are usable masking decisions, not proof of semantic privacy. Coverage includes all input documents and all surviving gold, including unavailable selections.
 """
 
 EVIDENCE: Final = """coverage = pd.DataFrame([dict(benchmark=r['benchmark'], scrubber=r['scrubber'],
@@ -399,8 +375,8 @@ CELLS: Final = (
     (THRESHOLD_CELL, CODE, THRESHOLD),
     ("abl-04", CODE, PATHS),
     ("abl-05", CODE, AUDIT),
-    ("abl-06", CODE, EVALUATE),
-    ("abl-07", MARKDOWN, EVIDENCE_MD),
+    ("abl-06", CODE, main_notebook.EVALUATE + "\n"),
+    ("abl-07", MARKDOWN, main_notebook.EVIDENCE_MD + "\n"),
     ("abl-08", CODE, EVIDENCE),
     ("abl-09", MARKDOWN, TABLES_MD),
     ("abl-10", CODE, TABLES),
@@ -419,15 +395,11 @@ app = typer.Typer(add_completion=False)
 
 def build(copy_threshold: float) -> dict:
     """The notebook as nbformat-4 JSON, every code cell unexecuted and its tables at `copy_threshold`."""
-    cells = []
-    for cell_id, kind, template in CELLS:
-        source = template.format(copy_threshold=copy_threshold) if cell_id == THRESHOLD_CELL else template
-        cell = {"cell_type": kind, "id": cell_id, "metadata": {}, "source": source.splitlines(keepends=True)}
-        if kind == CODE:
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    metadata = {"kernelspec": KERNELSPEC, "language_info": {"name": "python"}}
-    return {"cells": cells, "metadata": metadata, "nbformat": 4, "nbformat_minor": 5}
+    cells = [
+        (cell_id, kind, template.format(copy_threshold=copy_threshold) if cell_id == THRESHOLD_CELL else template)
+        for cell_id, kind, template in CELLS
+    ]
+    return notebook(cells, KERNELSPEC)
 
 
 def is_executed(path: Path) -> bool:
@@ -459,8 +431,7 @@ def main(
     target = target_for(copy_threshold)
     if target.exists() and is_executed(target) and not force:
         sys.exit(f"{target} holds outputs; pass --force to replace it")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(build(copy_threshold), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    write(build(copy_threshold), target)
     print(f"wrote {target} ({len(CELLS)} cells)")
 
 

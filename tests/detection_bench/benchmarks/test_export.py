@@ -2,7 +2,7 @@
 
 from src.detection_bench.benchmarks.export import ExportStats, document_record, span_record, values_agree
 from src.detection_bench.benchmarks.registry import SPEC_BY_NAME, classify_benchmark_dir
-from src.detection_bench.pii_quality.adapters.base import GOLD, IGNORE, RawDocument, RawSpan
+from src.detection_bench.pii_quality.adapters.base import IGNORE, RawDocument, RawSpan
 
 NEMOTRON = SPEC_BY_NAME["nemotron_test"]
 PRIVASIS = SPEC_BY_NAME["privasis_zero_hard"]

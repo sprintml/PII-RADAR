@@ -11,7 +11,6 @@ from src.detection_bench.benchmarks.value_ranks import (
     ALL_KINDS,
     CUMULATIVE,
     DISTINCT,
-    GOLD,
     LABEL,
     RANK,
     SCRUBBER,
@@ -33,6 +32,7 @@ from src.detection_bench.benchmarks.value_ranks import (
     write,
 )
 from src.detection_bench.benchmarks.cost_frontier import OURS_COLOR, TEASER_COLOR_BY_SCRUBBER
+from src.detection_bench.benchmarks.variety import GOLD
 from src.detection_bench.scrub_cost.pooling import REFERENCE_TAG
 
 KINDS = ("PERSON_NAME", "EMAIL", "PHONE")

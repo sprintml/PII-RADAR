@@ -8,6 +8,7 @@ have no usable shape (organisations, occupations, free text) reported as `unchec
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
@@ -32,7 +33,6 @@ from ..pii_quality.checks.network import MAC_CISCO_RE, MAC_COLON_RE
 SAME_TYPE = "same_type"
 OTHER_SHAPE = "other_shape"
 UNCHECKED = "unchecked"
-SHAPE_VERDICTS = (SAME_TYPE, OTHER_SHAPE, UNCHECKED)
 # `looks_like` result when no kind's shape matches.
 NO_KIND = "NONE"
 
@@ -84,17 +84,14 @@ COOKIE_RE = re.compile(r"[\w-]+=\S+")
 ID_KINDS = ("NATIONAL_ID", "PASSPORT", "DRIVER_LICENSE", "TAX_ID", "GENERIC_ID", "ACCOUNT_NUMBER")
 
 
-def _digit_count(candidate: str) -> int:
-    return len(DIGIT_RE.findall(candidate))
+def _digits_between(low: float, high: float) -> Callable[[str], bool]:
+    """A bound on how many digits a candidate holds."""
+    return lambda candidate: low <= len(DIGIT_RE.findall(candidate)) <= high
 
 
-def _phone_bound(candidate: str) -> bool:
-    return MIN_PHONE_DIGITS <= _digit_count(candidate) <= MAX_PHONE_DIGITS
-
-
-def _card_bound(candidate: str) -> bool:
-    low, high = CREDITCARD_DIGIT_RANGE
-    return low <= _digit_count(candidate) <= high
+def _words_between(low: float, high: float) -> Callable[[str], bool]:
+    """A bound on how many whitespace-separated words a candidate holds."""
+    return lambda candidate: low <= len(candidate.split()) <= high
 
 
 def _ipv4_bound(candidate: str) -> bool:
@@ -107,22 +104,6 @@ def _ipv6_bound(candidate: str) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _name_bound(candidate: str) -> bool:
-    return 1 <= len(candidate.split()) <= MAX_NAME_WORDS
-
-
-def _place_bound(candidate: str) -> bool:
-    return len(candidate.split()) <= MAX_PLACE_WORDS
-
-
-def _address_bound(candidate: str) -> bool:
-    return len(candidate.split()) >= 2
-
-
-def _id_bound(candidate: str) -> bool:
-    return _digit_count(candidate) >= MIN_ID_DIGITS
 
 
 def _iban_bound(candidate: str) -> bool:
@@ -178,22 +159,23 @@ SHAPE_RE_BY_KIND: Mapping[str, re.Pattern[str]] = MappingProxyType(
         "HTTP_COOKIE": COOKIE_RE,
     }
 )
+_PLACE_BOUND = _words_between(0, MAX_PLACE_WORDS)
 POST_CHECK_BY_KIND: Mapping[str, Callable[[str], bool]] = MappingProxyType(
     {
-        "PHONE": _phone_bound,
-        "CREDIT_CARD": _card_bound,
+        "PHONE": _digits_between(MIN_PHONE_DIGITS, MAX_PHONE_DIGITS),
+        "CREDIT_CARD": _digits_between(*CREDITCARD_DIGIT_RANGE),
         "IPV4": _ipv4_bound,
         "IPV6": _ipv6_bound,
-        **{kind: _id_bound for kind in ID_KINDS},
+        **{kind: _digits_between(MIN_ID_DIGITS, math.inf) for kind in ID_KINDS},
         "IBAN": _iban_bound,
         "URL": _url_bound,
         "AGE": _age_bound,
         "ZIPCODE": _zipcode_bound,
-        "PERSON_NAME": _name_bound,
-        "CITY": _place_bound,
-        "COUNTRY": _place_bound,
-        "STREET": _place_bound,
-        "ADDRESS": _address_bound,
+        "PERSON_NAME": _words_between(1, MAX_NAME_WORDS),
+        "CITY": _PLACE_BOUND,
+        "COUNTRY": _PLACE_BOUND,
+        "STREET": _PLACE_BOUND,
+        "ADDRESS": _words_between(2, math.inf),
     }
 )
 # Most specific shape first, so a candidate is named by the narrowest kind it fits (a date is also a phone shape,

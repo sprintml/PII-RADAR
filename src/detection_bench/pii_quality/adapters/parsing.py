@@ -1,11 +1,13 @@
-"""Shared parsing helpers: Python-repr span lists and CoNLL token-BIO to character offsets."""
+"""Parsing helpers: Python-repr span lists (Nemotron) and token BIO tags to character offsets (FiNER)."""
 
 from __future__ import annotations
 
 import ast
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
+
+from .base import RawSpan
 
 # Punctuation that attaches to the preceding token, and openers that attach to the following one.
 NO_SPACE_BEFORE = frozenset({",", ".", ";", ":", "!", "?", ")", "]", "}", "%", "'s", "n't", "''"})
@@ -41,8 +43,8 @@ def detokenize_byte_bpe(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int
     return "".join(pieces), offsets
 
 
-def parse_python_repr_list(raw: object, *, json_first: bool = False) -> list[dict[str, object]]:
-    """Parse a span list that may be JSON, a Python literal, or already a list; unparseable rows yield []."""
+def parse_python_repr_list(raw: object) -> list[dict[str, object]]:
+    """Parse a span list that may be a Python literal, JSON, or already a list; unparseable rows yield []."""
     if raw is None:
         return []
     if isinstance(raw, (list, tuple)):
@@ -50,8 +52,7 @@ def parse_python_repr_list(raw: object, *, json_first: bool = False) -> list[dic
     text = str(raw).strip()
     if not text:
         return []
-    parsers = (json.loads, ast.literal_eval) if json_first else (ast.literal_eval, json.loads)
-    for parser in parsers:
+    for parser in (ast.literal_eval, json.loads):
         try:
             parsed = parser(text)
         except (ValueError, SyntaxError, MemoryError, RecursionError):
@@ -63,31 +64,10 @@ def parse_python_repr_list(raw: object, *, json_first: bool = False) -> list[dic
     return []
 
 
-def read_conll(path) -> Iterator[tuple[list[str], list[str]]]:
-    """Yield (tokens, tags) per blank-line-separated sentence in a CoNLL file."""
-    tokens: list[str] = []
-    tags: list[str] = []
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            stripped = line.rstrip("\n")
-            if not stripped.strip() or stripped.startswith("-DOCSTART-"):
-                if tokens:
-                    yield tokens, tags
-                    tokens, tags = [], []
-                continue
-            parts = stripped.split()
-            if len(parts) < 2:
-                continue
-            tokens.append(parts[0])
-            tags.append(parts[-1])
-    if tokens:
-        yield tokens, tags
-
-
 def detokenize(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int]]]:
     """Join tokens into text and return each token's character span.
 
-    WordPiece spacing is approximate, so callers mark the documents `detokenized`; byte-BPE input
+    WordPiece spacing is approximate, so the documents are marked `detokenized`; byte-BPE input
     is reconstructed exactly.
     """
     if is_byte_bpe(tokens):
@@ -118,15 +98,13 @@ def detokenize(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int]]]:
     return "".join(pieces), offsets
 
 
-def bio_to_spans(
-    tags: Sequence[str], offsets: Sequence[tuple[int, int]], text: str
-) -> tuple[list[dict[str, object]], int]:
-    """Convert BIO or BILOU tags into character spans.
+def bio_to_spans(tags: Sequence[str], offsets: Sequence[tuple[int, int]], text: str) -> tuple[list[RawSpan], int]:
+    """Convert BIO or BILOU tags into gold character spans.
 
     An `I-X` with no preceding `B-X` starts a new entity rather than being dropped, and is counted
     as ill-formed.
     """
-    spans: list[dict[str, object]] = []
+    spans: list[RawSpan] = []
     ill_formed = 0
     current_label: str | None = None
     current_start = 0
@@ -134,14 +112,8 @@ def bio_to_spans(
 
     def flush() -> None:
         if current_label is not None:
-            spans.append(
-                {
-                    "label": current_label,
-                    "start": current_start,
-                    "end": current_end,
-                    "value": text[current_start:current_end],
-                }
-            )
+            value = text[current_start:current_end]
+            spans.append(RawSpan(label=current_label, value=value, start=current_start, end=current_end))
 
     for tag, (start, end) in zip(tags, offsets):
         prefix, _, label = tag.partition("-")

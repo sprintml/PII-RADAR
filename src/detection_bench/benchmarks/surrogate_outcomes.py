@@ -35,37 +35,29 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ..common.latex import NA_REP, PAPER_STYLE, TableStyle, bold, latex_table
+from ..common.latex import NA_REP, PAPER_STYLE, bold, latex_table
 from ..common.plot_utils import (
-    COLORS_LIST,
-    FIGURE_SIZE_ONECOL_IN,
-    FIGURE_SIZE_TWOCOL_IN,
-    INVALID_COLOR,
-    PLACEHOLDER_COLOR,
+    COLORS_LIST, FIGURE_SIZE_ONECOL_IN, FIGURE_SIZE_TWOCOL_IN, INVALID_COLOR, PLACEHOLDER_COLOR,
 )
 from . import replaced_spans as rs
 from . import structural_checks as sc
 from .shapes import SAME_TYPE, is_placeholder, looks_like, shape_verdict
-from .validity import GOLD, TEXT, TEXT_KINDS
+from .variety import GOLD
 
+# An invalid surrogate is described by what it is shaped like instead (`shapes.looks_like`); the word shapes (a name,
+# a place, an address, a handle) all mean "words, no structure" in a structured slot and are reported as one bucket.
+TEXT: Final = "TEXT"
+TEXT_KINDS: Final = frozenset({"PERSON_NAME", "CITY", "COUNTRY", "STREET", "ADDRESS", "USERNAME"})
 PLACEHOLDER_TOKEN: Final = "placeholder"
 INVALID: Final = "invalid"
 VALID: Final = "valid"
 # Precedence order of the rules, and the order of the segments from the baseline up.
 CATEGORIES: Final = (PLACEHOLDER_TOKEN, INVALID, VALID)
 CATEGORY_NAMES: Mapping[str, str] = MappingProxyType(
-    {
-        PLACEHOLDER_TOKEN: "Placeholder",
-        INVALID: "Invalid",
-        VALID: "Valid",
-    }
+    {PLACEHOLDER_TOKEN: "Placeholder", INVALID: "Invalid", VALID: "Valid"}
 )
 CATEGORY_COLORS: Mapping[str, str] = MappingProxyType(
-    {
-        PLACEHOLDER_TOKEN: PLACEHOLDER_COLOR,
-        INVALID: INVALID_COLOR,
-        VALID: COLORS_LIST[2],
-    }
+    {PLACEHOLDER_TOKEN: PLACEHOLDER_COLOR, INVALID: INVALID_COLOR, VALID: COLORS_LIST[2]}
 )
 KIND_NAMES: Mapping[str, str] = MappingProxyType(
     {
@@ -244,14 +236,15 @@ def accepted_shares(frame: pd.DataFrame, *, kinds: Sequence[str] = tuple(sc.ALTE
     return pd.concat(tables, axis=1, names=[LABEL, None]) if tables else pd.DataFrame()
 
 
-def reason_table(frame: pd.DataFrame, *, top: int = TOP_REASONS) -> pd.DataFrame:
-    """The `top` reasons a (scrubber, kind) cell's surrogates are not valid, each with its spans and share of the cell."""
+def reason_table(frame: pd.DataFrame) -> pd.DataFrame:
+    """The `TOP_REASONS` reasons a (scrubber, kind) cell's surrogates are not valid, each with its spans and share of
+    the cell."""
     totals = frame.groupby([SCRUBBER, LABEL])[SPANS].sum()
     failing = frame[frame[CATEGORY] != VALID]
     grouped = failing.groupby([SCRUBBER, LABEL, CATEGORY, REASON], dropna=False)[SPANS].sum().reset_index()
     grouped = grouped.sort_values([SCRUBBER, LABEL, SPANS], ascending=[True, True, False])
     grouped[RANK] = grouped.groupby([SCRUBBER, LABEL]).cumcount() + 1
-    grouped = grouped[grouped[RANK] <= top].copy()
+    grouped = grouped[grouped[RANK] <= TOP_REASONS].copy()
     grouped[SHARE] = grouped[SPANS] / totals.reindex(pd.MultiIndex.from_frame(grouped[[SCRUBBER, LABEL]])).to_numpy()
     grouped[REASON] = [reason_name(category, reason) for category, reason in zip(grouped[CATEGORY], grouped[REASON])]
     return grouped.reindex(columns=list(REASON_COLUMNS)).reset_index(drop=True)
@@ -298,32 +291,18 @@ def outcome_cells(table: pd.DataFrame, *, names: Mapping[str, str]) -> pd.DataFr
     return cells
 
 
-def outcome_latex(
-    table: pd.DataFrame,
-    *,
-    names: Mapping[str, str],
-    caption: str | None = None,
-    label: str = "tab:replacement-outcomes",
-    style: TableStyle = PAPER_STYLE,
-) -> str:
+def outcome_latex(table: pd.DataFrame, *, names: Mapping[str, str]) -> str:
     """The pooled table as a `booktabs` float: one row per system, the benchmarks' own values last."""
-    if caption is None:
-        caption = (
-            "What stands in the gold spans of a verifiable kind each rewriter replaced, pooled over the benchmarks "
-            "(\\% of replaced spans): a placeholder, an invalid surrogate (wrong shape, or shaped like the kind but "
-            "failing its structural validator: digit counts and groupings, calendar, address syntax and public suffix, "
-            "a three-two-four SSN or a non-US identity's national ID, an IP address of either version), or a "
-            "valid value. Kept, deleted and ambiguous spans are not replacements. "
-            f"{GOLD_NAME}: the benchmarks' own values under the same rules."
-        )
-    return latex_table(
-        outcome_cells(table, names=names),
-        caption=caption,
-        label=label,
-        index_names=["System"],
-        escape_cells=False,
-        style=style,
+    caption = (
+        "What stands in the gold spans of a verifiable kind each rewriter replaced, pooled over the benchmarks "
+        "(\\% of replaced spans): a placeholder, an invalid surrogate (wrong shape, or shaped like the kind but "
+        "failing its structural validator: digit counts and groupings, calendar, address syntax and public suffix, "
+        "a three-two-four SSN or a non-US identity's national ID, an IP address of either version), or a "
+        "valid value. Kept, deleted and ambiguous spans are not replacements. "
+        f"{GOLD_NAME}: the benchmarks' own values under the same rules."
     )
+    return latex_table(outcome_cells(table, names=names), caption=caption, label="tab:replacement-outcomes",
+                       index_names=["System"], escape_cells=False, style=PAPER_STYLE)
 
 
 def valid_cells(pivot: pd.DataFrame, *, names: Mapping[str, str]) -> pd.DataFrame:
@@ -341,44 +320,18 @@ def valid_cells(pivot: pd.DataFrame, *, names: Mapping[str, str]) -> pd.DataFram
     return cells
 
 
-def valid_latex(
-    pivot: pd.DataFrame,
-    *,
-    names: Mapping[str, str],
-    caption: str | None = None,
-    label: str = "tab:replacement-validity",
-    min_spans: int = MIN_CELL_SPANS,
-    style: TableStyle = PAPER_STYLE,
-) -> str:
+def valid_latex(pivot: pd.DataFrame, *, names: Mapping[str, str], min_spans: int = MIN_CELL_SPANS) -> str:
     """The per-kind valid share as a `booktabs` float: kinds as rows, systems as columns, the reference last."""
-    if caption is None:
-        caption = (
-            "Share of the replaced gold spans of each verifiable kind whose surrogate is a structurally valid value "
-            f"(\\%; the best system per row in bold). {GOLD_NAME}: the benchmarks' own values. Cells with fewer "
-            f"than {min_spans} replaced spans are omitted ({NA_REP})."
-        )
-    return latex_table(
-        valid_cells(pivot, names=names), caption=caption, label=label, index_names=["Kind"], escape_cells=False, style=style
+    caption = (
+        "Share of the replaced gold spans of each verifiable kind whose surrogate is a structurally valid value "
+        f"(\\%; the best system per row in bold). {GOLD_NAME}: the benchmarks' own values. Cells with fewer "
+        f"than {min_spans} replaced spans are omitted ({NA_REP})."
     )
+    return latex_table(valid_cells(pivot, names=names), caption=caption, label="tab:replacement-validity",
+                       index_names=["Kind"], escape_cells=False, style=PAPER_STYLE)
 
 
 # --- Figures ----------------------------------------------------------------------------------------------
-
-
-def _stack(ax: Axes, table: pd.DataFrame, positions: Sequence[float], *, width: float = BAR_WIDTH) -> None:
-    bottom = pd.Series(0.0, index=table.index)
-    for category in CATEGORIES:
-        share = PERCENT * table[category].fillna(0.0)
-        ax.bar(
-            positions,
-            share,
-            width=width,
-            bottom=bottom,
-            color=CATEGORY_COLORS[category],
-            label=CATEGORY_NAMES[category],
-            **BAR_EDGE,
-        )
-        bottom = bottom + share
 
 
 def style_share_axis(ax: Axes) -> None:
@@ -392,20 +345,20 @@ def style_share_axis(ax: Axes) -> None:
     ax.tick_params(axis="x", length=0)
 
 
-def _gold_rule(ax: Axes, keys: Sequence[str]) -> None:
-    # The reference bar sits behind a rule: it is not a system.
-    if GOLD in keys:
-        ax.axvline(list(keys).index(GOLD) - 0.5, **GOLD_RULE_STYLE)
-
-
-def plot_outcome_bars(table: pd.DataFrame, *, names: Mapping[str, str], ax: Axes | None = None) -> Axes:
+def plot_outcome_bars(table: pd.DataFrame, *, names: Mapping[str, str]) -> Axes:
     """One 100 % stacked column per system (the pooled `share_table`), the reference last."""
-    if ax is None:
-        _figure, ax = plt.subplots(figsize=(FIGURE_SIZE_ONECOL_IN[0] * 1.5, FIGURE_SIZE_ONECOL_IN[1] * 1.3))
+    _figure, ax = plt.subplots(figsize=(FIGURE_SIZE_ONECOL_IN[0] * 1.5, FIGURE_SIZE_ONECOL_IN[1] * 1.3))
     keys = list(table.index)
     positions = list(range(len(keys)))
-    _stack(ax, table, positions)
-    _gold_rule(ax, keys)
+    bottom = pd.Series(0.0, index=table.index)
+    for category in CATEGORIES:
+        share = PERCENT * table[category].fillna(0.0)
+        ax.bar(positions, share, width=BAR_WIDTH, bottom=bottom, color=CATEGORY_COLORS[category],
+               label=CATEGORY_NAMES[category], **BAR_EDGE)
+        bottom = bottom + share
+    if GOLD in keys:
+        # The reference bar sits behind a rule: it is not a system.
+        ax.axvline(keys.index(GOLD) - 0.5, **GOLD_RULE_STYLE)
     style_share_axis(ax)
     ax.set_xticks(positions)
     ax.set_xticklabels([names.get(key, key) for key in keys], rotation=TICK_ROTATION, ha="right")

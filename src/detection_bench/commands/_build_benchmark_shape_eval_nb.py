@@ -1,27 +1,19 @@
 """Build the replacement shape notebook: validity of the rewriters' surrogates, PII-RADAR's profile, value pools."""
 
-import json
 from pathlib import Path
 
+from src.detection_bench.commands._notebook import MAGIC, notebook, numbered, write
+
 TARGET = Path(__file__).resolve().parents[3] / "notebooks/benchmark_shape_eval.ipynb"
-MAGIC = """%cd ..
-%load_ext autoreload
-%autoreload 2
-"""
 CELLS = [
     ("code", MAGIC),
-    (
-        "markdown",
-        """# Replacement shape evaluation
+    ("markdown", """# Replacement shape evaluation
 The rewriters' replacements of the **verifiable** PII kinds only: `structural_checks.VERIFIABLE_KINDS` (e-mail, phone, card number, date of birth, SSN, national ID, tax ID, IPv4, IPv6), the kinds a structural rule can check; names, places, passports and account numbers have none and are out (`KINDS` in the next cell). Rewriters of `FANCY_NAMES`, raw outputs (no copy-threshold gate), pooled over the seven benchmarks. Three questions: is what stands in a replaced span a valid value of its kind; does PII-RADAR write the values of the profile it was conditioned on; how concentrated is each rewriter's pool of values.
 
 `KIND_SCOPE` is the masking notebook's (`notebooks/benchmark_eval.ipynb`) and means the same thing here, so both read one population: `claimed` (default) keeps, per system, the kinds inside the project's `PII_KINDS` taxonomy that the system itself promises (`kind_scope.claimed_scope`) -- OpenPipe claims no IP address, so its IP spans leave every table and figure below rather than counting against it; `pii` keeps the taxonomy for every system alike; `all` keeps every replaced span. The verifiable kinds all lie inside the taxonomy, so `pii` differs from `all` only in the conditioning section. The scope is applied to the span rows (`kind_scope.restrict_spans`) and to the eval caches the value pools are read from (`kind_scope.restrict_results_to_claimed`), which is the same filter the masking tables apply. Exports carry the notebook's own suffix: none under `claimed`, `_pii_types` and `_all_types` under the other two. *Ground Truth* is a benchmark rather than a system and keeps the shared scope under every setting.
 
-The span rows come from one eval-identical pass per scrubbed file (`src/detection_bench/benchmarks/replaced_spans.py`: every replaced span with its document's language, region and locale and, for PII-RADAR, its profile), cached as parquet in `data/detection_bench/eval/benchmarks/replaced_spans/`. A missing table is built here, so execute on the cluster: `NOTEBOOK=notebooks/benchmark_shape_eval.ipynb sbatch bash_scripts/detection_bench/run_benchmark_eval_nb.sbatch` (or build the tables first with `sbatch bash_scripts/detection_bench/extract_replaced_spans.sbatch`).""",
-    ),
-    (
-        "code",
-        """from pathlib import Path
+The span rows come from one eval-identical pass per scrubbed file (`src/detection_bench/benchmarks/replaced_spans.py`: every replaced span with its document's language, region and locale and, for PII-RADAR, its profile), cached as parquet in `data/detection_bench/eval/benchmarks/replaced_spans/`. A missing table is built here, so execute on the cluster: `NOTEBOOK=notebooks/benchmark_shape_eval.ipynb sbatch bash_scripts/detection_bench/run_benchmark_eval_nb.sbatch` (or build the tables first with `sbatch bash_scripts/detection_bench/extract_replaced_spans.sbatch`)."""),
+    ("code", """from pathlib import Path
 import os
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -68,11 +60,8 @@ print('Kinds:', ', '.join(KINDS))
 print(f'Category scope: {KIND_SCOPE}' + (' (claimed kinds below)' if PER_SCRUBBER else
       ' (project PII taxonomy)' if SCOPE_KINDS is not None else ' (every gold label)'))
 display(pd.DataFrame([dict(scrubber=s, verifiable_kinds=', '.join(k for k in KINDS if SCOPES[s] == 'ALL' or k in SCOPES[s]),
-                           kinds=SCOPES[s]) for s in SCRUBBERS]))""",
-    ),
-    (
-        "markdown",
-        """## What stands in the replaced spans
+                           kinds=SCOPES[s]) for s in SCRUBBERS]))"""),
+    ("markdown", """## What stands in the replaced spans
 Every gold span of a verifiable kind a rewriter replaced (a placeholder or a regenerated value stands there; kept, deleted and ambiguous spans are not replacements) falls in one of three categories, in precedence order: **Placeholder** (`shapes.PLACEHOLDER_RE`: `anonymized_email_001`, `[Name]`, `@example.com`); **Invalid** (a shape problem: the kind's shape regex rejects the surrogate, or the kind's structural rule does); otherwise **Valid**. The rules (`src/detection_bench/benchmarks/structural_checks.py`, which holds the full inventory) ask how a value is **written**, never whether it could have been **issued**: no checksum (no Luhn, no national check digits), no numbering plan, no card network prefix, no SSA range. A surrogate outside an allocated block is a good surrogate, and the benchmarks' own synthetic values fail those tests as often as any rewriter does -- ground-truth phone validity rose from 0.73 to 0.98 when the numbering plan came out.
 
 - e-mail: a dot-atom address whose host ends in a suffix of the Public Suffix List; `[at]` / `(dot)` spellings count;
@@ -83,11 +72,8 @@ Every gold span of a verifiable kind a rewriter replaced (a placeholder or a reg
 - national and tax ID: an identifier of plausible length with enough digits;
 - IPv4 / IPv6: an address of either version in either slot, private and other special-purpose blocks included (only the form is checked, not whether it routes): pii-masking-300k labels every IP address IPv4, its IPv6 addresses included, and an address of the other version is still an IP address.
 
-*Ground Truth* is the benchmarks' own values under the same rules. The pooled columns mix the kinds in each system's proportions, so read them with the per-kind panels. Tables, LaTeX (`tab:replacement-outcomes`, `tab:replacement-validity`) and figures in `outputs/detection_bench/surrogate_outcomes/`; the table after the figures names the rules the other surrogates break, top three per cell, and the last one splits each system's valid share of the SSN and IP slots into a value of the slot's kind (`valid`) and the alternative the slot takes (`as_national_id`: a non-US identity's national ID; `as_other_version`: an address of the other IP version).""",
-    ),
-    (
-        "code",
-        """replaced = replaced_spans.load_many(rewriter_paths, workers=WORKERS)
+*Ground Truth* is the benchmarks' own values under the same rules. The pooled columns mix the kinds in each system's proportions, so read them with the per-kind panels. Tables, LaTeX (`tab:replacement-outcomes`, `tab:replacement-validity`) and figures in `outputs/detection_bench/surrogate_outcomes/`; the table after the figures names the rules the other surrogates break, top three per cell, and the last one splits each system's valid share of the SSN and IP slots into a value of the slot's kind (`valid`) and the alternative the slot takes (`as_national_id`: a non-US identity's national ID; `as_other_version`: an address of the other IP version)."""),
+    ("code", """replaced = replaced_spans.load_many(rewriter_paths, workers=WORKERS)
 gold = replaced_spans.load_gold(EVAL_BENCHMARK_NAMES)
 spans = kind_scope.restrict_spans(replaced.spans, SCOPE_KINDS, per_scrubber=PER_SCRUBBER)
 print(f'Replaced spans: {len(replaced.spans):,} loaded, {len(spans):,} inside the {KIND_SCOPE} scope')
@@ -98,11 +84,8 @@ outcomes = surrogate_outcomes.build(spans, gold, kinds=KINDS, order=SCRUBBERS, n
 print('\\n'.join(str(path) for path in surrogate_outcomes.write(
     outcomes, OUTPUTS_DIR / 'surrogate_outcomes', stem=f'replacement_outcomes{OUT_TAG}')))
 display(outcomes.pooled.round(3))
-""",
-    ),
-    (
-        "code",
-        """RADAR = ("pii_radar",)
+"""),
+    ("code", """RADAR = ("pii_radar",)
 display(outcomes.by_kind[list(RADAR)].round(3))
 for figure in (outcomes.bars, outcomes.legend, *outcomes.kind_bars.values()):
     display(figure)
@@ -110,24 +93,15 @@ for figure in (outcomes.bars, outcomes.legend, *outcomes.kind_bars.values()):
         figure
     )  # shown once: the inline backend would draw every still-open figure again
 display(outcomes.reasons.round(3))
-display(outcomes.accepted.round(3))""",
-    ),
-    (
-        "markdown",
-        """## Does PII-RADAR write its profile's values
+display(outcomes.accepted.round(3))"""),
+    ("markdown", """## Does PII-RADAR write its profile's values
 PII-RADAR samples a target profile per document and rewrites the replaced gold spans from it. Each surrogate is compared with that profile's value for the span's kind (derived forms included: a full name from the given and last name, a username from the e-mail's local part): as written, then normalized (a date is read in the document's language or without one), then as a near copy (normalized Levenshtein distance at most 0.3 on a value of at least four characters, never for dates); a surrogate that matches none of these is swept against the profile's other fields. The bars have four classes: **Profile value, as written**, **Profile value, reformatted** (normalized matches and near copies), **Another profile field**, and **Not from the profile**. Only replaced spans count (kept, deleted and ambiguous spans are out), of the kinds the profile has a field for inside the notebook's kind scope.
 
 **Addresses are left out** (`radar_conditioning.EXCLUDED_KINDS`): the benchmarks cut an address span differently -- the house number and the street (Nemotron-PII, SPY), the whole postal address inside a phrase (Privasis-Zero, REDACT), a unit designator such as `Townhouse 612` (pii-masking-300k) -- and PII-RADAR rewrites an address piece by piece, so a whole-span comparison reads its partial copies as not from the profile. Street, city and postcode are read where a benchmark labels them.
 
-The first figure is per kind, the second per benchmark. The tables, the span-level matches, the LaTeX floats (`tab:radar-conditioning`, `tab:radar-conditioning-benchmark`, `tab:radar-conditioning-benchmark-kind`) and the figures are written to `outputs/detection_bench/radar_conditioning/`; rules in `src/detection_bench/benchmarks/radar_conditioning.py`.""",
-    ),
-    (
-        "code",
-        """replaced_spans.SCRUBBER""",
-    ),
-    (
-        "code",
-        """# Each rewriter's check is kept for the provenance cell below.
+The first figure is per kind, the second per benchmark. The tables, the span-level matches, the LaTeX floats (`tab:radar-conditioning`, `tab:radar-conditioning-benchmark`, `tab:radar-conditioning-benchmark-kind`) and the figures are written to `outputs/detection_bench/radar_conditioning/`; rules in `src/detection_bench/benchmarks/radar_conditioning.py`."""),
+    ("code", """replaced_spans.SCRUBBER"""),
+    ("code", """# Each rewriter's check is kept for the provenance cell below.
 conditionings = {}
 for scrubber in [s for s in SCRUBBERS if s in set(replaced.profiles[replaced_spans.SCRUBBER])]:
     print(scrubber)
@@ -143,11 +117,8 @@ for scrubber in [s for s in SCRUBBERS if s in set(replaced.profiles[replaced_spa
     radar_conditioning.write(conditioning, OUTPUTS_DIR / 'radar_conditioning',
                              stem=f'radar_conditioning_{scrubber}{OUT_TAG}')
     display(conditioning.figure, conditioning.benchmark_figure)
-    plt.close('all')""",
-    ),
-    (
-        "markdown",
-        """### Where the values not from the profile come from
+    plt.close('all')"""),
+    ("markdown", """### Where the values not from the profile come from
 Every span the figures above draw red (**Not from the profile**) is taken apart by `src/detection_bench/benchmarks/radar_provenance.py`, in two readings.
 
 **What the surrogate is made of.** Its letters and digits (case and Latin diacritics folded) are tiled by the longest pieces of three characters or more it shares with the profile's value for the kind, with the profile's other fields (the ISO region included) and with the original gold value. The tiling decides one class:
@@ -171,11 +142,8 @@ The tables after that are:
 - two checks that the values come from neither another document's profile nor another gold value of the same document. Dates, names and cities match some other profile by chance, from pools that large;
 - examples.
 
-**Sex and gender are left out** (`radar_provenance.EXCLUDED_KINDS`): a value of a few letters shares most of its characters with any other spelling of either sex, so translations and abbreviations of the original (`Femenino`, `Fem`) would read as kept or garbled values. The classes are heuristic, a reading aid rather than a metric. The ledgers and source labels are read once per scrubbed file and cached in `data/detection_bench/eval/benchmarks/replaced_spans/provenance/`; tables and figures go to `outputs/detection_bench/radar_conditioning/radar_provenance_*`.""",
-    ),
-    (
-        "code",
-        """from src.detection_bench.benchmarks import radar_provenance
+**Sex and gender are left out** (`radar_provenance.EXCLUDED_KINDS`): a value of a few letters shares most of its characters with any other spelling of either sex, so translations and abbreviations of the original (`Femenino`, `Fem`) would read as kept or garbled values. The classes are heuristic, a reading aid rather than a metric. The ledgers and source labels are read once per scrubbed file and cached in `data/detection_bench/eval/benchmarks/replaced_spans/provenance/`; tables and figures go to `outputs/detection_bench/radar_conditioning/radar_provenance_*`."""),
+    ("code", """from src.detection_bench.benchmarks import radar_provenance
 for scrubber, conditioning in conditionings.items():
     documents = radar_provenance.load_documents(
         [p for p in rewriter_paths if split_scrubbed_stem(p)[1] == scrubber], workers=WORKERS)
@@ -191,16 +159,10 @@ for scrubber, conditioning in conditionings.items():
     display(provenance.distances.round(3))
     display(provenance.cross_checks)
     with pd.option_context('display.max_rows', 500, 'display.max_colwidth', 60):
-        display(provenance.examples)""",
-    ),
-    (
-        "markdown",
-        """## How concentrated each value pool is
-The rank-frequency curve of the surrogates of the verifiable kinds, pooled over the seven benchmarks and read from the span-eval caches: per (system, kind) every value the rewriter put in the kind's replaced spans is ranked by the spans it stands in, and rank *k* is drawn on log-log axes against its share of the cell's replaced spans (first figure) and against the running share of the first *k* values (second figure); the last two figures pool every kind's values into one panel. A pool drawn from a large population is close to a straight Zipf line; a pool of a few stock values has a high flat head and falls off a cliff once its values are exhausted. *Ground Truth* is the benchmarks' own values ranked the same way. Only the first 100 ranks are drawn, and a cell needs 50 replaced spans before its curve appears. The cell first checks the replaced-span tables above against these caches (the same pass, so no cell may disagree) and stops on a stale cache -- a system scored before it was registered as a rewriter has no surrogates there and would silently drop out of the curves. Frames and figures in `outputs/detection_bench/value_ranks_verifiable/`, rules in `src/detection_bench/benchmarks/value_ranks.py`.""",
-    ),
-    (
-        "code",
-        """from src.detection_bench.benchmarks import value_ranks, variety
+        display(provenance.examples)"""),
+    ("markdown", """## How concentrated each value pool is
+The rank-frequency curve of the surrogates of the verifiable kinds, pooled over the seven benchmarks and read from the span-eval caches: per (system, kind) every value the rewriter put in the kind's replaced spans is ranked by the spans it stands in, and rank *k* is drawn on log-log axes against its share of the cell's replaced spans (first figure) and against the running share of the first *k* values (second figure); the last two figures pool every kind's values into one panel. A pool drawn from a large population is close to a straight Zipf line; a pool of a few stock values has a high flat head and falls off a cliff once its values are exhausted. *Ground Truth* is the benchmarks' own values ranked the same way. Only the first 100 ranks are drawn, and a cell needs 50 replaced spans before its curve appears. The cell first checks the replaced-span tables above against these caches (the same pass, so no cell may disagree) and stops on a stale cache -- a system scored before it was registered as a rewriter has no surrogates there and would silently drop out of the curves. Frames and figures in `outputs/detection_bench/value_ranks_verifiable/`, rules in `src/detection_bench/benchmarks/value_ranks.py`."""),
+    ("code", """from src.detection_bench.benchmarks import value_ranks, variety
 span_results = bench.evaluate_or_load_many(rewriter_paths, workers=WORKERS)
 span_results = (kind_scope.restrict_results_to_claimed(span_results, SCOPE_KINDS) if PER_SCRUBBER
                 else kind_scope.restrict_results(span_results, SCOPE_KINDS))
@@ -218,16 +180,10 @@ print('\\n'.join(str(path) for path in value_ranks.write(ranks, OUTPUTS_DIR / 'v
 display(ranks.cells.round(4))
 for figure in (ranks.density, ranks.cumulative, ranks.pooled, ranks.pooled_cumulative):
     display(figure)
-    plt.close(figure)""",
-    ),
-    (
-        "markdown",
-        """### Top values per rewriter and kind
-The five most frequent surrogates of every (system, kind) cell and of the pooled cell (`all`), read off the rank frame above: each entry is the value and its share (%) of the cell's replaced spans, the value set in `\\texttt` and made LaTeX-safe by `latex.literal` (whitespace folded, cut at 40 characters, non-Latin runs in a `CJK` environment). Cells under 50 replaced spans are left out, as in the curves. One `booktabs` float, kinds as a multirow index, rows in rank order (the rank itself is not printed), written to `outputs/detection_bench/value_ranks_verifiable/value_ranks_top5.tex` (and the long frame to the `.csv` beside it).""",
-    ),
-    (
-        "code",
-        """from dataclasses import replace
+    plt.close(figure)"""),
+    ("markdown", """### Top values per rewriter and kind
+The five most frequent surrogates of every (system, kind) cell and of the pooled cell (`all`), read off the rank frame above: each entry is the value and its share (%) of the cell's replaced spans, the value set in `\\texttt` and made LaTeX-safe by `latex.literal` (whitespace folded, cut at 40 characters, non-Latin runs in a `CJK` environment). Cells under 50 replaced spans are left out, as in the curves. One `booktabs` float, kinds as a multirow index, rows in rank order (the rank itself is not printed), written to `outputs/detection_bench/value_ranks_verifiable/value_ranks_top5.tex` (and the long frame to the `.csv` beside it)."""),
+    ("code", """from dataclasses import replace
 
 from src.detection_bench.common.latex import CJK_PACKAGE, PAPER_STYLE, latex_table, literal
 
@@ -282,38 +238,17 @@ tex = f'% \\\\usepackage{{{CJK_PACKAGE}}}\\n{tex}'
 path = OUTPUTS_DIR / 'value_ranks_verifiable' / f'value_ranks_top{TOP_VALUES}{OUT_TAG}.tex'
 path.write_text(tex + '\\n')
 print(path)
-print(tex)""",
-    ),
+print(tex)"""),
 ]
 
 
 def build():
     """The shape notebook, cell ids `shape-00` ... in order, no outputs."""
-    cells = []
-    for i, (kind, source) in enumerate(CELLS):
-        cell = {
-            "cell_type": kind,
-            "id": f"shape-{i:02d}",
-            "metadata": {},
-            "source": source.splitlines(keepends=True),
-        }
-        if kind == "code":
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    metadata = {
-        "kernelspec": {
-            "display_name": "Python 3",
-            "language": "python",
-            "name": "python3",
-        },
-        "language_info": {"name": "python"},
-    }
-    return {"cells": cells, "metadata": metadata, "nbformat": 4, "nbformat_minor": 5}
+    return notebook(numbered("shape", CELLS))
 
 
 def main():
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(json.dumps(build(), indent=1, ensure_ascii=False) + "\n")
+    write(build(), TARGET)
     print(f"wrote {TARGET}")
 
 

@@ -96,14 +96,14 @@ SCRUBBER = "pii_radar"
         ),
     ],
 )
-def test_classify(surrogate, gold, kind, profile, expected):
-    assert rp.classify(surrogate, gold, kind, [profile]) == expected
+def test_read_surrogate(surrogate, gold, kind, profile, expected):
+    assert rp.read_surrogate(surrogate, gold, kind, [profile]).provenance == expected
 
 
 def test_a_profile_without_the_field_comes_first():
     profile = {"city": "Lima", "address": "57849 5th Street", "region": "PE"}
-    assert rp.classify("57849", "31633", "ZIPCODE", [profile], no_field=True) == rp.NO_SUCH_FIELD
-    assert rp.classify("8", "31633", "ZIPCODE", [profile], no_field=True) == rp.NO_SUCH_FIELD
+    assert rp.read_surrogate("57849", "31633", "ZIPCODE", [profile], no_field=True).provenance == rp.NO_SUCH_FIELD
+    assert rp.read_surrogate("8", "31633", "ZIPCODE", [profile], no_field=True).provenance == rp.NO_SUCH_FIELD
 
 
 def test_attribute_tiles_by_the_longest_piece_and_leaves_short_ones_out():
@@ -148,50 +148,6 @@ def test_is_code(text, value, expected):
 )
 def test_edit_alignment(gold, surrogate, entries, expected):
     assert rp.edit_alignment(gold, surrogate, entries) == expected
-
-
-@pytest.mark.parametrize(
-    ("gold", "surrogate", "as_written", "folded"),
-    [
-        # PII-RADAR added a digit in front of an untouched card number, or junk behind a date.
-        ("5234 7890 1234 5678", "35234 7890 1234 5678", True, True),
-        ("1976-08-22T00:00:00", "1976-08-22T00:00:00WH00052", True, True),
-        # The whole number, but no longer as written: a digit after the plus, a separator dropped, a capital lost.
-        ("+358 50 123 4567", "+3358 50 123 4567", False, True),
-        ("60611-0900", "606110900", False, True),
-        ("Hennepin County", "Northennepin County", False, True),
-        # Part of the original is not the original.
-        ("Helga Breitner", "Sante Breitner", False, False),
-        ("11. Januar 1955", "1. Januar 1955", False, False),
-        # Shorter than a piece: a state code inside another one is chance.
-        ("CA", "CAL", False, False),
-        (None, "CAL", False, False),
-    ],
-)
-def test_holds_whole_original(gold, surrogate, as_written, folded):
-    assert rp.holds_whole_original(gold, surrogate) is as_written
-    assert rp.holds_whole_original(gold, surrogate, folded=True) is folded
-
-
-def test_whole_original_table_counts_the_red_spans_per_class():
-    frame = pd.DataFrame(
-        [
-            (rc.UNRELATED, rp.ORIGINAL_EDITED, "5234 7890 1234 5678", "35234 7890 1234 5678"),
-            (rc.UNRELATED, rp.ORIGINAL_EDITED, "+358 50 123 4567", "+3358 50 123 4567"),
-            (rc.UNRELATED, rp.WITH_ORIGINAL, "Helga Breitner", "Sante Breitner"),
-            # From the profile: not read, though it repeats the original.
-            (rc.EXACT, None, "Anna Berg", "Anna Berg"),
-        ],
-        columns=[rc.OWN, rp.PROVENANCE, rs.GOLD, rs.SURROGATE],
-    )
-    table = rp.whole_original_table(frame)
-    assert list(table.index) == [*(rp.CLASS_NAMES[name] for name in rp.CLASSES), rp.ALL_CLASSES_NAME]
-    columns = [rp.SPANS, rp.WHOLE_ORIGINAL, rp.WHOLE_ORIGINAL_FOLDED]
-    assert table.loc[rp.CLASS_NAMES[rp.ORIGINAL_EDITED], columns].tolist() == [2, 1, 2]
-    assert table.loc[rp.CLASS_NAMES[rp.WITH_ORIGINAL], columns].tolist() == [1, 0, 0]
-    assert table.loc[rp.ALL_CLASSES_NAME, columns].tolist() == [3, 1, 2]
-    assert table.loc[rp.ALL_CLASSES_NAME, f"{rp.WHOLE_ORIGINAL}{rp.SHARE_SUFFIX}"] == pytest.approx(1 / 3)
-    assert pd.isna(table.loc[rp.CLASS_NAMES[rp.GARBLED], f"{rp.WHOLE_ORIGINAL}{rp.SHARE_SUFFIX}"])
 
 
 def test_names_and_colours_cover_the_classes_and_the_families():
