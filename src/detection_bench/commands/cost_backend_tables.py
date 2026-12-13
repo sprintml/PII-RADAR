@@ -28,10 +28,9 @@ load_project_env()
 
 import typer
 
-from src.detection_bench.common.paths import BENCHMARKS_DIR, OUTPUTS_DIR
-from src.detection_bench.scrub_cost.engines import extrapolate_seconds_per_document
+from src.detection_bench.common.paths import OUTPUTS_DIR
+from src.detection_bench.scrub_cost.engines import corpus_documents, extrapolate_seconds_per_document
 from src.detection_bench.scrub_cost.pooling import (
-    BENCHMARKS,
     CPU_DEVICE,
     DEFAULT_RUNS,
     MASKER_TRACK,
@@ -48,15 +47,14 @@ from src.detection_bench.scrub_cost.pooling import (
     benchmark_characters,
     collapse,
     complaints_for,
-    measure_input,
     mix_matched_seconds_per_document,
     pool_by_benchmark,
+    pooled_tags,
 )
 
 app = typer.Typer(add_completion=False)
 
 DEFAULT_OUT_DIR = OUTPUTS_DIR
-BENCHMARK_INPUT = str(BENCHMARKS_DIR / "{benchmark}" / "documents.jsonl")
 
 # Every system with a usable measurement, ours last. This is wider than `plot_utils.FANCY_NAMES`: the allowlist
 # trims the paper's tables to the systems it discusses, while a cost table is about what was run, so the
@@ -201,12 +199,9 @@ def main(
 ) -> None:
     """Pool the benchmark runs per (system, backend) and write both variants of the cost table."""
     chars_by_benchmark, documents, characters = benchmark_characters()
-    docs_by_benchmark = {
-        b: measure_input(Path(BENCHMARK_INPUT.format(benchmark=b)))[0] for b in BENCHMARKS
-    }
+    docs_by_benchmark = corpus_documents()
     rows = [row for row in ROWS if not published or row.tag in PUBLISHED]
-    # A row that borrows another's measurement needs that row's runs pooled even when it is not itself reported.
-    tags = {row.tag for row in rows} | {row.shares_timing_with for row in rows if row.shares_timing_with}
+    tags = pooled_tags(rows)
     by_benchmark = pool_by_benchmark(runs, chars_by_benchmark, tags=tags)
     pooled = collapse(by_benchmark)
     # The Anonymizers never ran a full transformers pass; their rate is carried from the sampling jobs.

@@ -21,7 +21,7 @@ deliberately not an axis: it is re-applied offline at no scrub cost, and its abl
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -147,9 +147,7 @@ def colors(order: Sequence[str], *, reference: str = REFERENCE_TAG) -> dict[str,
     }
 
 
-def quality(
-    frame: pd.DataFrame, *, mode: str = "strict", excluded: Collection[str] = EXCLUDED_BENCHMARKS
-) -> pd.DataFrame:
+def quality(frame: pd.DataFrame, *, mode: str = "strict") -> pd.DataFrame:
     """Micro precision, recall and F1 per scrubber, pooled over the complete-gold benchmarks of the masking frame.
 
     `frame` is the `replacement.full_population` frame behind the masking tables. Its `POOLED_COUNTS` are summed per
@@ -159,7 +157,7 @@ def quality(
     """
     if not frame["scoring_policy"].eq(mask_coverage.POLICY).all():
         raise ValueError("the cost frontier reads mask coverage frames only")
-    kept = frame[~frame["benchmark"].isin(frozenset(excluded))]
+    kept = frame[~frame["benchmark"].isin(EXCLUDED_BENCHMARKS)]
     if kept.duplicated(["benchmark", SCRUBBER]).any():
         raise ValueError("duplicate (benchmark, scrubber) rows in the masking frame")
     benchmarks = set(kept["benchmark"])
@@ -191,11 +189,7 @@ def frontier_points(scored: pd.DataFrame, names: Mapping[str, str] = DISPLAY_NAM
     `quality` frame), with a complaint rather than silently.
     """
     chars_by_benchmark, _documents, _characters = benchmark_characters()
-    # A row that borrows another tag's measurement needs that tag's runs pooled too.
-    tags = frozenset(row.tag for row in ROWS) | frozenset(
-        row.shares_timing_with for row in ROWS if row.shares_timing_with
-    )
-    pooled_by_tag = pool_runs(DEFAULT_RUNS, chars_by_benchmark, tags=tags)
+    pooled_by_tag = pool_runs(DEFAULT_RUNS, chars_by_benchmark)
     scored = scored.set_index(SCRUBBER)
     records, dropped, unscored = [], [], []
     for row in ROWS:
@@ -413,7 +407,7 @@ def build(*, scored: pd.DataFrame, names: Mapping[str, str] = DISPLAY_NAMES) -> 
     )
 
 
-def write(frontier: CostFrontier, out_dir: Path, *, stem: str = "cost_frontier") -> list[Path]:
+def write(frontier: CostFrontier, out_dir: Path) -> list[Path]:
     """The points (with each metric's dominance) and every figure as PDF and PNG; the paths written."""
     out_dir.mkdir(parents=True, exist_ok=True)
     table = frontier.points.copy()
@@ -421,11 +415,11 @@ def write(frontier: CostFrontier, out_dir: Path, *, stem: str = "cost_frontier")
         table[f"{FRONTIER}_{key}"] = marked[FRONTIER]
         table[f"{DOMINATED_BY}_{key}"] = marked[DOMINATED_BY]
         table[f"{PRIOR_FRONTIER}_{key}"] = marked[PRIOR_FRONTIER]
-    paths = [out_dir / f"{stem}_points.csv"]
+    paths = [out_dir / "cost_frontier_points.csv"]
     table.to_csv(paths[0], index=False)
     for key, figure in frontier.figures.items():
         for fmt in ("pdf", "png"):
-            path = out_dir / f"{stem}_{key}.{fmt}"
+            path = out_dir / f"cost_frontier_{key}.{fmt}"
             figure.savefig(path, bbox_inches="tight", dpi=PNG_DPI)
             paths.append(path)
     return paths

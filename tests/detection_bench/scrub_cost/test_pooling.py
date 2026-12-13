@@ -132,10 +132,7 @@ def test_a_sampled_tree_never_reaches_a_published_rate(tmp_path):
         ('data/detection_bench/scrubbed/_cost_timing_transformers/nemotron_test/documents.piiranha.jsonl', 900.0, 100, '2', '0'),
     ]
     runs = write_runs(tmp_path, rows)
-    assert c.pool_runs(runs, CHARS, tags={'piiranha'})['piiranha'].seconds_per_document == 0.1
-    sampled = c.pool_runs(runs, CHARS, tags={'piiranha'}, protocols=c.SAMPLE_PROTOCOLS)['piiranha']
-    assert sampled.seconds_per_document == 9.0
-    assert sampled.protocol == c.SAMPLED
+    assert c.pool_runs(runs, CHARS)['piiranha'].seconds_per_document == 0.1
 
 
 def test_the_matched_trees_are_one_protocol_across_both_engines(tmp_path):

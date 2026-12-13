@@ -20,7 +20,7 @@ import csv
 import json
 import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -120,12 +120,19 @@ ROWS: tuple[Row, ...] = (
     Row("radar_final_packed", rf"{OURS} (packed)", ""),
 )
 ROW_BY_TAG: Mapping[str, Row] = MappingProxyType({row.tag: row for row in ROWS})
-# The tags a report covers, so a scrubbed output that nothing reports -- an e-mail-obfuscation variant, a story
-# corpus, a tag still being trained -- cannot widen a published rate. A row that borrows another tag's
-# measurement needs that tag's runs pooled even when the tag is not itself reported.
-REPORTED_TAGS: Final = frozenset(row.tag for row in ROWS) | frozenset(
-    row.shares_timing_with for row in ROWS if row.shares_timing_with
-)
+
+
+def pooled_tags(rows: Iterable[Row]) -> frozenset[str]:
+    """The tags a report over `rows` pools, so a scrubbed output that nothing reports -- an e-mail-obfuscation
+    variant, a story corpus, a tag still being trained -- cannot widen a published rate. A row that borrows another
+    tag's measurement needs that tag's runs pooled even when the tag is not itself reported."""
+    rows = tuple(rows)
+    return frozenset(row.tag for row in rows) | frozenset(
+        row.shares_timing_with for row in rows if row.shares_timing_with
+    )
+
+
+REPORTED_TAGS: Final = pooled_tags(ROWS)
 
 
 @dataclass
@@ -178,10 +185,10 @@ def measure_input(path: Path) -> tuple[int, int]:
     return count, total
 
 
-def benchmark_characters(benchmarks: Collection[str] = BENCHMARKS) -> tuple[dict[str, float], int, int]:
+def benchmark_characters() -> tuple[dict[str, float], int, int]:
     """Mean characters per document of each benchmark, with the totals a caption quotes."""
     measured = {
-        benchmark: measure_input(Path(BENCHMARK_INPUT.format(benchmark=benchmark))) for benchmark in benchmarks
+        benchmark: measure_input(Path(BENCHMARK_INPUT.format(benchmark=benchmark))) for benchmark in BENCHMARKS
     }
     chars_by_benchmark = {benchmark: total / count for benchmark, (count, total) in measured.items()}
     documents = sum(count for count, _total in measured.values())
@@ -192,22 +199,19 @@ def benchmark_characters(benchmarks: Collection[str] = BENCHMARKS) -> tuple[dict
 def _pool(
     runs: Path,
     chars_by_benchmark: Mapping[str, float],
-    tags: Collection[str] | None,
-    benchmarks: Collection[str],
+    tags: Collection[str],
     protocols: Collection[str],
     *,
     by_backend: bool,
 ) -> dict:
-    """Pool the ledger rows of the wanted tags, benchmarks and protocols per tag, or per `(tag, backend,
+    """Pool the ledger rows of the wanted tags and protocols on the seven benchmarks per tag, or per `(tag, backend,
     benchmark)` when `by_backend`, counting one card per slurm task."""
     # (tag, backend, protocol, benchmark, job, task) -> the (elapsed, documents) of processes that shared one card.
     processes: defaultdict[tuple[str, ...], list[tuple[float, int]]] = defaultdict(list)
     with runs.open(encoding="utf-8") as handle:
         for run in csv.DictReader(handle):
             match = OUTPUT_RE.match(run["output_path"])
-            if match is None or match["benchmark"] not in benchmarks:
-                continue
-            if tags is not None and match["tag"] not in tags:
+            if match is None or match["benchmark"] not in BENCHMARKS or match["tag"] not in tags:
                 continue
             protocol = PROTOCOL_BY_TREE.get(match["tree"] or "")
             if protocol not in protocols or not run["elapsed_s"]:
@@ -241,30 +245,21 @@ def _pool(
     return dict(pooled)
 
 
-def pool_runs(
-    runs: Path,
-    chars_by_benchmark: dict[str, float],
-    *,
-    tags: Collection[str] | None = REPORTED_TAGS,
-    benchmarks: Collection[str] = BENCHMARKS,
-    protocols: Collection[str] = FULL_PROTOCOLS,
-) -> dict[str, Pooled]:
-    """Pool every wanted tag's benchmark runs. `tags` None keeps every tag the output paths name; `protocols` picks
-    the comparable family to report, the full-population ones by default."""
-    return _pool(runs, chars_by_benchmark, tags, benchmarks, protocols, by_backend=False)
+def pool_runs(runs: Path, chars_by_benchmark: dict[str, float]) -> dict[str, Pooled]:
+    """Pool the benchmark runs of every `REPORTED_TAGS` tag, over the full-population protocols."""
+    return _pool(runs, chars_by_benchmark, REPORTED_TAGS, FULL_PROTOCOLS, by_backend=False)
 
 
 def pool_by_benchmark(
     runs: Path,
     chars_by_benchmark: dict[str, float],
     *,
-    tags: Collection[str] | None = REPORTED_TAGS,
-    benchmarks: Collection[str] = BENCHMARKS,
+    tags: Collection[str],
     protocols: Collection[str] = FULL_PROTOCOLS,
 ) -> dict[tuple[str, str, str], Pooled]:
-    """`pool_runs` split by `(tag, backend, benchmark)`, as the engine comparison and a mix-matched rate need; the
-    protocol is chosen per `(tag, backend)`."""
-    return _pool(runs, chars_by_benchmark, tags, benchmarks, protocols, by_backend=True)
+    """The runs of `tags` pooled per `(tag, backend, benchmark)`, as the engine comparison and a mix-matched rate
+    need; `protocols` picks the comparable family, and the protocol is chosen per `(tag, backend)`."""
+    return _pool(runs, chars_by_benchmark, tags, protocols, by_backend=True)
 
 
 def collapse(by_benchmark: Mapping[tuple[str, str, str], Pooled]) -> dict[tuple[str, str], Pooled]:
@@ -300,12 +295,12 @@ def timing_for(row: Row, pooled_by_tag: dict[str, Pooled]) -> Pooled | None:
     return own
 
 
-def complaints_for(pooled: Pooled, *, benchmarks: Collection[str] = BENCHMARKS) -> list[str]:
+def complaints_for(pooled: Pooled) -> list[str]:
     """Why a measurement is not comparable with the others: a shared card, or a missing benchmark."""
     complaints = []
     if pooled.max_concurrency > 1:
         complaints.append(f"{pooled.max_concurrency} processes shared a card")
-    missing = sorted(set(benchmarks) - pooled.benchmarks)
+    missing = sorted(set(BENCHMARKS) - pooled.benchmarks)
     if missing:
         complaints.append(f"missing {', '.join(missing)}")
     return complaints

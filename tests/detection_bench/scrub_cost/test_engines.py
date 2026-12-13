@@ -33,7 +33,7 @@ def sweep(tree, tag, *, seconds, documents, key):
 def test_a_rate_is_weighted_by_the_real_document_counts(tmp_path):
     """A flat sample over corpora of wildly different sizes must not report its own flat mix."""
     runs = write_runs(tmp_path, sweep('', 'piiranha', seconds=100.0, documents=10, key='piiranha:w256'))
-    rate = e.rates_for(runs, CHARS, DOCUMENTS, rows=[c.Row('piiranha', 'Piiranha', '')])[('piiranha', c.TRANSFORMERS)]
+    rate = e.rates_for(runs, CHARS, DOCUMENTS)[('piiranha', c.TRANSFORMERS)]
     assert rate.seconds_per_document == 10.0
 
 
@@ -41,7 +41,7 @@ def test_a_partial_sweep_is_dropped_rather_than_extrapolated(tmp_path):
     """The benchmarks a run missed are exactly the ones a weight cannot stand in for."""
     rows = sweep('', 'piiranha', seconds=100.0, documents=10, key='piiranha:w256')[:-1]
     runs = write_runs(tmp_path, rows)
-    assert e.rates_for(runs, CHARS, DOCUMENTS, rows=[c.Row('piiranha', 'Piiranha', '')]) == {}
+    assert e.rates_for(runs, CHARS, DOCUMENTS) == {}
 
 
 def test_the_speedup_pairs_the_two_engines_of_one_system(tmp_path):
@@ -49,41 +49,39 @@ def test_the_speedup_pairs_the_two_engines_of_one_system(tmp_path):
         *sweep('', 'privasis_cleaner_replace', seconds=1000.0, documents=10, key='privasis:transformers'),
         *sweep('', 'privasis_cleaner_replace', seconds=100.0, documents=10, key='privasis:vllm:replace'),
     ]
-    row = c.Row('privasis_cleaner_replace', 'Privasis Cleaner 0.6B', c.REWRITER_TRACK)
-    rates = e.rates_for(write_runs(tmp_path, rows), CHARS, DOCUMENTS, rows=[row])
-    comparison, = e.compare(rates, protocol=e.FULL, rows=[row])
+    rates = e.rates_for(write_runs(tmp_path, rows), CHARS, DOCUMENTS)
+    comparison, = e.compare(rates, protocol=e.FULL)
+    assert comparison.row.tag == 'privasis_cleaner_replace'
     assert comparison.speedup == 10.0
     assert comparison.cross_protocol is False
 
 
 def test_a_sample_paired_against_a_full_pass_is_flagged(tmp_path):
     """Production vs re-timed both cover the corpus and pair cleanly; a sample against a full pass does not."""
-    row = c.Row('anonymizer_0_6b', 'Anonymizer 0.6B', c.REWRITER_TRACK)
     rows = [
         *sweep('_cost_timing_transformers', 'anonymizer_0_6b', seconds=1000.0, documents=10, key='a:transformers'),
         *sweep('', 'anonymizer_0_6b', seconds=100.0, documents=10, key='a:vllm'),
     ]
     runs = write_runs(tmp_path, rows)
-    full = e.rates_for(runs, CHARS, DOCUMENTS, rows=[row], protocol=e.FULL)
-    sampled = e.rates_for(runs, CHARS, DOCUMENTS, rows=[row], protocol=c.SAMPLED)
-    comparison, = e.compare(sampled, protocol=c.SAMPLED, rows=[row], fallback=full)
+    full = e.rates_for(runs, CHARS, DOCUMENTS, protocol=e.FULL)
+    sampled = e.rates_for(runs, CHARS, DOCUMENTS, protocol=c.SAMPLED)
+    comparison, = e.compare(sampled, protocol=c.SAMPLED, fallback=full)
     assert comparison.speedup == 10.0
     assert comparison.cross_protocol is True
 
 
 def test_a_protocol_that_never_saw_a_row_does_not_reprint_the_fallback(tmp_path):
     """Borrowing BOTH engines would republish the full-population numbers under a sampled heading."""
-    row = c.Row('anonymizer_0_6b', 'Anonymizer 0.6B', c.REWRITER_TRACK)
     runs = write_runs(tmp_path, sweep('', 'anonymizer_0_6b', seconds=100.0, documents=10, key='a:vllm'))
-    full = e.rates_for(runs, CHARS, DOCUMENTS, rows=[row], protocol=e.FULL)
-    assert e.compare({}, protocol=c.MATCHED, rows=[row], fallback=full) == []
+    full = e.rates_for(runs, CHARS, DOCUMENTS, protocol=e.FULL)
+    assert e.compare({}, protocol=c.MATCHED, fallback=full) == []
 
 
 def test_openpipes_two_modes_report_one_generation(tmp_path):
     """Detection and replacement are the same two generations, so the replace row borrows and says so."""
     rows = sweep('', 'openpipe', seconds=100.0, documents=10, key='openpipe:vllm')
     radar = c.Row('openpipe_radar', 'OpenPipe', c.REWRITER_TRACK, shares_timing_with='openpipe')
-    rates = e.rates_for(write_runs(tmp_path, rows), CHARS, DOCUMENTS, rows=[radar])
+    rates = e.rates_for(write_runs(tmp_path, rows), CHARS, DOCUMENTS)
     borrowed = e.rate_for(radar, c.VLLM, rates)
     assert borrowed is not None
     assert borrowed.borrowed_from == 'openpipe'
@@ -92,8 +90,8 @@ def test_openpipes_two_modes_report_one_generation(tmp_path):
 
 def test_drift_reports_the_sample_against_the_corpus(tmp_path):
     """The systems measured both ways are the control on every sample-only row."""
-    full = {('openpipe', c.VLLM): e.Rate(0.10, 172034, 7, c.RETIMED, 1)}
-    sample = {('openpipe', c.VLLM): e.Rate(0.12, 924, 7, c.MATCHED, 1)}
+    full = {('openpipe', c.VLLM): e.Rate(0.10, 172034, c.RETIMED)}
+    sample = {('openpipe', c.VLLM): e.Rate(0.12, 924, c.MATCHED)}
     assert e.drift(full, sample) == pytest.approx({('openpipe', c.VLLM): 1.2})
     assert e.drift(full, {('piiranha', c.TRANSFORMERS): sample[('openpipe', c.VLLM)]}) == {}
 

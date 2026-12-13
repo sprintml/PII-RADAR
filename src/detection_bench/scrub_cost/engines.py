@@ -17,7 +17,7 @@ benchmarks cost 20x more per document).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -39,6 +39,7 @@ from .pooling import (
     measure_input,
     mix_matched_seconds_per_document,
     pool_by_benchmark,
+    pooled_tags,
 )
 
 # The comparison's three protocols, widest population first. `FULL` is a family (a tag's own runs, or a
@@ -76,9 +77,7 @@ class Rate:
 
     seconds_per_document: float
     documents: int
-    benchmarks: int
     protocol: str
-    max_concurrency: int
     borrowed_from: str = ""
 
     @property
@@ -91,9 +90,9 @@ class Rate:
         return self.seconds_per_document * 1e6 / 3600.0
 
 
-def corpus_documents(benchmarks: Collection[str] = BENCHMARKS) -> dict[str, int]:
+def corpus_documents() -> dict[str, int]:
     """How many documents each benchmark actually holds -- the weights a mix-matched rate uses."""
-    return {b: measure_input(Path(BENCHMARK_INPUT.format(benchmark=b)))[0] for b in benchmarks}
+    return {b: measure_input(Path(BENCHMARK_INPUT.format(benchmark=b)))[0] for b in BENCHMARKS}
 
 
 def rates_for(
@@ -101,30 +100,25 @@ def rates_for(
     chars_by_benchmark: dict[str, float],
     documents_by_benchmark: Mapping[str, int],
     *,
-    rows: Collection[Row] = ROWS,
     protocol: str = FULL,
-    benchmarks: Collection[str] = BENCHMARKS,
 ) -> dict[tuple[str, str], Rate]:
-    """Every `(tag, engine)` measured under one protocol, as a mix-matched corpus rate.
+    """Every `(tag, engine)` of `ROWS` measured under one protocol, as a mix-matched corpus rate.
 
     A measurement covering fewer than all seven benchmarks is dropped rather than extrapolated: its missing
     corpora are exactly the ones a mix-matched weight cannot stand in for.
     """
-    tags = {row.tag for row in rows} | {row.shares_timing_with for row in rows if row.shares_timing_with}
     by_benchmark = pool_by_benchmark(
-        runs, chars_by_benchmark, tags=tags, benchmarks=benchmarks, protocols=PROTOCOL_FAMILIES[protocol]
+        runs, chars_by_benchmark, tags=pooled_tags(ROWS), protocols=PROTOCOL_FAMILIES[protocol]
     )
     rates: dict[tuple[str, str], Rate] = {}
     for (tag, engine), entry in collapse(by_benchmark).items():
         per_benchmark = {b: v for (t, e, b), v in by_benchmark.items() if (t, e) == (tag, engine)}
-        if len(per_benchmark) < len(benchmarks):
+        if len(per_benchmark) < len(BENCHMARKS):
             continue
         rates[(tag, engine)] = Rate(
             seconds_per_document=mix_matched_seconds_per_document(per_benchmark, documents_by_benchmark),
             documents=entry.documents,
-            benchmarks=len(per_benchmark),
             protocol=entry.protocol,
-            max_concurrency=entry.max_concurrency,
         )
     return rates
 
@@ -167,17 +161,16 @@ def compare(
     rates: Mapping[tuple[str, str], Rate],
     *,
     protocol: str,
-    rows: Collection[Row] = ROWS,
     fallback: Mapping[tuple[str, str], Rate] | None = None,
 ) -> list[Comparison]:
-    """Pair each row's two engines, keeping rows that have at least one of them.
+    """Pair each of `ROWS`' two engines, keeping rows that have at least one of them.
 
     `fallback` fills an engine this protocol never measured from another protocol's rates -- the Anonymizers
     were sampled on transformers but run at full population on vLLM. Such a pairing is cross-protocol, and
     `Comparison.cross_protocol` flags it from the protocol each `Rate` carries.
     """
     paired = []
-    for row in rows:
+    for row in ROWS:
         engines = {name: rate_for(row, name, rates) for name in (TRANSFORMERS, VLLM)}
         # A row this protocol never touched is not in this block at all: borrowing BOTH engines would just
         # reprint the fallback's numbers under someone else's heading.
