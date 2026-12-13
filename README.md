@@ -165,6 +165,10 @@ system, scoring, the threshold sweep and the cost report.
   [detection benchmark](src/detection_bench/README.md) and
   [paper figures](src/radar/visualization/README.md).
 
+## License
+
+The code is released under the [Apache License 2.0](LICENSE).
+
 ## Citation
 
 ```bibtex
