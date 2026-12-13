@@ -107,17 +107,6 @@ THIRD_PARTY_LABEL_BY_SUFFIX = MappingProxyType(
     }
 )
 
-# Contact-profile field maps over three deliberately separate vocabularies: OpenPII labels, Privasis
-# keys and scrubber PII types.
-CONTACT_FIELD_BY_LABEL = MappingProxyType(
-    {
-        "GIVENNAME": "given_name",
-        "SURNAME": "last_name",
-        "EMAIL": "email",
-        "TELEPHONENUM": "phone_number",
-        "CREDITCARDNUMBER": "credit_card_number",
-    }
-)
 # Privasis profile keys holding the identity fields; the card and the IP have no counterpart.
 PRIVASIS_KEY_BY_LABEL = MappingProxyType(
     {

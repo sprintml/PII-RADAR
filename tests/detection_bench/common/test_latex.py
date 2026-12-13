@@ -8,8 +8,6 @@ import pytest
 
 from src.detection_bench.common.latex import (
     BEST_MAX,
-    BEST_MIN,
-    BY_COLUMN,
     NA_REP,
     PAPER_STYLE,
     TableStyle,
@@ -90,7 +88,7 @@ def test_best_max_per_row_is_bold_with_ties(pivot: pd.DataFrame) -> None:
 
 
 def test_best_min_per_column(pivot: pd.DataFrame) -> None:
-    cells = format_cells(pivot, best=BEST_MIN, along=BY_COLUMN)
+    cells = format_cells(pivot, best="min", along="column")
     assert cells["Presidio"].tolist() == ["0.500", r"\textbf{0.250}", NA_REP]
     assert cells["OpenPipe"].tolist() == ["0.750", "0.250", r"\textbf{0.100}"]
 

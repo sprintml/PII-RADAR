@@ -1,4 +1,4 @@
-"""The public Hugging Face datasets and a streaming, column-pruning parquet reader for the hub cache."""
+"""A streaming, column-pruning parquet reader for datasets in the Hugging Face hub cache."""
 
 from __future__ import annotations
 
@@ -7,22 +7,6 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .env import DEFAULT_HF_HOME
-from .paths import DATA_DIR
-
-OPENPII_REPO_ID = "ai4privacy/pii-masking-openpii-1.5m"
-OPENPII_TRAIN_FILENAME = "train.jsonl"
-PRIVASIS_REPO_ID = "nvidia/Privasis-Zero"
-PRIVASIS_CORPUS_FILENAME = "corpus.parquet"
-GRETEL_FINANCE_REPO_ID = "gretelai/synthetic_pii_finance_multilingual"
-GRETEL_FINANCE_TRAIN_FILENAME = "train-00000-of-00001.parquet"
-PRIVY_REPO_ID = "beki/privy"
-PRIVY_ZIP_FILENAME = "privy-dataset.zip"
-PRIVY_TRAIN_MEMBER = "train-small.json"
-# The Gretel and Privy snapshots live in a cache of their own, apart from the default HF home.
-EXTRA_HF_CACHE = DATA_DIR / "hf_datasets" / "hub"
-# Privy ships one JSON array per split inside a zip; `src.datagen.commands.build_templates prepare-privy` writes it
-# out as JSONL.
-PRIVY_PREPARED_DIR = DATA_DIR / "hf_datasets" / "privy"
 
 ROW_GROUP_BATCH = 2_000
 
@@ -66,28 +50,3 @@ def hf_parquet_rows_for(
 ) -> Iterator[Mapping[str, object]]:
     """Stream one hub dataset's rows, resolving its cached files first."""
     return iter_parquet_rows(hf_dataset_files(repo_id, pattern=pattern, split=split), columns=columns)
-
-
-def openpii_train_path() -> Path:
-    """The cached original OpenPII train split, downloading the repo if needed."""
-    return hf_dataset_files(OPENPII_REPO_ID, pattern=OPENPII_TRAIN_FILENAME)[0]
-
-
-def privasis_corpus_path() -> Path:
-    """The cached Privasis-Zero corpus parquet, downloading the repo if needed."""
-    return hf_dataset_files(PRIVASIS_REPO_ID, pattern=PRIVASIS_CORPUS_FILENAME)[0]
-
-
-def gretel_finance_train_path() -> Path:
-    """The cached train split of Gretel's synthetic multilingual financial documents (all seven languages)."""
-    return hf_dataset_files(GRETEL_FINANCE_REPO_ID, pattern=GRETEL_FINANCE_TRAIN_FILENAME, cache_dir=EXTRA_HF_CACHE)[0]
-
-
-def privy_zip_path() -> Path:
-    """The cached zip holding Privy's JSON splits."""
-    return hf_dataset_files(PRIVY_REPO_ID, pattern=PRIVY_ZIP_FILENAME, cache_dir=EXTRA_HF_CACHE)[0]
-
-
-def privy_train_jsonl_path() -> Path:
-    """Where `prepare-privy` writes the small train split as JSONL, one record per line."""
-    return PRIVY_PREPARED_DIR / f"{Path(PRIVY_TRAIN_MEMBER).stem}.jsonl"

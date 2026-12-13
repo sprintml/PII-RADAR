@@ -19,7 +19,6 @@ EVAL_DIR = DATA_DIR / "eval"
 BENCHMARK_EVAL_DIR = EVAL_DIR / "benchmarks"
 BENCHMARK_POPULATIONS_DIR = EVAL_DIR / "benchmark_populations"
 BENCHMARK_CALIBRATION_DIR = EVAL_DIR / "benchmark_calibration"
-TRAINING_METADATA_DIR = DATA_DIR / "training_metadata"
 # Built story corpora (`<corpus>/documents.jsonl`), read by the `corpora` data-quality adapter.
 CORPORA_DIR = DATA_DIR / "corpora"
 # Data-quality reference data (`pii_quality`): the gazetteer arrays and postal registries under `reference/`.
@@ -34,10 +33,8 @@ OURS_META_BY_GROUP = MappingProxyType(
         "non_english": DATA_DIR / "ours" / "non_en" / "full_meta.json",
     }
 )
-# The two Mockaroo draws of the same generator: the English pool the `mock` stories were built from
-# (nested schema) and the 25k world-wide pool (`src/datagen/commands/build_mockaroo_contact_profiles.py`, flat schema).
+# The English Mockaroo pool the `mock` stories were built from (nested schema).
 MOCKAROO_ENGLISH_PROFILES_PATH = PROFILES_DIR / "mockaroo_english.json"
-MOCKAROO_WORLD_PROFILES_PATH = PROFILES_DIR / "mockaroo_world.jsonl"
 RANDOM_SPLIT_DIR_NAME = "random_split"
 
 
