@@ -111,16 +111,16 @@ Python 3.12, PyTorch 2.13.0 and Transformers 5.15.1 are pinned in `uv.lock`.
 
 ### Scrub documents
 
-The Hub repository holds the inference code, configuration and tokenizer, but not the weights. Train a model
-or obtain a checkpoint, write an export directory with `python -m src.radar.hub.export`, and load it:
+The paper's model is on the Hub with its weights, inference code and tokenizer:
 
 ```python
 from transformers import AutoModel
 
-model = AutoModel.from_pretrained("/path/to/PII-RADAR", trust_remote_code=True).to("cuda").eval()
+model = AutoModel.from_pretrained("SprintML/PII-RADAR", trust_remote_code=True).to("cuda").eval()
 
 docs = ["Contact Ann Lee at ann.lee@example.org or +1 415 555 0134."]
-out = model.regenerate(docs, profiles=["given_name:Mark; last_name:Twain; email:mark.twain@example.com"])
+profile = "given_name:Mark; last_name:Twain; email:mark.twain@example.com"
+out = model.regenerate(docs, profiles=[profile], copy_thr=0.95)  # 0.95 is the paper's threshold
 
 out.texts      # the documents with their PII replaced
 out.edits      # per document: (original span ids, replacement ids) pairs
@@ -128,7 +128,9 @@ out.copy_mask  # True where a source token was copied
 ```
 
 Pass `sample_profiles=True` instead of `profiles=` to draw each profile from the training pool, which needs
-the pool cache on disk. The [model card](src/radar/hub/cards/PII-RADAR.md) documents the full interface.
+the pool cache on disk. The [model card](src/radar/hub/cards/PII-RADAR-pii_radar.md) documents the full
+interface. A model you train yourself loads the same way from the directory `python -m src.radar.hub.export`
+writes.
 
 ### Train and evaluate
 

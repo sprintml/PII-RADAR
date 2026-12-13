@@ -8,9 +8,9 @@
     python -m src.radar.hub.demo --sample-profile --required-field email
     python -m src.radar.hub.demo --revision abl_unconditioned   # reads no profile at all
 
-The weights are not on the Hub, so ``--model`` defaults to the local export
-directory ``outputs/hub/PII-RADAR`` written by ``python -m src.radar.hub.export``;
-pass any other export directory, or a Hub id once one carries weights.
+``--model`` defaults to the local export directory ``outputs/hub/PII-RADAR``
+written by ``python -m src.radar.hub.export``; pass any other export directory,
+or a Hub id (``SprintML/PII-RADAR`` holds revision ``pii_radar`` with its weights).
 ``--revision <name>`` names a build of ``src/radar/hub/releases.py``
 instead and loads the directory that revision exports to, which is how the
 dense release and an alternative are run against the same document.  An export
@@ -30,7 +30,7 @@ from transformers import AutoModel
 
 from src.radar.hub.releases import resolve
 
-# The Hub repo (SprintML/PII-RADAR) carries the code and tokenizers only.
+# The default revision's local export; the Hub repo (SprintML/PII-RADAR) holds revision pii_radar.
 MODEL = "outputs/hub/PII-RADAR"
 DOCUMENT = (
     "Contact Ann Lee at ann.lee@example.org or +1 415 555 0134 before 03/12/1988."

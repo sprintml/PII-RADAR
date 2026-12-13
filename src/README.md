@@ -101,8 +101,10 @@ python -m src.radar.hub.export --device cuda:0                          # main -
 python -m src.radar.hub.export --revision <name> --device cuda:0        # -> outputs/hub/PII-RADAR-<name>
 python -m src.radar.hub.export --radar outputs/radar/<run>/model.pth --output outputs/hub/PII-RADAR-<run>-staging
 
-# Then publish code, config, card and tokenizer (the weights stay local: org storage quota).
-hf upload SprintML/PII-RADAR outputs/hub/PII-RADAR . --exclude 'model.safetensors' --exclude '__pycache__/*'
+# The Hub repository holds revision pii_radar, the build the paper reports, with its weights:
+# export it into a directory of its own and upload that.
+python -m src.radar.hub.export --revision pii_radar --output outputs/hub_release/PII-RADAR --device cpu
+hf upload SprintML/PII-RADAR outputs/hub_release/PII-RADAR . --exclude '__pycache__/*'
 ```
 
 `src/radar/hub/releases.py` is that list: each revision names the training run, the pool cache

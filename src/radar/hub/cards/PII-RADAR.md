@@ -24,15 +24,16 @@ The profile is ordinary context for the decoder: there is no separate encoder, l
 
 ## Weights
 
-This repository holds the modeling code, the configuration and the tokenizer. The weights are **not**
-on the Hub: point `from_pretrained` at a local export directory, which carries the same `config.json`
-and `modeling_radar.py` as this repo plus `model.safetensors`. That directory is produced by
-`src.radar.hub.export` from the text-conditioned PII-RADAR checkpoint.
+This card describes the `main` revision, whose weights are **not** on the Hub: point `from_pretrained`
+at a local export directory, which carries `config.json`, `modeling_radar.py` and `model.safetensors`.
+That directory is produced by `src.radar.hub.export` from the text-conditioned PII-RADAR checkpoint.
+The model published as `SprintML/PII-RADAR` is revision `pii_radar`, which has its own card
+(`PII-RADAR-pii_radar.md`).
 
 ```python
 from transformers import AutoModel
 
-# a local export directory, not the Hub id: this repo carries no weights
+# a local export directory, not the Hub id: the Hub holds another revision
 model = AutoModel.from_pretrained("/path/to/PII-RADAR", trust_remote_code=True).to("cuda").eval()
 
 docs = ["Contact Ann Lee at ann.lee@example.org or +1 415 555 0134."]

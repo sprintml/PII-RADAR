@@ -197,6 +197,8 @@ RELEASES: dict[str, Release] = {
             description="final_radar's recipe on the IP templates rebuilt 2026-09-25: the address stands"
             " unlabeled in front of a random word at least five words clear of other PII, not under"
             " an `IP:` label beside a slot; 93.3k documents, the 5.3k templates with no such word skipped",
+            # The build the paper reports, published with its weights as SprintML/PII-RADAR.
+            card="PII-RADAR-pii_radar.md",
         ),
         Release(
             revision="radar_ckpts",

@@ -30,7 +30,7 @@ see ``STORED_COPY_PROBABILITY_CEILING``), so any other ``copy_thr`` can be re-ap
 without the model (``benchmarks.copy_thresholds``). Only the gate is re-applied that way: the CTC rewrite of a
 span depends on where the gate cut it, so the decoded text and the ledger stay at the run's threshold.
 
-The weights are not on the Hub: ``model_dir`` must be a local export written by ``src.radar.hub.export``, which
+``model_dir`` must be a local export written by ``src.radar.hub.export``, which
 writes revision ``<name>`` of ``src.radar.hub.releases`` to ``outputs/hub/PII-RADAR-<name>`` (the default revision
 to ``outputs/hub/PII-RADAR``) under this repository's root. ``RADAR_MODEL_DIR`` overrides the per-mode default; a
 bare registered revision name resolves to the directory that revision exports to, and a relative path that is not
