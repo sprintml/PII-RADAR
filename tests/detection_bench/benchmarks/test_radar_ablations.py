@@ -1,5 +1,5 @@
-"""The ablation views of the masking-coverage sweep and of the shape notebook: families, parameters, labels, loss
-weights, tables, the per-parameter bar figures, and the borrowed profiles of the run without one."""
+"""The ablation views of the masking-coverage sweep: families, parameters, labels, loss weights, tables and the
+per-parameter bar figures."""
 
 import matplotlib
 
@@ -11,10 +11,7 @@ import pytest
 from matplotlib.colors import to_hex
 from matplotlib.patches import Rectangle
 
-from src.detection_bench.benchmarks import radar_conditioning
-from src.detection_bench.benchmarks import replaced_spans as rs
 from src.detection_bench.benchmarks.mask_coverage_sweep import POOLED_BENCHMARK
-from src.detection_bench.benchmarks.radar import REGENERATED
 from src.detection_bench.benchmarks.radar_ablations import (
     ABLATIONS,
     ARCHITECTURE,
@@ -23,13 +20,11 @@ from src.detection_bench.benchmarks.radar_ablations import (
     BASELINE,
     COPY_EQUALS_EDIT_SERIES,
     COPY_FIXED_SERIES,
-    DELTA_COLUMN,
     EDIT_WEIGHT,
     EQUAL_WEIGHTS,
     FRAMES,
     LOSS_WEIGHTS,
     OBJECTIVE,
-    OUTSIDE_BAND_COLUMN,
     PARAMETER_DESCRIPTIONS,
     PARAMETER_SLUGS,
     PARAMETERS,
@@ -41,31 +36,22 @@ from src.detection_bench.benchmarks.radar_ablations import (
     REFERENCE_STYLES,
     REFERENCE_SYSTEMS,
     SETTING_COLORS,
-    SHAPE_REFERENCES,
-    VALUE_COLUMN,
     ablation,
     benchmark_table,
-    borrowed_profiles,
-    delta_table,
     detection_figure,
     detection_overview_figure,
     display_name,
-    family,
     loss_weight_frame,
-    loss_weight_series,
     loss_weights,
     ordered,
     parameter_groups,
     parameter_label,
     rename_latex,
-    shares_figure,
-    shares_overview_figure,
     summary_table,
     system_order,
     tradeoff_figure,
 )
 from src.detection_bench.benchmarks.selection import uses_copy_gate
-from src.detection_bench.benchmarks.validity import GOLD
 from src.detection_bench.common.plot_utils import BASELINE_COLOR, COLOR_BY_SCRUBBER, COLORS_LIST, FANCY_NAMES
 from src.detection_bench.common.scrubber_names import RADAR_ABLATION_TAGS
 
@@ -199,7 +185,7 @@ def test_unknown_systems_are_refused_or_read_as_references():
         ablation("radar_abl_loss_copy0p5_edit2")
     with pytest.raises(ValueError, match="no `radar_abl_<variant>` tag"):
         ablation(RADAR)
-    assert family(RADAR) == family(BASELINE) == REFERENCE
+    assert parameter_label(BASELINE) == REFERENCE
     assert display_name("radar_abl_qwen3_4b") == "Qwen3-4B backbone"
     assert display_name("somebody_else") == "somebody_else"
 
@@ -216,7 +202,6 @@ def test_figures_take_the_house_colours():
     assert len(SETTING_COLORS) >= max(len(members) for members in parameter_groups(RADAR_ABLATION_TAGS).values())
     assert COLOR_BY_SCRUBBER[RADAR] not in SETTING_COLORS and BASELINE_COLOR not in SETTING_COLORS
     assert REFERENCE_STYLES[BASELINE]["color"] == REFERENCE_STYLES[RADAR]["color"] == COLOR_BY_SCRUBBER[RADAR]
-    assert REFERENCE_STYLES[GOLD]["color"] == BASELINE_COLOR
 
 
 def test_system_order_groups_the_families_then_the_references():
@@ -367,169 +352,3 @@ def test_detection_overview_figure_puts_every_parameter_in_rows_of_horizontal_ba
     plt.close(figure)
     with pytest.raises(ValueError, match="No ablation among"):
         detection_overview_figure(sweep[sweep.scrubber.isin(REFERENCES)], 0.9)
-
-
-# --- The shape views ---------------------------------------------------------------------------------------------
-
-UNCONDITIONED = "radar_abl_unconditioned"
-LOSS_SYSTEMS = ("radar_abl_loss_copy1_edit1", "radar_abl_loss_copy0p1_edit0p1", "radar_abl_loss_copy0p1_edit5")
-
-
-def _shares() -> pd.DataFrame:
-    """A systems x shares table, the Ground Truth last: `valid` rises by 0.01 per system from 0.80, `invalid` is its
-    complement and `placeholder` zero. frames3 has no `invalid` value and the Ground Truth no `placeholder` value, as
-    cells under their span floor."""
-    systems = (*SYSTEMS, GOLD)
-    valid = pd.Series([0.80 + 0.01 * rank for rank in range(len(systems))], index=systems)
-    table = pd.DataFrame({"valid": valid, "invalid": 1 - valid, "placeholder": 0.0})
-    table.loc["radar_abl_frames3", "invalid"] = np.nan
-    table.loc[GOLD, "placeholder"] = np.nan
-    return table.rename_axis("scrubber")
-
-
-def test_ground_truth_is_a_shape_reference_but_never_a_scrubbed_system():
-    assert SHAPE_REFERENCES == (*REFERENCE_SYSTEMS, GOLD)
-    assert GOLD not in REFERENCE_SYSTEMS, "the masking notebook evaluates REFERENCE_SYSTEMS"
-    assert display_name(GOLD) == "Ground Truth" and family(GOLD) == REFERENCE
-    assert system_order([GOLD, *SYSTEMS])[-1] == GOLD
-
-
-def test_shares_figure_draws_a_panel_per_column_and_skips_missing_values():
-    figure = shares_figure(_shares(), EDIT_WEIGHT, ("valid", "invalid", "placeholder", "absent"), ncols=2,
-                           ylabel="Share", title="Shares")
-    visible = [axis for axis in figure.axes if axis.get_visible()]
-    assert [axis.get_title() for axis in visible] == ["valid", "invalid", "placeholder"]
-    assert [axis.get_ylabel() for axis in visible] == ["Share", "", "Share"]
-    assert all(len(_bars(axis)) == 2 for axis in visible)
-    # PII-RADAR's two lines everywhere, the Ground Truth's where it has a value.
-    assert len(_horizontal_lines(visible[0])) == len(RADAR_LINES) + 1
-    assert len(_horizontal_lines(visible[2])) == len(RADAR_LINES)
-    assert "Ground Truth" in _legend_texts(figure)
-    assert figure.get_suptitle().startswith(f"{EDIT_WEIGHT} (PII-RADAR: 2): Shares\nNot in the table:")
-    plt.close(figure)
-    # frames3 has no `invalid` value: no bar, `n/a` in its slot.
-    figure = shares_figure(_shares(), FRAMES, ("invalid",))
-    assert not _bars(figure.axes[0])
-    assert "n/a" in [text.get_text() for text in figure.axes[0].texts]
-    plt.close(figure)
-    with pytest.raises(ValueError, match="No ablation of"):
-        shares_figure(_shares().loc[list(REFERENCES)], ATTENTION, ("valid",))
-    with pytest.raises(ValueError, match="None of"):
-        shares_figure(_shares(), ATTENTION, ("absent",))
-
-
-def test_shares_figure_hatches_a_control_only_in_its_panels():
-    figure = shares_figure(_shares(), ATTENTION, ("valid", "invalid"), hatched=("radar_abl_causal",),
-                           hatch_panels=("invalid",), hatch_label="Chance level")
-    valid_axis, invalid_axis = figure.axes
-    assert not _bars(valid_axis)[0].get_hatch()
-    assert _bars(invalid_axis)[0].get_hatch() == "//"
-    assert "Chance level" in _legend_texts(figure)
-    plt.close(figure)
-
-
-def test_shares_overview_figure_puts_every_parameter_in_rows_of_horizontal_bars():
-    table = _shares()
-    rows = [system for members in parameter_groups(table.index).values() for system in members]
-    figure = shares_overview_figure(table, ("valid", "invalid", "placeholder"), ncols=2, ylabel="Share",
-                                    title="Shares", hatched=("radar_abl_causal",), hatch_panels=("invalid",),
-                                    hatch_label="Chance level")
-    visible = [axis for axis in figure.axes if axis.get_visible()]
-    assert [axis.get_title() for axis in visible] == ["valid", "invalid", "placeholder"]
-    assert len(_bars(visible[0])) == len(_bars(visible[2])) == len(rows)
-    # frames3 has no invalid value: no bar in its row, an n/a instead.
-    assert len(_bars(visible[1])) == len(rows) - 1
-    assert "n/a" in [text.get_text() for text in visible[1].texts]
-    # PII-RADAR's two lines everywhere, the Ground Truth's where it has a value.
-    assert len(_vertical_lines(visible[0])) == len(RADAR_LINES) + 1
-    assert len(_vertical_lines(visible[2])) == len(RADAR_LINES)
-    # Causal is the first row, hatched only on the invalid panel.
-    assert not _bars(visible[0])[0].get_hatch()
-    assert _bars(visible[1])[0].get_hatch() == "//"
-    # The row labels and the value axis's name stand at the first panel of each row of panels only.
-    assert [bool(axis.get_yticklabels()) for axis in visible] == [True, False, True]
-    assert [axis.get_xlabel() for axis in visible] == ["Share", "", "Share"]
-    texts = _legend_texts(figure)
-    assert "Chance level" in texts and "Ground Truth" in texts
-    assert figure.get_suptitle().startswith("All ablations: Shares\nNot in the table:")
-    plt.close(figure)
-    with pytest.raises(ValueError, match="No ablation among"):
-        shares_overview_figure(table.loc[list(REFERENCES)], ("valid",))
-    with pytest.raises(ValueError, match="None of"):
-        shares_overview_figure(table, ("absent",))
-
-
-def test_loss_weight_series_puts_copy_0p1_edit_0p1_on_both_series():
-    rows = loss_weight_series(_shares().reset_index())
-    assert rows.series.tolist() == [COPY_FIXED_SERIES] * 2 + [COPY_EQUALS_EDIT_SERIES] * 2
-    assert rows.scrubber.tolist()[:2] == ["radar_abl_loss_copy0p1_edit0p1", "radar_abl_loss_copy0p1_edit5"]
-    assert rows[rows.series.eq(COPY_EQUALS_EDIT_SERIES)].edit_weight.tolist() == [0.1, 1.0]
-    assert {"valid", "invalid", "placeholder"} <= set(rows.columns), "the value columns ride along"
-    assert loss_weight_series(_shares().loc[list(REFERENCES)].reset_index()).empty
-
-
-def test_delta_table_reads_every_share_against_the_baseline_and_the_band():
-    table = delta_table(_shares()[["valid"]], names={"valid": "Valid"})
-    assert table.index[0] == "radar_abl_causal" and table.index[-1] == GOLD
-    assert table.loc[GOLD, ("", "System")] == "Ground Truth"
-    assert table.loc["radar_abl_causal", ("", "Parameter")] == ATTENTION
-    assert table.loc["radar_abl_causal", ("Valid", VALUE_COLUMN)] == pytest.approx(0.81)
-    assert table.loc["radar_abl_causal", ("Valid", DELTA_COLUMN)] == pytest.approx(100 * (0.81 - 0.87))
-    assert table.loc[BASELINE, ("Valid", DELTA_COLUMN)] == 0
-    # The band runs from 0.86 (step 8591) to 0.88 (step 7029).
-    assert table.loc["radar_abl_causal", ("Valid", OUTSIDE_BAND_COLUMN)]
-    assert pd.isna(table.loc[BASELINE, ("Valid", OUTSIDE_BAND_COLUMN)])
-    inside = _shares()[["valid"]]
-    inside.loc["radar_abl_frames3", "valid"] = 0.87
-    assert not delta_table(inside).loc["radar_abl_frames3", ("valid", OUTSIDE_BAND_COLUMN)]
-    with pytest.raises(ValueError, match="baseline"):
-        delta_table(_shares(), baseline="radar_ckpts_1")
-
-
-def _documents() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Two SPY legal documents: the profile rows of the baseline and of frames3 (one e-mail address per document) and
-    the e-mail spans the run without a profile replaced, the first with the baseline profile's address."""
-    rendered = ('["email:anna@mail.dk"]', '["email:bent@mail.dk"]')
-    profiles = pd.DataFrame(
-        [
-            {rs.BENCHMARK: "spy_legal", rs.SCRUBBER: system, rs.SAMPLE_ID: f"doc{record}", rs.RECORD_ID: record,
-             rs.PROFILES: text}
-            for system in (BASELINE, "radar_abl_frames3")
-            for record, text in enumerate(rendered)
-        ],
-        columns=list(rs.PROFILE_COLUMNS),
-    )
-    spans = pd.DataFrame(
-        [
-            {rs.BENCHMARK: "spy_legal", rs.SCRUBBER: UNCONDITIONED, rs.SAMPLE_ID: f"doc{record}", rs.RECORD_ID: record,
-             rs.LANGUAGE: "en", rs.REGION: None, rs.LOCALE: None, rs.IDENTITY: "", rs.LABEL: "EMAIL",
-             rs.GOLD: f"original{record}@firma.dk", rs.OUTCOME: REGENERATED, rs.SURROGATE: surrogate}
-            for record, surrogate in enumerate(("anna@mail.dk", "carl@post.dk"))
-        ],
-        columns=list(rs.SPAN_COLUMNS),
-    )
-    return profiles, spans
-
-
-def test_borrowed_profiles_score_the_run_without_a_profile_against_the_baseline_profile():
-    profiles, spans = _documents()
-    lent = borrowed_profiles(profiles, spans, recipient=UNCONDITIONED)
-    assert lent[rs.SCRUBBER].eq(UNCONDITIONED).all()
-    assert lent[rs.PROFILES].tolist() == profiles.loc[profiles[rs.SCRUBBER].eq(BASELINE), rs.PROFILES].tolist()
-    conditioning = radar_conditioning.build(spans, lent, scrubber=UNCONDITIONED, kinds=("EMAIL",),
-                                            benchmarks=("spy_legal",), name="No profile", min_spans=1)
-    assert conditioning.own.loc["EMAIL", radar_conditioning.EXACT] == pytest.approx(0.5)
-    plt.close("all")
-
-
-def test_borrowed_profiles_refuse_runs_that_did_not_read_the_same_documents():
-    profiles, spans = _documents()
-    own = pd.concat([profiles, profiles[profiles[rs.SCRUBBER].eq(BASELINE)].assign(**{rs.SCRUBBER: UNCONDITIONED})])
-    with pytest.raises(ValueError, match="of its own"):
-        borrowed_profiles(own, spans, recipient=UNCONDITIONED)
-    with pytest.raises(ValueError, match="no profile rows"):
-        borrowed_profiles(profiles, spans, recipient=UNCONDITIONED, donor="radar_ckpts_1")
-    with pytest.raises(ValueError, match="sample_id"):
-        borrowed_profiles(profiles, spans.assign(**{rs.SAMPLE_ID: ["doc1", "doc0"]}), recipient=UNCONDITIONED)
-    with pytest.raises(ValueError, match="sample_id"):
-        borrowed_profiles(profiles, spans.assign(**{rs.RECORD_ID: [0, 5]}), recipient=UNCONDITIONED)

@@ -1,11 +1,11 @@
 """Whether PII-RADAR writes the values of the profile it was conditioned on.
 
-Each replaced gold span is compared with its document's conditioning profile, using stored fields and
-kind-specific derived forms. Matching tries the intended type first (exact, reformatted, near copy), then sweeps other PII fields.
+Each replaced gold span is compared with its document's conditioning profile, using stored fields and kind-specific
+derived forms. Matching tries the intended type first (exact, reformatted, near copy), then sweeps other PII fields.
 Cross-type matches and near copies are separate categories; per-span distances and fallback candidates are exported.
-Near copies have normalized Levenshtein distance at most 0.3 after kind-specific normalization; dates and
-short expected values are excluded. Only exact and reformatted matches count in the from-profile share.
-Kept, deleted and ambiguous spans are outside this metric.
+Near copies have normalized Levenshtein distance at most 0.3 after kind-specific normalization; dates and short
+expected values are excluded. Only exact and reformatted matches count in the from-profile share. Kept, deleted and
+ambiguous spans are outside this metric.
 
 `provenance_validity` joins the verdict of `surrogate_outcomes` onto the rows of the verifiable kinds: whether the
 surrogates PII-RADAR copied are valid, and the others.
@@ -15,15 +15,15 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
-from importlib.metadata import version
 import multiprocessing
 import os
-import tempfile
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence, Set
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -37,23 +37,12 @@ from matplotlib.figure import Figure
 from rapidfuzz.distance import Levenshtein
 
 from ..blind_mia.radar_slots import trim_candidate
-from ..common.latex import (
-    NA_REP,
-    PAPER_STYLE,
-    TableStyle,
-    latex_table,
-    pivot_table_latex,
-)
-from ..common.plot_utils import (
-    FANCY_DATASET_NAMES,
-    FIGURE_SIZE_TWOCOL_IN,
-    FIGURE_WIDTH_ICLR_IN,
-    RATE_CMAP,
-)
+from ..common.latex import NA_REP, latex_table, pivot_table_latex
+from ..common.plot_utils import FANCY_DATASET_NAMES, FIGURE_SIZE_TWOCOL_IN, FIGURE_WIDTH_ICLR_IN, RATE_CMAP
 from . import replaced_spans as rs
-from .cost_frontier import OURS_COLOR
 from . import structural_checks as sc
 from . import surrogate_outcomes as so
+from .cost_frontier import OURS_COLOR
 from .registry import EVAL_BENCHMARK_NAMES, SPEC_BY_NAME
 from .shapes import DIGIT_RE, email_underneath
 
@@ -95,16 +84,10 @@ FIELDS_BY_KIND: Mapping[str, tuple[str, ...]] = MappingProxyType(
 # `Suite 200`, or garbles the street. A whole-span comparison reads such partial copies as not from the profile. The
 # parts a benchmark labels on their own (street, city, postcode) are read, and the field stays in the fallback sweep.
 EXCLUDED_KINDS: Final = frozenset({"ADDRESS"})
-PROFILE_KINDS: Final = tuple(
-    kind for kind in FIELDS_BY_KIND if kind not in EXCLUDED_KINDS
-)
+PROFILE_KINDS: Final = tuple(kind for kind in FIELDS_BY_KIND if kind not in EXCLUDED_KINDS)
 # Fields present in profiles without an evaluated target kind still participate in the fallback.
 SWEEP_FIELDS_BY_KIND: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {**FIELDS_BY_KIND, "STATE": ("state",), "CARD_EXPIRY": ("card_expiry",)}
-)
-# The kinds `surrogate_outcomes` also has a structural rule for, the ones `provenance_validity` can read.
-VERIFIABLE_PROFILE_KINDS: Final = tuple(
-    kind for kind in PROFILE_KINDS if kind in sc.VERIFIABLE_KINDS
 )
 KIND_NAMES: Mapping[str, str] = MappingProxyType(
     {
@@ -136,19 +119,10 @@ NEAR_COPY: Final = "near_copy"
 OTHER_FIELD_NEAR_COPY: Final = "other_field_near_copy"
 UNRELATED: Final = "unrelated"
 # Precedence order, and the order of the segments from the baseline up. Unrelated is last.
-CATEGORIES: Final = (
-    EXACT,
-    REFORMATTED,
-    NEAR_COPY,
-    OTHER_FIELD,
-    OTHER_FIELD_NEAR_COPY,
-    UNRELATED,
-)
+CATEGORIES: Final = (EXACT, REFORMATTED, NEAR_COPY, OTHER_FIELD, OTHER_FIELD_NEAR_COPY, UNRELATED)
 FROM_PROFILE: Final = frozenset({EXACT, REFORMATTED})
 # Reporting merge: own-type near copies count as a profile value; other-field near copies as another field.
-NEAR_COPY_MERGE: Mapping[str, str] = MappingProxyType(
-    {NEAR_COPY: REFORMATTED, OTHER_FIELD_NEAR_COPY: OTHER_FIELD}
-)
+NEAR_COPY_MERGE: Mapping[str, str] = MappingProxyType({NEAR_COPY: REFORMATTED, OTHER_FIELD_NEAR_COPY: OTHER_FIELD})
 MERGED_CATEGORIES: Final = (EXACT, REFORMATTED, OTHER_FIELD, UNRELATED)
 CATEGORY_NAMES: Mapping[str, str] = MappingProxyType(
     {
@@ -187,8 +161,6 @@ MIN_OTHER_FIELD_CHARS: Final = 4
 SEED: Final = 0
 
 OWN: Final = "own"
-READINGS: Final = (OWN,)
-READING_NAMES: Mapping[str, str] = MappingProxyType({OWN: "Its own profile"})
 SPANS: Final = "n"
 NO_FIELD: Final = "no_field"
 # The values of the kind's fields in the document's own profiles, joined, for reading the rows.
@@ -203,52 +175,10 @@ VALIDITY_REASON: Final = "validity_reason"
 FROM_PROFILE_SHARE: Final = "from_profile"
 COPIED: Final = "copied"
 NOT_COPIED: Final = "not_copied"
-EXAMPLES_PER_CELL: Final = 2
 # A (benchmark, kind) cell needs this many replaced spans before its share is printed or drawn.
 MIN_CELL_SPANS: Final = so.MIN_CELL_SPANS
-
-
-def from_profile_categories(from_profile: Set[str]) -> tuple[str, ...]:
-    """`CATEGORIES` that count as from the profile, in bar order."""
-    unknown = set(from_profile) - set(CATEGORIES)
-    if unknown:
-        raise ValueError(f"Unknown from-profile categories: {sorted(unknown)}")
-    return tuple(category for category in CATEGORIES if category in from_profile)
-
-
-def merge_category(category: str) -> str:
-    """Fold a near-copy class into the profile-value or other-field class it belongs to."""
-    return NEAR_COPY_MERGE.get(category, category)
-
-
-def merge_near_copy_labels(frame: pd.DataFrame, *, reading: str = OWN) -> pd.DataFrame:
-    """The frame with near-copy labels folded: own-type into reformatted, other-field into another field."""
-    return frame.assign(**{reading: frame[reading].map(merge_category)})
-
-
-def from_profile_title(
-    from_profile: Set[str], *, merge_near_copies: bool = False
-) -> str:
-    """Short heatmap title for the categories that count as from the profile."""
-    selected = set(from_profile)
-    if merge_near_copies:
-        return "profile value (near copies counted as correct)"
-    if selected == set(FROM_PROFILE):
-        return "exact + reformatted (excludes near copies)"
-    return "selected profile-match categories"
-
-
-def from_profile_colorbar(
-    from_profile: Set[str], *, merge_near_copies: bool = False
-) -> str:
-    """Colorbar label for a heatmap of `from_profile`."""
-    selected = set(from_profile)
-    if merge_near_copies:
-        return "Profile-value matches, including near copies (%)"
-    if selected == set(FROM_PROFILE):
-        return "Exact + reformatted matches within the intended PII type (%)"
-    return "From-profile share (%)"
-
+# The pooled key of a table read per kind (`rs.LABEL`) or per benchmark (`rs.BENCHMARK`).
+POOLED_BY: Mapping[str, str] = MappingProxyType({rs.LABEL: ALL_KINDS, rs.BENCHMARK: ALL_BENCHMARKS})
 
 _ALNUM_RE = re.compile(r"[^\W_]+", re.UNICODE)
 # A house number, and the two ways an address that states no postcode writes one (`08626 Mosinee Hill`,
@@ -257,6 +187,18 @@ _NUMBER_RE = re.compile(r"\d[\w/-]*")
 _NUMBER_FIRST_RE = re.compile(r"(?P<number>\d[\w/-]*)\s+(?P<street>\D.*?)")
 _NUMBER_LAST_RE = re.compile(r"(?P<street>.*?\D)[\s,]+(?P<number>\d[\w/-]*)")
 IP_KINDS: Final = frozenset({"IPV4", "IPV6"})
+# The sweep computes one distance per candidate value and normalization: kinds in one family normalize alike.
+NORMALIZATION_FAMILIES: Mapping[str, str] = MappingProxyType(
+    {
+        "PHONE": "PHONE",
+        "DOB": "DOB",
+        "EMAIL": "EMAIL",
+        "IPV4": "IP",
+        "IPV6": "IP",
+        "CREDIT_CARD": "CREDIT_CARD",
+        "CARD_EXPIRY": "CARD_EXPIRY",
+    }
+)
 BAR_WIDTH: Final = 0.72
 # The bar figures are wide and short so that they span a page: width over height.
 BARS_ASPECT: Final = 2.6
@@ -268,6 +210,34 @@ HEATMAP_CELL_IN: Final = 0.42
 HEATMAP_PADDING_IN: Final = (2.4, 1.6)
 FIGURE_FORMATS: Final = ("pdf", "png")
 PNG_DPI: Final = 300
+
+
+def merge_category(category: str) -> str:
+    """Fold a near-copy class into the profile-value or other-field class it belongs to."""
+    return NEAR_COPY_MERGE.get(category, category)
+
+
+def merge_near_copy_labels(frame: pd.DataFrame) -> pd.DataFrame:
+    """The frame with near-copy labels folded: own-type into reformatted, other-field into another field."""
+    return frame.assign(**{OWN: frame[OWN].map(merge_category)})
+
+
+def from_profile_title(from_profile: Set[str], *, merge_near_copies: bool = False) -> str:
+    """Short heatmap title for the categories that count as from the profile."""
+    if merge_near_copies:
+        return "profile value (near copies counted as correct)"
+    if set(from_profile) == set(FROM_PROFILE):
+        return "exact + reformatted (excludes near copies)"
+    return "selected profile-match categories"
+
+
+def from_profile_colorbar(from_profile: Set[str], *, merge_near_copies: bool = False) -> str:
+    """Colorbar label for a heatmap of `from_profile`."""
+    if merge_near_copies:
+        return "Profile-value matches, including near copies (%)"
+    if set(from_profile) == set(FROM_PROFILE):
+        return "Exact + reformatted matches within the intended PII type (%)"
+    return "From-profile share (%)"
 
 
 def kind_name(kind: str) -> str:
@@ -350,9 +320,8 @@ def _email_local_part(profile: Mapping[str, str]) -> tuple[str, ...]:
     return (local,) if local and local != email else ()
 
 
-DerivedValues = Callable[[Mapping[str, str]], tuple[str, ...]]
 # Values a kind is read against that the profile states in parts rather than as the benchmark annotates them.
-DERIVED_BY_KIND: Mapping[str, DerivedValues] = MappingProxyType(
+DERIVED_BY_KIND: Mapping[str, Callable[[Mapping[str, str]], tuple[str, ...]]] = MappingProxyType(
     {
         "PERSON_NAME": _full_names,
         "USERNAME": _email_local_part,
@@ -364,15 +333,14 @@ DERIVED_BY_KIND: Mapping[str, DerivedValues] = MappingProxyType(
 
 @lru_cache(maxsize=65536)
 def canonical(value: str, kind: str, region: str | None = None) -> str:
-    """The spelling-free form of a value of `kind`; `region` is the country a national-format phone number is read in."""
+    """The spelling-free form of a value of `kind`; `region` is the country a national-format phone number is read
+    in."""
     text = trim_candidate(value)
     if kind == "EMAIL":
         return email_underneath(text).casefold()
     if kind == "PHONE":
         try:
-            number = phonenumbers.parse(
-                sc.with_area_code_parenthesis(text), region or sc.NANP_REGION
-            )
+            number = phonenumbers.parse(sc.with_area_code_parenthesis(text), region or sc.NANP_REGION)
         except phonenumbers.NumberParseException:
             return _digits(text)
         return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
@@ -401,53 +369,23 @@ def canonical(value: str, kind: str, region: str | None = None) -> str:
     return _alnum(text)
 
 
-def _same_value(
-    surrogate: str, expected: str, kind: str, region: str | None, language: str | None
-) -> bool:
+def _same_value(surrogate: str, expected: str, kind: str, region: str | None, language: str | None) -> bool:
     if kind == "DOB":
-        # PII-RADAR often writes the profile's date in another language than the document's (`22. Julio 1959` in a German
-        # document), which the document's language alone cannot parse; `canonical` reads a date without a language too.
+        # PII-RADAR often writes the profile's date in another language than the document's (`22. Julio 1959` in a
+        # German document), which the document's language alone cannot parse; `canonical` reads a date without a
+        # language too.
         days = sc.calendar_days(surrogate, language) | sc.calendar_days(surrogate)
         return bool(days & sc.calendar_days(expected))
     return canonical(surrogate, kind, region) == canonical(expected, kind, region)
 
 
-def edit_distance(
-    surrogate: str, expected: str, kind: str, region: str | None
-) -> float:
-    """Normalized Levenshtein distance of the canonical forms; a phone number also by its digits as written, since a
-    copy that lost a digit may no longer parse into the number its profile value does.
-    """
-    distance = Levenshtein.normalized_distance(
-        canonical(surrogate, kind, region), canonical(expected, kind, region)
-    )
-    if kind == "PHONE":
-        distance = min(
-            distance,
-            Levenshtein.normalized_distance(_digits(surrogate), _digits(expected)),
-        )
-    return distance
-
-
-def _near_copy(surrogate: str, expected: str, kind: str, region: str | None) -> bool:
-    if len(canonical(expected, kind, region)) < MIN_NEAR_COPY_CHARS:
-        return False
-    return edit_distance(surrogate, expected, kind, region) <= NEAR_COPY_DISTANCE
-
-
-def expected_values(
-    kind: str, profiles: Sequence[Mapping[str, str]]
-) -> list[tuple[str, str | None]]:
+def expected_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> list[tuple[str, str | None]]:
     """Every value of `kind` the document's profiles offer -- the fields and the derived forms -- with its region."""
     values: list[tuple[str, str | None]] = []
     derive = DERIVED_BY_KIND.get(kind)
     for profile in profiles:
         region = profile.get(rs.PROFILE_REGION_FIELD)
-        values += [
-            (value, region)
-            for field in SWEEP_FIELDS_BY_KIND[kind]
-            if (value := profile.get(field))
-        ]
+        values += [(value, region) for field in SWEEP_FIELDS_BY_KIND[kind] if (value := profile.get(field))]
         if derive is not None:
             values += [(value, region) for value in derive(profile) if value]
     return values
@@ -480,22 +418,14 @@ def _profile_key(profiles: Sequence[Mapping[str, str]]) -> ProfileKey:
 
 @lru_cache(maxsize=4096)
 def _expected_values(key: ProfileKey, kind: str) -> tuple[tuple[str, str | None], ...]:
-    return tuple(
-        dict.fromkeys(expected_values(kind, [dict(profile) for profile in key]))
-    )
+    return tuple(dict.fromkeys(expected_values(kind, [dict(profile) for profile in key])))
 
 
 @lru_cache(maxsize=4096)
 def _candidates(key: ProfileKey, kind: str) -> tuple[ProfileCandidate, ...]:
     """Compile each document/kind once; bounded caches also support a full benchmark run."""
     return tuple(
-        ProfileCandidate(
-            kind,
-            value,
-            region,
-            canonical(value, kind, region),
-            _digits(value) if kind == "PHONE" else "",
-        )
+        ProfileCandidate(kind, value, region, canonical(value, kind, region), _digits(value) if kind == "PHONE" else "")
         for value, region in _expected_values(key, kind)
     )
 
@@ -505,19 +435,7 @@ def _other_candidates(key: ProfileKey, kind: str) -> tuple[ProfileCandidate, ...
     own_fields = set(FIELDS_BY_KIND[kind])
     candidates = []
     seen = set()
-    normalization_families = {
-        "PHONE": "PHONE",
-        "DOB": "DOB",
-        "EMAIL": "EMAIL",
-        "IPV4": "IP",
-        "IPV6": "IP",
-        "CREDIT_CARD": "CREDIT_CARD",
-        "CARD_EXPIRY": "CARD_EXPIRY",
-    }
-    remaining = tuple(
-        tuple((field, value) for field, value in profile if field not in own_fields)
-        for profile in key
-    )
+    remaining = tuple(tuple((field, value) for field, value in profile if field not in own_fields) for profile in key)
     for other_kind, fields in SWEEP_FIELDS_BY_KIND.items():
         # Shared fields (e.g. SSN/national ID) are already tested within the intended type.
         if not set(fields) - own_fields:
@@ -525,12 +443,8 @@ def _other_candidates(key: ProfileKey, kind: str) -> tuple[ProfileCandidate, ...
         candidate_key = remaining if own_fields.intersection(fields) else key
         for candidate in _candidates(candidate_key, other_kind):
             # Alias kinds with identical normalization need only one distance calculation.
-            signature = (
-                candidate.value,
-                candidate.region,
-                candidate.normalized,
-                normalization_families.get(other_kind, "ALNUM"),
-            )
+            family = NORMALIZATION_FAMILIES.get(other_kind, "ALNUM")
+            signature = (candidate.value, candidate.region, candidate.normalized, family)
             if signature not in seen:
                 seen.add(signature)
                 candidates.append(candidate)
@@ -550,40 +464,28 @@ def _could_be_date(text: str) -> bool:
         return len(numbers[0]) == 8
     # Calendar dates have two or three numeric components of at most four digits.
     # Also allow ISO date-times, whose time adds further components.
-    return (
-        2 <= len(numbers) <= 3 and all(len(number) <= 4 for number in numbers)
-    ) or bool(re.match(r"^\d{4}-\d{1,2}-\d{1,2}[T ]\d{1,2}:", text))
+    return (2 <= len(numbers) <= 3 and all(len(number) <= 4 for number in numbers)) or bool(
+        re.match(r"^\d{4}-\d{1,2}-\d{1,2}[T ]\d{1,2}:", text)
+    )
 
 
-def _distances(
-    text: str,
-    candidates: Sequence[ProfileCandidate],
-    language: str | None,
-    *,
-    cross_type: bool = False,
-):
+def _distances(text: str, candidates: Sequence[ProfileCandidate], language: str | None, *, cross_type: bool = False):
     """Normalize the surrogate once per distinct type/region, then use RapidFuzz's native distance."""
     normalized = {}
     digits = None
     days = None
     for candidate in candidates:
         if cross_type and candidate.kind == "DOB" and not _could_be_date(text):
-            yield Levenshtein.normalized_distance(
-                text.casefold(), candidate.normalized
-            ), candidate
+            yield Levenshtein.normalized_distance(text.casefold(), candidate.normalized), candidate
             continue
         key = (candidate.kind, candidate.region)
         if key not in normalized:
             normalized[key] = canonical(text, *key)
-        distance = Levenshtein.normalized_distance(
-            normalized[key], candidate.normalized
-        )
+        distance = Levenshtein.normalized_distance(normalized[key], candidate.normalized)
         if candidate.kind == "PHONE":
             if digits is None:
                 digits = _digits(text)
-            distance = min(
-                distance, Levenshtein.normalized_distance(digits, candidate.digits)
-            )
+            distance = min(distance, Levenshtein.normalized_distance(digits, candidate.digits))
         elif candidate.kind == "DOB":
             if days is None:
                 days = sc.calendar_days(text, language)
@@ -593,9 +495,7 @@ def _distances(
 
 
 @lru_cache(maxsize=8192)
-def _match_profile(
-    text: str, kind: str, key: ProfileKey, language: str | None
-) -> ProfileMatch:
+def _match_profile(text: str, kind: str, key: ProfileKey, language: str | None) -> ProfileMatch:
     if any(text == value for value, _ in _expected_values(key, kind)):
         return ProfileMatch(EXACT, 0.0)
     values = _candidates(key, kind)
@@ -603,47 +503,32 @@ def _match_profile(
     own_distance = min((distance for distance, _ in distances), default=None)
     # Phone edit distance can be zero for equal local digits in different country contexts;
     # preserve the original canonical/date equality rule for reformatted matches.
-    if any(
-        _same_value(text, candidate.value, kind, candidate.region, language)
-        for candidate in values
-    ):
+    if any(_same_value(text, candidate.value, kind, candidate.region, language) for candidate in values):
         return ProfileMatch(REFORMATTED, 0.0)
     if kind in NEAR_COPY_KINDS and any(
-        distance <= NEAR_COPY_DISTANCE
-        and len(candidate.normalized) >= MIN_NEAR_COPY_CHARS
+        distance <= NEAR_COPY_DISTANCE and len(candidate.normalized) >= MIN_NEAR_COPY_CHARS
         for distance, candidate in distances
     ):
         return ProfileMatch(NEAR_COPY, own_distance)
 
-    others = list(
-        _distances(text, _other_candidates(key, kind), language, cross_type=True)
-    )
+    others = list(_distances(text, _other_candidates(key, kind), language, cross_type=True))
     if not others:
         return ProfileMatch(UNRELATED, own_distance)
     distance, closest = min(others, key=lambda item: item[0])
     category = UNRELATED
     # Keep the existing short-field guard against accidental age/sex/CVV matches.
     long_enough = len(_alnum(text)) >= MIN_OTHER_FIELD_CHARS
-    eligible = [
-        (d, c)
-        for d, c in others
-        if long_enough and len(_alnum(c.value)) >= MIN_OTHER_FIELD_CHARS
-    ]
+    eligible = [(d, c) for d, c in others if long_enough and len(_alnum(c.value)) >= MIN_OTHER_FIELD_CHARS]
     equal = [
         (d, c)
         for d, c in eligible
         if text == c.value
-        or (
-            (c.kind != "DOB" or _could_be_date(text))
-            and _same_value(text, c.value, c.kind, c.region, language)
-        )
+        or ((c.kind != "DOB" or _could_be_date(text)) and _same_value(text, c.value, c.kind, c.region, language))
     ]
     near = [
         (d, c)
         for d, c in eligible
-        if c.kind in NEAR_COPY_KINDS
-        and len(c.normalized) >= MIN_NEAR_COPY_CHARS
-        and d <= NEAR_COPY_DISTANCE
+        if c.kind in NEAR_COPY_KINDS and len(c.normalized) >= MIN_NEAR_COPY_CHARS and d <= NEAR_COPY_DISTANCE
     ]
     if equal:
         category = OTHER_FIELD
@@ -655,45 +540,19 @@ def _match_profile(
 
 
 def match_profile(
-    surrogate: str,
-    kind: str,
-    profiles: Sequence[Mapping[str, str]],
-    *,
-    language: str | None = None,
+    surrogate: str, kind: str, profiles: Sequence[Mapping[str, str]], *, language: str | None = None
 ) -> ProfileMatch:
     """Try the intended type first, then sweep other PII fields of the same document's profiles.
 
     The fallback uses each candidate's type for normalization. Its nearest distance is reported even when
     above the threshold; missing distances mean that no candidate was available or the sweep was skipped.
     """
-    return _match_profile(
-        trim_candidate(surrogate), kind, _profile_key(profiles), language
-    )
-
-
-def categorize(
-    surrogate: str,
-    kind: str,
-    profiles: Sequence[Mapping[str, str]],
-    *,
-    language: str | None = None,
-) -> str:
-    return match_profile(surrogate, kind, profiles, language=language).category
+    return _match_profile(trim_candidate(surrogate), kind, _profile_key(profiles), language)
 
 
 def profile_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> list[str]:
     """The values of the fields the kind is rewritten to, in the document's profiles (the derived forms left out)."""
-    return [
-        value
-        for profile in profiles
-        for field in FIELDS_BY_KIND[kind]
-        if (value := profile.get(field))
-    ]
-
-
-def has_field(kind: str, profiles: Sequence[Mapping[str, str]]) -> bool:
-    """Whether any of the document's profiles states a field the kind is rewritten to."""
-    return bool(profile_values(kind, profiles))
+    return [value for profile in profiles for field in FIELDS_BY_KIND[kind] if (value := profile.get(field))]
 
 
 # --- Frames -----------------------------------------------------------------------------------------------
@@ -702,50 +561,28 @@ def has_field(kind: str, profiles: Sequence[Mapping[str, str]]) -> bool:
 DocumentKey = tuple[str, str, str]
 
 
-def _document_key(
-    benchmark: object, scrubber: object, sample_id: object
-) -> DocumentKey:
-    return str(benchmark), str(scrubber), str(sample_id)
-
-
 def document_keys(frame: pd.DataFrame) -> list[DocumentKey]:
     """Use source row identity; legacy frames are safe only with unique sample IDs."""
     identity = rs.RECORD_ID if rs.RECORD_ID in frame else rs.SAMPLE_ID
     if frame[identity].isna().any():
         raise ValueError("Missing document identity; rebuild replaced-span caches")
     return [
-        _document_key(*row)
-        for row in zip(
-            frame[rs.BENCHMARK], frame[rs.SCRUBBER], frame[identity], strict=True
-        )
+        (str(benchmark), str(scrubber), str(document))
+        for benchmark, scrubber, document in zip(frame[rs.BENCHMARK], frame[rs.SCRUBBER], frame[identity], strict=True)
     ]
 
 
 def parsed_profiles(profiles: pd.DataFrame) -> dict[DocumentKey, list[dict[str, str]]]:
     keys = document_keys(profiles)
     if len(set(keys)) != len(keys):
-        raise ValueError(
-            "Duplicate profile document keys; rebuild replaced-span caches with record_id"
-        )
-    return dict(
-        zip(keys, (rs.profiles_of(raw) for raw in profiles[rs.PROFILES]), strict=True)
-    )
+        raise ValueError("Duplicate profile document keys; rebuild replaced-span caches with record_id")
+    return dict(zip(keys, (rs.profiles_of(raw) for raw in profiles[rs.PROFILES]), strict=True))
 
 
 def with_validity(rows: pd.DataFrame) -> pd.DataFrame:
-    """`rows` with the `surrogate_outcomes` verdict of their surrogate, NA for the kinds that have no structural rule.
-
-    A frame that already carries the verdict (`surrogate_outcomes.Outcomes.spans`) keeps it under the names this
-    module uses, so the check reads the same judgement the validity section printed.
-    """
-    rows = rows.rename(columns={so.CATEGORY: VALIDITY, so.REASON: VALIDITY_REASON})
-    if VALIDITY in rows:
-        return rows
-    verifiable = rows[rs.LABEL].isin(sc.VERIFIABLE_KINDS)
-    verdicts = so.classify(rows[verifiable], value=rs.SURROGATE)
-    return rows.assign(
-        **{VALIDITY: verdicts[so.CATEGORY], VALIDITY_REASON: verdicts[so.REASON]}
-    )
+    """`rows` with the `surrogate_outcomes` verdict of their surrogate, NA for the kinds without a structural rule."""
+    verdicts = so.classify(rows[rows[rs.LABEL].isin(sc.VERIFIABLE_KINDS)], value=rs.SURROGATE)
+    return rows.assign(**{VALIDITY: verdicts[so.CATEGORY], VALIDITY_REASON: verdicts[so.REASON]})
 
 
 MATCH_BATCH_SIZE: Final = 2048
@@ -760,17 +597,10 @@ def _match_batch(task: tuple[pd.DataFrame, list[DocumentKey], dict]) -> pd.DataF
     def profile_key(key: DocumentKey) -> ProfileKey:
         return _profile_key(lookup[key])
 
-    for key, surrogate, kind, language in zip(
-        keys, rows[rs.SURROGATE], rows[rs.LABEL], rows[rs.LANGUAGE], strict=True
-    ):
+    for key, surrogate, kind, language in zip(keys, rows[rs.SURROGATE], rows[rs.LABEL], rows[rs.LANGUAGE], strict=True):
         language = None if pd.isna(language) else str(language)
-        own_profiles = lookup[key]
-        matches.append(
-            _match_profile(
-                trim_candidate(str(surrogate)), kind, profile_key(key), language
-            )
-        )
-        expected.append(EXPECTED_SEPARATOR.join(profile_values(kind, own_profiles)))
+        matches.append(_match_profile(trim_candidate(str(surrogate)), kind, profile_key(key), language))
+        expected.append(EXPECTED_SEPARATOR.join(profile_values(kind, lookup[key])))
     return (
         rows.assign(
             **{
@@ -798,12 +628,7 @@ def _match_batch(task: tuple[pd.DataFrame, list[DocumentKey], dict]) -> pd.DataF
 
 
 def conditioning_frame(
-    spans: pd.DataFrame,
-    profiles: pd.DataFrame,
-    *,
-    kinds: Sequence[str],
-    seed: int = SEED,
-    workers: int = 1,
+    spans: pd.DataFrame, profiles: pd.DataFrame, *, kinds: Sequence[str], workers: int = 1
 ) -> pd.DataFrame:
     """Evaluate replaced spans, using independent ordered batches when workers > 1.
 
@@ -814,15 +639,10 @@ def conditioning_frame(
         raise ValueError("workers must be positive")
     lookup = parsed_profiles(profiles)
     if (rs.RECORD_ID in spans) != (rs.RECORD_ID in profiles):
-        raise ValueError(
-            "Incompatible document identities; rebuild replaced-span caches"
-        )
+        raise ValueError("Incompatible document identities; rebuild replaced-span caches")
     keys = document_keys(spans)
     kinds = frozenset(kinds)
-    keep = [
-        key in lookup and label in kinds
-        for key, label in zip(keys, spans[rs.LABEL], strict=True)
-    ]
+    keep = [key in lookup and label in kinds for key, label in zip(keys, spans[rs.LABEL], strict=True)]
     rows = spans.loc[keep]
     kept_keys = [key for key, kept in zip(keys, keep, strict=True) if kept]
     if workers == 1 or len(rows) < 2 * workers * MATCH_BATCH_SIZE:
@@ -831,22 +651,19 @@ def conditioning_frame(
     def batches():
         for start in range(0, len(rows), MATCH_BATCH_SIZE):
             batch_keys = kept_keys[start : start + MATCH_BATCH_SIZE]
-            yield rows.iloc[start : start + MATCH_BATCH_SIZE], batch_keys, {
-                key: lookup[key] for key in set(batch_keys)
-            }
+            yield rows.iloc[start : start + MATCH_BATCH_SIZE], batch_keys, {key: lookup[key] for key in set(batch_keys)}
 
     count = min(workers, (len(rows) + MATCH_BATCH_SIZE - 1) // MATCH_BATCH_SIZE)
     # Forkserver avoids forking the notebook's multithreaded kernel. It also works after plotting has started.
-    with ProcessPoolExecutor(
-        max_workers=count, mp_context=multiprocessing.get_context("forkserver")
-    ) as pool:
+    with ProcessPoolExecutor(max_workers=count, mp_context=multiprocessing.get_context("forkserver")) as pool:
         return pd.concat(pool.map(_match_batch, batches()), ignore_index=True)
 
 
-def _frame_cache_path(
-    spans: pd.DataFrame, profiles: pd.DataFrame, kinds: Sequence[str], cache_dir: Path
-) -> Path:
+def _frame_cache_path(spans: pd.DataFrame, profiles: pd.DataFrame, kinds: Sequence[str], cache_dir: Path) -> Path:
     """Content-addressed cache: input values/order, schema, rules and reference date all participate."""
+    from ..blind_mia import radar_slots
+    from . import shapes
+
     digest = hashlib.sha256()
     for frame in (spans, profiles):
         digest.update(repr(tuple(zip(frame.columns, map(str, frame.dtypes)))).encode())
@@ -855,13 +672,8 @@ def _frame_cache_path(
     for package in ("rapidfuzz", "phonenumbers", "dateparser", "pandas"):
         digest.update(f"{package}:{version(package)}".encode())
     # Include direct evaluation dependencies, so changing a normalization or validity rule invalidates results.
-    for module in (__file__, rs.__file__, sc.__file__, so.__file__):
+    for module in (__file__, rs.__file__, sc.__file__, so.__file__, shapes.__file__, radar_slots.__file__):
         digest.update(Path(module).read_bytes())
-    from . import shapes
-    from ..blind_mia import radar_slots
-
-    for module in (shapes, radar_slots):
-        digest.update(Path(module.__file__).read_bytes())
     return Path(cache_dir) / f"{digest.hexdigest()}.parquet"
 
 
@@ -871,25 +683,16 @@ def cached_conditioning_frame(
     *,
     kinds: Sequence[str],
     workers: int,
-    seed: int = SEED,
     cache_dir: Path | None = None,
 ) -> pd.DataFrame:
-    if workers < 1:
-        raise ValueError("workers must be positive")
-    path = (
-        _frame_cache_path(spans, profiles, kinds, cache_dir)
-        if cache_dir is not None
-        else None
-    )
+    path = _frame_cache_path(spans, profiles, kinds, cache_dir) if cache_dir is not None else None
     if path is not None and path.exists():
         return pd.read_parquet(path)
-    frame = conditioning_frame(spans, profiles, kinds=kinds, seed=seed, workers=workers)
+    frame = conditioning_frame(spans, profiles, kinds=kinds, workers=workers)
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         # Atomic publication lets simultaneous notebook runs safely share a cache directory.
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, suffix=".parquet", delete=False
-        ) as temporary:
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as temporary:
             temporary_path = Path(temporary.name)
         try:
             frame.to_parquet(temporary_path, index=False)
@@ -899,53 +702,14 @@ def cached_conditioning_frame(
     return frame
 
 
-def examples(
-    frame: pd.DataFrame, *, per_cell: int = EXAMPLES_PER_CELL, seed: int = SEED
+def share_table(
+    frame: pd.DataFrame, *, by: str = rs.LABEL, order: Sequence[str], categories: Sequence[str] = CATEGORIES
 ) -> pd.DataFrame:
-    """A few rows per (kind, own category): the gold value, the surrogate and the profile's value, to read the rules by."""
-    columns = [
-        rs.BENCHMARK,
-        rs.LABEL,
-        OWN,
-        rs.GOLD,
-        rs.SURROGATE,
-        EXPECTED,
-        OWN_DISTANCE,
-        OTHER_KIND,
-        OTHER_VALUE,
-        OTHER_DISTANCE,
-        VALIDITY,
-    ]
-    sample = (
-        frame.sample(frac=1.0, random_state=seed)
-        .groupby([rs.LABEL, OWN], sort=False)
-        .head(per_cell)
-    )
-    order = {kind: index for index, kind in enumerate(FIELDS_BY_KIND)}
-    rank = {category: index for index, category in enumerate(CATEGORIES)}
-    sample = sample.assign(
-        _kind=sample[rs.LABEL].map(order), _category=sample[OWN].map(rank)
-    )
-    return sample.sort_values(["_kind", "_category"])[columns].reset_index(drop=True)
-
-
-def _share_table(
-    frame: pd.DataFrame,
-    *,
-    by: str,
-    pooled: str,
-    reading: str,
-    order: Sequence[str],
-    categories: Sequence[str] = CATEGORIES,
-) -> pd.DataFrame:
-    """Per `by` key (and the pooled key last): the share of replaced spans in each category of `reading`, and `n`."""
-    data = frame[[by, reading]].dropna(subset=[reading])
-    counts = (
-        pd.concat([data, data.assign(**{by: pooled})])
-        .groupby([by, reading])
-        .size()
-        .unstack(reading, fill_value=0)
-    )
+    """Per `by` key -- kind or benchmark -- and the pooled key last (`POOLED_BY`): the share of replaced spans in each
+    category of the own-profile reading, and `n`."""
+    pooled = POOLED_BY[by]
+    data = frame[[by, OWN]].dropna(subset=[OWN])
+    counts = pd.concat([data, data.assign(**{by: pooled})]).groupby([by, OWN]).size().unstack(OWN, fill_value=0)
     counts = counts.reindex(columns=list(categories), fill_value=0)
     n = counts.sum(axis=1)
     table = counts.div(n.where(n > 0), axis=0).assign(**{SPANS: n.astype(int)})
@@ -954,63 +718,16 @@ def _share_table(
     return table.reindex(index=[*[key for key in order if key in table.index], pooled])
 
 
-def share_table(
-    frame: pd.DataFrame,
-    *,
-    reading: str = OWN,
-    kinds: Sequence[str],
-    categories: Sequence[str] = CATEGORIES,
-) -> pd.DataFrame:
-    """Per kind (and `ALL_KINDS` pooled): the share of replaced spans in each category of `reading`, and `n`."""
-    return _share_table(
-        frame,
-        by=rs.LABEL,
-        pooled=ALL_KINDS,
-        reading=reading,
-        order=kinds,
-        categories=categories,
-    )
-
-
-def benchmark_share_table(
-    frame: pd.DataFrame,
-    *,
-    reading: str = OWN,
-    benchmarks: Sequence[str],
-    categories: Sequence[str] = CATEGORIES,
-) -> pd.DataFrame:
-    """Per benchmark (and `ALL_BENCHMARKS` pooled): the same shares, over every kind the benchmark annotates."""
-    return _share_table(
-        frame,
-        by=rs.BENCHMARK,
-        pooled=ALL_BENCHMARKS,
-        reading=reading,
-        order=benchmarks,
-        categories=categories,
-    )
-
-
 def _summary_table(
-    frame: pd.DataFrame,
-    *,
-    by: str,
-    pooled: str,
-    order: Sequence[str],
-    from_profile: Set[str] = FROM_PROFILE,
-    categories: Sequence[str] = CATEGORIES,
+    frame: pd.DataFrame, *, by: str, order: Sequence[str], from_profile: Set[str], categories: Sequence[str]
 ) -> pd.DataFrame:
-    own = _share_table(
-        frame, by=by, pooled=pooled, reading=OWN, order=order, categories=categories
-    )
+    own = share_table(frame, by=by, order=order, categories=categories)
     fields = frame[[by, NO_FIELD]]
-    no_field = (
-        pd.concat([fields, fields.assign(**{by: pooled})]).groupby(by)[NO_FIELD].mean()
-    )
+    no_field = pd.concat([fields, fields.assign(**{by: POOLED_BY[by]})]).groupby(by)[NO_FIELD].mean()
+    from_profile_columns = [category for category in CATEGORIES if category in from_profile]
     return pd.DataFrame(
         {
-            f"{FROM_PROFILE_SHARE}_{OWN}": own[
-                list(from_profile_categories(from_profile))
-            ].sum(axis=1),
+            f"{FROM_PROFILE_SHARE}_{OWN}": own[from_profile_columns].sum(axis=1),
             EXACT: own[EXACT],
             NO_FIELD: no_field.reindex(own.index),
             SPANS: own[SPANS],
@@ -1025,49 +742,23 @@ def summary_table(
     from_profile: Set[str] = FROM_PROFILE,
     categories: Sequence[str] = CATEGORIES,
 ) -> pd.DataFrame:
-    """Per kind: the share of surrogates that are the profile's value against their own profile, the exact share, the share whose profile lacks the field, and `n`."""
-    return _summary_table(
-        frame,
-        by=rs.LABEL,
-        pooled=ALL_KINDS,
-        order=kinds,
-        from_profile=from_profile,
-        categories=categories,
-    )
+    """Per kind: the share of surrogates that are the profile's value against their own profile, the exact share, the
+    share whose profile lacks the field, and `n`."""
+    return _summary_table(frame, by=rs.LABEL, order=kinds, from_profile=from_profile, categories=categories)
 
 
-def benchmark_summary_table(
-    frame: pd.DataFrame,
-    *,
-    benchmarks: Sequence[str],
-    from_profile: Set[str] = FROM_PROFILE,
-    categories: Sequence[str] = CATEGORIES,
-) -> pd.DataFrame:
-    """The same summary per benchmark: how much of each benchmark's replacement PII-RADAR takes from its profile."""
-    return _summary_table(
-        frame,
-        by=rs.BENCHMARK,
-        pooled=ALL_BENCHMARKS,
-        order=benchmarks,
-        from_profile=from_profile,
-        categories=categories,
-    )
-
-
-def benchmark_kind_frame(
+def benchmark_kind_shares(
     frame: pd.DataFrame,
     *,
     benchmarks: Sequence[str],
     kinds: Sequence[str],
-    reading: str = OWN,
+    min_spans: int = MIN_CELL_SPANS,
     from_profile: Set[str] = FROM_PROFILE,
 ) -> pd.DataFrame:
-    """Benchmark x kind (both with a pooled row and column): the profile-value share and the replaced spans behind it.
-
-    A two-level column index, `from_profile` over the shares and `n` over the counts.
-    """
-    data = frame[[rs.BENCHMARK, rs.LABEL, reading]].dropna(subset=[reading])
-    data = data.assign(**{FROM_PROFILE_SHARE: data[reading].isin(from_profile)})
+    """Benchmark x kind (both with a pooled row and column): the profile-value share, cells under `min_spans`
+    replaced spans left NaN."""
+    data = frame[[rs.BENCHMARK, rs.LABEL, OWN]].dropna(subset=[OWN])
+    data = data.assign(**{FROM_PROFILE_SHARE: data[OWN].isin(from_profile)})
     pooled = pd.concat(
         [
             data,
@@ -1077,40 +768,11 @@ def benchmark_kind_frame(
         ]
     )
     grouped = pooled.groupby([rs.BENCHMARK, rs.LABEL])[FROM_PROFILE_SHARE]
-    rows = [
-        *[name for name in benchmarks if name in set(data[rs.BENCHMARK])],
-        ALL_BENCHMARKS,
-    ]
+    rows = [*[name for name in benchmarks if name in set(data[rs.BENCHMARK])], ALL_BENCHMARKS]
     columns = [*[kind for kind in kinds if kind in set(data[rs.LABEL])], ALL_KINDS]
     shares = grouped.mean().unstack(rs.LABEL).reindex(index=rows, columns=columns)
-    spans = (
-        grouped.size()
-        .unstack(rs.LABEL)
-        .reindex(index=rows, columns=columns)
-        .fillna(0)
-        .astype(int)
-    )
-    return pd.concat({FROM_PROFILE_SHARE: shares, SPANS: spans}, axis=1)
-
-
-def benchmark_kind_shares(
-    frame: pd.DataFrame,
-    *,
-    benchmarks: Sequence[str],
-    kinds: Sequence[str],
-    reading: str = OWN,
-    min_spans: int = MIN_CELL_SPANS,
-    from_profile: Set[str] = FROM_PROFILE,
-) -> pd.DataFrame:
-    """The profile-value share alone, cells under `min_spans` replaced spans left NaN."""
-    table = benchmark_kind_frame(
-        frame,
-        benchmarks=benchmarks,
-        kinds=kinds,
-        reading=reading,
-        from_profile=from_profile,
-    )
-    return table[FROM_PROFILE_SHARE].where(table[SPANS] >= min_spans)
+    spans = grouped.size().unstack(rs.LABEL).reindex(index=rows, columns=columns).fillna(0).astype(int)
+    return shares.where(spans >= min_spans)
 
 
 def provenance_validity(
@@ -1121,132 +783,41 @@ def provenance_validity(
     Only the kinds with a structural rule have a verdict; the rest of the rows are left out.
     """
     data = frame[[rs.LABEL, VALIDITY, OWN]].dropna(subset=[VALIDITY])
-    data = data.assign(
-        provenance=np.where(data[OWN].isin(from_profile), COPIED, NOT_COPIED)
-    )
+    data = data.assign(provenance=np.where(data[OWN].isin(from_profile), COPIED, NOT_COPIED))
     data = pd.concat([data, data.assign(**{rs.LABEL: ALL_KINDS})])
-    valid = data.assign(valid=data[VALIDITY].eq(so.VALID)).groupby(
-        [rs.LABEL, "provenance"]
-    )["valid"]
-    table = pd.concat({"valid": valid.mean(), SPANS: valid.size()}, axis=1).unstack(
-        "provenance"
-    )
-    table.columns = [
-        f"{statistic}_{provenance}" for statistic, provenance in table.columns
-    ]
+    valid = data.assign(valid=data[VALIDITY].eq(so.VALID)).groupby([rs.LABEL, "provenance"])["valid"]
+    table = pd.concat({"valid": valid.mean(), SPANS: valid.size()}, axis=1).unstack("provenance")
+    table.columns = [f"{statistic}_{provenance}" for statistic, provenance in table.columns]
     order = [*[kind for kind in kinds if kind in table.index], ALL_KINDS]
-    columns = [
-        f"{statistic}_{provenance}"
-        for provenance in (COPIED, NOT_COPIED)
-        for statistic in ("valid", SPANS)
-    ]
+    columns = [f"{statistic}_{provenance}" for provenance in (COPIED, NOT_COPIED) for statistic in ("valid", SPANS)]
     return table.reindex(index=order, columns=columns)
 
 
 # --- Tables and figures -------------------------------------------------------------------------------------
 
 
-def _percent(share: float) -> str:
-    return NA_REP if pd.isna(share) else f"{100.0 * share:.1f}"
-
-
-def conditioning_cells(
-    own: pd.DataFrame,
-    summary: pd.DataFrame,
-    *,
-    name: Callable[[str], str],
-    categories: Sequence[str] = CATEGORIES,
-) -> pd.DataFrame:
-    """String cells: the own-profile category shares, the replaced spans."""
-    cells = pd.DataFrame(index=own.index)
-    for category in categories:
-        cells[CATEGORY_NAMES[category]] = own[category].map(_percent)
-    cells["Replaced spans"] = own[SPANS].map(lambda n: f"{int(n):,d}")
-    cells.index = pd.Index([name(key) for key in cells.index])
-    return cells
-
-
 def conditioning_latex(
     own: pd.DataFrame,
-    summary: pd.DataFrame,
     *,
-    system: str,
-    caption: str | None = None,
-    label: str = "tab:radar-conditioning",
-    style: TableStyle = PAPER_STYLE,
+    name: Callable[[str], str],
+    index_name: str,
+    caption: str,
+    label: str,
     categories: Sequence[str] = CATEGORIES,
 ) -> str:
-    """The per-kind table as a `booktabs` float."""
-    if caption is None:
-        caption = (
-            f"Share of {system}'s replaced spans that match the conditioning profile by category (\\%). "
-            "Stored and derived forms are checked as written, then normalized; near copies have normalized edit distance at most 0.3."
+    """The own-profile category shares (in %) and the replaced spans per kind or benchmark, as a `booktabs` float."""
+    cells = pd.DataFrame(index=own.index)
+    for category in categories:
+        cells[CATEGORY_NAMES[category]] = own[category].map(
+            lambda share: NA_REP if pd.isna(share) else f"{100.0 * share:.1f}"
         )
-    return latex_table(
-        conditioning_cells(own, summary, name=kind_name, categories=categories),
-        caption=caption,
-        label=label,
-        index_names=["Kind"],
-        style=style,
-    )
-
-
-def benchmark_latex(
-    own: pd.DataFrame,
-    summary: pd.DataFrame,
-    *,
-    system: str,
-    caption: str | None = None,
-    label: str = "tab:radar-conditioning-benchmark",
-    style: TableStyle = PAPER_STYLE,
-    categories: Sequence[str] = CATEGORIES,
-) -> str:
-    """The same reading per benchmark as a `booktabs` float."""
-    if caption is None:
-        caption = (
-            f"What {system} writes into the gold spans it replaced, per benchmark (\\% of the benchmark's replaced "
-            "spans of the kinds the conditioning profile states a field for). Each benchmark annotates its own mix "
-            "of kinds, so the columns are not directly comparable across rows."
-        )
-    return latex_table(
-        conditioning_cells(own, summary, name=benchmark_name, categories=categories),
-        caption=caption,
-        label=label,
-        index_names=["Benchmark"],
-        style=style,
-    )
-
-
-def benchmark_kind_latex(
-    shares: pd.DataFrame,
-    *,
-    system: str,
-    caption: str | None = None,
-    label: str = "tab:radar-conditioning-benchmark-kind",
-    style: TableStyle = PAPER_STYLE,
-    from_profile: Set[str] = FROM_PROFILE,
-    merge_near_copies: bool = False,
-) -> str:
-    """Benchmark x kind profile-value shares as a `booktabs` float with a `diagbox` corner."""
-    if caption is None:
-        caption = (
-            f"Share of {system}'s replaced spans that hold the conditioning profile's value "
-            f"({from_profile_title(from_profile, merge_near_copies=merge_near_copies)}), per benchmark and kind; "
-            f"a cell under {MIN_CELL_SPANS} replaced spans is left empty."
-        )
-    table = shares.rename(index=benchmark_name, columns=kind_name)
-    return pivot_table_latex(
-        table,
-        caption=caption,
-        label=label,
-        corner=("Benchmark", "Kind"),
-        index_names=["Benchmark"],
-        style=style,
-    )
+    cells["Replaced spans"] = own[SPANS].map(lambda n: f"{int(n):,d}")
+    cells.index = pd.Index([name(key) for key in cells.index])
+    return latex_table(cells, caption=caption, label=label, index_names=[index_name])
 
 
 def plot_conditioning_bars(
-    tables: Mapping[str, pd.DataFrame],
+    table: pd.DataFrame,
     *,
     name: Callable[[str], str],
     pooled: str,
@@ -1259,65 +830,37 @@ def plot_conditioning_bars(
     figure width; a notebook that draws its text larger than the paper's draws the figure wider by the same factor,
     so that LaTeX scales both back together.
     """
-    figure, axes = plt.subplots(
-        1,
-        len(READINGS),
-        figsize=(width_in, width_in / BARS_ASPECT),
-        sharey=True,
-        squeeze=False,
-        layout="constrained",
-    )
-    for ax, reading in zip(axes.flat, READINGS, strict=True):
-        table = tables[reading]
-        own_value = table[[c for c in categories if c in FROM_PROFILE or NEAR_COPY_MERGE.get(c) in FROM_PROFILE]]
-        rest = own_value.drop(index=pooled, errors="ignore").sum(axis=1).sort_values(ascending=False, kind="stable")
-        keys = [*rest.index, *([pooled] if pooled in table.index else [])]
-        table = table.reindex(keys)
-        positions = [i + (POOLED_GAP if key == pooled else 0.0) for i, key in enumerate(keys)]
-        bottom = pd.Series(0.0, index=table.index)
-        for category in categories:
-            share = 100.0 * table[category].fillna(0.0)
-            ax.bar(
-                positions,
-                share,
-                width=BAR_WIDTH,
-                bottom=bottom,
-                color=CATEGORY_COLORS[category],
-                label=CATEGORY_NAMES[category],
-                **so.BAR_EDGE,
-            )
-            bottom = bottom + share
-        so.style_share_axis(ax)
-        ax.spines["left"].set_visible(False)
-        ax.tick_params(axis="y", length=0)
-        ax.set_xticks(positions)
-        # Anchored at the tick, so each slanted label ends under its own bar.
-        ax.set_xticklabels(
-            [name(key) for key in keys], rotation=BAR_LABEL_ROTATION, ha="right", rotation_mode="anchor"
-        )
-        for label, key in zip(ax.get_xticklabels(), keys, strict=True):
-            if key == pooled:
-                label.set_fontweight("bold")
-        ax.set_xlim(positions[0] - 0.6, positions[-1] + 0.6)
-    axes.flat[0].set_ylabel("Replaced spans (%)")
-    handles, labels = axes.flat[0].get_legend_handles_labels()
-    figure.legend(
-        handles,
-        labels,
-        ncol=LEGEND_COLUMNS,
-        loc="outside upper center",
-        frameon=False,
-        handlelength=1.0,
-        columnspacing=1.2,
-    )
+    figure, ax = plt.subplots(figsize=(width_in, width_in / BARS_ASPECT), layout="constrained")
+    own_value = table[[c for c in categories if c in FROM_PROFILE or NEAR_COPY_MERGE.get(c) in FROM_PROFILE]]
+    rest = own_value.drop(index=pooled, errors="ignore").sum(axis=1).sort_values(ascending=False, kind="stable")
+    keys = [*rest.index, *([pooled] if pooled in table.index else [])]
+    table = table.reindex(keys)
+    positions = [i + (POOLED_GAP if key == pooled else 0.0) for i, key in enumerate(keys)]
+    bottom = pd.Series(0.0, index=table.index)
+    for category in categories:
+        share = 100.0 * table[category].fillna(0.0)
+        ax.bar(positions, share, width=BAR_WIDTH, bottom=bottom, color=CATEGORY_COLORS[category],
+               label=CATEGORY_NAMES[category], **so.BAR_EDGE)
+        bottom = bottom + share
+    so.style_share_axis(ax)
+    ax.spines["left"].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xticks(positions)
+    # Anchored at the tick, so each slanted label ends under its own bar.
+    ax.set_xticklabels([name(key) for key in keys], rotation=BAR_LABEL_ROTATION, ha="right", rotation_mode="anchor")
+    for label, key in zip(ax.get_xticklabels(), keys, strict=True):
+        if key == pooled:
+            label.set_fontweight("bold")
+    ax.set_xlim(positions[0] - 0.6, positions[-1] + 0.6)
+    ax.set_ylabel("Replaced spans (%)")
+    handles, labels = ax.get_legend_handles_labels()
+    figure.legend(handles, labels, ncol=LEGEND_COLUMNS, loc="outside upper center", frameon=False, handlelength=1.0,
+                  columnspacing=1.2)
     return figure
 
 
 def plot_benchmark_kind_heatmap(
-    shares: pd.DataFrame,
-    *,
-    title: str,
-    colorbar: str = "Exact + reformatted matches within the intended PII type (%)",
+    shares: pd.DataFrame, *, title: str, colorbar: str = "Exact + reformatted matches within the intended PII type (%)"
 ) -> Figure:
     """Benchmark x kind heatmap of the profile-value share; an empty cell had too few replaced spans."""
     width = HEATMAP_CELL_IN * shares.shape[1] + HEATMAP_PADDING_IN[0]
@@ -1386,86 +929,79 @@ def build(
 ) -> Conditioning:
     """The conditioning check of one profile-conditioned rewriter (`scrubber`) over its replaced spans of `kinds`.
 
-    `figure_width_in` is the width of the two bar figures (`plot_conditioning_bars`).
+    `figure_width_in` is the width of the two bar figures (`plot_conditioning_bars`). `seed` is unused: the matching
+    draws nothing at random.
     """
     frame = cached_conditioning_frame(
         spans[spans[rs.SCRUBBER] == scrubber],
         profiles[profiles[rs.SCRUBBER] == scrubber],
         kinds=kinds,
-        seed=seed,
         workers=workers,
         cache_dir=cache_dir,
     )
     if frame.empty:
-        raise ValueError(
-            f"{scrubber} has no replaced span of {list(kinds)} in a document with a profile"
-        )
+        raise ValueError(f"{scrubber} has no replaced span of {list(kinds)} in a document with a profile")
     reported = merge_near_copy_labels(frame) if merge_near_copies else frame
     categories = MERGED_CATEGORIES if merge_near_copies else CATEGORIES
-    own = share_table(reported, reading=OWN, kinds=kinds, categories=categories)
-    summary = summary_table(
-        reported, kinds=kinds, from_profile=from_profile, categories=categories
-    )
-    benchmark_own = benchmark_share_table(
-        reported, reading=OWN, benchmarks=benchmarks, categories=categories
-    )
-    benchmark_summary = benchmark_summary_table(
-        reported,
-        benchmarks=benchmarks,
-        from_profile=from_profile,
-        categories=categories,
-    )
+    own = share_table(reported, order=kinds, categories=categories)
+    benchmark_own = share_table(reported, by=rs.BENCHMARK, order=benchmarks, categories=categories)
     shares = benchmark_kind_shares(
-        reported,
-        benchmarks=benchmarks,
-        kinds=kinds,
-        reading=OWN,
-        min_spans=min_spans,
-        from_profile=from_profile,
+        reported, benchmarks=benchmarks, kinds=kinds, min_spans=min_spans, from_profile=from_profile
     )
+    title = from_profile_title(from_profile, merge_near_copies=merge_near_copies)
     return Conditioning(
         frame=frame,
         own=own,
-        summary=summary,
+        summary=summary_table(reported, kinds=kinds, from_profile=from_profile, categories=categories),
         benchmark_own=benchmark_own,
-        benchmark_summary=benchmark_summary,
-        benchmark_kind=shares,
-        provenance=provenance_validity(
-            reported, kinds=kinds, from_profile=from_profile
+        benchmark_summary=_summary_table(
+            reported, by=rs.BENCHMARK, order=benchmarks, from_profile=from_profile, categories=categories
         ),
+        benchmark_kind=shares,
+        provenance=provenance_validity(reported, kinds=kinds, from_profile=from_profile),
         figure=plot_conditioning_bars(
-            {OWN: own}, name=kind_name, pooled=ALL_KINDS, categories=categories, width_in=figure_width_in
+            own, name=kind_name, pooled=ALL_KINDS, categories=categories, width_in=figure_width_in
         ),
         benchmark_figure=plot_conditioning_bars(
-            {OWN: benchmark_own},
-            name=benchmark_name,
-            pooled=ALL_BENCHMARKS,
-            categories=categories,
-            width_in=figure_width_in,
+            benchmark_own, name=benchmark_name, pooled=ALL_BENCHMARKS, categories=categories, width_in=figure_width_in
         ),
         heatmap=plot_benchmark_kind_heatmap(
             shares,
-            title=f"{name}: {from_profile_title(from_profile, merge_near_copies=merge_near_copies)}",
-            colorbar=from_profile_colorbar(
-                from_profile, merge_near_copies=merge_near_copies
-            ),
+            title=f"{name}: {title}",
+            colorbar=from_profile_colorbar(from_profile, merge_near_copies=merge_near_copies),
         ),
-        latex=conditioning_latex(own, summary, system=name, categories=categories),
-        benchmark_latex=benchmark_latex(
-            benchmark_own, benchmark_summary, system=name, categories=categories
+        latex=conditioning_latex(
+            own,
+            name=kind_name,
+            index_name="Kind",
+            caption=f"Share of {name}'s replaced spans that match the conditioning profile by category (\\%). "
+            "Stored and derived forms are checked as written, then normalized; near copies have normalized edit "
+            "distance at most 0.3.",
+            label="tab:radar-conditioning",
+            categories=categories,
         ),
-        benchmark_kind_latex=benchmark_kind_latex(
-            shares,
-            system=name,
-            from_profile=from_profile,
-            merge_near_copies=merge_near_copies,
+        benchmark_latex=conditioning_latex(
+            benchmark_own,
+            name=benchmark_name,
+            index_name="Benchmark",
+            caption=f"What {name} writes into the gold spans it replaced, per benchmark (\\% of the benchmark's "
+            "replaced spans of the kinds the conditioning profile states a field for). Each benchmark annotates its "
+            "own mix of kinds, so the columns are not directly comparable across rows.",
+            label="tab:radar-conditioning-benchmark",
+            categories=categories,
+        ),
+        benchmark_kind_latex=pivot_table_latex(
+            shares.rename(index=benchmark_name, columns=kind_name),
+            caption=f"Share of {name}'s replaced spans that hold the conditioning profile's value ({title}), per "
+            f"benchmark and kind; a cell under {MIN_CELL_SPANS} replaced spans is left empty.",
+            label="tab:radar-conditioning-benchmark-kind",
+            corner=("Benchmark", "Kind"),
+            index_names=["Benchmark"],
         ),
     )
 
 
-def write(
-    conditioning: Conditioning, out_dir: Path, *, stem: str = "radar_conditioning"
-) -> list[Path]:
+def write(conditioning: Conditioning, out_dir: Path, *, stem: str = "radar_conditioning") -> list[Path]:
     """CSVs, the LaTeX floats and the figures under `out_dir`; the paths written."""
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -1496,8 +1032,6 @@ def write(
     ):
         for fmt in FIGURE_FORMATS:
             path = out_dir / f"{stem}_{suffix}.{fmt}"
-            figure.savefig(
-                path, bbox_inches="tight", dpi=PNG_DPI if fmt == "png" else None
-            )
+            figure.savefig(path, bbox_inches="tight", dpi=PNG_DPI if fmt == "png" else None)
             paths.append(path)
     return paths

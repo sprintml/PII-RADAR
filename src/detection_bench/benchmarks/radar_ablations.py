@@ -1,24 +1,20 @@
 """The 17 ablations against PII-RADAR, every one stopped at step 7810: tables and one set of figures per parameter.
 
 `notebooks/benchmark_eval_ablations.ipynb` scores the `radar_abl_<variant>` tags (`scrubber_names.RADAR_ABLATION_TAGS`,
-written by `bash_scripts/detection_bench/run_radar_ablations.sbatch`) under the masking-coverage policy of `benchmark_eval.ipynb` and re-reads
-every gate over the copy-threshold grid (`radar_checkpoints.sweep_systems`); `notebooks/benchmark_shape_eval_ablations.ipynb`
-reads the same ablations for what the decoder writes into the spans it replaces. Both run one section per recipe
-parameter an ablation changes (`PARAMETERS`, `parameter_groups`): attention, backbone, profile conditioning, span
-objective, frames per token, and the copy / edit loss weights as two series -- the edit weight at copy 0.1, and copy =
-edit -- with copy 0.1 / edit 0.1 on both.
+written by `bash_scripts/detection_bench/run_radar_ablations.sbatch`) under the masking-coverage policy of
+`benchmark_eval.ipynb` and re-reads every gate over the copy-threshold grid (`radar_checkpoints.sweep_systems`). It runs
+one section per recipe parameter an ablation changes (`PARAMETERS`, `parameter_groups`): attention, backbone, profile
+conditioning, span objective, frames per token, and the copy / edit loss weights as two series -- the edit weight at
+copy 0.1, and copy = edit -- with copy 0.1 / edit 0.1 on both.
 
-This module holds the tables (`summary_table`, `benchmark_table`, `delta_table`, `loss_weight_frame`) and the
-per-parameter figures: `detection_figure` (precision, recall and F1 at one copy threshold, one panel each),
-`tradeoff_figure` (the precision-recall paths over the copy-threshold grid) and `shares_figure` (any table of shares,
-one panel per column). Each draws a parameter's ablations as bars named by their setting, colours from
-`plot_utils.COLORS_LIST` in a fixed order, against PII-RADAR as lines in its own colour: the un-ablated recipe at the
-same step, *PII-RADAR (step 7810)*, solid, and the paper's model trained to the end, *PII-RADAR (ours)*, dashed.
-`detection_overview_figure` (precision, recall and F1) and `shares_overview_figure` draw every parameter at once,
-as horizontal bars: a row per ablation named by its table label, written once at the left of each row of panels, the
-parameters one group under the other (setting colours restart inside each group so they match that parameter's section;
-copy 0.1 / edit 0.1 appears in both loss groups). `borrowed_profiles` lends PII-RADAR (step 7810)'s sampled identities
-to the run that conditions on none, so its surrogates can be read against them as a chance level.
+This module holds the tables (`summary_table`, `benchmark_table`, `loss_weight_frame`) and the figures:
+`detection_figure` (precision, recall and F1 at one copy threshold, one panel each) and `tradeoff_figure` (the
+precision-recall paths over the copy-threshold grid) draw a parameter's ablations as bars or paths named by their
+setting, colours from `plot_utils.COLORS_LIST` in a fixed order, against PII-RADAR as lines in its own colour: the
+un-ablated recipe at the same step, *PII-RADAR (step 7810)*, solid, and the paper's model trained to the end,
+*PII-RADAR (ours)*, dashed. `detection_overview_figure` draws every parameter at once as horizontal bars: a row per
+ablation named by its table label, the parameters one group under the other (setting colours restart inside each
+group so they match that parameter's section; copy 0.1 / edit 0.1 appears in both loss groups).
 
 Every ablation stopped at step 7810 with its LR schedule kept, so it is compared with PII-RADAR's recipe at the same
 step: `radar_ckpts_7810`, the recipe's rerun under seed 33243 saved every 781 steps (no un-ablated run of the ablations'
@@ -28,11 +24,10 @@ one save interval -- a crude noise band, not a confidence interval -- drawn as a
 
 from __future__ import annotations
 
-import math
 import re
 import textwrap
 from bisect import bisect
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import cycle
 from types import MappingProxyType
@@ -46,21 +41,12 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
-from ..common.plot_utils import (
-    BASELINE_COLOR,
-    COLOR_BY_SCRUBBER,
-    COLORS_LIST,
-    FANCY_NAMES,
-    FIGURE_SIZE_TWOCOL_IN,
-)
+from ..common.plot_utils import COLOR_BY_SCRUBBER, COLORS_LIST, FANCY_NAMES, FIGURE_SIZE_TWOCOL_IN
 from ..common.scrubber_names import RADAR_ABLATION_PREFIX, RADAR_ABLATION_TAGS
 from . import mask_coverage
-from . import replaced_spans as rs
 from .mask_coverage_sweep import METRIC_NAMES, METRICS, POOLED_BENCHMARK
 from .radar_checkpoints import at_threshold, checkpoint_step
 from .surrogate_outcomes import BAR_EDGE, BAR_WIDTH
-from .validity import GOLD
-from .value_ranks import GOLD_NAME
 
 ARCHITECTURE: Final = "Architecture"
 OBJECTIVE: Final = "Objective"
@@ -76,15 +62,10 @@ REFERENCE_SYSTEMS: Final = (BASELINE, "radar_ckpts_7029", "radar_ckpts_8591", RA
 RADAR_LINES: Final = (BASELINE, RADAR)
 PII_RADAR: Final = "PII-RADAR"
 REFERENCE_LABELS: Final = MappingProxyType(
-    {
-        **{system: f"{PII_RADAR} (step {checkpoint_step(system)})" for system in NOISE_BAND},
-        RADAR: FANCY_NAMES[RADAR],
-        GOLD: GOLD_NAME,
-    }
+    {**{system: f"{PII_RADAR} (step {checkpoint_step(system)})" for system in NOISE_BAND}, RADAR: FANCY_NAMES[RADAR]}
 )
 RADAR_COLOR: Final = COLOR_BY_SCRUBBER[RADAR]
-# The band's other checkpoints are only a range: a band behind the bars, thin grey precision-recall paths. The Ground
-# Truth is dotted in the unscrubbed red, so it never reads as PII-RADAR's dashed line.
+# The band's other checkpoints are only a range: a band behind the bars, thin grey precision-recall paths.
 BAND_COLOR: Final = "0.9"
 BAND_PATH_COLOR: Final = "0.65"
 REFERENCE_STYLES: Final = MappingProxyType(
@@ -93,59 +74,16 @@ REFERENCE_STYLES: Final = MappingProxyType(
         "radar_ckpts_7029": {"color": BAND_PATH_COLOR, "linestyle": "-", "linewidth": 0.8},
         "radar_ckpts_8591": {"color": BAND_PATH_COLOR, "linestyle": "-", "linewidth": 0.8},
         RADAR: {"color": RADAR_COLOR, "linestyle": (0, (4, 2)), "linewidth": 1.3},
-        GOLD: {"color": BASELINE_COLOR, "linestyle": ":", "linewidth": 1.5},
     }
 )
-# The Ground Truth is a reference of the shape views only: it is never scrubbed, so it stays out of
-# REFERENCE_SYSTEMS, the system list the masking notebook evaluates.
-SHAPE_REFERENCES: Final = (*REFERENCE_SYSTEMS, GOLD)
 # PII-RADAR's own copy / edit loss weights. No loss ablation repeats them, so PII-RADAR (step 7810) stands in for them.
 RADAR_LOSS_WEIGHTS: Final = (0.1, 2.0)
-# Every variant that is not a loss ablation, with its family, the label a table names it by and the setting a figure
-# names its bar by inside the parameter's section.
-FAMILY_BY_VARIANT: Final = MappingProxyType(
-    {
-        "causal": ARCHITECTURE,
-        "qwen3_4b": ARCHITECTURE,
-        "unconditioned": ARCHITECTURE,
-        "left_to_right_ce": OBJECTIVE,
-        "frames3": OBJECTIVE,
-        "frames5": OBJECTIVE,
-        "frames30": OBJECTIVE,
-        "frames100": OBJECTIVE,
-    }
-)
-LABEL_BY_VARIANT: Final = MappingProxyType(
-    {
-        "causal": "Causal attention",
-        "qwen3_4b": "Qwen3-4B backbone",
-        "unconditioned": "No profile",
-        "left_to_right_ce": "Left-to-right CE",
-        "frames3": "3 frames per token",
-        "frames5": "5 frames per token",
-        "frames30": "30 frames per token",
-        "frames100": "100 frames per token",
-    }
-)
-SETTING_BY_VARIANT: Final = MappingProxyType(
-    {
-        "causal": "causal",
-        "qwen3_4b": "Qwen3-4B",
-        "unconditioned": "off",
-        "left_to_right_ce": "left-to-right CE",
-        "frames3": "3",
-        "frames5": "5",
-        "frames30": "30",
-        "frames100": "100",
-    }
-)
 # `loss_copy0p1_edit0p5`: `p` stands for the decimal point, which a tag cannot hold.
 LOSS_VARIANT_RE: Final = re.compile(r"loss_copy(?P<copy>\d+(?:p\d+)?)_edit(?P<edit>\d+(?:p\d+)?)")
 COPY_FIXED_SERIES: Final = f"copy {RADAR_LOSS_WEIGHTS[0]:g}"
 COPY_EQUALS_EDIT_SERIES: Final = "copy = edit"
-SERIES_ORDER: Final = (COPY_FIXED_SERIES, COPY_EQUALS_EDIT_SERIES)
-# The recipe parameter each ablation changes, in section order, with PII-RADAR's own setting of it. The loss ablations
-# split into the two series of `loss_weight_frame`, so copy 0.1 / edit 0.1 is in both.
+# The recipe parameter each ablation changes, in section order. The loss ablations split into the two series of
+# `loss_weight_frame`, so copy 0.1 / edit 0.1 is in both.
 ATTENTION: Final = "Attention"
 BACKBONE: Final = "Backbone"
 PROFILE: Final = "Profile conditioning"
@@ -154,16 +92,18 @@ FRAMES: Final = "Frames per token"
 EDIT_WEIGHT: Final = f"Edit loss weight (copy {RADAR_LOSS_WEIGHTS[0]:g})"
 EQUAL_WEIGHTS: Final = "Copy = edit loss weight"
 PARAMETERS: Final = (ATTENTION, BACKBONE, PROFILE, SPAN_OBJECTIVE, FRAMES, EDIT_WEIGHT, EQUAL_WEIGHTS)
-PARAMETER_BY_VARIANT: Final = MappingProxyType(
+# Every variant that is not a loss ablation: its family, the parameter it changes, the label a table names it by and
+# the setting a figure names its bar by inside the parameter's section.
+VARIANTS: Final = MappingProxyType(
     {
-        "causal": ATTENTION,
-        "qwen3_4b": BACKBONE,
-        "unconditioned": PROFILE,
-        "left_to_right_ce": SPAN_OBJECTIVE,
-        "frames3": FRAMES,
-        "frames5": FRAMES,
-        "frames30": FRAMES,
-        "frames100": FRAMES,
+        "causal": (ARCHITECTURE, ATTENTION, "Causal attention", "causal"),
+        "qwen3_4b": (ARCHITECTURE, BACKBONE, "Qwen3-4B backbone", "Qwen3-4B"),
+        "unconditioned": (ARCHITECTURE, PROFILE, "No profile", "off"),
+        "left_to_right_ce": (OBJECTIVE, SPAN_OBJECTIVE, "Left-to-right CE", "left-to-right CE"),
+        "frames3": (OBJECTIVE, FRAMES, "3 frames per token", "3"),
+        "frames5": (OBJECTIVE, FRAMES, "5 frames per token", "5"),
+        "frames30": (OBJECTIVE, FRAMES, "30 frames per token", "30"),
+        "frames100": (OBJECTIVE, FRAMES, "100 frames per token", "100"),
     }
 )
 RADAR_SETTING_BY_PARAMETER: Final = MappingProxyType(
@@ -177,7 +117,7 @@ RADAR_SETTING_BY_PARAMETER: Final = MappingProxyType(
         EQUAL_WEIGHTS: f"copy {RADAR_LOSS_WEIGHTS[0]:g} / edit {RADAR_LOSS_WEIGHTS[1]:g}, not on this series",
     }
 )
-# What PII-RADAR does with each parameter and what its ablations change, as both notebooks open its section.
+# What PII-RADAR does with each parameter and what its ablations change, as the notebook opens its section.
 PARAMETER_DESCRIPTIONS: Final = MappingProxyType(
     {
         ATTENTION: "PII-RADAR attends in both directions over the document. The ablation masks attention causally, so "
@@ -217,16 +157,12 @@ PARAMETER_SLUGS: Final = MappingProxyType(
 SKIPPED_COLORS: Final = frozenset({"#FFD166", "#06EFB1", "#F0E442", "#CC79A7", "#AA4499"})
 SETTING_COLORS: Final = tuple(color for color in COLORS_LIST if color not in SKIPPED_COLORS)
 SETTING_MARKERS: Final = ("o", "s", "^", "D", "v", "P")
-# A matched recall that is only a lower bound, and a run read against borrowed profiles, are hatched in white.
-HATCH: Final = "//"
-HATCH_COLOR: Final = "white"
 MISSING_TEXT: Final = "n/a"
 FIGURE_WIDTH_IN: Final = FIGURE_SIZE_TWOCOL_IN[0]
 PANEL_ROW_HEIGHT_IN: Final = 1.55
 TITLE_LINE_HEIGHT_IN: Final = 0.22
 LEGEND_ROW_HEIGHT_IN: Final = 0.2
 TRADEOFF_HEIGHT_IN: Final = 2.6
-SHARE_PANEL_COLUMNS: Final = 5
 # Text budgets across the two-column width at the paper's sizes (`plot_utils.setup_matplotlib`): a title line holds
 # about TITLE_CHARS characters, a legend row LEGEND_CHARS label characters (each column also spends LEGEND_HANDLE_CHARS
 # on its handle and gaps), a tick-label character is TICK_CHAR_IN wide and a panel-title character PANEL_TITLE_CHAR_IN.
@@ -235,16 +171,16 @@ LEGEND_CHARS: Final = 110
 LEGEND_HANDLE_CHARS: Final = 6
 TICK_CHAR_IN: Final = 0.055
 PANEL_TITLE_CHAR_IN: Final = 0.062
-# The overview figures give each ablation a row OVERVIEW_ROW_HEIGHT_IN tall, enough for its 7 pt label, and part two
+# The overview figure gives each ablation a row OVERVIEW_ROW_HEIGHT_IN tall, enough for its 7 pt label, and parts two
 # parameters by OVERVIEW_GROUP_GAP_ROWS of a row. Each row of panels also holds its titles, OVERVIEW_TITLE_LINE_IN a
 # line, and under the bars its x tick labels and the layout's padding, OVERVIEW_FOOT_IN.
 OVERVIEW_ROW_HEIGHT_IN: Final = 0.12
 OVERVIEW_GROUP_GAP_ROWS: Final = 0.6
 OVERVIEW_TITLE_LINE_IN: Final = 0.15
 OVERVIEW_FOOT_IN: Final = 0.3
-# Across the figure width, the row labels take their own width plus OVERVIEW_LABEL_PAD_IN (and OVERVIEW_YLABEL_IN for a
-# y label beside them), and each panel OVERVIEW_PANEL_GAP_IN beside its bars. Most of that gap is OVERVIEW_WSPACE, the
-# figure-width fraction constrained layout spreads over the gaps between panels: at 0.1 over four columns it keeps
+# Across the figure width, the row labels take their own width plus OVERVIEW_LABEL_PAD_IN and OVERVIEW_YLABEL_IN for
+# the y label beside them, and each panel OVERVIEW_PANEL_GAP_IN beside its bars. Most of that gap is OVERVIEW_WSPACE,
+# the figure-width fraction constrained layout spreads over the gaps between panels: at 0.1 over four columns it keeps
 # about 0.17 in between the last tick label of one panel and the first of the next, twice the layout's default pad.
 OVERVIEW_LABEL_PAD_IN: Final = 0.1
 OVERVIEW_YLABEL_IN: Final = 0.2
@@ -266,10 +202,8 @@ VALUE_INSIDE_PADDING_PT: Final = -8.0
 ZOOM_FLOOR_SPANS: Final = 0.6
 ZOOM_HEADROOM_SPANS: Final = 0.3
 Y_TICKS: Final = 4
-# The column heads `delta_table` gives each metric.
-VALUE_COLUMN: Final = "Value"
-DELTA_COLUMN: Final = "Δ (pp)"
-OUTSIDE_BAND_COLUMN: Final = "Outside band"
+# Added after an axis label: higher is better along that axis.
+BETTER_ARROW: Final = r" $\rightarrow$"
 
 
 @dataclass(frozen=True)
@@ -293,7 +227,7 @@ class Ablation:
             return f"{self.edit_weight:g}"
         if parameter == EQUAL_WEIGHTS:
             return f"{self.copy_weight:g}"
-        return SETTING_BY_VARIANT[self.tag.removeprefix(RADAR_ABLATION_PREFIX)]
+        return VARIANTS[self.tag.removeprefix(RADAR_ABLATION_PREFIX)][3]
 
 
 def loss_weights(variant: str) -> tuple[float, float] | None:
@@ -318,22 +252,14 @@ def ablation(tag: str) -> Ablation:
             raise ValueError(f"The loss ablation {tag!r} is on neither loss series; add a parameter for it")
         label = f"Copy {copy_weight:g} / edit {edit_weight:g}"
         return Ablation(tag, LOSS_WEIGHTS, label, parameters, copy_weight, edit_weight)
-    if variant not in FAMILY_BY_VARIANT:
-        raise ValueError(
-            f"The ablation {tag!r} has no family; add {variant!r} to FAMILY_BY_VARIANT, LABEL_BY_VARIANT, "
-            "SETTING_BY_VARIANT and PARAMETER_BY_VARIANT"
-        )
-    return Ablation(tag, FAMILY_BY_VARIANT[variant], LABEL_BY_VARIANT[variant], (PARAMETER_BY_VARIANT[variant],))
+    if variant not in VARIANTS:
+        raise ValueError(f"The ablation {tag!r} has no family; add {variant!r} to VARIANTS")
+    family, parameter, label, _ = VARIANTS[variant]
+    return Ablation(tag, family, label, (parameter,))
 
 
 ABLATIONS: Final = tuple(ablation(tag) for tag in RADAR_ABLATION_TAGS)
 ABLATION_BY_TAG: Final = MappingProxyType({entry.tag: entry for entry in ABLATIONS})
-
-
-def family(system: str) -> str:
-    """The family of an ablation tag; every other system is a reference."""
-    entry = ABLATION_BY_TAG.get(system)
-    return REFERENCE if entry is None else entry.family
 
 
 def parameter_label(system: str) -> str:
@@ -430,116 +356,26 @@ def benchmark_table(
     return table.set_axis([display_name(system) for system in table.index], axis=0).rename_axis("System")
 
 
-def delta_table(
-    frame: pd.DataFrame,
-    *,
-    names: Mapping[str, str] | None = None,
-    baseline: str = BASELINE,
-    band: Sequence[str] = NOISE_BAND,
-) -> pd.DataFrame:
-    """One row per system of `frame` (systems x metrics, every metric a share) in `system_order` with `GOLD` last: the
-    parameter it changes and its label, then per metric (named by `names`) the value, its difference to `baseline` in
-    percentage points, and whether it lies outside the band systems' range (NA for the band systems themselves and for a
-    missing value). Refuses a table without the baseline row."""
-    if baseline not in frame.index:
-        raise ValueError(f"The baseline {baseline!r} is no row of the table")
-    names = dict(names or {})
-    systems = [system for system in system_order(frame.index) if system != GOLD]
-    systems += [GOLD] if GOLD in frame.index else []
-    columns: dict[tuple[str, str], pd.Series] = {}
-    for metric in frame.columns:
-        values = frame[metric].astype(float).reindex(systems)
-        band_values = values.reindex(band).dropna()
-        outside = [
-            pd.NA if system in band or pd.isna(value) or band_values.empty
-            else not band_values.min() <= value <= band_values.max()
-            for system, value in values.items()
-        ]
-        name = names.get(metric, metric)
-        columns[(name, VALUE_COLUMN)] = values
-        columns[(name, DELTA_COLUMN)] = 100 * (values - values[baseline])
-        columns[(name, OUTSIDE_BAND_COLUMN)] = pd.Series(outside, index=values.index, dtype="boolean")
-    table = pd.DataFrame(columns, index=systems)
-    table.columns = pd.MultiIndex.from_tuples(table.columns)
-    table.insert(0, ("", "System"), [display_name(system) for system in systems])
-    table.insert(0, ("", "Parameter"), [parameter_label(system) for system in systems])
-    return table.rename_axis("scrubber")
-
-
-def borrowed_profiles(
-    profiles: pd.DataFrame, spans: pd.DataFrame, *, recipient: str, donor: str = BASELINE
-) -> pd.DataFrame:
-    """`donor`'s rows of a `replaced_spans` profile frame relabelled as `recipient`'s, so that a run conditioned on no
-    profile (`radar_abl_unconditioned`) can be read by `radar_conditioning.build(spans, <these rows>,
-    scrubber=recipient, ...)` against the identity every conditioned run drew for the same document: its chance level.
-
-    Documents match on (benchmark, record_id), the key `radar_conditioning` reads: every run reads the same input file
-    unsharded, so one record id names one document in all of them. Refuses a recipient with profiles of its own, a
-    donor without any, and a recipient document the donor holds under another sample id or not at all; Nemotron
-    repeats sample ids, so they prove the alignment only next to the record id.
-    """
-    if profiles[rs.SCRUBBER].eq(recipient).any():
-        raise ValueError(f"{recipient} has profile rows of its own; it needs no borrowed ones")
-    lent = profiles[profiles[rs.SCRUBBER].eq(donor)].astype({rs.RECORD_ID: "int64"})
-    if lent.empty:
-        raise ValueError(f"{donor} has no profile rows to lend")
-    key = [rs.BENCHMARK, rs.RECORD_ID]
-    donor_id = f"{rs.SAMPLE_ID}_donor"
-    documents = (
-        spans.loc[spans[rs.SCRUBBER].eq(recipient), [*key, rs.SAMPLE_ID]]
-        .drop_duplicates()
-        .astype({rs.RECORD_ID: "int64"})
+def loss_weight_frame(sweep: pd.DataFrame, threshold: float, *, benchmark: str = POOLED_BENCHMARK) -> pd.DataFrame:
+    """The loss ablations at one threshold, one row per (series, ablation, level) with both weights: series
+    `COPY_FIXED_SERIES` holds the copy weight at PII-RADAR's, `COPY_EQUALS_EDIT_SERIES` sets both weights equal
+    (copy 0.1 / edit 0.1 belongs to both)."""
+    rows = at_threshold(sweep, threshold, benchmark=benchmark)
+    entries = [ABLATION_BY_TAG.get(system) for system in rows.scrubber]
+    is_loss = [entry is not None and entry.family == LOSS_WEIGHTS for entry in entries]
+    rows = rows[is_loss].assign(
+        copy_weight=[entry.copy_weight for entry, loss in zip(entries, is_loss) if loss],
+        edit_weight=[entry.edit_weight for entry, loss in zip(entries, is_loss) if loss],
     )
-    matched = documents.merge(
-        lent[[*key, rs.SAMPLE_ID]].rename(columns={rs.SAMPLE_ID: donor_id}), on=key, how="left",
-        validate="many_to_one",
-    )
-    misaligned = matched[
-        matched[donor_id].isna() | matched[rs.SAMPLE_ID].astype(str).ne(matched[donor_id].astype(str))
-    ]
-    if not misaligned.empty:
-        first = misaligned.iloc[0]
-        raise ValueError(
-            f"{len(misaligned):,} documents of {recipient} have no {donor} profile under their own sample_id, e.g. "
-            f"{first[rs.BENCHMARK]} record {first[rs.RECORD_ID]}: {first[rs.SAMPLE_ID]!r} vs {first[donor_id]!r}"
-        )
-    return lent.assign(**{rs.SCRUBBER: recipient}).reset_index(drop=True)
-
-
-def loss_weight_series(frame: pd.DataFrame) -> pd.DataFrame:
-    """The loss ablations among `frame`'s rows (keyed by a `scrubber` column) with their copy and edit weights and the
-    series each lies on: `COPY_FIXED_SERIES` holds the copy weight at PII-RADAR's, `COPY_EQUALS_EDIT_SERIES` sets both
-    weights equal, so copy 0.1 / edit 0.1 appears once on each. Every other row is dropped; the rows run series by
-    series in `SERIES_ORDER`, by edit weight within one."""
-    rows = frame[frame.scrubber.map(family).eq(LOSS_WEIGHTS)]
-    entries = [ABLATION_BY_TAG[system] for system in rows.scrubber]
-    rows = rows.assign(
-        copy_weight=[entry.copy_weight for entry in entries], edit_weight=[entry.edit_weight for entry in entries]
-    )
-    series = pd.concat(
+    if rows.empty:
+        raise ValueError(f"No loss ablation rows at copy threshold {threshold:g}")
+    frame = pd.concat(
         [
             rows[rows.copy_weight.eq(RADAR_LOSS_WEIGHTS[0])].assign(series=COPY_FIXED_SERIES),
             rows[rows.copy_weight.eq(rows.edit_weight)].assign(series=COPY_EQUALS_EDIT_SERIES),
         ],
         ignore_index=True,
-    )
-    rank = {name: index for index, name in enumerate(SERIES_ORDER)}
-    return (
-        series.assign(_rank=series.series.map(rank))
-        .sort_values(["_rank", "edit_weight"], kind="stable")
-        .drop(columns="_rank")
-        .reset_index(drop=True)
-    )
-
-
-def loss_weight_frame(sweep: pd.DataFrame, threshold: float, *, benchmark: str = POOLED_BENCHMARK) -> pd.DataFrame:
-    """The loss ablations at one threshold, one row per (series, ablation, level) with both weights: series
-    `COPY_FIXED_SERIES` holds the copy weight at PII-RADAR's, `COPY_EQUALS_EDIT_SERIES` sets both weights equal
-    (copy 0.1 / edit 0.1 belongs to both)."""
-    rows = loss_weight_series(at_threshold(sweep, threshold, benchmark=benchmark))
-    if rows.empty:
-        raise ValueError(f"No loss ablation rows at copy threshold {threshold:g}")
-    frame = rows.sort_values(["series", "level", "edit_weight"])
+    ).sort_values(["series", "level", "edit_weight"])
     return frame[["series", "scrubber", "copy_weight", "edit_weight", "level", *METRICS]].reset_index(drop=True)
 
 
@@ -548,47 +384,25 @@ def loss_weight_frame(sweep: pd.DataFrame, threshold: float, *, benchmark: str =
 
 def _members(parameter: str, systems: Iterable[str]) -> list[str]:
     """The ablations among `systems` that change `parameter`, in order of setting; refuses a parameter none of them
-    changes and one with more settings than `SETTING_COLORS`."""
+    changes. `SETTING_COLORS` has a colour for every setting of every parameter (the tests check it)."""
     members = parameter_groups(systems).get(parameter, [])
     if not members:
         raise ValueError(f"No ablation of {parameter!r} among the systems")
-    if len(members) > len(SETTING_COLORS):
-        raise ValueError(f"{parameter!r} has {len(members)} settings, more than the {len(SETTING_COLORS)} colours")
     return members
 
 
-def _groups(systems: Iterable[str]) -> list[tuple[str, list[str]]]:
-    """Every parameter among `systems` with its members, in `PARAMETERS` order; refuses when none has an ablation and
-    when any parameter has more settings than `SETTING_COLORS`."""
-    groups = parameter_groups(systems)
-    if not groups:
-        raise ValueError("No ablation among the systems")
-    for parameter, members in groups.items():
-        if len(members) > len(SETTING_COLORS):
-            raise ValueError(
-                f"{parameter!r} has {len(members)} settings, more than the {len(SETTING_COLORS)} colours"
-            )
-    return list(groups.items())
-
-
-def _title(parameter: str, detail: str, present: Collection[str], where: str) -> str:
-    """`<parameter> (PII-RADAR: <its setting>): <detail>` -- the detail on a line of its own when both would not fit
-    one -- and under it the registered ablations of the parameter that `present` lacks."""
-    head = f"{parameter} ({PII_RADAR}: {RADAR_SETTING_BY_PARAMETER[parameter]})"
+def _title(parameter: str | None, detail: str, present: Collection[str]) -> str:
+    """`<parameter> (PII-RADAR: <its setting>): <detail>`, or `All ablations: <detail>` without a parameter -- the
+    detail on a line of its own when both would not fit one -- and under it the registered ablations `present` lacks."""
+    if parameter is None:
+        head, entries = "All ablations", ABLATIONS
+    else:
+        head = f"{parameter} ({PII_RADAR}: {RADAR_SETTING_BY_PARAMETER[parameter]})"
+        entries = tuple(entry for entry in ABLATIONS if parameter in entry.parameters)
     if detail:
         head = f"{head}: {detail}" if len(head) + len(detail) + 2 <= TITLE_CHARS else f"{head}\n{detail}"
-    missing = [entry.label for entry in ABLATIONS if parameter in entry.parameters and entry.tag not in present]
-    return head + (f"\nNot in the {where}: {', '.join(missing)}" if missing else "")
-
-
-def _overview_title(detail: str, present: Collection[str], where: str) -> str:
-    """`All ablations: <detail>` -- the detail on a line of its own when both would not fit one -- and under it the
-    registered ablations that `present` lacks."""
-    head = "All ablations"
-    if detail:
-        head = f"{head}: {detail}" if len(head) + len(detail) + 2 <= TITLE_CHARS else f"{head}\n{detail}"
-    missing = [entry.label for entry in ABLATIONS if entry.tag not in present]
-    return head + (f"\nNot in the {where}: {', '.join(missing)}" if missing else "")
+    missing = [entry.label for entry in entries if entry.tag not in present]
+    return head + (f"\nNot in the sweep: {', '.join(missing)}" if missing else "")
 
 
 def _zoom_limits(values: Iterable[float]) -> tuple[float, float] | None:
@@ -607,27 +421,27 @@ def _zoom_limits(values: Iterable[float]) -> tuple[float, float] | None:
     return bottom, top
 
 
-def _zoom(axis: plt.Axes, values: Iterable[float]) -> None:
-    """Fit the y axis to the drawn `values` (`_zoom_limits`)."""
-    limits = _zoom_limits(values)
-    if limits is not None:
-        axis.set_ylim(*limits)
-
-
-def _tick_rotation(labels: Sequence[str], panel_width_in: float) -> int:
-    """90 when the longest of `labels` is wider than its bar's slot in a panel `panel_width_in` wide, else 0."""
-    slot = 0.85 * (panel_width_in - Y_AXIS_WIDTH_IN) / len(labels)
-    return 90 if max(len(label) for label in labels) * TICK_CHAR_IN > slot else 0
-
-
 @dataclass(frozen=True)
 class _Panel:
     """What one bar panel drew, for the figure legend."""
 
     references: tuple[str, ...]
     band: bool
-    hatched: bool
     missing: bool
+
+
+def _draw_references(
+    shade: Callable, line: Callable, values: pd.Series, references: Sequence[str], band: Sequence[str]
+) -> tuple[pd.Series, tuple[str, ...]]:
+    """The band systems' range shaded behind the bars (`shade`, `axhspan` or `axvspan`) and every reference with a
+    value a line across the panel (`line`); the band's values and the references drawn."""
+    band_values = values.reindex(band).dropna()
+    if not band_values.empty:
+        shade(band_values.min(), band_values.max(), color=BAND_COLOR, linewidth=0, zorder=0)
+    drawn = tuple(system for system in references if system in values.index and not pd.isna(values[system]))
+    for system in drawn:
+        line(values[system], zorder=3, **REFERENCE_STYLES[system])
+    return band_values, drawn
 
 
 def _bar_panel(
@@ -639,16 +453,13 @@ def _bar_panel(
     references: Sequence[str],
     band: Sequence[str],
     panel_width_in: float,
-    hatched: Collection[str] = (),
 ) -> _Panel:
-    """One panel: a bar per member at its setting (`SETTING_COLORS` in order), the band systems' range shaded behind
-    the bars and every reference with a value a line across the panel. A member without a value gets `n/a` at the foot
-    of its slot instead of a bar; `hatched` members are hatched in white; a panel of at most `VALUE_LABEL_MAX_BARS`
-    bars prints their values. `values` is indexed by system."""
+    """One panel: a bar per member at its setting (`SETTING_COLORS` in order) against the band and the references. A
+    member without a value gets `n/a` at the foot of its slot instead of a bar; a panel of at most
+    `VALUE_LABEL_MAX_BARS` bars prints their values. `values` is indexed by system."""
     values = values.astype(float)
     heights = values.reindex(members)
     positions = np.arange(len(members))
-    hatch_drawn = False
     labelled = []
     for position, system, color in zip(positions, members, SETTING_COLORS):
         height = heights[system]
@@ -657,36 +468,31 @@ def _bar_panel(
                       color="0.35", fontsize="small")
             continue
         container = axis.bar(position, height, width=BAR_WIDTH, color=color, zorder=2, **BAR_EDGE)
-        if system in hatched:
-            container[0].set_hatch(HATCH)
-            container[0].set_hatchcolor(HATCH_COLOR)
-            hatch_drawn = True
         if len(members) <= VALUE_LABEL_MAX_BARS:
             labelled.append((container, height))
-    band_values = values.reindex(band).dropna()
-    if not band_values.empty:
-        axis.axhspan(band_values.min(), band_values.max(), color=BAND_COLOR, linewidth=0, zorder=0)
-    drawn = tuple(system for system in references if system in values.index and not pd.isna(values[system]))
-    for system in drawn:
-        axis.axhline(values[system], zorder=3, **REFERENCE_STYLES[system])
-    _zoom(axis, [*heights, *values.reindex(list(drawn)), *band_values])
+    band_values, drawn = _draw_references(axis.axhspan, axis.axhline, values, references, band)
+    limits = _zoom_limits([*heights, *values.reindex(list(drawn)), *band_values])
+    if limits is not None:
+        axis.set_ylim(*limits)
     bottom, top = axis.get_ylim()
     for container, height in labelled:
         inside = height - bottom > VALUE_INSIDE_SHARE * (top - bottom)
         axis.bar_label(container, labels=[f"{height:.3g}"], fontsize="x-small",
                        padding=VALUE_INSIDE_PADDING_PT if inside else VALUE_PADDING_PT,
-                       color=HATCH_COLOR if inside else "0.25")
+                       color="white" if inside else "0.25")
     # A lone bar would fill the panel; widen its slot so it keeps the width of one bar among several.
     margin = 0.5 if len(members) == 1 else 0.15
     axis.set_xlim(-0.5 - margin, len(members) - 0.5 + margin)
     labels = [ABLATION_BY_TAG[system].setting(parameter) for system in members]
-    axis.set_xticks(positions, labels, rotation=_tick_rotation(labels, panel_width_in))
+    # Upright tick labels unless the longest one is wider than its bar's slot.
+    slot = 0.85 * (panel_width_in - Y_AXIS_WIDTH_IN) / len(labels)
+    axis.set_xticks(positions, labels, rotation=90 if max(map(len, labels)) * TICK_CHAR_IN > slot else 0)
     axis.tick_params(axis="x", length=0)
     axis.yaxis.set_major_locator(MaxNLocator(Y_TICKS))
     axis.ticklabel_format(axis="y", style="plain", useOffset=False)
     axis.set_axisbelow(True)
     axis.yaxis.grid(True)
-    return _Panel(drawn, not band_values.empty, hatch_drawn, bool(heights.isna().any()))
+    return _Panel(drawn, not band_values.empty, bool(heights.isna().any()))
 
 
 @dataclass(frozen=True)
@@ -698,13 +504,13 @@ class _Row:
     color: str
 
 
-def _overview_rows(groups: Sequence[tuple[str, Sequence[str]]]) -> list[_Row]:
+def _overview_rows(groups: dict[str, list[str]]) -> list[_Row]:
     """The bar rows of an overview panel: every parameter's ablations in order of setting, one parameter under the
     other with `OVERVIEW_GROUP_GAP_ROWS` of space between two, `SETTING_COLORS` restarting with each parameter so a bar
     keeps the colour of its parameter's section."""
     rows: list[_Row] = []
     start = 0.0
-    for _, members in groups:
+    for members in groups.values():
         rows += [
             _Row(start + index, system, color) for index, (system, color) in enumerate(zip(members, SETTING_COLORS))
         ]
@@ -713,36 +519,19 @@ def _overview_rows(groups: Sequence[tuple[str, Sequence[str]]]) -> list[_Row]:
 
 
 def _overview_panel(
-    axis: plt.Axes,
-    values: pd.Series,
-    rows: Sequence[_Row],
-    *,
-    references: Sequence[str],
-    band: Sequence[str],
-    hatched: Collection[str] = (),
+    axis: plt.Axes, values: pd.Series, rows: Sequence[_Row], *, references: Sequence[str], band: Sequence[str]
 ) -> _Panel:
-    """One overview panel: a horizontal bar per row, labelled by the ablation's table label, the band systems' range
-    shaded behind the bars and every reference with a value a vertical line down the panel. A row without a value gets
-    `n/a` at its left end instead of a bar; `hatched` systems are hatched in white. `values` is indexed by system."""
+    """One overview panel: a horizontal bar per row, labelled by the ablation's table label, against the band and the
+    references. A row without a value gets `n/a` at its left end instead of a bar. `values` is indexed by system."""
     values = values.astype(float)
     widths = [values.get(row.system, np.nan) for row in rows]
-    hatch_drawn = False
     for row, width in zip(rows, widths):
         if pd.isna(width):
             axis.text(0.02, row.position, MISSING_TEXT, transform=axis.get_yaxis_transform(), ha="left", va="center",
                       color="0.35", fontsize="x-small")
             continue
-        container = axis.barh(row.position, width, height=BAR_WIDTH, color=row.color, zorder=2, **BAR_EDGE)
-        if row.system in hatched:
-            container[0].set_hatch(HATCH)
-            container[0].set_hatchcolor(HATCH_COLOR)
-            hatch_drawn = True
-    band_values = values.reindex(band).dropna()
-    if not band_values.empty:
-        axis.axvspan(band_values.min(), band_values.max(), color=BAND_COLOR, linewidth=0, zorder=0)
-    drawn = tuple(system for system in references if system in values.index and not pd.isna(values[system]))
-    for system in drawn:
-        axis.axvline(values[system], zorder=3, **REFERENCE_STYLES[system])
+        axis.barh(row.position, width, height=BAR_WIDTH, color=row.color, zorder=2, **BAR_EDGE)
+    band_values, drawn = _draw_references(axis.axvspan, axis.axvline, values, references, band)
     limits = _zoom_limits([*widths, *values.reindex(list(drawn)), *band_values])
     if limits is not None:
         axis.set_xlim(*limits)
@@ -753,15 +542,7 @@ def _overview_panel(
     axis.ticklabel_format(axis="x", style="plain", useOffset=False)
     axis.set_axisbelow(True)
     axis.xaxis.grid(True)
-    return _Panel(drawn, not band_values.empty, hatch_drawn, any(pd.isna(width) for width in widths))
-
-
-def _overview_panel_width(rows: Sequence[_Row], ncols: int, *, ylabel: bool) -> float:
-    """How wide each of `ncols` overview panels is beside its neighbours, once the row labels of `rows` (and a y label
-    beside them, when `ylabel`) have taken their share of the figure width."""
-    labels_in = max(len(ABLATION_BY_TAG[row.system].label) for row in rows) * TICK_CHAR_IN
-    left_in = labels_in + OVERVIEW_LABEL_PAD_IN + (OVERVIEW_YLABEL_IN if ylabel else 0.0)
-    return (FIGURE_WIDTH_IN - left_in) / ncols - OVERVIEW_PANEL_GAP_IN
+    return _Panel(drawn, not band_values.empty, any(pd.isna(width) for width in widths))
 
 
 def _panel_title(title: str, panel_width_in: float) -> str:
@@ -777,13 +558,6 @@ def _panel_title(title: str, panel_width_in: float) -> str:
     return textwrap.fill(title, width=even, break_long_words=False)
 
 
-def _overview_height(rows: Sequence[_Row], title_lines: Sequence[int]) -> float:
-    """The height the rows of overview panels take, each holding a bar row per `rows` under titles of `title_lines`
-    lines (one entry per row of panels)."""
-    bars_in = (rows[-1].position + 1) * OVERVIEW_ROW_HEIGHT_IN
-    return sum(bars_in + OVERVIEW_FOOT_IN + OVERVIEW_TITLE_LINE_IN * lines for lines in title_lines)
-
-
 def _natural_key(label: str) -> list[int | str]:
     """A sort key that orders the numbers inside a label by value, so \"10 frames\" sorts after \"5 frames\"."""
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", label)]
@@ -793,34 +567,17 @@ def _reference_handles(systems: Iterable[str]) -> list[Line2D]:
     return [Line2D([], [], label=display_name(system), **REFERENCE_STYLES[system]) for system in systems]
 
 
-def _band_handle(band: Sequence[str]) -> Patch:
-    """The legend entry of the shaded band, naming its checkpoints by step."""
-    steps = sorted(step for step in map(checkpoint_step, band) if step is not None)
-    names = f"steps {steps[0]}–{steps[-1]}" if len(steps) == len(band) else ", ".join(map(display_name, band))
-    return Patch(color=BAND_COLOR, label=f"{PII_RADAR}, {names}")
-
-
-def _hatch_handle(label: str) -> Patch:
-    return Patch(facecolor="0.55", edgecolor=HATCH_COLOR, hatch=HATCH, linewidth=0, label=label)
-
-
-def _text_handle(label: str) -> Line2D:
-    """A legend entry that only explains a mark written into the panels, such as `n/a`."""
-    return Line2D([], [], linestyle="none", label=label)
-
-
-def _panel_handles(
-    panels: Sequence[_Panel], references: Sequence[str], band: Sequence[str], *, hatch_label: str, missing_label: str
-) -> list[Line2D | Patch]:
-    """The legend entries of what any of `panels` drew, references first in their given order."""
+def _panel_handles(panels: Sequence[_Panel], references: Sequence[str], band: Sequence[str]) -> list[Line2D | Patch]:
+    """The legend entries of what any of `panels` drew: the references in their given order, the band named by its
+    checkpoints' steps, and the `n/a` mark."""
     drawn = {system for panel in panels for system in panel.references}
     handles: list[Line2D | Patch] = _reference_handles(system for system in references if system in drawn)
     if any(panel.band for panel in panels):
-        handles.append(_band_handle(band))
-    if hatch_label and any(panel.hatched for panel in panels):
-        handles.append(_hatch_handle(hatch_label))
-    if missing_label and any(panel.missing for panel in panels):
-        handles.append(_text_handle(missing_label))
+        steps = sorted(step for step in map(checkpoint_step, band) if step is not None)
+        names = f"steps {steps[0]}–{steps[-1]}" if len(steps) == len(band) else ", ".join(map(display_name, band))
+        handles.append(Patch(color=BAND_COLOR, label=f"{PII_RADAR}, {names}"))
+    if any(panel.missing for panel in panels):
+        handles.append(Line2D([], [], linestyle="none", label=f"{MISSING_TEXT}: no score"))
     return handles
 
 
@@ -886,14 +643,9 @@ def detection_figure(
                                      panel_width_in=panel_width_in))
             axis.set_title(METRIC_NAMES[metric])
         level_axes[0].set_ylabel(f"{mask_coverage.LEVEL_NAMES[level]} level")
-    handles = _panel_handles(panels, references, band, hatch_label="", missing_label=f"{MISSING_TEXT}: no score")
-    title = _title(parameter, f"copy threshold {threshold:g}", set(rows.scrubber), "sweep")
-    _finish(figure, handles, title, PANEL_ROW_HEIGHT_IN * len(levels))
+    title = _title(parameter, f"copy threshold {threshold:g}", set(rows.scrubber))
+    _finish(figure, _panel_handles(panels, references, band), title, PANEL_ROW_HEIGHT_IN * len(levels))
     return figure
-
-
-# Added after an axis label: higher is better along that axis.
-BETTER_ARROW: Final = r" $\rightarrow$"
 
 
 def tradeoff_figure(
@@ -925,10 +677,9 @@ def tradeoff_figure(
     neighbours = [system for system in band if system not in references and system in present]
     colors = dict(zip(members, SETTING_COLORS))
     markers = dict(zip(members, cycle(SETTING_MARKERS)))
-    levels = mask_coverage.LEVELS
     arrow = BETTER_ARROW if better_arrows else ""
-    figure, axes = plt.subplots(1, len(levels), squeeze=False, layout="constrained")
-    for axis, level in zip(axes[0], levels, strict=True):
+    figure, axes = plt.subplots(1, len(mask_coverage.LEVELS), squeeze=False, layout="constrained")
+    for axis, level in zip(axes[0], mask_coverage.LEVELS, strict=True):
         level_rows = rows[rows.level.eq(level)].sort_values("copy_threshold")
         for system in [*neighbours, *shown]:
             path = level_rows[level_rows.scrubber.eq(system)]
@@ -971,55 +722,8 @@ def tradeoff_figure(
                               linestyle="none", label=f"Copy threshold {marked_threshold:g}"))
     thresholds = sorted(rows.copy_threshold.unique())
     detail = f"copy threshold {thresholds[0]:g} (left) to {thresholds[-1]:g} (right)"
-    _finish(figure, handles, _title(parameter, detail, present, "sweep") if with_title else "", TRADEOFF_HEIGHT_IN,
+    _finish(figure, handles, _title(parameter, detail, present) if with_title else "", TRADEOFF_HEIGHT_IN,
             legend_title=parameter if by_setting else "")
-    return figure
-
-
-def shares_figure(
-    table: pd.DataFrame,
-    parameter: str,
-    panels: Sequence[str],
-    *,
-    panel_name: Callable[[str], str] = str,
-    references: Sequence[str] = (*RADAR_LINES, GOLD),
-    band: Sequence[str] = NOISE_BAND,
-    hatched: Collection[str] = (),
-    hatch_panels: Collection[str] | None = None,
-    hatch_label: str = "",
-    missing_label: str = f"{MISSING_TEXT}: no value",
-    ncols: int = SHARE_PANEL_COLUMNS,
-    ylabel: str = "",
-    title: str = "",
-) -> Figure:
-    """Each of `panels` -- columns of `table`, a table indexed by system -- as one bar panel of one parameter's
-    ablations against PII-RADAR's lines (and the Ground Truth's, where it has a value), in a grid `ncols` wide with
-    `ylabel` beside the first panel of every row. `hatched` systems (a run read against borrowed profiles) are hatched
-    in `hatch_panels` (every panel when None) and named by `hatch_label`. A panel that is no column of the table is left
-    out, a missing value draws no bar (`n/a`, explained by `missing_label`) or no line, and a registered ablation of the
-    parameter absent from the table is named under the title."""
-    shown_panels = [panel for panel in panels if panel in table.columns]
-    if not shown_panels:
-        raise ValueError(f"None of {list(panels)} is a column of the table")
-    members = _members(parameter, table.index)
-    ncols = min(ncols, len(shown_panels))
-    nrows = math.ceil(len(shown_panels) / ncols)
-    figure, axes = plt.subplots(nrows, ncols, squeeze=False, layout="constrained")
-    drawn: list[_Panel] = []
-    for axis, panel in zip(axes.flat, shown_panels):
-        panel_hatched = [
-            system for system in members if system in hatched and (hatch_panels is None or panel in hatch_panels)
-        ]
-        drawn.append(_bar_panel(axis, table[panel], members, parameter, references=references, band=band,
-                                panel_width_in=FIGURE_WIDTH_IN / ncols, hatched=panel_hatched))
-        axis.set_title(panel_name(panel))
-    for axis in list(axes.flat)[len(shown_panels):]:
-        axis.set_visible(False)
-    if ylabel:
-        for row in axes:
-            row[0].set_ylabel(ylabel)
-    handles = _panel_handles(drawn, references, band, hatch_label=hatch_label, missing_label=missing_label)
-    _finish(figure, handles, _title(parameter, title, set(table.index), "table"), PANEL_ROW_HEIGHT_IN * nrows)
     return figure
 
 
@@ -1036,10 +740,15 @@ def detection_overview_figure(
     parameter by parameter (`_overview_rows`), each labelled once at the left by the ablation's table label;
     PII-RADAR's lines and band run down every panel."""
     scores = at_threshold(sweep, threshold, benchmark=benchmark)
-    rows = _overview_rows(_groups(scores.scrubber))
+    groups = parameter_groups(scores.scrubber)
+    if not groups:
+        raise ValueError("No ablation among the systems")
+    rows = _overview_rows(groups)
     levels = mask_coverage.LEVELS
-    panel_width_in = _overview_panel_width(rows, len(METRICS), ylabel=True)
-    titles = [_panel_title(METRIC_NAMES[metric], panel_width_in) for metric in METRICS]
+    # Each panel's width beside its neighbours, once the row labels and the y label have taken their share.
+    labels_in = max(len(ABLATION_BY_TAG[row.system].label) for row in rows) * TICK_CHAR_IN
+    panel_width_in = (FIGURE_WIDTH_IN - labels_in - OVERVIEW_LABEL_PAD_IN - OVERVIEW_YLABEL_IN) / len(METRICS)
+    titles = [_panel_title(METRIC_NAMES[metric], panel_width_in - OVERVIEW_PANEL_GAP_IN) for metric in METRICS]
     figure, axes = plt.subplots(len(levels), len(METRICS), sharey=True, squeeze=False, layout="constrained")
     figure.get_layout_engine().set(wspace=OVERVIEW_WSPACE)
     panels: list[_Panel] = []
@@ -1049,65 +758,9 @@ def detection_overview_figure(
             panels.append(_overview_panel(axis, level_scores[metric], rows, references=references, band=band))
             axis.set_title(title)
         level_axes[0].set_ylabel(f"{mask_coverage.LEVEL_NAMES[level]} level")
-    handles = _panel_handles(panels, references, band, hatch_label="", missing_label=f"{MISSING_TEXT}: no score")
-    title_lines = [max(title.count("\n") + 1 for title in titles)] * len(levels)
-    _finish(
-        figure, handles, _overview_title(f"copy threshold {threshold:g}", set(scores.scrubber), "sweep"),
-        _overview_height(rows, title_lines),
-    )
-    return figure
-
-
-def shares_overview_figure(
-    table: pd.DataFrame,
-    panels: Sequence[str],
-    *,
-    panel_name: Callable[[str], str] = str,
-    references: Sequence[str] = (*RADAR_LINES, GOLD),
-    band: Sequence[str] = NOISE_BAND,
-    hatched: Collection[str] = (),
-    hatch_panels: Collection[str] | None = None,
-    hatch_label: str = "",
-    missing_label: str = f"{MISSING_TEXT}: no value",
-    ncols: int = SHARE_PANEL_COLUMNS,
-    ylabel: str = "",
-    title: str = "",
-) -> Figure:
-    """Each of `panels` -- columns of `table`, a table indexed by system -- as one overview panel of every parameter's
-    ablations, a horizontal bar per ablation against PII-RADAR's lines (and the Ground Truth's, where it has a value),
-    in a grid `ncols` wide. The rows run parameter by parameter (`_overview_rows`), labelled once at the left of each
-    row of panels; `ylabel` names the value axis under the first panel of every row of panels. Hatching and
-    missing values follow `shares_figure`."""
-    shown_panels = [panel for panel in panels if panel in table.columns]
-    if not shown_panels:
-        raise ValueError(f"None of {list(panels)} is a column of the table")
-    rows = _overview_rows(_groups(table.index))
-    ncols = min(ncols, len(shown_panels))
-    nrows = math.ceil(len(shown_panels) / ncols)
-    panel_width_in = _overview_panel_width(rows, ncols, ylabel=False)
-    titles = [_panel_title(panel_name(panel), panel_width_in) for panel in shown_panels]
-    figure, axes = plt.subplots(nrows, ncols, sharey=True, squeeze=False, layout="constrained")
-    figure.get_layout_engine().set(wspace=OVERVIEW_WSPACE)
-    drawn: list[_Panel] = []
-    for axis, panel, panel_title in zip(axes.flat, shown_panels, titles):
-        panel_hatched = [
-            row.system for row in rows if row.system in hatched and (hatch_panels is None or panel in hatch_panels)
-        ]
-        drawn.append(_overview_panel(axis, table[panel], rows, references=references, band=band,
-                                     hatched=panel_hatched))
-        axis.set_title(panel_title)
-    for axis in list(axes.flat)[len(shown_panels):]:
-        axis.set_visible(False)
-    if ylabel:
-        for row in axes:
-            row[0].set_xlabel(ylabel)
-    title_lines = [
-        max(panel_title.count("\n") + 1 for panel_title in titles[start:start + ncols])
-        for start in range(0, len(titles), ncols)
-    ]
-    handles = _panel_handles(drawn, references, band, hatch_label=hatch_label, missing_label=missing_label)
-    _finish(
-        figure, handles, _overview_title(title, set(table.index), "table"),
-        _overview_height(rows, title_lines) + (OVERVIEW_TITLE_LINE_IN * nrows if ylabel else 0.0),
-    )
+    title_lines = max(title.count("\n") + 1 for title in titles)
+    bars_in = (rows[-1].position + 1) * OVERVIEW_ROW_HEIGHT_IN
+    height_in = len(levels) * (bars_in + OVERVIEW_FOOT_IN + OVERVIEW_TITLE_LINE_IN * title_lines)
+    title = _title(None, f"copy threshold {threshold:g}", set(scores.scrubber))
+    _finish(figure, _panel_handles(panels, references, band), title, height_in)
     return figure

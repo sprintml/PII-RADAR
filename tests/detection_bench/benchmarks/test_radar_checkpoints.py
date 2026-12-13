@@ -1,11 +1,7 @@
-"""The checkpoint views of the masking-coverage sweep: step order, best thresholds, matched precision, figures."""
+"""The per-system views of the masking-coverage sweep: step order, best thresholds, matched precision."""
 
 import math
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 
@@ -14,7 +10,6 @@ from src.detection_bench.benchmarks.mask_coverage_sweep import POOLED_BENCHMARK
 from src.detection_bench.benchmarks.radar_checkpoints import (
     best_thresholds,
     checkpoint_step,
-    curve_table,
     matched_precision,
     recall_at_precision,
     system_order,
@@ -100,15 +95,10 @@ def test_matched_precision_reads_every_system_at_the_reference_precision():
     assert not first.lower_bound
 
 
-def test_curve_table_has_one_row_per_system_in_step_order():
-    table = curve_table(_sweep(), 0.9)
-    assert table.index.tolist() == ["radar_ckpts_781", "radar_ckpts_1562", "pii_radar"]
-    steps = table[("", "Step")]
-    assert steps.tolist()[:2] == [781, 1562] and pd.isna(steps.iloc[2])
-    assert ("Span", "Recall") in table.columns and ("Token", "F1") in table.columns
-    assert table.loc["radar_ckpts_781", ("Span", "Recall")] == pytest.approx(0.87)
+def test_at_threshold_refuses_a_threshold_off_the_grid():
+    assert radar_checkpoints.at_threshold(_sweep(), 0.9).copy_threshold.eq(0.9).all()
     with pytest.raises(ValueError, match="No sweep rows"):
-        curve_table(_sweep(), 0.7)
+        radar_checkpoints.at_threshold(_sweep(), 0.7)
 
 
 def test_sweep_systems_stacks_every_system_with_its_step(monkeypatch):
@@ -123,73 +113,3 @@ def test_sweep_systems_stacks_every_system_with_its_step(monkeypatch):
     assert frame.scrubber.tolist() == ["radar_ckpts_781", "radar_ckpts_1562", "pii_radar"]
     assert frame["step"].tolist()[:2] == [781, 1562] and pd.isna(frame["step"].iloc[2])
     assert all(kwargs == {"mode": "strict"} for _, kwargs in calls)
-
-
-def test_figures_draw_from_the_stacked_sweep():
-    sweep = _sweep()
-    figures = [
-        radar_checkpoints.curve_figure(sweep, 0.9, references=["pii_radar"]),
-        radar_checkpoints.benchmark_recall_figure(sweep, 0.9, references=["pii_radar"]),
-        radar_checkpoints.tradeoff_figure(sweep, references=["pii_radar"], marked_threshold=0.9),
-    ]
-    for figure in figures:
-        assert len(figure.axes) >= 2
-        plt.close(figure)
-
-
-# --- Replacement quality per checkpoint ------------------------------------------------------------------
-
-
-def _pooled_outcomes() -> pd.DataFrame:
-    """`Outcomes.pooled`'s layout: systems (and `gold`) as the index, category shares and `n` as columns."""
-    return pd.DataFrame(
-        {"placeholder": [0.0, 0.0, 0.0, 0.001], "invalid": [0.10, 0.08, 0.07, 0.06],
-         "valid": [0.90, 0.92, 0.93, 0.94], "n": [100, 110, 120, 130]},
-        index=pd.Index(["radar_ckpts_1562", "pii_radar", "radar_ckpts_781", "gold"], name="scrubber"),
-    )
-
-
-def test_checkpoint_rows_keep_the_checkpoints_in_step_order():
-    rows = radar_checkpoints.checkpoint_rows(_pooled_outcomes())
-    assert rows.index.tolist() == ["radar_ckpts_781", "radar_ckpts_1562"]
-    assert rows["step"].tolist() == [781, 1562]
-    assert rows.loc["radar_ckpts_781", "valid"] == pytest.approx(0.93)
-    with pytest.raises(ValueError, match="No checkpoint rows"):
-        radar_checkpoints.checkpoint_rows(_pooled_outcomes().loc[["gold"]])
-
-
-def test_conditioning_rows_and_kind_columns_reshape_per_system_tables():
-    def own(exact: float) -> pd.DataFrame:
-        return pd.DataFrame(
-            {"exact": [exact, exact - 0.1], "unrelated": [1 - exact, 1.1 - exact], "n": [10, 20]},
-            index=pd.Index(["EMAIL", "all"], name="label"),
-        )
-
-    tables = {"radar_ckpts_781": own(0.9), "pii_radar": own(0.8)}
-    pooled = radar_checkpoints.conditioning_rows(tables, label="all")
-    assert pooled.index.tolist() == ["radar_ckpts_781", "pii_radar"]
-    assert pooled.loc["radar_ckpts_781", "exact"] == pytest.approx(0.8)
-    columns = radar_checkpoints.kind_columns(tables, "exact")
-    assert columns.index.tolist() == ["EMAIL", "all"]
-    assert columns.loc["EMAIL", "pii_radar"] == pytest.approx(0.8)
-    with pytest.raises(ValueError, match="holds a 'PHONE' row"):
-        radar_checkpoints.conditioning_rows(tables, label="PHONE")
-
-
-def test_replacement_figures_draw_checkpoints_and_references():
-    pooled = _pooled_outcomes()
-    lines = radar_checkpoints.step_lines_figure(
-        pooled, ("valid", "invalid"), references=("pii_radar", "gold"),
-        names={"gold": "Ground Truth"}, title="pooled")
-    by_kind = pd.DataFrame(
-        {"radar_ckpts_781": [0.9, 0.8], "radar_ckpts_1562": [0.92, 0.85], "pii_radar": [0.95, 0.9],
-         "gold": [0.98, float("nan")]},
-        index=pd.Index(["EMAIL", "all"], name="label"),
-    )
-    panels = radar_checkpoints.kind_panels_figure(
-        by_kind, ["EMAIL", "PHONE", "all"], references=("pii_radar", "gold"), kind_name=str.title)
-    assert [axis.get_title() for axis in panels.axes if axis.get_visible()] == ["Email", "All"]
-    for figure in (lines, panels):
-        plt.close(figure)
-    with pytest.raises(ValueError, match="At most"):
-        radar_checkpoints.step_lines_figure(pooled, ("valid",), references=("a", "b", "c", "d"))
