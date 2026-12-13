@@ -18,37 +18,13 @@ from typing import Any
 
 import phonenumbers
 
-from ..benchmarks.persons import tokens_contained, fold_value, name_tokens
+from ..benchmarks.persons import fold_value, name_tokens, tokens_contained
 from .render import TemplateRow
 from .spellings import EXIT_PREFIX, INTERNATIONAL_PREFIXES, NATIONAL_TRUNK_PREFIX, parse_date
-from .types import (
-    ACCOUNT_NUMBER,
-    CREDIT_CARD,
-    DATE,
-    DOB,
-    DRIVER_LICENSE,
-    EMAIL,
-    EMPLOYER,
-    GENERIC_ID,
-    IBAN,
-    KEPT_ACCOUNT_NUMBER,
-    KEPT_AGE,
-    KEPT_GENERIC_ID,
-    KEPT_IBAN,
-    KEPT_IP_ADDRESS,
-    KEPT_LICENSE_NUMBER,
-    KEPT_SEX,
-    KEPT_URL,
-    KEPT_USERNAME,
-    NAME_TYPE_SET,
-    NATIONAL_ID,
-    ORGANIZATION,
-    PASSPORT,
-    PHONE,
-    TAX_ID,
-    URL,
-    USERNAME,
-)
+from .types import (ACCOUNT_NUMBER, CREDIT_CARD, DATE, DOB, DRIVER_LICENSE, EMAIL, EMPLOYER, GENERIC_ID, IBAN,
+                    KEPT_ACCOUNT_NUMBER, KEPT_AGE, KEPT_GENERIC_ID, KEPT_IBAN, KEPT_IP_ADDRESS, KEPT_LICENSE_NUMBER,
+                    KEPT_SEX, KEPT_URL, KEPT_USERNAME, NAME_TYPE_SET, NATIONAL_ID, ORGANIZATION, PASSPORT, PHONE,
+                    TAX_ID, URL, USERNAME)
 
 VALUE_ID_FIELD = "value_id"
 VALUE_ID_SEMANTICS = (
@@ -56,56 +32,25 @@ VALUE_ID_SEMANTICS = (
     "spelling; ids count from 1 by first appearance and are unique across kinds within the row."
 )
 PHONE_FAMILY = "phone"
-IDENTIFIER_FAMILY = "identifier"
-DATE_FAMILY = "date"
 NAME_FAMILY = "name"
-EMAIL_FAMILY = "email"
-USERNAME_FAMILY = "username"
-URL_FAMILY = "url"
-ORGANIZATION_FAMILY = "organization"
-AGE_FAMILY = "age"
-SEX_FAMILY = "sex"
-IP_FAMILY = "ip"
 # One identifier under two id types (a number filed as both national id and tax id) is one value.
 IDENTIFIER_TYPES = (CREDIT_CARD, NATIONAL_ID, TAX_ID, PASSPORT, DRIVER_LICENSE, GENERIC_ID, ACCOUNT_NUMBER, IBAN)
-FAMILY_BY_TYPE = MappingProxyType(
-    {
-        PHONE: PHONE_FAMILY,
-        EMAIL: EMAIL_FAMILY,
-        USERNAME: USERNAME_FAMILY,
-        URL: URL_FAMILY,
-        DOB: DATE_FAMILY,
-        DATE: DATE_FAMILY,
-        EMPLOYER: ORGANIZATION_FAMILY,
-        ORGANIZATION: ORGANIZATION_FAMILY,
-        **{type_name: IDENTIFIER_FAMILY for type_name in IDENTIFIER_TYPES},
-        **{type_name: NAME_FAMILY for type_name in NAME_TYPE_SET},
-    }
-)
+FAMILY_BY_TYPE = MappingProxyType({
+    PHONE: PHONE_FAMILY, EMAIL: "email", USERNAME: "username", URL: "url", DOB: "date", DATE: "date",
+    EMPLOYER: "organization", ORGANIZATION: "organization", **dict.fromkeys(IDENTIFIER_TYPES, "identifier"),
+    **dict.fromkeys(NAME_TYPE_SET, NAME_FAMILY),
+})
 # Kept labels of both sources; any other label is its own family.
-FAMILY_BY_KEPT_LABEL = MappingProxyType(
-    {
-        KEPT_AGE: AGE_FAMILY,
-        KEPT_SEX: SEX_FAMILY,
-        "GENDER": SEX_FAMILY,
-        KEPT_IP_ADDRESS: IP_FAMILY,
-        "IPV4": IP_FAMILY,
-        "IPV6": IP_FAMILY,
-        "IP": IP_FAMILY,
-        KEPT_USERNAME: USERNAME_FAMILY,
-        KEPT_URL: URL_FAMILY,
-        KEPT_GENERIC_ID: IDENTIFIER_FAMILY,
-        KEPT_LICENSE_NUMBER: IDENTIFIER_FAMILY,
-        KEPT_ACCOUNT_NUMBER: IDENTIFIER_FAMILY,
-        KEPT_IBAN: IDENTIFIER_FAMILY,
-    }
-)
+FAMILY_BY_KEPT_LABEL = MappingProxyType({
+    KEPT_AGE: "age", KEPT_SEX: "sex", "GENDER": "sex", KEPT_IP_ADDRESS: "ip", "IPV4": "ip", "IPV6": "ip", "IP": "ip",
+    KEPT_USERNAME: "username", KEPT_URL: "url", KEPT_GENERIC_ID: "identifier", KEPT_LICENSE_NUMBER: "identifier",
+    KEPT_ACCOUNT_NUMBER: "identifier", KEPT_IBAN: "identifier",
+})
 # Name spans this close (inline spaces only) are one mention: `<GIVEN_NAME> <SURNAME>`, or `<SURNAME><GIVEN_NAME>`.
 MAX_NAME_GAP = 3
 _NON_DIGIT_RE = re.compile(r"\D")
 _WHITESPACE_RE = re.compile(r"\s+")
 _URL_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.\-]*://")
-_URL_WWW = "www."
 _ORDINAL_RE = re.compile(r"(\d)(?:st|nd|rd|th)\b", re.IGNORECASE)
 _OF_RE = re.compile(r"\bof\s+", re.IGNORECASE)
 
@@ -127,25 +72,6 @@ def phone_parts(value: str) -> tuple[str, str]:
     return str(number.country_code), str(number.national_number)
 
 
-def identifier_key(value: str) -> str:
-    """Letters and digits, upper-cased: `EJ 839 2745` and `ej-8392745` are one identifier."""
-    return "".join(char for char in value if char.isalnum()).upper()
-
-
-def email_key(value: str) -> str:
-    return _WHITESPACE_RE.sub("", value).casefold()
-
-
-def username_key(value: str) -> str:
-    return value.strip().lstrip("@").casefold()
-
-
-def url_key(value: str) -> str:
-    """Scheme, `www.` and a trailing slash dropped, casefolded."""
-    folded = _URL_SCHEME_RE.sub("", value.strip().casefold())
-    return folded.removeprefix(_URL_WWW).rstrip("/")
-
-
 def date_key(value: str) -> str:
     """The calendar day in ISO form when the value parses (ordinals and `of` dropped first), else its folded text."""
     stripped = value.strip()
@@ -156,34 +82,22 @@ def date_key(value: str) -> str:
     return fold_value(stripped)
 
 
-def age_key(value: str) -> str:
-    return _NON_DIGIT_RE.sub("", value) or fold_value(value)
-
-
-KEY_BY_FAMILY: Mapping[str, Callable[[str], str]] = MappingProxyType(
-    {
-        IDENTIFIER_FAMILY: identifier_key,
-        EMAIL_FAMILY: email_key,
-        USERNAME_FAMILY: username_key,
-        URL_FAMILY: url_key,
-        DATE_FAMILY: date_key,
-        AGE_FAMILY: age_key,
-    }
-)
-
-
-def _inline_gap(template: str, end: int, start: int) -> bool:
-    gap = template[end:start]
-    return len(gap) <= MAX_NAME_GAP and gap.strip(" \t") == ""
+# How the values of a family compare; any other family compares by `fold_value`.
+KEY_BY_FAMILY: Mapping[str, Callable[[str], str]] = MappingProxyType({
+    # `EJ 839 2745` and `ej-8392745` are one identifier.
+    "identifier": lambda value: "".join(char for char in value if char.isalnum()).upper(),
+    "email": lambda value: _WHITESPACE_RE.sub("", value).casefold(),
+    "username": lambda value: value.strip().lstrip("@").casefold(),
+    "url": lambda value: _URL_SCHEME_RE.sub("", value.strip().casefold()).removeprefix("www.").rstrip("/"),
+    "date": date_key,
+    "age": lambda value: _NON_DIGIT_RE.sub("", value) or fold_value(value),
+})
 
 
 @dataclass(frozen=True)
 class NameClusters:
-    """The name spans of one template grouped into persons.
-
-    `containers_by_cluster` maps each ambiguous cluster (a mention contained in two persons) to the clusters that
-    contain it.
-    """
+    """The name spans of one template grouped into persons. `containers_by_cluster` maps each ambiguous cluster (a
+    mention contained in two persons) to the clusters that contain it."""
 
     cluster_by_span: Mapping[int, int]
     containers_by_cluster: Mapping[int, frozenset[int]]
@@ -205,7 +119,8 @@ def cluster_names(template: str, spans: Sequence[Mapping[str, Any]]) -> NameClus
                    key=lambda index: int(spans[index]["start"]))
     mentions: list[list[int]] = []
     for index in order:
-        if mentions and _inline_gap(template, int(spans[mentions[-1][-1]]["end"]), int(spans[index]["start"])):
+        gap = template[int(spans[mentions[-1][-1]]["end"]):int(spans[index]["start"])] if mentions else None
+        if gap is not None and len(gap) <= MAX_NAME_GAP and gap.strip(" \t") == "":
             mentions[-1].append(index)
         else:
             mentions.append([index])
@@ -232,7 +147,7 @@ def cluster_names(template: str, spans: Sequence[Mapping[str, Any]]) -> NameClus
             cluster = cluster_by_tokens[tokens]
         else:
             cluster, next_cluster = next_cluster, next_cluster + 1
-        cluster_by_span.update({index: cluster for index in mention})
+        cluster_by_span.update(dict.fromkeys(mention, cluster))
     return NameClusters(cluster_by_span=cluster_by_span, containers_by_cluster=containers_by_cluster)
 
 
@@ -267,8 +182,7 @@ def value_keys(row: TemplateRow) -> tuple[list[Key], list[Key]]:
             span_keys[index] = (PHONE_FAMILY, next(iter(codes)), key[2])
     kept_keys: list[Key] = []
     for kept in row.kept_pii:
-        label = str(kept["label"])
-        family = FAMILY_BY_KEPT_LABEL.get(label, label)
+        family = FAMILY_BY_KEPT_LABEL.get(str(kept["label"]), str(kept["label"]))
         kept_keys.append((family, _value_key(family, str(kept["value"]))))
     # A value with nothing comparable left (no letter or digit) only ever matches itself.
     span_keys = [key if key[-1] != "" else ("span", index) for index, key in enumerate(span_keys)]
@@ -279,22 +193,15 @@ def value_keys(row: TemplateRow) -> tuple[list[Key], list[Key]]:
 def assign_value_ids(row: TemplateRow) -> TemplateRow:
     """The row with `value_id` on every span and kept value: 1.. by first appearance, equal for one value."""
     span_keys, kept_keys = value_keys(row)
-    items = sorted(
-        [(int(span["start"]), 0, index) for index, span in enumerate(row.spans)]
-        + [(int(kept["start"]), 1, index) for index, kept in enumerate(row.kept_pii)]
-    )
+    items = sorted([(int(span["start"]), 0, index) for index, span in enumerate(row.spans)]
+                   + [(int(kept["start"]), 1, index) for index, kept in enumerate(row.kept_pii)])
     id_by_key: dict[Key, int] = {}
-    span_ids = [0] * len(row.spans)
-    kept_ids = [0] * len(row.kept_pii)
+    ids: tuple[list[int], list[int]] = ([0] * len(row.spans), [0] * len(row.kept_pii))
     for _, is_kept, index in items:
         key = kept_keys[index] if is_kept else span_keys[index]
-        value_id = id_by_key.setdefault(key, len(id_by_key) + 1)
-        if is_kept:
-            kept_ids[index] = value_id
-        else:
-            span_ids[index] = value_id
+        ids[is_kept][index] = id_by_key.setdefault(key, len(id_by_key) + 1)
     return replace(
         row,
-        spans=tuple({**span, VALUE_ID_FIELD: value_id} for span, value_id in zip(row.spans, span_ids)),
-        kept_pii=tuple({**kept, VALUE_ID_FIELD: value_id} for kept, value_id in zip(row.kept_pii, kept_ids)),
+        spans=tuple({**span, VALUE_ID_FIELD: value_id} for span, value_id in zip(row.spans, ids[0])),
+        kept_pii=tuple({**kept, VALUE_ID_FIELD: value_id} for kept, value_id in zip(row.kept_pii, ids[1])),
     )

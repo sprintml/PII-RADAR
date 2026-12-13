@@ -23,30 +23,19 @@ from .types import DATE_TYPE_SET, PHONE
 
 # One-to-one folds: offsets in a view are offsets in the text.
 DASH_LIKE = "‐‑‒–—−\x11"
-SPACE_LIKE = "             "
+# Narrow no-break, no-break, and the U+2000-U+200A spaces.
+SPACE_LIKE = "  " + "".join(chr(code) for code in range(0x2000, 0x200B))
 _CONTROLS = "".join(chr(code) for code in range(32) if chr(code) not in "\n\t\r\x11")
 MATCH_FOLD = str.maketrans({**{c: "-" for c in DASH_LIKE}, **{c: " " for c in SPACE_LIKE + _CONTROLS}})
-_LATIN_RANGES = ((0x00C0, 0x024F), (0x1E00, 0x1EFF))
-
-
-def _diacritic_table() -> dict[int, str]:
-    table: dict[int, str] = {}
-    for low, high in _LATIN_RANGES:
-        for code in range(low, high + 1):
-            base = unicodedata.normalize("NFKD", chr(code))[0]
-            if base.isascii() and base.isalpha():
-                table[code] = base
-    return table
-
-
-DIACRITIC_FOLD = _diacritic_table()
+# Latin letters with diacritics (U+00C0-U+024F, U+1E00-U+1EFF) -> their ASCII base letter.
+_BASE_BY_CODE = {code: unicodedata.normalize("NFKD", chr(code))[0]
+                 for low, high in ((0x00C0, 0x024F), (0x1E00, 0x1EFF)) for code in range(low, high + 1)}
+DIACRITIC_FOLD = {code: base for code, base in _BASE_BY_CODE.items() if base.isascii() and base.isalpha()}
 
 DATE_PARSE_FORMATS = (*PARSE_DATE_FORMATS, "%d-%b-%Y", "%d-%B-%Y", "%d %B, %Y", "%b %d %Y", "%d %b, %Y", "%d %b %y")
 DATE_RENDER_FORMATS = (*PRIVASIS_DATE_FORMATS, "%d %b %Y", "%B %d %Y", "%d-%m-%Y", "%m-%d-%Y", "%Y/%m/%d")
-ORDINAL_DATE_FORMATS = (
-    "{day}{suffix} %B %Y", "%B {day}{suffix}, %Y", "%B {day}{suffix} %Y", "{day}{suffix} %b %Y",
-    "{day}{suffix} of %B %Y", "{day}{suffix} of %B, %Y",
-)
+ORDINAL_DATE_FORMATS = ("{day}{suffix} %B %Y", "%B {day}{suffix}, %Y", "%B {day}{suffix} %Y", "{day}{suffix} %b %Y",
+                        "{day}{suffix} of %B %Y", "{day}{suffix} of %B, %Y")
 _LEADING_ZERO_RE = re.compile(r"\b0(\d)\b")
 _ALNUM_RUN_RE = re.compile(r"[^\W_]+")
 # Respelling hits must be whole numbers: no digit run continuing across a separator (`42102-1234567-8`) and no
@@ -88,17 +77,8 @@ def ascii_view(folded: str) -> str:
 
 
 def unclaimed(spans: Sequence[tuple[int, int]], claimed: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
-    """The spans overlapping none of `claimed`."""
-    return [
-        (start, end) for start, end in spans
-        if not any(start < c_end and c_start < end for c_start, c_end in claimed)
-    ]
-
-
-def _ordinal_suffix(day: int) -> str:
-    if 11 <= day % 100 <= 13:
-        return "th"
-    return {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+    return [(start, end) for start, end in spans
+            if not any(start < c_end and c_start < end for c_start, c_end in claimed)]
 
 
 def parse_date(value: str) -> date | None:
@@ -119,11 +99,9 @@ def date_variants(value: str) -> list[str]:
     variants: set[str] = set()
     for fmt in DATE_RENDER_FORMATS:
         rendered = day.strftime(fmt)
-        variants.add(rendered)
-        variants.add(_LEADING_ZERO_RE.sub(r"\1", rendered))
-    suffix = _ordinal_suffix(day.day)
-    for fmt in ORDINAL_DATE_FORMATS:
-        variants.add(day.strftime(fmt.format(day=day.day, suffix=suffix)))
+        variants |= {rendered, _LEADING_ZERO_RE.sub(r"\1", rendered)}
+    suffix = "th" if 11 <= day.day % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(day.day % 10, "th")
+    variants |= {day.strftime(fmt.format(day=day.day, suffix=suffix)) for fmt in ORDINAL_DATE_FORMATS}
     variants.discard(value)
     return sorted(variants, key=lambda v: (-len(v), v))
 
@@ -138,9 +116,7 @@ def _stray_prefix(run: str, first: bool) -> int:
         return 0
     if run.isdigit() and len(run) > YEAR_LENGTH and run[:2] in CENTURY_PREFIXES:
         return 2
-    if len(run) > 1 and run[0] == STRAY_DIGIT:
-        return 1
-    return 0
+    return 1 if len(run) > 1 and run[0] == STRAY_DIGIT else 0
 
 
 def _digit_items(value: str) -> tuple[tuple[str, bool], ...]:
@@ -163,10 +139,14 @@ def _pattern_from_items(items: Sequence[tuple[str, bool]]) -> re.Pattern[str] | 
     return re.compile(rf"(?<!\d)[+(]?{''.join(pieces)}(?!\d)")
 
 
-def _national_patterns(items: Sequence[tuple[str, bool]], skip: int) -> list[re.Pattern[str] | None]:
-    """A phone's national number after its first `skip` digits, without and with a trunk "0"."""
-    national = items[skip:]
-    return [_pattern_from_items(national), _pattern_from_items(((NATIONAL_TRUNK_PREFIX, False), *national))]
+def _phone_forms(items: Sequence[tuple[str, bool]], skips: Sequence[int]) -> tuple[re.Pattern[str], ...]:
+    """The full number, then for each `skip` its national number after the first `skip` digits, without and with a
+    trunk "0"."""
+    patterns = [_pattern_from_items(items)]
+    for skip in skips:
+        national = items[skip:]
+        patterns += [_pattern_from_items(national), _pattern_from_items(((NATIONAL_TRUNK_PREFIX, False), *national))]
+    return tuple(pattern for pattern in patterns if pattern is not None)
 
 
 @lru_cache(maxsize=100_000)
@@ -177,13 +157,9 @@ def digit_pattern(value: str) -> re.Pattern[str] | None:
 
 @lru_cache(maxsize=100_000)
 def phone_patterns(value: str) -> tuple[re.Pattern[str], ...]:
-    """The full number, then its national forms: country code dropped, with and without a trunk "0"."""
-    items = _digit_items(value)
-    patterns = [_pattern_from_items(items)]
-    if value.lstrip().startswith(INTERNATIONAL_PREFIXES):
-        for skip in COUNTRY_CODE_LENGTHS:
-            patterns.extend(_national_patterns(items, skip))
-    return tuple(pattern for pattern in patterns if pattern is not None)
+    """The full number, then its national forms: country code (1-3 digits) dropped, with and without a trunk "0"."""
+    international = value.lstrip().startswith(INTERNATIONAL_PREFIXES)
+    return _phone_forms(_digit_items(value), COUNTRY_CODE_LENGTHS if international else ())
 
 
 @lru_cache(maxsize=100_000)
@@ -216,25 +192,16 @@ def _calling_code_digits(value: str) -> int:
 
 @lru_cache(maxsize=100_000)
 def _phone_respellings(value: str) -> tuple[re.Pattern[str], ...]:
-    """The full number, then (calling code known) its national forms with and without a trunk "0".
-
-    Unlike `phone_patterns`, the calling code is read with `phonenumbers` instead of trying 1-3 digits, since a
-    wrong cut (`+91-98765-43210` -> `876-543-210`) finds other numbers once every spelling is masked.
-    """
-    items = _digit_items(value)
-    patterns = [_pattern_from_items(items)]
-    if skip := _calling_code_digits(value):
-        patterns.extend(_national_patterns(items, skip))
-    return tuple(pattern for pattern in patterns if pattern is not None)
+    """Like `phone_patterns`, but the calling code is read with `phonenumbers` instead of trying 1-3 digits, since a
+    wrong cut (`+91-98765-43210` -> `876-543-210`) finds other numbers once every spelling is masked."""
+    skip = _calling_code_digits(value)
+    return _phone_forms(_digit_items(value), (skip,) if skip else ())
 
 
 @lru_cache(maxsize=100_000)
 def _date_respellings(value: str) -> tuple[re.Pattern[str], ...]:
-    """Other renderings of a date, then its digit run.
-
-    When day and month could swap (both 12 or less), numeric renderings that do not start with the year are left
-    out: `05-12-2023` may be another date.
-    """
+    """Other renderings of a date, then its digit run. When day and month could swap (both 12 or less), numeric
+    renderings that do not start with the year are left out: `05-12-2023` may be another date."""
     day = parse_date(value)
     variants = date_variants(value)
     if day is not None and day.day <= 12 and day.day != day.month:
@@ -246,30 +213,23 @@ def _date_respellings(value: str) -> tuple[re.Pattern[str], ...]:
 
 
 @lru_cache(maxsize=100_000)
-def _spaced_id_pattern(value: str) -> re.Pattern[str] | None:
-    """An identifier's letters and digits in order with up to two separator characters between any two of them, so
-    a value stored without separators (`EJ8392745`) still finds `EJ 839 2745`."""
-    chars = [char for char in value if char.isalnum()]
-    if len(chars) < MIN_FLEXIBLE_ALNUM:
-        return None
-    body = CHAR_SEPARATOR.join(re.escape(char) for char in chars)
-    return re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)
-
-
-@lru_cache(maxsize=100_000)
 def _id_respellings(value: str) -> tuple[re.Pattern[str], ...]:
-    """An identifier's alphanumeric runs with short separators between them, then any character split; its bare
-    digit run only when it has no letters, so `BN1234567` never matches the `1234567` inside another number.
+    """An identifier's alphanumeric runs with short separators between them; its letters and digits with up to two
+    separator characters between any two (`EJ8392745` finds `EJ 839 2745`); its bare digit run only when it has no
+    letters, so `BN1234567` never matches the `1234567` inside another number.
 
-    A value with fewer than `MIN_ID_DIGITS` digits is no identifier to respell (`[Redacted for privacy]` filed as
-    an id would take every "Redacted for Privacy").
+    A value with fewer than `MIN_ID_DIGITS` digits is no identifier to respell (`[Redacted for privacy]` filed as an
+    id would take every "Redacted for Privacy").
     """
     if sum(char.isdigit() for char in value) < MIN_ID_DIGITS:
         return ()
-    flexible = flexible_pattern(value, True)
-    spaced = _spaced_id_pattern(value)
+    chars = [char for char in value if char.isalnum()]
+    spaced = None
+    if len(chars) >= MIN_FLEXIBLE_ALNUM:
+        body = CHAR_SEPARATOR.join(re.escape(char) for char in chars)
+        spaced = re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)
     digits = None if any(char.isalpha() for char in value) else digit_pattern(value)
-    return tuple(pattern for pattern in (flexible, spaced, digits) if pattern is not None)
+    return tuple(pattern for pattern in (flexible_pattern(value, True), spaced, digits) if pattern is not None)
 
 
 def respelling_patterns(value: str, type_name: str) -> tuple[re.Pattern[str], ...]:
@@ -294,19 +254,15 @@ def _whole_number(view: str, start: int, end: int) -> bool:
 
 def respelling_hits(view: str, value: str, type_name: str, claimed: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     """The whole-number hits of every respelling pattern outside `claimed`, all patterns unioned (an earlier
-    pattern wins an overlap), in text order."""
+    pattern wins an overlap), in text order. A digit-pattern hit drops an opening bracket it does not close, so
+    `(0809 476 8392)` masks as `(<PHONE>)`."""
     taken = list(claimed)
     hits: list[tuple[int, int]] = []
     for pattern in respelling_patterns(value, type_name):
-        for start, end in unclaimed([_closed(view, *match.span()) for match in pattern.finditer(view)], taken):
+        spans = [(start + 1, end) if view.startswith("(", start) and ")" not in view[start:end] else (start, end)
+                 for start, end in (match.span() for match in pattern.finditer(view))]
+        for start, end in unclaimed(spans, taken):
             if _whole_number(view, start, end):
                 hits.append((start, end))
                 taken.append((start, end))
     return sorted(hits)
-
-
-def _closed(view: str, start: int, end: int) -> tuple[int, int]:
-    """A digit-pattern hit without an opening bracket it does not close: `(0809 476 8392)` masks as `(<PHONE>)`."""
-    if view.startswith("(", start) and ")" not in view[start:end]:
-        return start + 1, end
-    return start, end

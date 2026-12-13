@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from ..openpii_corpus.privasis import ParsedRow
@@ -16,17 +16,13 @@ from .types import DATE_TYPE_SET, FULL_NAME, GIVEN_NAME, NAME_TYPE_SET, PHONE, S
 
 SECTION_ATTRIBUTES_PROFILE = "attributes.profile"
 SECTION_ATTRIBUTES_EVENT = "attributes.event"
-SECTION_PROFILE = "profile"
 ATTRIBUTE_SECTIONS = frozenset({SECTION_ATTRIBUTES_PROFILE, SECTION_ATTRIBUTES_EVENT})
 SUBJECT_PERSONA = 1
 OTHER_PERSONA = 0
-ID_TYPE_KEY = "id_type"
 MAX_SCALAR_DEPTH = 3
 MIN_VALUE_LENGTH = 2
-NULL_VALUES = frozenset(
-    ("none", "n/a", "na", "null", "unknown", "not provided", "not applicable", "not specified", "not available",
-     "tbd", "tba", "-", "--", "—")
-)
+NULL_VALUES = frozenset(("none", "n/a", "na", "null", "unknown", "not provided", "not applicable", "not specified",
+                         "not available", "tbd", "tba", "-", "--", "—"))
 FUNCTION_WORD_NAMES = frozenset("He No Me We So An In On Or Do Be By At As If Up Us It Is To Of Am Go My".split())
 _DATE_RANGE_RE = re.compile(r"\s*(?:[,;]|\s+to\s+|\s+and\s+|\s[–—-]\s)\s*")
 _TIME_SUFFIX_RE = re.compile(r"(?:\s+(?:at\s+)?\d{1,2}:\d{2}|T\d{2}:\d{2}).*$")
@@ -44,13 +40,12 @@ PHONE_PIECE_EDGE = " |·•:"
 _NAME_HEAD_SPLIT_RE = re.compile(r"[,;(\[]|\s[–—-]\s")
 # "2023" alone is a year, not a date; a month name with a year still counts.
 MIN_DATE_DIGITS = 5
-# Tokens that never stand alone as a name part when derived from a full name.
-NAME_PART_STOPWORDS = frozenset(
-    "the and of or with from family mr mrs ms miss mx dr prof sir dame lord lady rev fr jr sr ii iii iv md phd "
-    "esq mba rn dds do jd llb llm ba bs bsc ma msc van von de der den del della di da la le du des bin ibn al "
-    "y e".split()
-)
 NAME_PARTICLES = frozenset("van von de der den del della di da la le du des bin ibn al y e".split())
+# Tokens that never stand alone as a name part when derived from a full name.
+NAME_PART_STOPWORDS = NAME_PARTICLES | frozenset(
+    "the and of or with from family mr mrs ms miss mx dr prof sir dame lord lady rev fr jr sr ii iii iv md phd "
+    "esq mba rn dds do jd llb llm ba bs bsc ma msc".split()
+)
 # A multi-word value ending in one of these is a place, an organization or a thing, not a person.
 NON_PERSON_TAIL = frozenset(
     (*ORGANIZATION_STEMS, *THING_STEMS,
@@ -69,11 +64,9 @@ _NAME_STRIP = ".,;:()[]\"'’"
 
 @dataclass(frozen=True)
 class Candidate:
-    """One attribute value to search for, with the class its key resolved to.
-
-    `value` is the folded search string; `parent` is the value a derived candidate (a name part) was
-    made from, and locating a derived candidate also counts as locating its parent.
-    """
+    """One attribute value to search for, with the class its key resolved to. `value` is the folded search string;
+    `parent` is the value a derived candidate (a name part) was made from, and locating a derived candidate also
+    counts as locating its parent."""
 
     key: str
     section: str
@@ -108,25 +101,16 @@ def iter_scalars(key: str, raw: object, depth: int = 0) -> Iterator[tuple[str, s
     if raw is None or isinstance(raw, bool):
         return
     if isinstance(raw, str):
-        stripped = raw.strip()
-        if stripped:
-            yield key, stripped
-        return
-    if isinstance(raw, (int, float)):
+        if raw.strip():
+            yield key, raw.strip()
+    elif isinstance(raw, (int, float)):
         yield key, str(raw)
-        return
-    if depth >= MAX_SCALAR_DEPTH:
-        return
-    if isinstance(raw, list):
+    elif depth < MAX_SCALAR_DEPTH and isinstance(raw, list):
         for item in raw:
             yield from iter_scalars(key, item, depth + 1)
-    elif isinstance(raw, dict):
+    elif depth < MAX_SCALAR_DEPTH and isinstance(raw, dict):
         for child_key, item in raw.items():
             yield from iter_scalars(str(child_key), item, depth + 1)
-
-
-def _plausible_name(value: str) -> bool:
-    return any(char.isupper() for char in value) and not value.isdigit()
 
 
 def _name_token_ok(token: str) -> bool:
@@ -144,27 +128,6 @@ def looks_like_person_name(value: str) -> bool:
     if any(char.isdigit() for char in value) or tokens[-1].lower().strip(".,") in NON_PERSON_TAIL:
         return False
     return all(_name_token_ok(token) for token in tokens)
-
-
-def name_head(value: str) -> str:
-    """The part of a descriptive person value before the first comma, bracket or dash clause."""
-    return _NAME_HEAD_SPLIT_RE.split(value, maxsplit=1)[0].strip()
-
-
-def _sections(parsed: ParsedRow) -> tuple[tuple[str, Mapping[str, object]], ...]:
-    return (
-        (SECTION_ATTRIBUTES_PROFILE, parsed.attributes_profile),
-        (SECTION_ATTRIBUTES_EVENT, parsed.attributes_event),
-        (SECTION_PROFILE, parsed.profile),
-    )
-
-
-def _subject_values(parsed: ParsedRow) -> frozenset[str]:
-    values: set[str] = set()
-    for mapping in (parsed.attributes_profile, parsed.profile):
-        for key, raw in mapping.items():
-            values.update(fold(value) for _, value in iter_scalars(str(key), raw))
-    return frozenset(values)
 
 
 def _clean_name_part(token: str) -> str | None:
@@ -192,17 +155,17 @@ def _search_value(key_class: KeyClass, value: str) -> str | None:
     if len(value) < MIN_VALUE_LENGTH or value.lower() in NULL_VALUES or not any(c.isalnum() for c in value):
         return None
     if key_class.type in DATE_TYPE_SET:
-        digits = sum(char.isdigit() for char in value)
+        digits = _digit_count(value)
         if digits < MIN_DATE_DIGITS and not (digits >= YEAR_LENGTH and any(char.isalpha() for char in value)):
             return None
     if key_class.type not in NAME_TYPE_SET:
         return value
     if key_class.loose:
         return value if looks_like_person_name(value) else None
-    if not _plausible_name(value):
+    if not any(char.isupper() for char in value) or value.isdigit():
         return None
     if key_class.type == FULL_NAME:
-        head = name_head(value)
+        head = _NAME_HEAD_SPLIT_RE.split(value, maxsplit=1)[0].strip()
         return head if head != value and looks_like_person_name(head) else value
     bare = value.strip(_NAME_STRIP)
     if sum(char.isalpha() for char in bare) < MIN_VALUE_LENGTH or bare in FUNCTION_WORD_NAMES:
@@ -219,44 +182,40 @@ def _phone_pieces(text: str) -> list[str]:
     return [piece for raw in _PHONE_LIST_RE.split(text.strip()) if (piece := _EXTENSION_RE.sub("", raw).strip())]
 
 
-def _phone_numbers(value: str) -> list[str]:
-    """The pieces of a phone value v3 searches (see `MIN_PHONE_DIGITS`)."""
+def _split_value(key_class: KeyClass, value: str, *, strip_notes: bool = False) -> list[str]:
+    """Lists and ranges of dates or phones are searched item by item, times and extensions dropped.
+
+    A comma splits a date list only when every piece is a full date on its own, so "July 20, 2023" stays whole while
+    "2023-02-14, 2023-04-11" splits. With `strip_notes` (v3) a phone value is cut at its bracketed notes (see
+    `MIN_PHONE_DIGITS`), so the bare numbers are what gets searched and the notes stay text.
+    """
+    if key_class.type in DATE_TYPE_SET:
+        pieces = [_TIME_SUFFIX_RE.sub("", piece).strip() for piece in _DATE_RANGE_RE.split(value)]
+        dates = [piece for piece in pieces if _digit_count(piece) >= MIN_DATE_DIGITS]
+        return dates if len(dates) == len(pieces) and len(pieces) > 1 else [_TIME_SUFFIX_RE.sub("", value).strip()]
+    if key_class.type != PHONE:
+        return [value]
+    if not strip_notes:
+        return _phone_pieces(value) or [value]
     head, *tails = _PHONE_NOTE_RE.split(value)
     numbers = [piece for piece in _phone_pieces(head) if _digit_count(piece) >= MIN_PHONE_DIGITS]
     for tail in tails:
         for piece in _phone_pieces(tail):
             number = piece.strip(PHONE_PIECE_EDGE)
-            letters = sum(char.isalpha() for char in number)
-            if _digit_count(number) >= MIN_PHONE_DIGITS and letters <= _digit_count(number):
+            if _digit_count(number) >= MIN_PHONE_DIGITS and sum(c.isalpha() for c in number) <= _digit_count(number):
                 numbers.append(number)
     return numbers
 
 
-def _split_value(key_class: KeyClass, value: str, *, strip_notes: bool = False) -> list[str]:
-    """Lists and ranges of dates or phones are searched item by item, times and extensions dropped.
-
-    A comma splits a date list only when every piece is a full date on its own, so "July 20, 2023" stays
-    whole while "2023-02-14, 2023-04-11" splits. With `strip_notes` (v3) a phone value is cut at its bracketed
-    notes, so the bare numbers are what gets searched and the notes stay text (`_phone_numbers`).
-    """
-    if key_class.type in DATE_TYPE_SET:
-        pieces = [_TIME_SUFFIX_RE.sub("", piece).strip() for piece in _DATE_RANGE_RE.split(value)]
-        candidates = [piece for piece in pieces if sum(c.isdigit() for c in piece) >= MIN_DATE_DIGITS]
-        return candidates if len(candidates) == len(pieces) and len(pieces) > 1 else [_TIME_SUFFIX_RE.sub("", value).strip()]
-    if key_class.type == PHONE:
-        if strip_notes:
-            return _phone_numbers(value)
-        pieces = [_EXTENSION_RE.sub("", piece).strip() for piece in _PHONE_LIST_RE.split(value.strip())]
-        return [piece for piece in pieces if piece] or [value]
-    return [value]
-
-
 def collect_candidates(parsed: ParsedRow, diagnostics: Diagnostics, *, strip_notes: bool = False) -> list[Candidate]:
     """Every classified attribute value, one candidate per distinct value string by type precedence."""
-    id_type = str(parsed.attributes_profile.get(ID_TYPE_KEY) or parsed.profile.get(ID_TYPE_KEY) or "")
-    subject_values = _subject_values(parsed)
+    id_type = str(parsed.attributes_profile.get("id_type") or parsed.profile.get("id_type") or "")
+    subject_values = {fold(value) for mapping in (parsed.attributes_profile, parsed.profile)
+                      for key, raw in mapping.items() for _, value in iter_scalars(str(key), raw)}
+    sections = ((SECTION_ATTRIBUTES_PROFILE, parsed.attributes_profile),
+                (SECTION_ATTRIBUTES_EVENT, parsed.attributes_event), ("profile", parsed.profile))
     best_by_value: dict[str, Candidate] = {}
-    for section, mapping in _sections(parsed):
+    for section, mapping in sections:
         for key, raw in mapping.items():
             for child_key, raw_value in iter_scalars(str(key), raw):
                 key_class = classify_key(child_key, id_type=id_type)

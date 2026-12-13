@@ -16,22 +16,8 @@ import numpy as np
 import pandas as pd
 
 from ...synth_profiles.writer import write_manifest
-from .common import (
-    HYBRID,
-    K_VALUES,
-    MAX_K,
-    MERGED,
-    NATURAL,
-    NATURAL_MIN_GROUPS,
-    QUOTAS_NAME,
-    SINGLE,
-    TRAIN,
-    VALIDATION,
-    Ref,
-    Settings,
-    refs_of,
-    rng_for,
-)
+from .common import (HYBRID, K_VALUES, MAX_K, MERGED, NATURAL, NATURAL_MIN_GROUPS, QUOTAS_NAME, SINGLE, TRAIN,
+                     VALIDATION, Ref, Settings, refs_of, rng_for)
 
 # Replacement blocks kept per (language, split), as a share of the blocks it needs plus a floor.
 RESERVE_SHARE: Final = 0.05
@@ -43,11 +29,8 @@ def candidates(frame: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     natural records of 2..`MAX_K` persons each with `NATURAL_MIN_GROUPS`+; one value per field, within the token
     cap. `rich` marks the first-choice singles (`min_groups`+)."""
     single = (frame["kind"] == SINGLE) & (frame["min_groups"] >= settings.fallback_groups)
-    natural = (
-        (frame["kind"] == NATURAL)
-        & frame["persons"].between(2, MAX_K)
-        & (frame["min_groups"] >= NATURAL_MIN_GROUPS)
-    )
+    natural = ((frame["kind"] == NATURAL) & frame["persons"].between(2, MAX_K)
+               & (frame["min_groups"] >= NATURAL_MIN_GROUPS))
     keep = (single | natural) & (frame["max_values"] <= 1) & frame["tokens"].between(0, settings.max_tokens)
     out = frame[keep].copy()
     out["split"] = np.where(out["bucket"] < settings.validation_percent, VALIDATION, TRAIN)
@@ -57,15 +40,11 @@ def candidates(frame: pd.DataFrame, settings: Settings) -> pd.DataFrame:
 
 def single_pools(blocks: pd.DataFrame) -> pd.DataFrame:
     """Single blocks per language, rich and fallback, the largest rich pool first."""
-    single = blocks[blocks["kind"] == SINGLE]
-    pools = (
-        single.groupby(["language", "rich"]).size().unstack(fill_value=0).rename(columns={True: "rich", False: "fallback"})
-    )
-    return pools.sort_values("rich", ascending=False)
+    pools = blocks[blocks["kind"] == SINGLE].groupby(["language", "rich"]).size().unstack(fill_value=0)
+    return pools.rename(columns={True: "rich", False: "fallback"}).sort_values("rich", ascending=False)
 
 
 def natural_counts(blocks: pd.DataFrame) -> dict[int, int]:
-    """Natural records per K."""
     return blocks[blocks["kind"] == NATURAL].groupby("persons").size().to_dict()
 
 
@@ -74,9 +53,6 @@ def write_quotas(work_dir: Path, settings: Settings, quotas: Quotas) -> dict[str
     payload = {"settings": settings.as_dict(), "quotas": quotas.as_dict()}
     write_manifest(work_dir / QUOTAS_NAME, payload)
     return payload
-
-
-# --- Quotas --------------------------------------------------------------------------------------------------------
 
 
 def water_fill(weights: Mapping[str, float], capacity: Mapping[str, float], total: float) -> dict[str, float]:
@@ -122,7 +98,6 @@ class Quotas:
     shortfall: Mapping[int, int]
 
     def as_dict(self) -> dict[str, Any]:
-        """JSON-ready form."""
         return {
             "natural": {str(k): n for k, n in sorted(self.natural.items())},
             "hybrid": {str(k): n for k, n in sorted(self.hybrid.items())},
@@ -143,14 +118,9 @@ def hybrid_mix(k: int, count: int) -> dict[str, int]:
     return {}
 
 
-def natural_uses(mix: Mapping[str, int]) -> int:
-    """Natural pairs a hybrid mix consumes."""
-    return sum(count * recipe.split("+").count("2") for recipe, count in mix.items())
-
-
-def single_uses(mix: Mapping[str, int]) -> int:
-    """Single blocks a hybrid mix consumes."""
-    return sum(count * recipe.split("+").count("1") for recipe, count in mix.items())
+def _uses(mix: Mapping[str, int], part: str) -> int:
+    """Natural pairs (`part` "2") or single blocks ("1") a hybrid mix consumes."""
+    return sum(count * recipe.split("+").count(part) for recipe, count in mix.items())
 
 
 def plan_quotas(blocks: pd.DataFrame, settings: Settings) -> Quotas:
@@ -159,94 +129,77 @@ def plan_quotas(blocks: pd.DataFrame, settings: Settings) -> Quotas:
     `rich pool ** temper`, water-filled so no language needs more single blocks than `max_uses` times its pool."""
     targets = settings.targets
     single = blocks[blocks["kind"] == SINGLE]
-    natural = blocks[blocks["kind"] == NATURAL]
-    natural_by_k = natural.groupby("persons").size()
+    natural_by_k = blocks[blocks["kind"] == NATURAL].groupby("persons").size()
     natural_quota = {k: min(int(natural_by_k.get(k, 0)), targets.get(k, 0)) if k > 1 else 0 for k in K_VALUES}
     hybrid_quota = {k: round(settings.hybrid_share * targets.get(k, 0)) if k >= 3 else 0 for k in K_VALUES}
     pairs = int(natural_by_k.get(2, 0))
-    wanted = sum(natural_uses(hybrid_mix(k, n)) for k, n in hybrid_quota.items())
+    wanted = sum(_uses(hybrid_mix(k, n), "2") for k, n in hybrid_quota.items())
     if wanted > settings.max_uses * pairs:
         scale = settings.max_uses * pairs / wanted
         hybrid_quota = {k: math.floor(n * scale) for k, n in hybrid_quota.items()}
     merged_total = {k: max(targets.get(k, 0) - natural_quota[k] - hybrid_quota[k], 0) for k in K_VALUES}
     rich_pool = single[single["rich"]].groupby("language").size()
     pool = single.groupby("language").size()
-    languages = sorted(pool.index)
-    hybrid_singles = sum(single_uses(hybrid_mix(k, n)) for k, n in hybrid_quota.items())
-    capacity = {
-        language: max(settings.max_uses * int(pool[language]) - (hybrid_singles if language == "en" else 0), 0)
-        for language in languages
-    }
-    weights = {language: float(rich_pool.get(language, 0)) ** settings.temper for language in languages}
-    needed = sum(k * n for k, n in merged_total.items())
-    shares = water_fill(weights, capacity, needed)
+    hybrid_singles = sum(_uses(hybrid_mix(k, n), "1") for k, n in hybrid_quota.items())
+    # Hybrids are English (Privasis), so their single blocks come out of the English pool.
+    capacity = {language: max(settings.max_uses * int(pool[language]) - (hybrid_singles if language == "en" else 0), 0)
+                for language in sorted(pool.index)}
+    weights = {language: float(rich_pool.get(language, 0)) ** settings.temper for language in sorted(pool.index)}
+    shares = water_fill(weights, capacity, sum(k * n for k, n in merged_total.items()))
     merged = {k: apportion(n, shares) for k, n in merged_total.items()}
-    shortfall = {
-        k: targets.get(k, 0) - natural_quota[k] - hybrid_quota[k] - sum(merged[k].values()) for k in K_VALUES
-    }
-    return Quotas(
-        natural=natural_quota,
-        hybrid=hybrid_quota,
-        merged=merged,
-        shares=shares,
-        capacity=capacity,
-        shortfall={k: n for k, n in shortfall.items() if n > 0},
-    )
-
-
-# --- Selection -----------------------------------------------------------------------------------------------------
+    shortfall = {k: targets.get(k, 0) - natural_quota[k] - hybrid_quota[k] - sum(merged[k].values()) for k in K_VALUES}
+    return Quotas(natural=natural_quota, hybrid=hybrid_quota, merged=merged, shares=shares, capacity=capacity,
+                  shortfall={k: n for k, n in shortfall.items() if n > 0})
 
 
 @dataclass
 class DocPlan:
-    """One document to assemble: its persons, composition, language, split and blocks (natural records first)."""
+    """One document to assemble: its persons, composition, language, split and blocks (natural records first); a
+    None ref marks a slot a single block is still to be dealt to."""
 
     k: int
     composition: str
     language: str
     split: str
-    # None marks a slot a single block is still to be dealt to.
     refs: list[Ref | None]
-
-
-def _sorted_refs(frame: pd.DataFrame) -> list[Ref]:
-    return sorted(refs_of(frame))
 
 
 def block_sequence(pool: pd.DataFrame, settings: Settings, rng: random.Random) -> list[Ref]:
     """The order single blocks of one language and split are dealt in: first uses of rich blocks (all five groups,
     then fewer), then their second uses, then the fallback blocks the same way; each block at most `max_uses` times."""
-    rich = pool[pool["rich"]]
-    fallback = pool[~pool["rich"]]
     sequence: list[Ref] = []
-    for part in (rich, fallback):
+    for part in (pool[pool["rich"]], pool[~pool["rich"]]):
         ranked: list[Ref] = []
         for groups in sorted(part["min_groups"].unique(), reverse=True):
-            refs = _sorted_refs(part[part["min_groups"] == groups])
+            refs = sorted(refs_of(part[part["min_groups"] == groups]))
             rng.shuffle(refs)
             ranked.extend(refs)
         sequence.extend(ranked * settings.max_uses)
     return sequence
 
 
-def _natural_plans(natural: pd.DataFrame, quotas: Quotas, settings: Settings) -> list[DocPlan]:
-    """The natural records of each K > 1 the quota takes, in a random order."""
+def plan_documents(blocks: pd.DataFrame, quotas: Quotas, settings: Settings
+                   ) -> tuple[list[DocPlan], dict[tuple[str, str], list[Ref]], Counter[str]]:
+    """Every document's blocks, the replacement blocks of each (language, split), and the documents no block was
+    left for.
+
+    Natural records of each K > 1 are taken in a random order. Hybrids join natural pairs (each in at most `max_uses`
+    hybrids) within their split, their single slots open. Merged documents of each language spread over the splits like
+    its single blocks, every slot open. Single blocks are then dealt to the open slots of each (language, split) in a
+    random slot order; a document some slot of which no block was left for is dropped.
+    """
+    shortfall: Counter[str] = Counter()
+    natural = blocks[blocks["kind"] == NATURAL]
+    single = blocks[blocks["kind"] == SINGLE]
     plans: list[DocPlan] = []
     split_by_ref = dict(zip(refs_of(natural), natural["split"]))
     for k in K_VALUES[1:]:
-        refs = _sorted_refs(natural[natural["persons"] == k])
+        refs = sorted(refs_of(natural[natural["persons"] == k]))
         rng_for(settings, NATURAL, k).shuffle(refs)
         plans.extend(DocPlan(k, NATURAL, "en", split_by_ref[ref], [ref]) for ref in refs[: quotas.natural[k]])
-    return plans
-
-
-def _hybrid_plans(natural: pd.DataFrame, quotas: Quotas, settings: Settings, shortfall: Counter[str]) -> list[DocPlan]:
-    """Hybrids: natural pairs, each in at most `max_uses` hybrids, joined within their split; their single slots
-    stay open. A hybrid no pair is left for counts in `shortfall`."""
-    plans: list[DocPlan] = []
     pairs = natural[natural["persons"] == 2]
     for split in (TRAIN, VALIDATION):
-        split_pairs = _sorted_refs(pairs[pairs["split"] == split])
+        split_pairs = sorted(refs_of(pairs[pairs["split"] == split]))
         rng_for(settings, HYBRID, split).shuffle(split_pairs)
         cycle = iter(split_pairs * settings.max_uses)
         share = len(split_pairs) / max(len(pairs), 1)
@@ -258,64 +211,29 @@ def _hybrid_plans(natural: pd.DataFrame, quotas: Quotas, settings: Settings, sho
                         shortfall[f"hybrid_k{k}"] += 1
                         continue
                     plans.append(DocPlan(k, HYBRID, "en", split, [*natural_refs, *[None] * recipe.count("1")]))
-    return plans
-
-
-def _merged_plans(single: pd.DataFrame, quotas: Quotas) -> list[DocPlan]:
-    """Merged documents of each language, spread over the splits like its single blocks; every slot open."""
-    plans: list[DocPlan] = []
     for k, by_language in quotas.merged.items():
         for language, count in by_language.items():
             pool = single[single["language"] == language]
             validation = round(count * (pool["split"] == VALIDATION).sum() / max(len(pool), 1))
             for split, n in ((VALIDATION, validation), (TRAIN, count - validation)):
                 plans.extend(DocPlan(k, MERGED, language, split, [None] * k) for _ in range(n))
-    return plans
-
-
-def _deal_singles(
-    plans: list[DocPlan], single: pd.DataFrame, settings: Settings
-) -> tuple[dict[tuple[str, str], list[Ref]], set[int]]:
-    """Deal single blocks to the open slots of each (language, split), in a random slot order. Returns the
-    replacement blocks of each (language, split) and the plans some slot of which no block was left for."""
-    reserves: dict[tuple[str, str], list[Ref]] = {}
     slots_by_pool: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
     for plan_index, plan in enumerate(plans):
         for slot, ref in enumerate(plan.refs):
             if ref is None:
                 slots_by_pool[(plan.language, plan.split)].append((plan_index, slot))
+    reserves: dict[tuple[str, str], list[Ref]] = {}
     dropped: set[int] = set()
     for key in sorted(slots_by_pool):
         language, split = key
-        pool = single[(single["language"] == language) & (single["split"] == split)]
         rng = rng_for(settings, MERGED, language, split)
-        sequence = block_sequence(pool, settings, rng)
+        sequence = block_sequence(single[(single["language"] == language) & (single["split"] == split)], settings, rng)
         slots = slots_by_pool[key]
         rng.shuffle(slots)
         for (plan_index, slot), ref in zip(slots, sequence):
             plans[plan_index].refs[slot] = ref
-        for plan_index, _ in slots[len(sequence) :]:
-            dropped.add(plan_index)
-        reserve_size = math.ceil(RESERVE_SHARE * len(slots)) + RESERVE_FLOOR
-        reserves[key] = sequence[len(slots) : len(slots) + reserve_size]
-    return reserves, dropped
-
-
-def plan_documents(
-    blocks: pd.DataFrame, quotas: Quotas, settings: Settings
-) -> tuple[list[DocPlan], dict[tuple[str, str], list[Ref]], Counter[str]]:
-    """Every document's blocks, the replacement blocks of each (language, split), and the documents no block was
-    left for."""
-    shortfall: Counter[str] = Counter()
-    natural = blocks[blocks["kind"] == NATURAL]
-    single = blocks[blocks["kind"] == SINGLE]
-    plans = [
-        *_natural_plans(natural, quotas, settings),
-        *_hybrid_plans(natural, quotas, settings, shortfall),
-        *_merged_plans(single, quotas),
-    ]
-    reserves, dropped = _deal_singles(plans, single, settings)
+        dropped.update(plan_index for plan_index, _ in slots[len(sequence):])
+        reserves[key] = sequence[len(slots): len(slots) + math.ceil(RESERVE_SHARE * len(slots)) + RESERVE_FLOOR]
     for plan_index in sorted(dropped):
         shortfall[f"no_block_k{plans[plan_index].k}"] += 1
-    kept = [plan for index, plan in enumerate(plans) if index not in dropped]
-    return kept, reserves, shortfall
+    return [plan for index, plan in enumerate(plans) if index not in dropped], reserves, shortfall
