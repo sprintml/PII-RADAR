@@ -18,29 +18,24 @@ class Span:
 
 
 def splice(
-    text: str,
-    slots: Sequence[tuple[int, int, str]],
-    replacement_by_slot: Mapping[int, str],
+    text: str, slots: Sequence[tuple[int, int, str]], replacement_by_slot: Mapping[int, str]
 ) -> tuple[str, list[Span]]:
-    """Replace `(start, end, label)` slots with new values by offset, returning text and spans.
+    """Replace non-overlapping `(start, end, label)` slots with new values by offset, returning text and spans.
 
-    Slots must be non-overlapping. Emitted offsets refer to the output text, and the returned span
-    list is parallel to `slots` in input order so callers can partition it by their own categories.
+    Emitted offsets refer to the output text, and the span list is parallel to `slots` in input order so callers can
+    partition it by their own categories.
     """
-    ordered = sorted(range(len(slots)), key=lambda i: slots[i][0])
     parts: list[str] = []
     spans: list[Span | None] = [None] * len(slots)
-    cursor = 0
-    length = 0
-    for slot_idx in ordered:
+    cursor = length = 0
+    for slot_idx in sorted(range(len(slots)), key=lambda i: slots[i][0]):
         start, end, label = slots[slot_idx]
         if start < cursor:
             raise ValueError(f"overlapping slots at offset {start}")
         value = replacement_by_slot[slot_idx]
-        parts.append(text[cursor:start])
+        parts += [text[cursor:start], value]
         length += start - cursor
         spans[slot_idx] = Span(start=length, end=length + len(value), label=label, value=value)
-        parts.append(value)
         length += len(value)
         cursor = end
     parts.append(text[cursor:])

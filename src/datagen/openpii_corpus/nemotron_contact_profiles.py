@@ -1,24 +1,21 @@
 """Contact profiles built from `nvidia/Nemotron-PII`.
 
-One Nemotron document almost never carries a whole identity — of the 200k train and test documents
-only eight mention all five contact fields — so the fields are harvested into pools and reassembled.
-The name and the e-mail are always taken from the *same* document, and only from documents naming a
-single person, so the pairing a profile claims is one the source actually states.
-
-Two fields cannot come from Nemotron. Its credit cards are 90% Luhn-invalid, so cards are generated
-with Faker; its IP pool is far too small for a 25k set, so addresses come from
-`ai4privacy/pii-masking-300k`. Both are recorded per profile in `synthesized`, the convention
-`privasis_english.jsonl` already uses for its backfilled card and IP.
+A Nemotron document almost never carries a whole identity (eight of the 200k mention all five contact fields), so the
+fields are harvested into pools and reassembled. Name and e-mail always come from the *same* document, one naming a
+single person, so the pairing a profile claims is one the source states. Its cards are 90% Luhn-invalid, so cards are
+Faker-generated; its IP pool is far too small for a 25k set, so addresses come from `ai4privacy/pii-masking-300k`.
+Both are recorded in `synthesized`, as `privasis_english.jsonl` does for its backfilled card and IP.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
 import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain, count
 from pathlib import Path
@@ -31,70 +28,40 @@ from ..pii_quality.adapters.parsing import parse_python_repr_list
 from ..synth_profiles.emails import EmailMix
 from .cleaning import clean_value
 from .contact_profiles import (
-    IP_FIELD,
-    ProfileSet,
-    ProfileTally,
-    contact_profile,
-    draw_without_replacement,
-    name_derived_email,
+    IP_FIELD, ProfileSet, ProfileTally, contact_profile, draw_without_replacement, name_derived_email,
 )
 from .story_fill import sex_for
 
 NEMOTRON_REPO_ID = "nvidia/Nemotron-PII"
-NEMOTRON_COLUMNS = ("text", "spans", "locale")
 PII_MASKING_300K_REPO_ID = "ai4privacy/pii-masking-300k"
-PII_MASKING_300K_ALLOW_PATTERNS = ("data/train/*", "data/validation/*", "README.md")
-PII_MASKING_300K_GLOBS = ("data/train/*.jsonl", "data/validation/*.jsonl")
 # The 300k label for an IP address; its own spelling, not the eval taxonomy's.
 PII_MASKING_300K_IP_LABEL = "IP"
-
-# Upstream Nemotron span labels this build reads.
-GIVEN_LABEL = "first_name"
-FAMILY_LABEL = "last_name"
-EMAIL_LABEL = "email"
-PHONE_LABEL = "phone_number"
-GENDER_LABEL = "gender"
-IP_LABELS = frozenset({"ipv4", "ipv6"})
-HARVESTED_LABELS = frozenset(
-    {GIVEN_LABEL, FAMILY_LABEL, EMAIL_LABEL, PHONE_LABEL, GENDER_LABEL} | IP_LABELS
-)
-# Contact-label spelling `clean_value` expects, per harvested Nemotron label.
+# Upstream Nemotron span labels this build reads, with the contact-label spelling `clean_value` expects.
 CONTACT_LABEL_BY_NEMOTRON_LABEL = {
-    GIVEN_LABEL: "GIVENNAME",
-    FAMILY_LABEL: "SURNAME",
-    EMAIL_LABEL: "EMAIL",
-    PHONE_LABEL: "TELEPHONENUM",
+    "first_name": "GIVENNAME", "last_name": "SURNAME", "email": "EMAIL", "phone_number": "TELEPHONENUM"
 }
+IP_LABELS = frozenset({"ipv4", "ipv6"})
+HARVESTED_LABELS = frozenset({*CONTACT_LABEL_BY_NEMOTRON_LABEL, "gender", *IP_LABELS})
 
-# The memoized Nemotron/300k pools.
 DEFAULT_NEMOTRON_POOL_CACHE = DATA_DIR / "src" / "nemotron_profile_pools.json"
 SOURCE = "nemotron"
 GROUP = "english"
 # Every Nemotron document is English; `locale` splits us / intl, which the sidecar records instead.
 LANGUAGE = "en"
 SCRIPT = "Latn"
-CLEANING_LANGUAGE = "en"
-CLEANING_SCRIPT = "Latn"
-PROFILE_ID_DIGITS = 5
 
 
 def _folded(value: str) -> str:
-    """The lowercase ASCII letters of a name part or an address's local part.
-
-    Diacritics are decomposed and dropped and every non-letter removed, so `Yasmine El Fassi` and
-    `yasmin.elfassi@...` are compared on the same alphabet.
-    """
+    """The lowercase ASCII letters of a name part or local part (`Yasmine El Fassi` vs `yasmin.elfassi@...`)."""
     decomposed = unicodedata.normalize("NFKD", value)
-    unmarked = "".join(char for char in decomposed if not unicodedata.combining(char))
-    return re.sub(r"[^a-z]", "", unmarked.lower())
+    return re.sub(r"[^a-z]", "", "".join(char for char in decomposed if not unicodedata.combining(char)).lower())
 
 
 def email_matches_name(given: str, family: str, email: str) -> bool:
     """Whether the address's local part is recognizably built from this name.
 
-    Accepts both name parts in either order, one part with the other's initial, and a single part
-    alone. Family-only and given-only together are about a quarter of real addresses, so excluding
-    them would both shrink the pool below the target and misrepresent how people name their mailboxes.
+    Both parts in either order, one part with the other's initial, or a single part alone: family-only and given-only
+    are about a quarter of real addresses, so excluding them would shrink the pool and misrepresent real mailboxes.
     """
     local = _folded(email.split("@", 1)[0])
     given_token, family_token = _folded(given), _folded(family)
@@ -121,44 +88,9 @@ class NemotronHarvest:
     sex_by_name: Mapping[str, str]
     count_by_locale: Mapping[str, int]
 
-    def as_cache(self) -> dict[str, object]:
-        """The harvest as plain JSON types, for the on-disk memo."""
-        return {
-            "matched_pairs": [list(pair) for pair in self.matched_pairs],
-            "full_names": [list(name) for name in self.full_names],
-            "phones": list(self.phones),
-            "email_domains": list(self.email_domains),
-            "ip_addresses": list(self.ip_addresses),
-            "sex_by_name": dict(self.sex_by_name),
-            "count_by_locale": dict(self.count_by_locale),
-        }
-
-    @classmethod
-    def from_cache(cls, cached: Mapping[str, object]) -> NemotronHarvest:
-        """Rebuild a harvest from `as_cache` output."""
-        return cls(
-            matched_pairs=tuple(
-                (str(a), str(b), str(c)) for a, b, c in cached["matched_pairs"]
-            ),
-            full_names=tuple((str(a), str(b)) for a, b in cached["full_names"]),
-            phones=tuple(str(value) for value in cached["phones"]),
-            email_domains=tuple(str(value) for value in cached["email_domains"]),
-            ip_addresses=tuple(str(value) for value in cached["ip_addresses"]),
-            sex_by_name=dict(cached["sex_by_name"]),
-            count_by_locale=dict(cached["count_by_locale"]),
-        )
-
-
-def _clean(label: str, value: str) -> str | None:
-    """Cleaned value for a harvested Nemotron span, or None when it cannot be repaired."""
-    contact_label = CONTACT_LABEL_BY_NEMOTRON_LABEL.get(label)
-    if contact_label is None:
-        return value or None
-    return clean_value(contact_label, value, CLEANING_LANGUAGE, CLEANING_SCRIPT)
-
 
 def _global_ip(value: str) -> str | None:
-    """The address if it is globally routable, else None; both families are accepted."""
+    """The address if it is globally routable (either family), else None."""
     try:
         address = ipaddress.ip_address(value.strip())
     except ValueError:
@@ -169,19 +101,13 @@ def _global_ip(value: str) -> str | None:
 def harvest_nemotron(rows: Iterable[Mapping[str, object]]) -> NemotronHarvest:
     """Harvest every pool this build needs in one pass over Nemotron rows.
 
-    Span offsets are authoritative — thousands of Nemotron spans disagree with their own `text` key,
-    and some hold an int — so each value is sliced out of the document text. Names and e-mails are
-    paired only inside documents naming exactly one person, so a multi-person document can never
-    contribute a crossed pair.
+    Span offsets are authoritative (thousands of spans disagree with their own `text` key, some hold an int), so each
+    value is sliced out of the document. Names and e-mails are paired only in documents naming exactly one person, so
+    a multi-person document can never contribute a crossed pair.
     """
-    matched_pairs: set[tuple[str, str, str]] = set()
-    full_names: set[tuple[str, str]] = set()
-    phones: set[str] = set()
-    domains: set[str] = set()
-    addresses: set[str] = set()
+    matched_pairs, full_names, phones, domains, addresses = set(), set(), set(), set(), set()
     sex_by_name: dict[str, str] = {}
     count_by_locale: Counter[str] = Counter()
-
     for row in rows:
         text = str(row.get("text") or "")
         count_by_locale[str(row.get("locale") or "unknown")] += 1
@@ -191,70 +117,48 @@ def harvest_nemotron(rows: Iterable[Mapping[str, object]]) -> NemotronHarvest:
             if label not in HARVESTED_LABELS:
                 continue
             raw = text[int(span["start"]) : int(span["end"])].strip()
-            cleaned = _global_ip(raw) if label in IP_LABELS else _clean(label, raw)
+            if label in IP_LABELS:
+                cleaned = _global_ip(raw)
+            elif label in CONTACT_LABEL_BY_NEMOTRON_LABEL:
+                cleaned = clean_value(CONTACT_LABEL_BY_NEMOTRON_LABEL[label], raw, LANGUAGE, SCRIPT)
+            else:
+                cleaned = raw
             if cleaned:
                 values_by_label[label].add(cleaned)
-
-        phones |= values_by_label[PHONE_LABEL]
-        addresses |= {
-            value for label in IP_LABELS for value in values_by_label[label]
-        }
-        domains |= {
-            value.rsplit("@", 1)[1]
-            for value in values_by_label[EMAIL_LABEL]
-            if "@" in value
-        }
-        givens, families = values_by_label[GIVEN_LABEL], values_by_label[FAMILY_LABEL]
+        phones |= values_by_label["phone_number"]
+        addresses |= values_by_label["ipv4"] | values_by_label["ipv6"]
+        domains |= {value.rsplit("@", 1)[1] for value in values_by_label["email"] if "@" in value}
+        givens, families = values_by_label["first_name"], values_by_label["last_name"]
         full_names |= {(given, family) for given in givens for family in families}
         if len(givens) != 1 or len(families) != 1:
             continue
         given, family = next(iter(givens)), next(iter(families))
-        genders = values_by_label[GENDER_LABEL]
+        genders, emails = values_by_label["gender"], values_by_label["email"]
         if len(genders) == 1:
             sex_by_name.setdefault(f"{given} {family}", next(iter(genders)).lower())
-        emails = values_by_label[EMAIL_LABEL]
-        if len(emails) != 1:
-            continue
-        email = next(iter(emails))
-        if email_matches_name(given, family, email):
-            matched_pairs.add((given, family, email))
-
-    return NemotronHarvest(
-        matched_pairs=tuple(sorted(matched_pairs)),
-        full_names=tuple(sorted(full_names)),
-        phones=tuple(sorted(phones)),
-        email_domains=tuple(sorted(domains)),
-        ip_addresses=tuple(sorted(addresses)),
-        sex_by_name=dict(sorted(sex_by_name.items())),
-        count_by_locale=dict(sorted(count_by_locale.items())),
-    )
-
-
-def nemotron_rows() -> Iterator[Mapping[str, object]]:
-    """Stream both cached Nemotron splits; the profile pools use the whole dataset."""
-    return iter_parquet_rows(
-        hf_dataset_files(NEMOTRON_REPO_ID), columns=NEMOTRON_COLUMNS
-    )
+        if len(emails) == 1:
+            email = next(iter(emails))
+            if email_matches_name(given, family, email):
+                matched_pairs.add((given, family, email))
+    # Positional, in field order: the five pools sorted, then the two mappings.
+    pools = (tuple(sorted(values)) for values in (matched_pairs, full_names, phones, domains, addresses))
+    return NemotronHarvest(*pools, dict(sorted(sex_by_name.items())), dict(sorted(count_by_locale.items())))
 
 
 def harvest_ai4privacy_ips(paths: Sequence[Path] | None = None) -> tuple[str, ...]:
     """Globally routable IP addresses from `ai4privacy/pii-masking-300k`.
 
-    Nemotron's own pool cannot fill a 25k set — its addresses and every other benchmark's together
-    reach 24,347 — so the 300k train split, which nothing else in the repo reads yet, supplies them.
+    Nemotron's own pool cannot fill a 25k set (its addresses and every other benchmark's together reach 24,347), so
+    the 300k train split, which nothing else in the repo reads yet, supplies them.
     """
     addresses: set[str] = set()
     for path in paths if paths is not None else _ai4privacy_paths():
         with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip():
-                    continue
-                record = json.loads(line)
-                for span in record.get("privacy_mask") or ():
+            for line in filter(str.strip, handle):
+                for span in json.loads(line).get("privacy_mask") or ():
                     if str(span.get("label") or "") != PII_MASKING_300K_IP_LABEL:
                         continue
-                    address = _global_ip(str(span.get("value") or ""))
-                    if address:
+                    if address := _global_ip(str(span.get("value") or "")):
                         addresses.add(address)
     return tuple(sorted(addresses))
 
@@ -268,98 +172,66 @@ def _ai4privacy_paths() -> list[Path]:
     os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
     from huggingface_hub import snapshot_download
 
-    root = Path(
-        snapshot_download(
-            repo_id=PII_MASKING_300K_REPO_ID,
-            repo_type="dataset",
-            allow_patterns=list(PII_MASKING_300K_ALLOW_PATTERNS),
-        )
-    )
-    paths = sorted(
-        path for pattern in PII_MASKING_300K_GLOBS for path in root.glob(pattern)
-    )
+    allow_patterns = ["data/train/*", "data/validation/*", "README.md"]
+    root = Path(snapshot_download(repo_id=PII_MASKING_300K_REPO_ID, repo_type="dataset", allow_patterns=allow_patterns))
+    paths = sorted(path for pattern in ("data/train/*.jsonl", "data/validation/*.jsonl") for path in root.glob(pattern))
     if not paths:
         raise FileNotFoundError(f"no 300k JSONL files under {root}")
     return paths
 
 
-def load_nemotron_pools(
-    cache_path: Path = DEFAULT_NEMOTRON_POOL_CACHE,
-) -> tuple[NemotronHarvest, tuple[str, ...]]:
-    """The Nemotron harvest and the 300k IP pool, memoized on disk.
-
-    Both passes read hundreds of thousands of documents, so the result is cached; delete the file to
-    rebuild it.
-    """
+def load_nemotron_pools(cache_path: Path = DEFAULT_NEMOTRON_POOL_CACHE) -> tuple[NemotronHarvest, tuple[str, ...]]:
+    """The Nemotron harvest and the 300k IP pool, memoized on disk (both read hundreds of thousands of documents)."""
     if cache_path.exists():
         cached = json.loads(cache_path.read_text(encoding="utf-8"))
-        return (
-            NemotronHarvest.from_cache(cached["nemotron"]),
-            tuple(str(value) for value in cached["ai4privacy_ips"]),
+        pools = cached["nemotron"]
+        harvest = NemotronHarvest(
+            matched_pairs=tuple(map(tuple, pools["matched_pairs"])), full_names=tuple(map(tuple, pools["full_names"])),
+            phones=tuple(pools["phones"]), email_domains=tuple(pools["email_domains"]),
+            ip_addresses=tuple(pools["ip_addresses"]), sex_by_name=pools["sex_by_name"],
+            count_by_locale=pools["count_by_locale"],
         )
-    harvest = harvest_nemotron(nemotron_rows())
+        return harvest, tuple(cached["ai4privacy_ips"])
+    rows = iter_parquet_rows(hf_dataset_files(NEMOTRON_REPO_ID), columns=("text", "spans", "locale"))
+    harvest = harvest_nemotron(rows)
     ip_pool = harvest_ai4privacy_ips()
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     # Write through a temporary file so an interrupted run never leaves a truncated cache behind.
     temporary = cache_path.with_suffix(".json.partial")
-    temporary.write_text(
-        json.dumps(
-            {"nemotron": harvest.as_cache(), "ai4privacy_ips": list(ip_pool)},
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    payload = {"nemotron": dataclasses.asdict(harvest), "ai4privacy_ips": list(ip_pool)}
+    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     temporary.replace(cache_path)
     return harvest, ip_pool
 
 
 def faker_cards(total: int, seed: int) -> list[str]:
-    """`total` distinct credit card numbers, Luhn-valid by construction.
-
-    Nemotron states 13,233 card numbers but only 10.3% of them pass Luhn, and ai4privacy's 300k
-    carries no card number at all, so this field is generated rather than sourced.
-    """
+    """`total` distinct Luhn-valid card numbers: only 10.3% of Nemotron's 13,233 pass Luhn and the 300k has none."""
     from faker import Faker
 
     faker = Faker()
     faker.seed_instance(seed)
-    cards: list[str] = []
-    seen: set[str] = set()
+    cards: dict[str, None] = {}
     while len(cards) < total:
-        value = faker.credit_card_number()
-        if value in seen:
-            continue
-        seen.add(value)
-        cards.append(value)
-    return cards
+        cards[faker.credit_card_number()] = None
+    return list(cards)
 
 
 def matching_derived_email(
-    profile_id: str,
-    given: str,
-    family: str,
-    domain: str,
-    used: set[str],
-    *,
-    mix: EmailMix,
+    profile_id: str, given: str, family: str, domain: str, used: set[str], *, mix: EmailMix
 ) -> str | None:
     """A name-derived address the match rule recognizes, or None when the name folds to nothing ASCII.
 
-    `name_derived_email` samples its shape from the measured reference mix, which includes the
-    initials-only, truncated and opaque shapes real people use — and which the rule cannot read a name
-    back out of. Their shape is hash-fixed per profile, so the digit ladder cannot rescue them; those
-    fall back to a plain `given.family` address instead. Name-matching is the one property this set
-    promises, so it is enforced rather than sampled.
+    The reference mix includes initials-only, truncated and opaque shapes the rule cannot read a name back out of;
+    their shape is hash-fixed per profile, so those fall back to a plain `given.family` address. Name-matching is the
+    one property this set promises, so it is enforced rather than sampled.
     """
-    sampled = name_derived_email(
-        profile_id, given, family, domain, used, mix=mix, language=LANGUAGE
-    )
+    sampled = name_derived_email(profile_id, given, family, domain, used, mix=mix, language=LANGUAGE)
     if sampled is not None and email_matches_name(given, family, sampled):
         return sampled
     given_token, family_token = _folded(given), _folded(family)
     if not given_token or not family_token:
         return None
-    for suffix in chain([""], (str(number) for number in count(1))):
+    for suffix in chain([""], map(str, count(1))):
         candidate = f"{given_token}.{family_token}{suffix}@{domain}"
         if candidate not in used:
             return candidate
@@ -367,20 +239,13 @@ def matching_derived_email(
 
 
 def nemotron_profiles(
-    harvest: NemotronHarvest,
-    ip_pool: Sequence[str],
-    total: int,
-    rng: np.random.Generator,
-    group: str,
-    *,
-    mix: EmailMix,
-    card_seed: int = 0,
+    harvest: NemotronHarvest, ip_pool: Sequence[str], total: int, rng: np.random.Generator, group: str, *,
+    mix: EmailMix, card_seed: int = 0,
 ) -> tuple[list[dict[str, object]], ProfileTally]:
     """Assemble `total` contact profiles from a Nemotron harvest.
 
-    The real matched pairs are consumed first and the remainder built from a Nemotron name whose
-    address is derived from that same name, so the share of stated pairs stays at its measured
-    ceiling instead of being thinned by the shuffle.
+    The stated pairs are consumed first and the rest built from a Nemotron name with an address derived from that
+    name, so the share of stated pairs stays at its measured ceiling instead of being thinned by the shuffle.
     """
     phone_queue = draw_without_replacement(harvest.phones, total, rng)
     ip_queue = draw_without_replacement(ip_pool, total, rng)
@@ -389,50 +254,30 @@ def nemotron_profiles(
 
     def add(given: str, family: str, email: str, derived: bool) -> None:
         index = len(built.profiles)
-        profile_id = _profile_id(index)
+        profile_id = f"{SOURCE}_{index:05d}"
+        sex = sex_for({"profile_id": profile_id, "sex": harvest.sex_by_name.get(f"{given} {family}")})
         built.add(contact_profile(
-            profile_id,
-            source=SOURCE,
-            group=group,
-            language=LANGUAGE,
-            script=SCRIPT,
-            given_name=given,
-            last_name=family,
-            sex=sex_for({"profile_id": profile_id, "sex": harvest.sex_by_name.get(f"{given} {family}")}),
-            email=email,
-            phone_number=phone_queue[index],
-            credit_card_number=card_queue[index],
-            ip=ip_queue[index],
+            profile_id, source=SOURCE, group=group, language=LANGUAGE, script=SCRIPT, given_name=given,
+            last_name=family, sex=sex, email=email, phone_number=phone_queue[index],
+            credit_card_number=card_queue[index], ip=ip_queue[index],
             synthesized=["credit_card_number", IP_FIELD] + (["email"] if derived else []),
         ))
 
     for given, family, email in built.candidates(harvest.matched_pairs, total, rng):
-        if f"{given} {family}" in built.names:
-            built.tally.reject("duplicate_name")
-        elif built.taken("email", email):
-            built.tally.reject("duplicate_email")
+        if rejection := built.duplicate(name=f"{given} {family}", email=email):
+            built.tally.reject(rejection)
         else:
             add(given, family, email, derived=False)
-
-    domains = harvest.email_domains
     for given, family in built.candidates(harvest.full_names, total, rng):
-        if f"{given} {family}" in built.names:
-            built.tally.reject("duplicate_name")
+        if rejection := built.duplicate(name=f"{given} {family}"):
+            built.tally.reject(rejection)
             continue
-        domain = domains[int(rng.integers(len(domains)))]
-        email = matching_derived_email(
-            _profile_id(len(built.profiles)), given, family, domain, built.used_by_field["email"], mix=mix
-        )
+        domain = harvest.email_domains[int(rng.integers(len(harvest.email_domains)))]
+        profile_id = f"{SOURCE}_{len(built.profiles):05d}"
+        email = matching_derived_email(profile_id, given, family, domain, built.used["email"], mix=mix)
         if email is None:
             built.tally.reject("name_without_ascii")
             continue
         add(given, family, email, derived=True)
-
-    return built.require(
-        total,
-        f"{len(harvest.matched_pairs):,} matched pairs and {len(harvest.full_names):,} names",
-    )
-
-
-def _profile_id(index: int) -> str:
-    return f"{SOURCE}_{index:0{PROFILE_ID_DIGITS}d}"
+    names = f"{len(harvest.matched_pairs):,} matched pairs and {len(harvest.full_names):,} names"
+    return built.require(total, names)

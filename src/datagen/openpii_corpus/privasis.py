@@ -36,20 +36,17 @@ def parse_rows(rows: Sequence[Mapping[str, object]]) -> list[ParsedRow]:
             continue
         parsed.append(ParsedRow(
             source_id=str(row.get("id", row.get("corpus_row_idx", len(parsed)))),
-            corpus_row_idx=int(row.get("corpus_row_idx", -1)),
-            text=str(row.get("text") or row.get("record") or ""),
-            profile=profile,
-            attributes_profile=attributes.get("profile", {}) or {},
-            attributes_event=attributes.get("event", {}) or {},
-            record_tags=tuple(row.get("record_tags") or ()),
+            corpus_row_idx=int(row.get("corpus_row_idx", -1)), text=str(row.get("text") or row.get("record") or ""),
+            profile=profile, attributes_profile=attributes.get("profile", {}) or {},
+            attributes_event=attributes.get("event", {}) or {}, record_tags=tuple(row.get("record_tags") or ()),
         ))
     return parsed
 
 
 def age_in_context(text: str, start: int) -> bool:
-    window = text[max(0, start - MAX_AGE_CONTEXT_WINDOW):start].lower()
+    before = text[max(0, start - MAX_AGE_CONTEXT_WINDOW):start].lower()
     after = text[start:start + MAX_AGE_CONTEXT_WINDOW].lower()
-    return "age" in window or "aged" in window or "years old" in after or "y/o" in after
+    return "age" in before or "years old" in after or "y/o" in after
 
 
 def dob_in_context(text: str, start: int) -> bool:
