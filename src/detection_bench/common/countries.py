@@ -8,9 +8,6 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
-# ISO-3166 alpha-2 codes are exactly two ASCII letters; anything else is a parsing accident.
-ALPHA2_LENGTH = 2
-
 COUNTRIES_PATH = Path(__file__).resolve().parents[1] / "resources" / "countries.json"
 
 # Common English names (Mockaroo's, among others) that are not the ISO-3166 short name.
@@ -54,13 +51,3 @@ def region_from_country_name(value: str | None) -> str | None:
     if not value:
         return None
     return alpha2_by_country_name().get(value.strip().casefold())
-
-
-def normalize_region(value: str | None) -> str | None:
-    """Coerce a region-ish string (bare code or `en_US`-style locale) to an alpha-2 code, or None."""
-    if not value:
-        return None
-    candidate = value.strip().replace("-", "_").rsplit("_", 1)[-1]
-    if len(candidate) != ALPHA2_LENGTH or not candidate.isalpha():
-        return None
-    return candidate.upper()

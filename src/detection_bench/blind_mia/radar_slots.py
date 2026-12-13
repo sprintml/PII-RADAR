@@ -1,8 +1,8 @@
-"""Anchor capture of a PII slot, and the value rules the benchmark evaluation shares with it.
+"""The PII slot between two anchors, and the value rules the benchmark evaluation reads.
 
 The story templates place each PII value between fixed literals, so the value a scrubber left
 in a slot can be captured by anchoring on the surrounding text and compared with the original.
-`benchmarks.radar` builds its slots from gold spans and reuses the capture and the normalization;
+`benchmarks.radar` builds its slots from gold spans, captures them and reuses the normalization;
 `benchmarks.shapes` reuses the value regexes and length limits.
 """
 
@@ -57,27 +57,3 @@ class Slot:
     right: str
     at_start: bool
     at_end: bool
-
-
-def capture_slot(text: str, slot: Slot) -> tuple[str | None, str]:
-    """The text between the slot's anchors and a status: ok, short_anchor, missing_anchor, nonunique_anchor."""
-    if (not slot.left and not slot.at_start) or (not slot.right and not slot.at_end):
-        return None, "short_anchor"
-    if slot.at_start:
-        right_at = text.find(slot.right) if slot.right else len(text)
-        return (trim_candidate(text[:right_at]), "ok") if right_at >= 0 else (None, "missing_anchor")
-    if slot.at_end:
-        left_at = text.rfind(slot.left)
-        return (trim_candidate(text[left_at + len(slot.left):]), "ok") if left_at >= 0 else (None, "missing_anchor")
-    pairs = []
-    start = 0
-    while (left_at := text.find(slot.left, start)) >= 0:
-        value_start = left_at + len(slot.left)
-        right_at = text.find(slot.right, value_start)
-        if right_at >= 0:
-            pairs.append((value_start, right_at))
-        start = left_at + 1
-    if len(pairs) != 1:
-        return None, "missing_anchor" if not pairs else "nonunique_anchor"
-    begin, end = pairs[0]
-    return trim_candidate(text[begin:end]), "ok"

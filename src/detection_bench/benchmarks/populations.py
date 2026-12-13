@@ -16,7 +16,6 @@ Every gold label is kept; the notebook tags the kinds a scrubber does not claim 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
 from pathlib import Path
 from types import MappingProxyType
 
@@ -27,7 +26,7 @@ from ..common.jsonl import read_jsonl
 from ..common.labels import FIELD_BY_PII_TYPE
 from ..common.paths import BENCHMARK_POPULATIONS_DIR, split_scrubbed_stem
 from ..random_split.leak_metrics import ScrubbedFileAccumulator
-from .eval import FULL, MISSED, SpanAccumulator
+from .eval import SpanAccumulator
 from .gold_anchor import anchor_record_spans
 from .radar import PLACEHOLDER, REGENERATED
 from .registry import classify_benchmark_dir
@@ -45,12 +44,6 @@ VECTORIZER_FIELD_BY_LABEL = MappingProxyType(
     }
 )
 
-# The populations the attacks compare. Gold rows: `partial` spans belong to neither side. Surrogate rows: only
-# `regenerated` spans carry a generated value; placeholders are stored but never a population.
-FALSE_NEGATIVE = "fn"
-TRUE_POSITIVE = "tp"
-GENERATED = "gen"
-POPULATION_BY_OUTCOME = MappingProxyType({MISSED: FALSE_NEGATIVE, FULL: TRUE_POSITIVE, REGENERATED: GENERATED})
 # Radar outcomes worth storing: the ones that put a surrogate string in the text.
 STORED_SURROGATE_OUTCOMES = frozenset({REGENERATED, PLACEHOLDER})
 
@@ -105,15 +98,3 @@ def extract_populations(scrubbed_path: Path, *, out_dir: Path = BENCHMARK_POPULA
     target.parent.mkdir(parents=True, exist_ok=True)
     collect_span_populations(scrubbed_path).to_parquet(target, index=False)
     return target
-
-
-def load_populations(paths: Iterable[Path]) -> pd.DataFrame:
-    """Concatenate population files; only rows of a population survive, tagged in `population`."""
-    frames = [pd.read_parquet(path) for path in paths]
-    frame = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=list(COLUMNS))
-    if GOLD_COLUMN not in frame:
-        # A file extracted before the pair column existed: its surrogates have no gold value to pair with.
-        frame[GOLD_COLUMN] = None
-    frame = frame.loc[frame.outcome.isin(POPULATION_BY_OUTCOME)].copy()
-    frame["population"] = frame.outcome.map(POPULATION_BY_OUTCOME)
-    return frame

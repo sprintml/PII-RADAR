@@ -5,7 +5,7 @@ random gold value of the same kind from another person. A name is the **pass rat
 of stranger pairs that clear the threshold and are misfiled as a copy: `p001` lets 0.1 % of strangers through.
 
 `DEFAULT_NAME` (`p0001`, a 0.01 % pass rate) is the headline. `p0` (no pair of the draw passes) is the extreme of a
-draw, set by one record, so it is stored and bracketed rather than used. `SENSITIVITY_NAMES` bracket the headline;
+draw, set by one record, so it is stored and bracketed rather than used. `p00001` to `p01` bracket the headline;
 `p10` to `p75` stay stored so a looser reading can be reproduced without recomputing.
 """
 
@@ -31,7 +31,6 @@ PASS_RATE_BY_NAME = MappingProxyType(
 )
 NAMES = tuple(PASS_RATE_BY_NAME)
 DEFAULT_NAME = "p0001"
-SENSITIVITY_NAMES = ("p0", "p00001", "p0001", "p001", "p01")
 
 
 def distance_quantiles(distances: ArrayLike) -> dict[str, float]:

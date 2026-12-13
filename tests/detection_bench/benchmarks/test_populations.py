@@ -1,7 +1,6 @@
 """Gold values and surrogates behind the benchmark recall, for the blind-MIA attacks."""
 
 import json
-import math
 
 import pandas as pd
 
@@ -73,7 +72,7 @@ def test_rewriter_rows_carry_gold_outcomes_and_regenerated_surrogates(tmp_path):
     assert "ann@example.org" not in surrogates.index, "a kept value is no surrogate"
 
 
-def test_extract_writes_parquet_once_and_load_tags_populations(tmp_path):
+def test_extract_writes_parquet_once(tmp_path):
     scrubbed = TEXT.replace("Mary Jones", "[MASKED_PERSON]")
     path = _write(tmp_path, [_record(scrubbed)])
     out_dir = tmp_path / "pop"
@@ -81,33 +80,5 @@ def test_extract_writes_parquet_once_and_load_tags_populations(tmp_path):
     assert target == out_dir / "spy_medical.toy.parquet" and target.exists()
     mtime = target.stat().st_mtime_ns
     assert populations.extract_populations(path, out_dir=out_dir).stat().st_mtime_ns == mtime, "reused"
-    loaded = populations.load_populations([target])
-    assert set(loaded.population) == {populations.FALSE_NEGATIVE, populations.TRUE_POSITIVE}
-    assert loaded.loc[loaded.value == "Mary Jones", "population"].item() == populations.TRUE_POSITIVE
-
-
-def test_load_keeps_generated_rows_and_drops_placeholders(tmp_path):
-    frame = pd.DataFrame(
-        [
-            ("b", "s", "1", "PERSON_NAME", "name", "Mary Jones", MISSED, math.nan, None),
-            ("b", "s", "1", "PERSON_NAME", "name", "Mary Smith", REGENERATED, 0.5, "Mary Jones"),
-            ("b", "s", "1", "PERSON_NAME", "name", "Alex Carter", REGENERATED, 0.9, "Ann Lee"),
-            ("b", "s", "1", "PERSON_NAME", "name", "[NAME]", PLACEHOLDER, 1.0, "Ann Lee"),
-        ],
-        columns=list(populations.COLUMNS),
-    )
-    path = tmp_path / "b.s.parquet"
-    frame.to_parquet(path, index=False)
-    loaded = populations.load_populations([path])
-    assert loaded.population.tolist() == [populations.FALSE_NEGATIVE, populations.GENERATED, populations.GENERATED]
-
-
-def test_load_tolerates_files_without_the_pair_column(tmp_path):
-    legacy = pd.DataFrame(
-        [("b", "s", "1", "PERSON_NAME", "name", "Alex Carter", REGENERATED, 0.9)],
-        columns=[column for column in populations.COLUMNS if column != populations.GOLD_COLUMN],
-    )
-    path = tmp_path / "b.s.parquet"
-    legacy.to_parquet(path, index=False)
-    loaded = populations.load_populations([path])
-    assert loaded[populations.GOLD_COLUMN].isna().all() and loaded.value.tolist() == ["Alex Carter"]
+    stored = pd.read_parquet(target).set_index("value")
+    assert stored.loc["Mary Jones", "outcome"] == FULL and stored.loc["ann@example.org", "outcome"] == MISSED

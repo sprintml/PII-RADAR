@@ -8,8 +8,6 @@ from types import MappingProxyType
 import matplotlib
 import matplotlib.colors
 import matplotlib.pyplot
-import numpy
-import pandas
 import seaborn
 
 TEX_PT_PER_IN = 72.27
@@ -66,9 +64,8 @@ COLORS_LIST = (
 
 DEFAULT_COLORMAP = matplotlib.colors.ListedColormap(colors=COLORS_LIST, name="cvd_friendly")
 
-# Heatmap colormaps for 0-1 rates: higher is better, or reversed.
+# Heatmap colormap for 0-1 rates where higher is better.
 RATE_CMAP = "RdYlGn"
-RATE_CMAP_REVERSED = "RdYlGn_r"
 
 # Scrubbers shown in the evaluation notebooks, in table order, with their display names. A scrubber absent here
 # (presidio at t=0, ...) is dropped from the tables; `presidio_t07` is the presidio configuration we report.
@@ -148,53 +145,10 @@ FANCY_DATASET_NAMES: Mapping[tuple[str, str], str] = MappingProxyType(
 # Dotted grey reference lines.
 REFERENCE_LINE_STYLE: Mapping[str, object] = MappingProxyType({"color": "gray", "lw": 1.0, "ls": ":"})
 
-# Row-scaled heatmap sizing on top of the two-column paper width.
-HEATMAP_ROW_HEIGHT_IN = 0.3
-HEATMAP_HEIGHT_PADDING_IN = 0.6
-
 
 def setup_seaborn() -> None:
     """Whitegrid seaborn theme for interactive EDA notebooks; alternative to `setup_matplotlib`."""
     seaborn.set_theme(style="whitegrid", context="notebook")
-
-
-def annotated_heatmap(
-    data: pandas.DataFrame,
-    *,
-    title: str,
-    cbar_label: str,
-    fmt: str = ".2f",
-    cmap: str = RATE_CMAP,
-    vmin: float | None = 0.0,
-    vmax: float | None = 1.0,
-    xlabel: str = "",
-    ylabel: str = "",
-    mask_upper_triangle: bool = False,
-    annot: pandas.DataFrame | None = None,
-) -> None:
-    """Annotated heatmap at two-column width, its height scaled to the rows, rendered immediately (for notebooks).
-
-    `annot` replaces the numeric annotations with preformatted strings of the same shape (a value plus a marker).
-    """
-    mask = numpy.triu(numpy.ones(data.shape, dtype=bool), k=0) if mask_upper_triangle else None
-    width, base_height = FIGURE_SIZE_TWOCOL_IN
-    height = max(base_height, HEATMAP_ROW_HEIGHT_IN * len(data) + HEATMAP_HEIGHT_PADDING_IN)
-    _fig, ax = matplotlib.pyplot.subplots(figsize=(width, height))
-    seaborn.heatmap(
-        data,
-        annot=True if annot is None else annot.to_numpy(),
-        fmt=fmt if annot is None else "",
-        cmap=cmap,
-        vmin=vmin,
-        vmax=vmax,
-        mask=mask,
-        ax=ax,
-        cbar_kws={"label": cbar_label},
-    )
-    ax.set_title(title)
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
-    matplotlib.pyplot.show()
 
 
 def setup_matplotlib():

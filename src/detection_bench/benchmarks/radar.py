@@ -71,7 +71,6 @@ SHARED_TOKEN = "shared_token"
 # The surrogate is another gold span's value of the same document: a capture that landed on an unremoved
 # neighbour, or the model swapping two people's values. Cross-document reuse tables read net of it.
 SAME_DOC_VALUE = "same_doc_value"
-RELATIONS = (SAME_SHAPE, SHARED_TOKEN, SAME_DOC_VALUE)
 # Outcomes that put a surrogate in the text, i.e. the ones the variety tables count.
 SURROGATE_OUTCOMES = (REGENERATED, PLACEHOLDER)
 # A span counts as regenerated when the normalized Levenshtein distance between its value and what stands in its
@@ -166,7 +165,7 @@ def span_slot(text: str, start: int, end: int, prev_end: int, next_start: int) -
 
 
 def capture_span(text: str, slot: Slot) -> tuple[tuple[int, int] | None, str]:
-    """`radar_slots.capture_slot` with the captured offsets instead of the text; same statuses."""
+    """The offsets between the slot's anchors and a status: ok, short_anchor, missing_anchor, nonunique_anchor."""
     if (not slot.left and not slot.at_start) or (not slot.right and not slot.at_end):
         return None, SHORT_ANCHOR
     if slot.at_start:
@@ -324,7 +323,7 @@ def coarse_shape(value: str) -> str:
 
 
 def surrogate_relations(value: str, surrogate: str) -> tuple[str, ...]:
-    """Which of `RELATIONS` hold between a gold value and the surrogate that replaced it."""
+    """Which of `SAME_SHAPE` and `SHARED_TOKEN` hold between a gold value and the surrogate that replaced it."""
     value, surrogate = trim_candidate(value), trim_candidate(surrogate)
     relations = []
     if coarse_shape(value) == coarse_shape(surrogate):

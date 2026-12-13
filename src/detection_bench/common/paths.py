@@ -19,13 +19,6 @@ EVAL_DIR = DATA_DIR / "eval"
 BENCHMARK_EVAL_DIR = EVAL_DIR / "benchmarks"
 BENCHMARK_POPULATIONS_DIR = EVAL_DIR / "benchmark_populations"
 BENCHMARK_CALIBRATION_DIR = EVAL_DIR / "benchmark_calibration"
-# Built story corpora (`<corpus>/documents.jsonl`), read by the `corpora` data-quality adapter.
-CORPORA_DIR = DATA_DIR / "corpora"
-# Data-quality reference data (`pii_quality`): the gazetteer arrays and postal registries under `reference/`.
-QUALITY_ROOT = DATA_DIR / "pii_quality"
-# PII-RADAR (profile-DDIM) evaluation outputs, as the model's evaluation in this repository writes them: one
-# `<experiment>` directory of sampled-profile shards per checkpoint.
-RADAR_EVAL_DIR = REPO_ROOT / "outputs" / "evaluation"
 
 OURS_META_BY_GROUP = MappingProxyType(
     {

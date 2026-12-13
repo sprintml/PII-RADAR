@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from ..common.jsonl import iter_deduplicated, read_jsonl
 from ..common.paths import split_scrubbed_stem
 from ..common.text import match_view
 from ..openpii_corpus.profile_values import (
@@ -197,7 +196,8 @@ class RecordView:
 
 
 class ScrubbedFileAccumulator:
-    """The per-record body of `evaluate_scrubbed_file`, exposed so one file pass can feed several evaluators.
+    """Leak, damage and mask-precision statistics of one scrubbed JSONL file, added record by record so one file pass
+    can feed several evaluators.
 
     Ground truth comes from the profile source when the path resolves to one, else from the record's own
     gold spans, else the record only counts toward mask and damage statistics. `max_examples` caps the
@@ -349,25 +349,3 @@ class ScrubbedFileAccumulator:
             "mask_confusion": {f"{label}|{gt}": count for (label, gt), count in self.confusion.items()},
             "examples": dict(self.examples),
         }
-
-
-def evaluate_scrubbed_file(
-    path: Path,
-    *,
-    dedup_templates: bool = True,
-    classify: Callable[[Path], tuple[str, str, str]] | None = None,
-    max_examples: int | None = None,
-) -> dict:
-    """Leak, damage and mask-precision statistics for one scrubbed JSONL file (see `ScrubbedFileAccumulator`).
-
-    `classify` names the (dataset, data_type, scrubber) triple.
-    """
-    path = Path(path)
-    dataset, data_type, scrubber = (classify or default_classify)(path)
-    accumulator = ScrubbedFileAccumulator(path, max_examples=max_examples)
-    for record in iter_deduplicated(path) if dedup_templates else read_jsonl(path):
-        accumulator.add(record)
-    duplicate_records = sum(1 for _ in read_jsonl(path)) - accumulator.records if dedup_templates else 0
-    return accumulator.result(
-        dataset=dataset, data_type=data_type, scrubber=scrubber, file=str(path), duplicate_records=duplicate_records
-    )

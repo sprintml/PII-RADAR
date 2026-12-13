@@ -1,12 +1,12 @@
-"""`evaluate_scrubbed_file` on records that carry their own gold spans (the benchmark path)."""
+"""The leak metrics on records that carry their own gold spans (the benchmark path)."""
 
 import json
 import math
 
+from src.detection_bench.common.jsonl import read_jsonl
 from src.detection_bench.openpii_corpus.profile_values import mask_spans_in_filled
 from src.detection_bench.random_split.leak_metrics import (
     ScrubbedFileAccumulator,
-    evaluate_scrubbed_file,
     extract_clean_chunks,
     mask_coverage,
     mask_verdicts,
@@ -39,6 +39,13 @@ def _write(tmp_path, records):
     path.parent.mkdir()
     path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     return path
+
+
+def evaluate_scrubbed_file(path, *, max_examples=None):
+    accumulator = ScrubbedFileAccumulator(path, max_examples=max_examples)
+    for record in read_jsonl(path):
+        accumulator.add(record)
+    return accumulator.result(dataset="some_benchmark", data_type="documents", scrubber="toy", file=str(path))
 
 
 def test_aligned_masks_give_offset_based_leaks_and_mask_precision(tmp_path):

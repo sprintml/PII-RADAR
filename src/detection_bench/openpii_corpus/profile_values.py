@@ -87,11 +87,6 @@ def _contact_name_tokens(profile: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(token for token in tokens if len(token) >= 3))
 
 
-def record_user_id(record: Mapping[str, object], line_no: int) -> str:
-    """The id a scrubbed record is joined to its profile by: `user_id`, else `sample_id`, else its line."""
-    return str(record.get("user_id") or record.get("sample_id") or line_no)
-
-
 def resolve_gt_source(scrubbed_path: Path) -> Path:
     """Ground-truth profile source for a scrubbed/metadata file, resolved from its path.
 

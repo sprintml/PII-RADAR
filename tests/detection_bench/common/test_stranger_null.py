@@ -9,7 +9,6 @@ def test_names_are_ordered_by_pass_rate_and_carry_the_headline():
     rates = list(stranger_null.PASS_RATE_BY_NAME.values())
     assert rates == sorted(rates) and 0 <= rates[0] and rates[-1] < 1
     assert stranger_null.DEFAULT_NAME in stranger_null.NAMES
-    assert set(stranger_null.SENSITIVITY_NAMES) <= set(stranger_null.NAMES)
     assert stranger_null.PASS_RATE_BY_NAME[stranger_null.DEFAULT_NAME] == 0.0001
 
 

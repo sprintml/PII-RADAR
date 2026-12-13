@@ -219,7 +219,6 @@ GROUP_FIELDS_BY_BENCHMARK: Mapping[str, tuple[tuple[str, ...], ...]] = MappingPr
 )
 
 FRAME_KEY_COLS = ("benchmark", "dataset", "data_type", "scrubber")
-KEY_COLUMNS = (*FRAME_KEY_COLS, "base_scrubber", "threshold", "rewrite")
 
 
 CHANGED_OR_NOT_THRESHOLD = 0.0
@@ -1161,21 +1160,12 @@ def _recalls(counts: Mapping[str, int], untouched: int) -> dict[str, float]:
     }
 
 
-def recall_by_label(span_eval: Mapping[str, object], track: str) -> dict[str, dict[str, float]]:
-    """`n`, outcome / touched counts and strict / lenient / relaxed recall per gold label on one track.
+def track_recall(span_eval: Mapping[str, object], track: str) -> dict[str, float]:
+    """`n`, outcome / touched counts and strict / lenient / relaxed recall of one track, pooled over the gold labels.
 
     Strict counts `full` spans, lenient adds `partial`, relaxed counts every span with an identifying unit removed
     (`TOUCHED`); strict <= lenient <= relaxed by construction.
     """
-    untouched = untouched_counts(span_eval, track)
-    return {
-        label: _recalls(counts, untouched.get(label, 0))
-        for label, counts in outcome_counts(span_eval, track).items()
-    }
-
-
-def track_recall(span_eval: Mapping[str, object], track: str) -> dict[str, float]:
-    """The pooled `recall_by_label` numbers of one track (`n`, outcome / touched counts, the three recalls)."""
     totals: Counter = Counter()
     for counts in outcome_counts(span_eval, track).values():
         totals.update(counts)
@@ -1495,13 +1485,4 @@ def file_frame(
                 "file": result["file"],
             }
         )
-    return pd.DataFrame(rows)
-
-
-def label_recall_frame(results: Iterable[Mapping[str, object]], track: str = PRIMARY_TRACK) -> pd.DataFrame:
-    rows = [
-        {**_keys(result), "label": label, **stats}
-        for result in results
-        for label, stats in recall_by_label(result["span_eval"], track).items()
-    ]
     return pd.DataFrame(rows)

@@ -9,7 +9,7 @@ is scored: every gated run becomes one ``[MASKED_PII]`` span and the usual accum
 Two families of scrubbed files are swept. A **benchmark** file carries gold spans and is scored as
 `eval.evaluate_benchmark_file` scores a masker. A **story corpus** file (``scrubbed/{external,ours,mock,random_split}``)
 has a ``user_id`` profile as ground truth, so only the leak metrics run there (``span_eval`` is None) and template
-duplicates are dropped as `leak_metrics.evaluate_scrubbed_file` drops them.
+duplicates are dropped (`common.jsonl.iter_deduplicated`).
 
 Every file is cut into a **calibration** tenth and an **evaluation** rest by a hash of each record's id, so the same
 document lands in the same half for every scrubber and rerun; `calibrated_frame` picks the threshold on the first and

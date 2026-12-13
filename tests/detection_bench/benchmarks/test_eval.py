@@ -36,7 +36,6 @@ from src.detection_bench.benchmarks.eval import (
     is_complete,
     load_cached,
     mask_type_accuracy,
-    recall_by_label,
     record_groups,
     replacement_outcome,
     track_recall,
@@ -449,7 +448,6 @@ def test_summaries_are_nan_without_support():
     assert math.isnan(mask_type_accuracy(empty)["accuracy"]) and math.isnan(
         detection_prf(empty)["f1"]
     )
-    assert recall_by_label(empty, PRIMARY_TRACK) == {}
     assert math.isnan(bench_eval.radar_summary({"spans": 0, "distances": {}})["regeneration_rate"])
 
 
@@ -735,16 +733,19 @@ def test_span_slot_clips_anchors_at_the_neighbouring_spans():
     assert radar_mod.capture_span(TEXT, inner) == (None, radar_mod.SHORT_ANCHOR)
 
 
-def test_capture_span_agrees_with_the_story_audit_capture():
-    from src.detection_bench.blind_mia.radar_slots import capture_slot
-
+def test_capture_span_reads_between_the_anchors():
     slot = radar_mod.Slot(placeholder="", field="", left="Dear", right=", your", at_start=False, at_end=False)
     span, status = radar_mod.capture_span(TEXT, slot)
     assert status == radar_mod.CAPTURE_OK
-    assert radar_mod.trim_candidate(TEXT[span[0] : span[1]]) == capture_slot(TEXT, slot)[0] == "Mary Jones"
+    assert radar_mod.trim_candidate(TEXT[span[0] : span[1]]) == "Mary Jones"
     twice = TEXT + " " + TEXT
     assert radar_mod.capture_span(twice, slot) == (None, radar_mod.NONUNIQUE_ANCHOR)
     assert radar_mod.capture_span("nothing here", slot) == (None, radar_mod.MISSING_ANCHOR)
+    at_start = radar_mod.Slot(placeholder="", field="", left="", right="Mary", at_start=True, at_end=False)
+    assert radar_mod.capture_span(TEXT, at_start) == ((0, 5), radar_mod.CAPTURE_OK)
+    at_end = radar_mod.Slot(placeholder="", field="", left="Age 34,", right="", at_start=False, at_end=True)
+    span, status = radar_mod.capture_span(TEXT, at_end)
+    assert status == radar_mod.CAPTURE_OK and radar_mod.trim_candidate(TEXT[span[0] : span[1]]) == "born 1934."
 
 
 def test_radar_openpipe_ledger_reports_the_claimed_type(tmp_path):
@@ -901,9 +902,9 @@ def test_aligned_track_relaxed_recall_counts_every_span_with_a_unit_removed(tmp_
     assert recall[bench_eval.TOUCHED] == 3 and recall[bench_eval.UNTOUCHED] == 4
     # Only the surname masked: the name is `partial`, a strict miss and a relaxed hit.
     span_eval = evaluate_benchmark_file(_write(tmp_path, [_record(TEXT.replace("Jones", "[MASKED_PERSON]"))]))["span_eval"]
-    by_label = recall_by_label(span_eval, PRIMARY_TRACK)
-    assert by_label["PERSON_NAME"][bench_eval.RECALL_STRICT] == 0.0
-    assert by_label["PERSON_NAME"][bench_eval.RECALL_RELAXED] == 1.0 and by_label["PERSON_NAME"][bench_eval.TOUCHED] == 1
+    name = bench_eval.outcome_counts(span_eval, PRIMARY_TRACK)["PERSON_NAME"]
+    assert name[FULL] == 0 and name[PARTIAL] == 1
+    assert bench_eval.untouched_counts(span_eval, PRIMARY_TRACK)["PERSON_NAME"] == 0
 
 
 def test_a_re_cased_value_is_missed_and_untouched(tmp_path):
