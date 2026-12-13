@@ -10,37 +10,19 @@ from types import MappingProxyType
 UNIFIED_NAME_LABEL = "NAME"
 ADDRESS_LABEL = "ADDRESS"
 NAME_LABELS = ("GIVENNAME", "SURNAME")
-NAME_LABEL_SET = frozenset(NAME_LABELS)
 
 # Cover candidates for OpenPII templates; a template carrying any other non-name label is dropped.
-TARGET_LABELS = (
-    "AGE",
-    "DATE",
-    "EMAIL",
-    "TELEPHONENUM",
-    "BUILDINGNUM",
-    "STREET",
-    "CITY",
-    "ZIPCODE",
-    "SOCIALNUM",
-    "IDCARDNUM",
-    "PASSPORTNUM",
-    "DRIVERLICENSENUM",
-    "TAXNUM",
-    "CREDITCARDNUMBER",
-)
 # `date` on a source profile is inconsistent, so DATE always carries a birthdate derived from AGE.
-DATE_LABEL = "DATE"
-AGE_LABEL = "AGE"
+TARGET_LABELS = (
+    "AGE", "DATE", "EMAIL", "TELEPHONENUM", "BUILDINGNUM", "STREET", "CITY", "ZIPCODE",
+    "SOCIALNUM", "IDCARDNUM", "PASSPORTNUM", "DRIVERLICENSENUM", "TAXNUM", "CREDITCARDNUMBER",
+)
 
 # ID numbers of different kinds share one uniqueness namespace.
-ID_LABELS = ("DRIVERLICENSENUM", "SOCIALNUM", "IDCARDNUM")
-GOVERNMENT_ID_LABELS = frozenset({*ID_LABELS, "PASSPORTNUM"})
+GOVERNMENT_ID_LABELS = frozenset({"DRIVERLICENSENUM", "SOCIALNUM", "IDCARDNUM", "PASSPORTNUM"})
 GOVERNMENT_ID_NAMESPACE = "government_id"
 # Labels whose in-text value must identify exactly one persona (substring-strict, see collides()).
-UNIQUE_LABELS = frozenset(
-    {"EMAIL", "TELEPHONENUM", "TAXNUM", "CREDITCARDNUMBER", *GOVERNMENT_ID_LABELS}
-)
+UNIQUE_LABELS = frozenset({"EMAIL", "TELEPHONENUM", "TAXNUM", "CREDITCARDNUMBER", *GOVERNMENT_ID_LABELS})
 
 # Generation leftovers that disqualify a text: redaction markers, refusals and stage directions.
 ARTIFACT_PATTERNS = (
@@ -57,52 +39,28 @@ ARTIFACT_PATTERNS = (
     re.compile(r"_{5,}"),
 )
 
-# Privasis attribute keys -> target labels. Name keys carry a kind so refill knows whether to splice
-# the full name or one part; address-ish keys collapse into ADDRESS; `date` is a DOB only at profile level.
-PRIVASIS_NAME_KEY_KIND = MappingProxyType(
-    {
-        "full_name": "full",
-        "name": "full",
-        "first_name": "given",
-        "last_name": "surname",
-    }
-)
+# Privasis attribute keys -> target labels: address-ish keys collapse into ADDRESS; `date` is a DOB only at profile
+# level.
 PRIVASIS_KEY_TO_LABEL = MappingProxyType(
     {
-        "email": "EMAIL",
-        "email_address": "EMAIL",
-        "phone_number": "TELEPHONENUM",
-        "phone": "TELEPHONENUM",
-        "date": DATE_LABEL,
-        "date_of_birth": DATE_LABEL,
-        "dob": DATE_LABEL,
-        "birth_date": DATE_LABEL,
-        "birthdate": DATE_LABEL,
-        "age": AGE_LABEL,
+        "email": "EMAIL", "email_address": "EMAIL",
+        "phone_number": "TELEPHONENUM", "phone": "TELEPHONENUM",
+        "date": "DATE", "date_of_birth": "DATE", "dob": "DATE", "birth_date": "DATE", "birthdate": "DATE",
+        "age": "AGE",
         "passport_number": "PASSPORTNUM",
-        "ssn": "SOCIALNUM",
-        "social_security_number": "SOCIALNUM",
-        "national_insurance_number": "SOCIALNUM",
+        "ssn": "SOCIALNUM", "social_security_number": "SOCIALNUM", "national_insurance_number": "SOCIALNUM",
         "driver_license_number": "DRIVERLICENSENUM",
         "drivers_license_number": "DRIVERLICENSENUM",
         "driving_license_number": "DRIVERLICENSENUM",
-        "address": ADDRESS_LABEL,
-        "residential_address": ADDRESS_LABEL,
-        "home_address": ADDRESS_LABEL,
-        "mailing_address": ADDRESS_LABEL,
-        "current_address": ADDRESS_LABEL,
+        "address": ADDRESS_LABEL, "residential_address": ADDRESS_LABEL, "home_address": ADDRESS_LABEL,
+        "mailing_address": ADDRESS_LABEL, "current_address": ADDRESS_LABEL,
     }
 )
 # Event-section key suffixes whose values are third-party PII worth marking as ignore spans.
 THIRD_PARTY_LABEL_BY_SUFFIX = MappingProxyType(
     {
-        "_name": UNIFIED_NAME_LABEL,
-        "_email": "EMAIL",
-        "_phone": "TELEPHONENUM",
-        "_fax": "TELEPHONENUM",
-        "_address": ADDRESS_LABEL,
-        "_license_number": "DRIVERLICENSENUM",
-        "_id_number": "IDCARDNUM",
+        "_name": UNIFIED_NAME_LABEL, "_email": "EMAIL", "_phone": "TELEPHONENUM", "_fax": "TELEPHONENUM",
+        "_address": ADDRESS_LABEL, "_license_number": "DRIVERLICENSENUM", "_id_number": "IDCARDNUM",
         "_ssn": "SOCIALNUM",
     }
 )
@@ -111,29 +69,15 @@ THIRD_PARTY_LABEL_BY_SUFFIX = MappingProxyType(
 # keys and scrubber PII types.
 CONTACT_FIELD_BY_LABEL = MappingProxyType(
     {
-        "GIVENNAME": "given_name",
-        "SURNAME": "last_name",
-        "EMAIL": "email",
-        "TELEPHONENUM": "phone_number",
+        "GIVENNAME": "given_name", "SURNAME": "last_name", "EMAIL": "email", "TELEPHONENUM": "phone_number",
         "CREDITCARDNUMBER": "credit_card_number",
     }
 )
 # Privasis profile keys holding the identity fields; the card and the IP have no counterpart.
 PRIVASIS_KEY_BY_LABEL = MappingProxyType(
-    {
-        "GIVENNAME": "first_name",
-        "SURNAME": "last_name",
-        "EMAIL": "email",
-        "TELEPHONENUM": "phone_number",
-    }
+    {"GIVENNAME": "first_name", "SURNAME": "last_name", "EMAIL": "email", "TELEPHONENUM": "phone_number"}
 )
 # Entry order fixes the attacked-datatype column order in the blind-MIA tables and figures.
 FIELD_BY_PII_TYPE = MappingProxyType(
-    {
-        "NAME": "name",
-        "EMAIL": "email",
-        "PHONE": "phone_number",
-        "CREDIT_CARD": "credit_card_number",
-        "IP": "ip_address",
-    }
+    {"NAME": "name", "EMAIL": "email", "PHONE": "phone_number", "CREDIT_CARD": "credit_card_number", "IP": "ip_address"}
 )

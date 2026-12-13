@@ -6,15 +6,11 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-SPACE_EQUIVALENTS = "\u202f\u00a0\u2009\u2007\u2028\u2029\x85\x0b\x0c"
-HYPHEN_EQUIVALENTS = "\u2010\u2011"
-ZERO_WIDTH = "\u200b\u200c\u200d\ufeff"
+SPACE_EQUIVALENTS = "      \x85\x0b\x0c"
+HYPHEN_EQUIVALENTS = "‐‑"
+ZERO_WIDTH = "​‌‍﻿"
 NORMALIZATION_TABLE = str.maketrans(
-    {
-        **{c: " " for c in SPACE_EQUIVALENTS},
-        **{c: "-" for c in HYPHEN_EQUIVALENTS},
-        **{c: None for c in ZERO_WIDTH},
-    }
+    {**{c: " " for c in SPACE_EQUIVALENTS}, **{c: "-" for c in HYPHEN_EQUIVALENTS}, **{c: None for c in ZERO_WIDTH}}
 )
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
@@ -28,17 +24,10 @@ NON_DIGITS_RE = re.compile(r"[^0-9]")
 
 # Letter ranges per OpenPII script, for script-consistency checks on names and places.
 LETTERS_BY_SCRIPT = {
-    "Latn": "A-Za-zÀ-ɏḀ-ỿ",
-    "Cyrl": "Ѐ-ӿ",
-    "Grek": "Ͱ-Ͽἀ-῿",
-    "Hang": "가-힯",
-    "Hans": "一-鿿",
-    "Jpan": "぀-ヿ一-鿿・ー",
+    "Latn": "A-Za-zÀ-ɏḀ-ỿ", "Cyrl": "Ѐ-ӿ", "Grek": "Ͱ-Ͽἀ-῿", "Hang": "가-힯", "Hans": "一-鿿", "Jpan": "぀-ヿ一-鿿・ー",
 }
 # Union class for Privasis multilingual profiles, whose names may use any of the scripts above.
 LETTERS_BY_SCRIPT["Any"] = "".join(LETTERS_BY_SCRIPT.values())
-# English names / places must be plain ASCII: the `en` pools are full of values from other locales.
-ASCII_LETTERS = "A-Za-z"
 
 MIN_PHONE_DIGITS = 7
 MAX_PHONE_DIGITS = 20
@@ -48,8 +37,9 @@ MAX_AGE_VALUE = 120
 
 def letters_for(script: str, language: str) -> str:
     """Letter class for names in this script / language; non-English scripts also admit Latin, as OpenPII does."""
+    # English names / places must be plain ASCII: the `en` pools are full of values from other locales.
     if language == "en":
-        return ASCII_LETTERS
+        return "A-Za-z"
     if script in ("Latn", "Any"):
         return LETTERS_BY_SCRIPT[script]
     return LETTERS_BY_SCRIPT[script] + LETTERS_BY_SCRIPT["Latn"]

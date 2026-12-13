@@ -21,8 +21,4 @@ def email_variants(email: str) -> tuple[str, ...]:
 
 def strip_email_variant_suffix(split: str) -> str:
     """The base split name of a possibly email-obfuscated file stem (`stories_at` -> `stories`)."""
-    for suffix in EMAIL_VARIANT_SUFFIXES:
-        if split.endswith(suffix):
-            return split[: -len(suffix)]
-    return split
-
+    return next((split[: -len(suffix)] for suffix in EMAIL_VARIANT_SUFFIXES if split.endswith(suffix)), split)

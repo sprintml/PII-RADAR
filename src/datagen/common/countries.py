@@ -8,30 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
-# ISO-3166 alpha-2 codes are exactly two ASCII letters; anything else is a parsing accident.
-ALPHA2_LENGTH = 2
-
 COUNTRIES_PATH = Path(__file__).resolve().parent / "data" / "countries.json"
 
 # Common English names (Mockaroo's, among others) that are not the ISO-3166 short name.
 COUNTRY_ALIAS_BY_NAME = MappingProxyType(
     {
-        "palestinian territory": "PS",
-        "macedonia": "MK",
-        "kosovo": "XK",
-        "micronesia": "FM",
-        "reunion": "RE",
-        "aland islands": "AX",
-        "bonaire, saint eustatius and saba": "BQ",
-        "curacao": "CW",
-        "u.s. virgin islands": "VI",
-        "sint maarten": "SX",
-        "cocos islands": "CC",
-        "falkland islands": "FK",
-        "saint martin": "MF",
-        "saint helena": "SH",
-        "british virgin islands": "VG",
-        "saint barthelemy": "BL",
+        "palestinian territory": "PS", "macedonia": "MK", "kosovo": "XK", "micronesia": "FM", "reunion": "RE",
+        "aland islands": "AX", "bonaire, saint eustatius and saba": "BQ", "curacao": "CW",
+        "u.s. virgin islands": "VI", "sint maarten": "SX", "cocos islands": "CC", "falkland islands": "FK",
+        "saint martin": "MF", "saint helena": "SH", "british virgin islands": "VG", "saint barthelemy": "BL",
     }
 )
 
@@ -45,8 +30,7 @@ def alpha2_by_country_name() -> Mapping[str, str]:
     for record in json.loads(COUNTRIES_PATH.read_text(encoding="utf-8")):
         alpha2 = str(record["alpha2"])
         for key in ("name", "alpha2", "alpha3"):
-            value = record.get(key)
-            if value:
+            if value := record.get(key):
                 index.setdefault(str(value).casefold(), alpha2)
     return index
 
@@ -62,9 +46,9 @@ def normalize_region(value: str | None) -> str | None:
     """Coerce a region-ish string (bare code or `en_US`-style locale) to an alpha-2 code, or None."""
     if not value:
         return None
-    text = value.strip().replace("-", "_")
-    candidate = text.rsplit("_", 1)[-1] if "_" in text else text
-    if len(candidate) != ALPHA2_LENGTH or not candidate.isalpha():
+    candidate = value.strip().replace("-", "_").rsplit("_", 1)[-1]
+    # ISO-3166 alpha-2 codes are exactly two ASCII letters; anything else is a parsing accident.
+    if len(candidate) != 2 or not candidate.isalpha():
         return None
     return candidate.upper()
 
@@ -74,8 +58,6 @@ def name_by_alpha2() -> dict[str, str]:
     """ISO-3166 English names keyed by code, taking the longest non-code name per country."""
     best: dict[str, str] = {}
     for name, alpha2 in alpha2_by_country_name().items():
-        if len(name) <= 3:
-            continue
-        if alpha2 not in best or len(name) > len(best[alpha2]):
+        if len(name) > 3 and len(name) > len(best.get(alpha2, "")):
             best[alpha2] = name
     return {alpha2: name.title() for alpha2, name in best.items()}

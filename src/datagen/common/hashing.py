@@ -8,18 +8,16 @@ from __future__ import annotations
 
 import hashlib
 
-_DIGEST_BYTES = 8
+
+def _blake2b64(data: bytes) -> int:
+    return int.from_bytes(hashlib.blake2b(data, digest_size=8).digest(), "big")
 
 
 def derive_seed(*parts: object) -> int:
     """A stable 64-bit seed from ordered parts; distinct part tuples give independent RNG streams."""
-    hasher = hashlib.blake2b(digest_size=_DIGEST_BYTES)
-    for part in parts:
-        hasher.update(str(part).encode("utf-8"))
-        hasher.update(b"\x00")
-    return int.from_bytes(hasher.digest(), "big")
+    return _blake2b64(b"".join(str(part).encode("utf-8") + b"\x00" for part in parts))
 
 
 def digest64(text: str) -> int:
     """The 64-bit blake2b key of a string's UTF-8 bytes, with no separators."""
-    return int.from_bytes(hashlib.blake2b(text.encode("utf-8"), digest_size=_DIGEST_BYTES).digest(), "big")
+    return _blake2b64(text.encode("utf-8"))

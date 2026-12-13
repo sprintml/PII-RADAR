@@ -7,12 +7,5 @@ PRIVASIS_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%B %d,
 # Those plus the hyphenated and ISO-ish variants the external datasets use.
 PARSE_DATE_FORMATS = (
     *PRIVASIS_DATE_FORMATS,
-    "%d-%m-%Y",
-    "%m-%d-%Y",
-    "%Y/%m/%d",
-    "%Y.%m.%d",
-    "%d %b %Y",
-    "%B %d %Y",
-    "%d/%m/%y",
-    "%m/%d/%y",
+    *("%d-%m-%Y", "%m-%d-%Y", "%Y/%m/%d", "%Y.%m.%d", "%d %b %Y", "%B %d %Y", "%d/%m/%y", "%m/%d/%y"),
 )
