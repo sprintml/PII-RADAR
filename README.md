@@ -90,9 +90,10 @@ the paper's figures. The Python package is `radar` and the Hub repository is `Sp
 | Path | Contents |
 |---|---|
 | `src/radar/models`, `trainer`, `data`, `runtime` | The model (Qwen3-0.6B run bidirectionally, copy gate, CTC replacement), its trainer and its data loading |
-| `src/radar/finetune.py`, `evaluate.py`, `evaluation/` | Training and PII detection evaluation entry points |
+| `src/radar/finetune.py`, `evaluate.py`, `evaluation/` | Training entry point and PII-RADAR's own detection evaluation during development |
 | `src/datagen` | Builds the synthetic profile pool, the template datasets and the Long Stories (Short) corpus |
 | `src/leakage` | Leakage of missed PII: data splits, LLM training on scrubbed data, membership inference and extraction attacks, analysis |
+| `src/detection_bench` | The PII detection benchmark: export of the seven public benchmarks, wrappers for PII-RADAR and the baseline scrubbers, span- and token-level scoring, throughput, replacement quality |
 | `src/radar/hub` | Standalone inference code and export for the Hugging Face release |
 | `src/radar/visualization` | The paper's figures |
 | `config/` | Hydra configuration: `pii-radar/` for training and evaluation, `leakage/`, `visualization/`, `tasks/` |
@@ -139,15 +140,29 @@ bash bash_scripts/cache/precompute_template_profiles.bash --workers 32 --languag
   --insert-ip --sample-documents 100000
 bash bash_scripts/train.bash preset=pii_radar
 
-# Score PII detection on the benchmarks.
+# Score a checkpoint's PII detection while developing (PII-RADAR alone, model tokens).
 sbatch bash_scripts/slurm_run.bash bash_scripts/eval/radar_detection.bash experiment_name=<run>
 ```
+
+### Reproduce the detection benchmark
+
+The paper's detection tables (seven benchmarks, PII-RADAR and seven baseline scrubbers, span- and token-level
+recall, precision and F1, throughput) come from `src/detection_bench`, which has its own dependency extra:
+
+```bash
+uv sync --frozen --extra detection-bench
+python -m src.detection_bench.commands.build_benchmark --name all
+```
+
+The [benchmark guide](src/detection_bench/README.md) continues from there: scrubbing the benchmarks with each
+system, scoring, the threshold sweep and the cost report.
 
 ## Documentation
 
 - [Developer guide](src/README.md): every command for training, evaluation, Hub export and figures.
 - [Configuration](config/README.md): the config layout, the settings most often tuned, and adding a variant.
-- [Leakage experiments](src/leakage/README.md) and
+- [Leakage experiments](src/leakage/README.md), the
+  [detection benchmark](src/detection_bench/README.md) and
   [paper figures](src/radar/visualization/README.md).
 
 ## Citation

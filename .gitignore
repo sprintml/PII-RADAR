@@ -32,6 +32,9 @@ reports/
 # Resource tables the data-creation code reads at import (src/datagen).
 !src/datagen/**/*.json
 !src/datagen/**/*.csv
+# Resource tables the scrubber benchmark reads (src/detection_bench/resources).
+!src/detection_bench/**/*.json
+!src/detection_bench/**/*.csv
 
 /sources/
 /experiments/

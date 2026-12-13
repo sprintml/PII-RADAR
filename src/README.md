@@ -69,6 +69,20 @@ tuned, and adding new components.
 Reusable code is grouped under `config`, `data`, `evaluation`, `models`,
 `runtime`, and `trainer`; the root command modules only orchestrate those APIs.
 
+## Detection benchmark
+
+`src/detection_bench` is the benchmark behind the paper's detection tables: it exports the seven public
+benchmarks, runs PII-RADAR and the baseline scrubbers over them, scores every system at the span and token
+level on ICU word segments, and measures throughput and replacement quality. It is a package of its own with
+its own extra (`uv sync --frozen --extra detection-bench`); the only module it reads from outside itself is
+`src.radar.hub.releases`, to find the PII-RADAR export it scrubs with. Its commands run as
+`python -m src.detection_bench.commands.<name>`, its launchers are under `bash_scripts/detection_bench/`, and
+its tests under `tests/detection_bench/` are skipped when the extra is not installed. See the
+[benchmark guide](detection_bench/README.md).
+
+`python -m src.radar.evaluate` above is a different, lighter measurement: PII-RADAR alone, scored on model
+tokens during development.
+
 ## Hub release
 
 `src/radar/hub/modeling_radar.py` is the standalone inference code behind
