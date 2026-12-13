@@ -2,8 +2,9 @@
 
 import pytest
 
-from src.detection_bench.benchmarks.gold_anchor import NON_PII, UNCHANGED, anchor_record
+from src.detection_bench.benchmarks.gold_anchor import UNCHANGED, anchor_record
 from src.detection_bench.benchmarks.gold_sensitivity import (
+    NON_PII,
     annotates_non_pii,
     is_incomplete_dob,
     is_postal_address,

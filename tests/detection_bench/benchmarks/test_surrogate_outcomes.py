@@ -14,7 +14,6 @@ from src.detection_bench.benchmarks.surrogate_outcomes import (
     CATEGORIES,
     CATEGORY,
     CATEGORY_COLORS,
-    GOLD,
     INVALID,
     PLACEHOLDER_TOKEN,
     REASON,
@@ -31,6 +30,7 @@ from src.detection_bench.benchmarks.surrogate_outcomes import (
     share_table,
     valid_pivot,
 )
+from src.detection_bench.benchmarks.variety import GOLD
 from src.detection_bench.common.plot_utils import COLORS_LIST, INVALID_COLOR, PLACEHOLDER_COLOR
 
 MANY = 60

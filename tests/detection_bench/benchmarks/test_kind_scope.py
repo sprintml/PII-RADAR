@@ -8,9 +8,6 @@ from src.detection_bench.benchmarks import eval as bench_eval
 from src.detection_bench.benchmarks import kind_scope
 from src.detection_bench.benchmarks.eval import (
     ALIGNED_TRACK,
-    FULL,
-    MISSED,
-    PARTIAL,
     PRIMARY_TRACK,
     VALUE_TRACK,
     detection_prf,
@@ -19,6 +16,7 @@ from src.detection_bench.benchmarks.eval import (
 )
 from src.detection_bench.benchmarks.labels import COMMON_KINDS
 from src.detection_bench.benchmarks.scope import claimed_kinds
+from src.detection_bench.benchmarks.units import FULL, MISSED, PARTIAL
 from src.detection_bench.benchmarks.variety import GoldCounters
 from src.detection_bench.random_split.leak_metrics import IGNORED_GT_TYPE, NO_GT_TYPE
 

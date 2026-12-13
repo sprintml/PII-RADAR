@@ -7,9 +7,10 @@ import pandas as pd
 import pytest
 
 from src.detection_bench.benchmarks import calibration
-from src.detection_bench.benchmarks.eval import CHANGED_OR_NOT_THRESHOLD, FULL, MISSED, PARTIAL
+from src.detection_bench.benchmarks.eval import CHANGED_OR_NOT_THRESHOLD
 from src.detection_bench.benchmarks.populations import COLUMNS
 from src.detection_bench.benchmarks.radar import REGENERATED, surrogate_distance
+from src.detection_bench.benchmarks.units import FULL, MISSED, PARTIAL
 
 NAMES = [f"Person{i:03d} Surname{i:03d}" for i in range(150)]
 FEW_NAMES = NAMES[:20]

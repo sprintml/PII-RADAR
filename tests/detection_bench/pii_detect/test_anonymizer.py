@@ -20,10 +20,10 @@ from src.detection_bench.pii_detect.anonymizer import (
     Anonymizer4bScrubber,
     AnonymizerScrubber,
     AnonymizerStatus,
-    Generation,
     apply_replacements,
     parse_tool_call,
 )
+from src.detection_bench.pii_detect.generative import Generation
 from src.detection_bench.pii_detect.registry import get_spec
 
 ORIGINAL = "Ana Lopez wrote to ana@example.com from 12 Oak Lane on 3 May 2024."

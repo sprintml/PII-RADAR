@@ -11,13 +11,10 @@ from src.detection_bench.benchmarks import radar as radar_mod
 from src.detection_bench.benchmarks import shapes as shapes_mod
 from src.detection_bench.benchmarks.eval import (
     ALIGNED_TRACK,
-    FULL,
     HANDLED_FULL,
     HANDLED_PARTIAL,
     IDENTITY_ONLY,
     INSERTED_AT_GOLD,
-    MISSED,
-    PARTIAL,
     PRECISION_FROM_DIFF,
     PRECISION_FROM_MASKS,
     PRECISION_FROM_REPLACEMENTS,
@@ -40,6 +37,7 @@ from src.detection_bench.benchmarks.eval import (
     replacement_outcome,
     track_recall,
 )
+from src.detection_bench.benchmarks.units import FULL, MISSED, PARTIAL
 from src.detection_bench.random_split.leak_metrics import ValueMatcher
 
 TEXT = (

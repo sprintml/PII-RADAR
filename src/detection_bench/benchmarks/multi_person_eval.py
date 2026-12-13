@@ -40,7 +40,7 @@ from ..random_split.leak_metrics import RecordView, ScrubbedFileAccumulator, Val
 from . import persons as ps
 from . import radar_conditioning as rc
 from . import replaced_spans as rs
-from .eval import EVAL_VERSION, ScrubbedIndex, source_stamp, value_verdict
+from .eval import EVAL_VERSION, source_stamp, value_verdict
 from .gold_anchor import anchor_record
 from .radar import (
     AMBIGUOUS,
@@ -54,6 +54,7 @@ from .radar import (
     span_slot,
 )
 from .registry import classify_benchmark_dir
+from .units import ScrubbedIndex
 
 # Bump when a column or a reading changes; every cached table is then rebuilt.
 TABLE_VERSION: Final = 3

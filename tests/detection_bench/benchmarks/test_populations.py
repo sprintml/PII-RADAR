@@ -5,8 +5,8 @@ import json
 import pandas as pd
 
 from src.detection_bench.benchmarks import populations
-from src.detection_bench.benchmarks.eval import FULL, MISSED, PARTIAL
 from src.detection_bench.benchmarks.radar import PLACEHOLDER, REGENERATED
+from src.detection_bench.benchmarks.units import FULL, MISSED, PARTIAL
 
 TEXT = "Dear Mary Jones, mail mary@example.com or ann@example.org, call 555-123-4567 from 10.1.2.3 (nurse)."
 SPANS = [

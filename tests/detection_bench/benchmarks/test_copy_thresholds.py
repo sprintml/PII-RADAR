@@ -14,12 +14,8 @@ import pytest
 from src.detection_bench.benchmarks import copy_thresholds as sweep
 from src.detection_bench.benchmarks import eval as bench_eval
 from src.detection_bench.benchmarks.copy_thresholds import CALIBRATION_SPLIT, EVAL_SPLIT
-from src.detection_bench.benchmarks.eval import (
-    ALIGNED_TRACK,
-    FULL,
-    MISSED,
-    PRECISION_FROM_MASKS,
-)
+from src.detection_bench.benchmarks.eval import ALIGNED_TRACK, PRECISION_FROM_MASKS
+from src.detection_bench.benchmarks.units import FULL, MISSED
 from src.detection_bench.pii_detect.base import PIIDetection
 from src.detection_bench.pii_detect.radar import (
     COPY_PROBABILITIES_COLUMN,

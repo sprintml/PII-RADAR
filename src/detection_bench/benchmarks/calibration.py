@@ -35,9 +35,10 @@ from rapidfuzz.process import cpdist
 
 from ..common.paths import BENCHMARK_CALIBRATION_DIR, BENCHMARK_POPULATIONS_DIR
 from ..common.stranger_null import DEFAULT_NAME, NAMES, distance_quantiles
-from .eval import CHANGED_OR_NOT_THRESHOLD, FULL, MISSED, ThresholdResolver, source_stamp
+from .eval import CHANGED_OR_NOT_THRESHOLD, ThresholdResolver, source_stamp
 from .populations import FILE_SUFFIX
 from .radar import DISTANCE_DECIMALS, normalize
+from .units import FULL, MISSED
 
 MIN_DISTINCT = 100
 N_PAIRS = 20_000
