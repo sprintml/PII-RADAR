@@ -32,7 +32,6 @@ REMOVED = "removed"
 REGENERATED = "regenerated"
 PLACEHOLDER = "placeholder"
 AMBIGUOUS = "ambiguous"
-RADAR_OUTCOMES = (KEPT, REMOVED, REGENERATED, PLACEHOLDER, AMBIGUOUS)
 
 # Where the surrogate came from. `ledger_super` pairs cover more than the span (a whole address for a city
 # span), so their shape verdict is unreliable and tables can exclude them.
@@ -40,7 +39,6 @@ SOURCE_LEDGER = "ledger"
 SOURCE_ANCHOR = "anchor"
 SOURCE_LEDGER_SUPER = "ledger_super"
 SOURCE_NONE = "none"
-RADAR_SOURCES = (SOURCE_LEDGER, SOURCE_ANCHOR, SOURCE_LEDGER_SUPER, SOURCE_NONE)
 
 AGREE = "agree"
 DISAGREE = "disagree"
@@ -63,7 +61,6 @@ OPENPIPE_REPLACEMENTS_COLUMN = "openpipe_replacements"
 RADAR_REPLACEMENTS_COLUMN = "radar_replacements"
 # Likewise `pii_detect.prompted_llm.REPLACEMENTS_COLUMN`: the prompted LLMs' `_replace` twins and ShinrAI.
 LLM_REPLACEMENTS_COLUMN = "llm_replacements"
-NO_STATUS = "none"
 # Surrogate-vs-value relations over regenerated spans: the surrogate keeps the value's coarse format (runs of
 # letters -> A, runs of digits -> D, so `Mary Jones` / `Alex Carter` and `555-123-4567` / `555-987-6543` agree while
 # `2024-01-02` / `January 2, 2024` do not) or shares a word of four or more letters with it (the surname kept, the

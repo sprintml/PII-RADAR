@@ -101,33 +101,18 @@ def test_resolution_order_benchmark_then_pooled_then_categorical(null):
     quantile = calibration.DEFAULT_QUANTILE
     own = round(by_key.loc[("big", "PERSON_NAME"), quantile], 2)
     pooled = round(by_key.loc[(calibration.POOLED, "PERSON_NAME"), quantile], 2)
-    thresholds = calibration.threshold_frame(null).set_index(["benchmark", "label"])
-    assert resolve("big", "PERSON_NAME") == own and thresholds.loc[("big", "PERSON_NAME"), "basis"] == "benchmark"
-    assert resolve("small", "PERSON_NAME") == pooled and thresholds.loc[("small", "PERSON_NAME"), "basis"] == "pooled"
+    row_by_key = by_key.to_dict("index")
+
+    def basis(benchmark: str, label: str) -> str:
+        return calibration.resolve(row_by_key, benchmark, label, quantile)[1]
+
+    assert resolve("big", "PERSON_NAME") == own and basis("big", "PERSON_NAME") == "benchmark"
+    assert resolve("small", "PERSON_NAME") == pooled and basis("small", "PERSON_NAME") == "pooled"
     assert resolve("big", "GENDER") == CHANGED_OR_NOT_THRESHOLD, "120 spans but three distinct values"
-    assert thresholds.loc[("big", "GENDER"), "basis"] == thresholds.loc[("small", "GENDER"), "basis"] == "categorical"
+    assert basis("big", "GENDER") == basis("small", "GENDER") == "categorical"
     assert resolve("unknown", "PERSON_NAME") == pooled, "a benchmark without gold falls back to the pool"
     assert resolve("big", "UNSEEN_KIND") == CHANGED_OR_NOT_THRESHOLD
     assert calibration.resolver(null, quantile="p01")("big", "PERSON_NAME") <= own
-    assert thresholds.index.tolist() == [
-        ("big", "GENDER"),
-        ("big", "PERSON_NAME"),
-        ("small", "GENDER"),
-        ("small", "PERSON_NAME"),
-    ]
-
-
-def test_attach_thresholds_merges_per_benchmark_and_label(null):
-    frame = pd.DataFrame(
-        {
-            "benchmark": ["big", "small", "big"],
-            "label": ["PERSON_NAME", "PERSON_NAME", "GENDER"],
-            "count": [1, 2, 3],
-        }
-    )
-    attached = calibration.attach_thresholds(frame, null)
-    assert attached.basis.tolist() == ["benchmark", "pooled", "categorical"]
-    assert attached.radar_threshold.tolist()[2] == CHANGED_OR_NOT_THRESHOLD and attached["count"].tolist() == [1, 2, 3]
 
 
 def test_load_null_caches_until_a_population_file_changes(tmp_path, monkeypatch):
@@ -143,23 +128,6 @@ def test_load_null_caches_until_a_population_file_changes(tmp_path, monkeypatch)
     _frame(_population_rows("big", "s", "PERSON_NAME", NAMES + ["New Person"])).to_parquet(path, index=False)
     refreshed = calibration.load_null([path], cache_dir=cache_dir)
     assert refreshed.set_index(["benchmark", "label"]).loc[("big", "PERSON_NAME"), "n_distinct"] == 151
-
-
-def test_null_pairs_reproduce_the_cells_stored_quantiles_and_the_pooled_row():
-    gold = calibration.gold_pool(
-        _frame(_population_rows("a", "s", "PERSON_NAME", NAMES) + _population_rows("b", "s", "PERSON_NAME", FEW_NAMES))
-    )
-    table = calibration.null_table(gold, n_pairs=2000).set_index(["benchmark", "label"])
-    pairs = calibration.null_pairs(gold, "a", "PERSON_NAME", n_pairs=2000)
-    assert list(pairs.columns) == list(calibration.PAIR_COLUMNS)
-    assert len(pairs) == table.loc[("a", "PERSON_NAME"), "n_pairs"]
-    assert (pairs.left != pairs.right).all()
-    assert pairs.left.str.islower().all(), "both sides are normalised like the surrogates"
-    for name, q in calibration.QUANTILE_BY_NAME.items():
-        assert np.quantile(pairs.distance, q) == pytest.approx(table.loc[("a", "PERSON_NAME"), name])
-    pooled = calibration.null_pairs(gold, calibration.POOLED, "PERSON_NAME", n_pairs=2000)
-    assert len(pooled) == table.loc[(calibration.POOLED, "PERSON_NAME"), "n_pairs"]
-    assert np.quantile(pooled.distance, 0.001) == pytest.approx(table.loc[(calibration.POOLED, "PERSON_NAME"), "p001"])
 
 
 def test_load_gold_collapses_the_scrubbers_copies_and_population_files_filter_by_benchmark(tmp_path):

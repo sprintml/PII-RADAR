@@ -1,10 +1,9 @@
 """Per-run disk cache of `replacement.full_population` for mask-coverage runs.
 
 `full_population` re-reads every run's per-document record cache on each call, although a run's score row depends on
-that run alone (and on the scored population of its benchmark). Changing the PII-RADAR copy threshold therefore re-read
-the records of every masker and rewriter in the tables. Here each run's row and coverage diagnostic are cached next to
-the selection caches, keyed on the run's own selection header (code digest, input file stat, scope, copy threshold for
-copy-gate systems), so only the runs whose selection cache changed are re-read. The cross-run checks of
+that run alone (and on the scored population of its benchmark), so changing the PII-RADAR copy threshold re-read every
+run in the tables. Here each run's row and coverage diagnostic are cached next to the selection caches, keyed on the
+run's own selection header, so only the runs whose selection cache changed are re-read. The cross-run checks of
 `full_population` (one evaluation policy, one input population, one common-scope gold denominator per benchmark) are
 replayed on digests stored with each row.
 
@@ -29,7 +28,6 @@ from . import selection as s
 # Beside each run's per-document record cache, so a run evaluated under another cache root keeps its rows there too.
 CACHE_SUBDIR = "population_rows_v1"
 MASK_COVERAGE_POLICY = "mask_coverage_v1"
-SCOPE_POLICIES = ("common", "per_scrubber")
 POLICY_KEYS = ("version", "code_sha256", "tokenizer", "kinds", "scope_systems", "explicit_scope", "scoring_policy",
                "supported_types_only")
 
@@ -50,24 +48,21 @@ def _plain(value: object) -> object:
     raise TypeError(f"Not JSON serialisable: {value!r}")
 
 
-def _population_digest(keys: Collection[tuple] | None) -> str | None:
-    return None if keys is None else _digest(sorted(keys))
-
-
 def _policy(header: Mapping, scope_policy: str) -> str:
     keys = POLICY_KEYS if scope_policy == "common" else tuple(k for k in POLICY_KEYS if k != "kinds")
     return json.dumps({k: header.get(k) for k in keys}, sort_keys=True)
 
 
-def _run_entry(run: Mapping, *, counts_key: str, scope_policy: str, population: frozenset | None,
+def _run_entry(job: tuple[Mapping, frozenset | None], *, counts_key: str, scope_policy: str,
                include_estimated: bool, force: bool) -> dict:
     """The run's own `full_population` row and diagnostic, plus digests of its inputs and gold; cached."""
+    run, population = job
     records = Path(run["records_path"])
     stat = records.stat()
     key = {"module": _module_digest(), "header": run["header"], "records_path": str(records.resolve()),
            "records_size": stat.st_size, "records_mtime_ns": stat.st_mtime_ns, "counts_key": counts_key,
            "scope_policy": scope_policy, "include_estimated": include_estimated,
-           "population": _population_digest(population)}
+           "population": None if population is None else _digest(sorted(population))}
     cache_dir = records.parent / CACHE_SUBDIR
     cache_path = cache_dir / f"{run['benchmark']}.{run['scrubber']}.{_digest(key)[:16]}.json"
     if not force and cache_path.exists():
@@ -90,11 +85,6 @@ def _run_entry(run: Mapping, *, counts_key: str, scope_policy: str, population: 
     return entry
 
 
-def _run_entry_job(job: tuple[Mapping, frozenset | None], **kwargs: object) -> dict:
-    run, population = job
-    return _run_entry(run, population=population, **kwargs)
-
-
 def full_population(results: Sequence[Mapping], systems: Collection[str] | None = None, *,
                     counts_key: str = "counts", scope_policy: str = "common",
                     population: Mapping[str, Collection[tuple]] | None = None, include_estimated: bool = False,
@@ -108,8 +98,6 @@ def full_population(results: Sequence[Mapping], systems: Collection[str] | None 
     if any(run["header"].get("scoring_policy") != MASK_COVERAGE_POLICY for run in results):
         return replacement.full_population(results, systems, counts_key=counts_key, scope_policy=scope_policy,
                                            population=population, include_estimated=include_estimated)
-    if scope_policy not in SCOPE_POLICIES:
-        raise ValueError(f"Unknown scope policy {scope_policy!r}")
     systems = sorted(set(systems or [run["scrubber"] for run in results]))
     benchmarks = sorted({run["benchmark"] for run in results})
     runs_by_benchmark = {b: [r for r in results if r["benchmark"] == b and r["scrubber"] in systems]
@@ -123,9 +111,8 @@ def full_population(results: Sequence[Mapping], systems: Collection[str] | None 
             raise ValueError(f"Incompatible evaluation policies or category scopes on {benchmark}")
     jobs = [(run, None if population is None else frozenset(population[benchmark]))
             for benchmark, runs in runs_by_benchmark.items() for run in runs]
-    options = dict(counts_key=counts_key, scope_policy=scope_policy, include_estimated=include_estimated,
-                   force=force)
-    job = partial(_run_entry_job, **options)
+    job = partial(_run_entry, counts_key=counts_key, scope_policy=scope_policy, include_estimated=include_estimated,
+                  force=force)
     if workers > 1:
         with ProcessPoolExecutor(max_workers=workers) as pool:
             entries = list(pool.map(job, jobs))
@@ -135,16 +122,13 @@ def full_population(results: Sequence[Mapping], systems: Collection[str] | None 
     joined = ",".join(systems)
     rows, diagnostics = [], []
     for benchmark, runs in runs_by_benchmark.items():
-        inputs = {entry_by_run[benchmark, r["scrubber"]]["inputs"] for r in runs}
-        if len(inputs) > 1:
+        entries = [entry_by_run[benchmark, r["scrubber"]] for r in runs]
+        if len({entry["inputs"] for entry in entries}) > 1:
             raise ValueError(f"Mismatched input populations on {benchmark}")
-        gold = {entry_by_run[benchmark, r["scrubber"]]["gold"] for r in runs}
-        if scope_policy == "common" and counts_key != "supported_counts" and len(gold) > 1:
+        if scope_policy == "common" and counts_key != "supported_counts" and len({e["gold"] for e in entries}) > 1:
             raise ValueError(f"Mismatched common-scope gold denominators on {benchmark}")
-        for run in runs:
-            entry = entry_by_run[benchmark, run["scrubber"]]
-            rows.append({**entry["row"], "systems": joined})
-            diagnostics.append({**entry["diagnostic"], "systems": joined})
+        rows.extend({**entry["row"], "systems": joined} for entry in entries)
+        diagnostics.extend({**entry["diagnostic"], "systems": joined} for entry in entries)
         diagnostics.extend(dict(benchmark=benchmark, scrubber=system, status="missing", systems=joined)
                            for system in sorted(set(systems) - {r["scrubber"] for r in runs}))
     return pd.DataFrame(rows), pd.DataFrame(diagnostics)

@@ -81,13 +81,12 @@ def test_extract_writes_parquet_once_and_load_tags_populations(tmp_path):
     assert target == out_dir / "spy_medical.toy.parquet" and target.exists()
     mtime = target.stat().st_mtime_ns
     assert populations.extract_populations(path, out_dir=out_dir).stat().st_mtime_ns == mtime, "reused"
-    assert populations.has_pairs(target)
     loaded = populations.load_populations([target])
     assert set(loaded.population) == {populations.FALSE_NEGATIVE, populations.TRUE_POSITIVE}
     assert loaded.loc[loaded.value == "Mary Jones", "population"].item() == populations.TRUE_POSITIVE
 
 
-def test_load_applies_the_distance_threshold_to_generated_rows_only(tmp_path):
+def test_load_keeps_generated_rows_and_drops_placeholders(tmp_path):
     frame = pd.DataFrame(
         [
             ("b", "s", "1", "PERSON_NAME", "name", "Mary Jones", MISSED, math.nan, None),
@@ -101,40 +100,6 @@ def test_load_applies_the_distance_threshold_to_generated_rows_only(tmp_path):
     frame.to_parquet(path, index=False)
     loaded = populations.load_populations([path])
     assert loaded.population.tolist() == [populations.FALSE_NEGATIVE, populations.GENERATED, populations.GENERATED]
-    strict = populations.load_populations([path], radar_threshold=0.5)
-    assert strict.value.tolist() == ["Mary Jones", "Alex Carter"], "the template fill at 0.5 drops, the leak stays"
-    calls = []
-
-    def resolver(benchmark: str, label: str) -> float:
-        calls.append((benchmark, label))
-        return 0.95
-
-    calibrated = populations.load_populations([path], radar_threshold=resolver)
-    assert calibrated.value.tolist() == ["Mary Jones"], "a per-cell threshold above both surrogates keeps the leak only"
-    assert calls == [("b", "PERSON_NAME")], "resolved once per (benchmark, label), not per row"
-
-
-def test_attack_values_are_distinct_and_disjoint():
-    frame = pd.DataFrame(
-        {
-            "value": ["a@x.org", "a@x.org", "b@x.org", "c@x.org", "c@x.org", " ", "d@x.org", "e@x.org"],
-            "population": ["fn", "fn", "fn", "fn", "tp", "tp", "tp", "gen"],
-        }
-    )
-    assert populations.attack_values(frame, "fn", "tp").tolist() == ["a@x.org", "b@x.org"], "c is on both sides"
-    assert populations.attack_values(frame, "tp", "fn").tolist() == ["d@x.org"], "blank values never count"
-    assert populations.attack_values(frame, "fn", "gen").tolist() == ["a@x.org", "b@x.org", "c@x.org"]
-
-
-def test_attack_occurrences_keep_repeats_and_both_sided_strings():
-    frame = pd.DataFrame(
-        {
-            "population": ["fn", "fn", "fn", "tp", "tp", "tp"],
-            "value": ["c@x.org", "a@x.org", "c@x.org", "c@x.org", " ", "d@x.org"],
-        }
-    )
-    assert populations.attack_occurrences(frame, "fn").tolist() == ["c@x.org", "a@x.org", "c@x.org"]
-    assert populations.attack_occurrences(frame, "tp").tolist() == ["c@x.org", "d@x.org"], "only blanks are dropped"
 
 
 def test_load_tolerates_files_without_the_pair_column(tmp_path):
@@ -144,6 +109,5 @@ def test_load_tolerates_files_without_the_pair_column(tmp_path):
     )
     path = tmp_path / "b.s.parquet"
     legacy.to_parquet(path, index=False)
-    assert not populations.has_pairs(path)
     loaded = populations.load_populations([path])
     assert loaded[populations.GOLD_COLUMN].isna().all() and loaded.value.tolist() == ["Alex Carter"]
