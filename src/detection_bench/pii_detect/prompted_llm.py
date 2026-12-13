@@ -517,7 +517,7 @@ def _common_prefix(a: str, i: int, b: str, j: int) -> int:
 
 
 def align_replacements(
-    source: str, output: str, pairs: Sequence[tuple[str, str]], *, max_states: int = MAX_LEDGER_ALIGNMENT_STATES
+    source: str, output: str, pairs: Sequence[tuple[str, str]]
 ) -> tuple[tuple[int, int, int], ...] | None:
     """Spans `(start, end, pair)` under which `output` is `source` with those spans replaced; None otherwise.
 
@@ -535,7 +535,7 @@ def align_replacements(
         if (i, j) in memo:
             return memo[(i, j)]
         states += 1
-        if states > max_states:
+        if states > MAX_LEDGER_ALIGNMENT_STATES:
             raise OverflowError("replacement alignment budget exhausted")
         shared = _common_prefix(source, i, output, j)
         found: tuple[tuple[int, int, int], ...] | None = None
@@ -615,17 +615,17 @@ def _shinrai_ledger_entry(original: str, entry: FooterEntry) -> Mapping[str, str
     )
 
 
-def pack_documents(texts: Sequence[str], max_chars: int = SHINRAI_PACK_CHARS) -> list[tuple[int, ...]]:
-    """Consecutive indices grouped so each group's joined text stays within `max_chars`.
+def pack_documents(texts: Sequence[str]) -> list[tuple[int, ...]]:
+    """Consecutive indices grouped so each group's joined text stays within `SHINRAI_PACK_CHARS`.
 
-    A text at least `max_chars` long, or one containing the separator itself, travels alone.
+    A text at least `SHINRAI_PACK_CHARS` long, or one containing the separator itself, travels alone.
     """
     packs: list[tuple[int, ...]] = []
     current: list[int] = []
     size = 0
     for index, text in enumerate(texts):
-        alone = len(text) >= max_chars or PACK_SEPARATOR in text
-        if current and (alone or size + len(PACK_SEPARATOR) + len(text) > max_chars):
+        alone = len(text) >= SHINRAI_PACK_CHARS or PACK_SEPARATOR in text
+        if current and (alone or size + len(PACK_SEPARATOR) + len(text) > SHINRAI_PACK_CHARS):
             packs.append(tuple(current))
             current, size = [], 0
         if alone:

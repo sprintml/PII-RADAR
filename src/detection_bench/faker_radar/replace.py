@@ -9,16 +9,20 @@ to right, and each tag's gap is exactly the value it hid. `FakePIIGenerator.get_
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..common.scrubber_names import FAKER_SUFFIX
+from ..openpii_corpus.profile_values import MASK_TOKEN_RE
 from ..pii_detect.base import replacements_column
-from ..random_split.leak_metrics import MASK_TOKEN_RE
 from .categories import FAKER_CATEGORY_BY_MASK_LABEL
 
 # Same four-key entry shape as `openpipe_replacements`, so `benchmarks.radar.parse_ledger` reads it unchanged.
 REPLACEMENTS_COLUMN = "faker_replacements"
+SCRUBBED_COLUMN = "scrubbed_text"
+# The record fields a record's seed is hashed from, the first one present; the row index without any.
+ID_COLUMNS = ("sample_id", "user_id", "id", "doc_idx")
 
 
 class MaskAlignmentError(ValueError):
@@ -96,25 +100,20 @@ def replace_masks(text: str, scrubbed_text: str, generator: Any) -> tuple[str, t
 
 def faker_scrubber_name(scrubber: str) -> str:
     """`presidio` -> `presidio_faker`, the name its surrogate outputs are filed under."""
-    return f"{scrubber}_faker"
+    return f"{scrubber}{FAKER_SUFFIX}"
 
 
 def replace_records(
-    records: Iterator[Mapping[str, object]],
-    generator: Any,
-    *,
-    text_column: str = "text",
-    scrubbed_column: str = "scrubbed_text",
-    id_columns: Sequence[str] = ("sample_id", "user_id", "id", "doc_idx"),
+    records: Iterator[Mapping[str, object]], generator: Any, *, text_column: str = "text"
 ) -> Iterator[dict[str, object]]:
     """Stream records through the surrogate pass, each from empty memory and a seed hashed from its own id."""
     for row_index, record in enumerate(records):
-        key = next((str(record[column]) for column in id_columns if record.get(column) is not None), str(row_index))
+        key = next((str(record[column]) for column in ID_COLUMNS if record.get(column) is not None), str(row_index))
         for bucket in generator.memory.values():
             bucket.clear()
         digest = hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest()
         generator.faker.seed_instance(int.from_bytes(digest, "big"))
-        text, scrubbed = str(record[text_column]), str(record[scrubbed_column])
+        text, scrubbed = str(record[text_column]), str(record[SCRUBBED_COLUMN])
         faked, replacements = replace_masks(text, scrubbed, generator)
         (ledger,) = replacements_column([[replacement.as_ledger_entry() for replacement in replacements]])
-        yield {**record, scrubbed_column: faked, REPLACEMENTS_COLUMN: ledger}
+        yield {**record, SCRUBBED_COLUMN: faked, REPLACEMENTS_COLUMN: ledger}

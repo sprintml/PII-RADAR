@@ -293,9 +293,9 @@ def test_piece_bounds_tile_the_text_and_cut_on_whitespace() -> None:
 
 def test_piece_bounds_fall_back_to_the_token_cut_without_nearby_whitespace() -> None:
     text = "abcdefghij" * 4
-    # Pretend every two characters are one token: no whitespace anywhere within the lookback.
+    # Pretend every two characters are one token: no whitespace anywhere.
     starts = list(range(0, len(text), 2))
-    bounds = piece_bounds(text, starts, max_tokens=5, lookback=3)
+    bounds = piece_bounds(text, starts, max_tokens=5)
     assert bounds == [(0, 10), (10, 20), (20, 30), (30, 40)]
     assert "".join(text[a:b] for a, b in bounds) == text
 
@@ -325,7 +325,6 @@ def test_sparse_gate_keeps_the_uncertain_tokens_in_document_coordinates() -> Non
     probabilities = [0.99995, 0.31234567, 0.99842]
     # The first token is copied at every threshold up to the ceiling and is left out; the rest are shifted and rounded.
     assert sparse_gate(offsets, probabilities, piece_start=100) == [[104, 108, 0.3123], [108, 112, 0.9984]]
-    assert sparse_gate(offsets, probabilities, ceiling=0.5) == [[4, 8, 0.3123]]
     assert sparse_gate([], []) == []
     with pytest.raises(ValueError, match="copy probabilities"):
         sparse_gate(offsets, probabilities[:2])

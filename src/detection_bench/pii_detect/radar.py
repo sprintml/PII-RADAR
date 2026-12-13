@@ -174,20 +174,19 @@ def sparse_gate(
     copy_probabilities: Sequence[float],
     *,
     piece_start: int = 0,
-    ceiling: float = STORED_COPY_PROBABILITY_CEILING,
-    decimals: int = COPY_PROBABILITY_DECIMALS,
 ) -> list[list[float]]:
-    """``[start, end, P(copy)]`` for every token under ``ceiling``, shifted by ``piece_start`` into document coordinates.
+    """``[start, end, P(copy)]`` for every token under ``STORED_COPY_PROBABILITY_CEILING``, shifted by ``piece_start``
+    into document coordinates.
 
     ``offsets`` and ``copy_probabilities`` are parallel over the tokens of one piece. The probability is rounded to
-    ``decimals`` places, so re-applying a threshold to the stored value can disagree with the model's own gate at
-    that threshold only for a token within half a unit of the last stored place of it.
+    ``COPY_PROBABILITY_DECIMALS`` places, so re-applying a threshold to the stored value can disagree with the model's
+    own gate at that threshold only for a token within half a unit of the last stored place of it.
     """
     require_same_length("sparse_gate", len(copy_probabilities), len(offsets), what="copy probabilities", per="tokens")
     return [
-        [piece_start + start, piece_start + end, round(float(probability), decimals)]
+        [piece_start + start, piece_start + end, round(float(probability), COPY_PROBABILITY_DECIMALS)]
         for (start, end), probability in zip(offsets, copy_probabilities)
-        if probability < ceiling
+        if probability < STORED_COPY_PROBABILITY_CEILING
     ]
 
 
@@ -206,14 +205,12 @@ def copy_threshold(score_threshold: float | None) -> float | None:
     return 1.0 - score_threshold
 
 
-def piece_bounds(
-    text: str, token_starts: Sequence[int], max_tokens: int, lookback: int = CUT_LOOKBACK_CHARS
-) -> list[tuple[int, int]]:
+def piece_bounds(text: str, token_starts: Sequence[int], max_tokens: int) -> list[tuple[int, int]]:
     """Character ``[start, end)`` pairs cutting ``text`` every ``max_tokens`` tokens, snapped back to whitespace.
 
     ``token_starts`` are the character offsets where each token begins (a fast tokenizer's offset mapping). The
     pieces tile the text exactly, so joining them reproduces it; a cut moves back to the nearest whitespace
-    within ``lookback`` characters so no word (and no multi-byte character) is split across two pieces, and the
+    within ``CUT_LOOKBACK_CHARS`` characters so no word (and no multi-byte character) is split across two pieces, and the
     next piece is counted from the first token at or after the cut, so a piece can exceed the cap only by the
     handful of tokens the snap moved it.
     """
@@ -226,7 +223,7 @@ def piece_bounds(
     first_token = 0
     while first_token + max_tokens < len(token_starts):
         cut = token_starts[first_token + max_tokens]
-        floor = max(start + 1, cut - lookback)
+        floor = max(start + 1, cut - CUT_LOOKBACK_CHARS)
         snapped = cut
         while snapped > floor and not text[snapped - 1].isspace():
             snapped -= 1

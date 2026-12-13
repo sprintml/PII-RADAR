@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 
 GOLD = "gold"
 IGNORE = "ignore"
@@ -53,21 +54,10 @@ class BaseAdapter:
     name: str
 
     def iter_documents(self, *, limit: int | None = None) -> Iterator[RawDocument]:
-        return take(self._iter_all(), limit)
+        return islice(self._iter_all(), limit)
 
     def _iter_all(self) -> Iterator[RawDocument]:
         raise NotImplementedError
-
-
-def take(iterator: Iterator[RawDocument], limit: int | None) -> Iterator[RawDocument]:
-    """Yield at most `limit` documents."""
-    if limit is None:
-        yield from iterator
-        return
-    for count, document in enumerate(iterator):
-        if count >= limit:
-            return
-        yield document
 
 
 # The adapters `benchmarks.registry` names, imported lazily so reading one benchmark never pulls in another's stack.
@@ -91,10 +81,8 @@ def get_adapter(adapter: str, /, **kwargs: object) -> BaseAdapter:
     return adapter_class(**kwargs)
 
 
-def spans_from_records(
-    records: Sequence[Mapping[str, object]], *, annotation_set: str = GOLD
-) -> tuple[RawSpan, ...]:
-    """Build spans from `{start, end, label, value}` mappings, tolerating `text` as a value key."""
+def spans_from_records(records: Sequence[Mapping[str, object]]) -> tuple[RawSpan, ...]:
+    """Build gold spans from `{start, end, label, value}` mappings, tolerating `text` as a value key."""
     spans = []
     for record in records:
         value = record.get("value", record.get("text", record.get("entity")))
@@ -108,7 +96,6 @@ def spans_from_records(
                 value=str(value),
                 start=int(start) if start is not None else None,
                 end=int(end) if end is not None else None,
-                annotation_set=annotation_set,
             )
         )
     return tuple(spans)

@@ -29,6 +29,7 @@ from src.detection_bench.pii_detect.prompted_llm import (
     GENERIC_SYSTEM_PROMPT,
     PACK_SEPARATOR,
     REPLACEMENTS_COLUMN,
+    SHINRAI_PACK_CHARS,
     SPANS_COLUMN,
     STATUS_COLUMN,
     UNKNOWN_LABEL,
@@ -406,8 +407,9 @@ PACK_ANSWER = (
 
 
 def test_pack_documents_groups_consecutive_texts_within_the_budget():
-    texts = ["a" * 30, "b" * 30, "c" * 100, f"d{PACK_SEPARATOR}d", "e" * 10, "f" * 10]
-    assert pack_documents(texts, max_chars=100) == [(0, 1), (2,), (3,), (4, 5)]
+    tenth = SHINRAI_PACK_CHARS // 10
+    texts = ["a" * 3 * tenth, "b" * 3 * tenth, "c" * SHINRAI_PACK_CHARS, f"d{PACK_SEPARATOR}d", "e" * tenth, "f" * tenth]
+    assert pack_documents(texts) == [(0, 1), (2,), (3,), (4, 5)]
 
 
 def test_split_shinrai_pack_gives_each_document_its_own_ledger():
