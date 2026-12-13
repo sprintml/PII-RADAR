@@ -260,10 +260,10 @@ def _uncovered_runs(covered: Sequence[bool]) -> list[tuple[int, int]]:
     return runs
 
 
-def tiling(text: str, sources: Sequence[tuple[str, str]], *, min_piece: int = MIN_PIECE) -> list[tuple[int, int, str]]:
+def tiling(text: str, sources: Sequence[tuple[str, str]]) -> list[tuple[int, int, str]]:
     """`(start, end, name)` of the pieces a greedy tiling of `text` takes from the sources, in text order: the longest
     piece any source shares with a still uncovered run first, ties to the earlier source. Characters no piece of
-    `min_piece` or more covers stay out.
+    `MIN_PIECE` or more covers stay out.
 
     `sources` are `(name, text)` pairs; several may share a name, and a source may explain several pieces (a value
     written twice).
@@ -271,19 +271,19 @@ def tiling(text: str, sources: Sequence[tuple[str, str]], *, min_piece: int = MI
     matchers = [
         (rank, name, difflib.SequenceMatcher(None, "", source, autojunk=False))
         for rank, (name, source) in enumerate(sources)
-        if len(source) >= min_piece
+        if len(source) >= MIN_PIECE
     ]
     covered = [False] * len(text)
     pieces: list[tuple[int, int, str]] = []
     while True:
         best: tuple[int, int, int, str] | None = None  # (size, -rank, start, name)
         for start, end in _uncovered_runs(covered):
-            if end - start < min_piece:
+            if end - start < MIN_PIECE:
                 continue
             for rank, name, matcher in matchers:
                 matcher.set_seq1(text[start:end])
                 match = matcher.find_longest_match(0, end - start, 0, len(matcher.b))
-                if match.size >= min_piece and (best is None or (match.size, -rank) > best[:2]):
+                if match.size >= MIN_PIECE and (best is None or (match.size, -rank) > best[:2]):
                     best = (match.size, -rank, start + match.a, name)
         if best is None:
             break
@@ -293,10 +293,10 @@ def tiling(text: str, sources: Sequence[tuple[str, str]], *, min_piece: int = MI
     return sorted(pieces, key=lambda piece: piece[0])
 
 
-def attribute(text: str, sources: Sequence[tuple[str, str]], *, min_piece: int = MIN_PIECE) -> Counter[str]:
+def attribute(text: str, sources: Sequence[tuple[str, str]]) -> Counter[str]:
     """The characters of `text` each source explains, by the pieces of its `tiling`."""
     counts: Counter[str] = Counter()
-    for start, end, name in tiling(text, sources, min_piece=min_piece):
+    for start, end, name in tiling(text, sources):
         counts[name] += end - start
     return counts
 
@@ -667,7 +667,7 @@ def edit_table(frame: pd.DataFrame) -> pd.DataFrame:
     return table
 
 
-def source_label_table(frame: pd.DataFrame, *, top: int = TOP_SOURCE_LABELS) -> pd.DataFrame:
+def source_label_table(frame: pd.DataFrame) -> pd.DataFrame:
     """The (benchmark, kind, source label) cells with the most spans not from the profile: those spans, every
     replaced span of the cell and the share."""
     data = frame.assign(_red=_not_from_profile(frame), **{SOURCE_LABEL: frame[SOURCE_LABEL].fillna("?")})
@@ -675,7 +675,7 @@ def source_label_table(frame: pd.DataFrame, *, top: int = TOP_SOURCE_LABELS) -> 
         **{RED_SPANS: ("_red", "sum"), SPANS: ("_red", "size")}
     )
     table[RED_SHARE] = table[RED_SPANS] / table[SPANS]
-    return table.sort_values(RED_SPANS, ascending=False).head(top)
+    return table.sort_values(RED_SPANS, ascending=False).head(TOP_SOURCE_LABELS)
 
 
 def distance_table(frame: pd.DataFrame, *, kinds: Sequence[str]) -> pd.DataFrame:

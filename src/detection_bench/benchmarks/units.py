@@ -359,8 +359,8 @@ def identifying_units(label: str, value: str) -> tuple[Unit, ...]:
     return ()
 
 
-def _grams(body: str, n: int = DIGIT_GRAM) -> set[str]:
-    return {body[i : i + n] for i in range(len(body) - n + 1)}
+def _grams(body: str) -> set[str]:
+    return {body[i : i + DIGIT_GRAM] for i in range(len(body) - DIGIT_GRAM + 1)}
 
 
 class ScrubbedIndex:

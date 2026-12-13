@@ -116,8 +116,8 @@ def distance_bin(distance: float) -> str:
     return f"{distance:.{DISTANCE_DECIMALS}f}"
 
 
-def edge_anchor(literal: str, side: str, n: int = ANCHOR_TOKENS) -> str:
-    """Up to `n` whitespace tokens of `literal` nearest the slot; '' only when it has none.
+def edge_anchor(literal: str, side: str) -> str:
+    """Up to `ANCHOR_TOKENS` whitespace tokens of `literal` nearest the slot; '' only when it has none.
 
     Unlike `radar_slots.edge_anchor`, fewer tokens are accepted: benchmark spans often sit one token apart.
     """
@@ -125,8 +125,8 @@ def edge_anchor(literal: str, side: str, n: int = ANCHOR_TOKENS) -> str:
     if not tokens:
         return ""
     if side == "left":
-        return literal[tokens[max(0, len(tokens) - n)].start() :].strip()
-    return literal[: tokens[min(n, len(tokens)) - 1].end()].strip()
+        return literal[tokens[max(0, len(tokens) - ANCHOR_TOKENS)].start() :].strip()
+    return literal[: tokens[min(ANCHOR_TOKENS, len(tokens)) - 1].end()].strip()
 
 
 def neighbour_bounds(gold: Sequence[GoldSpan], text_len: int) -> list[tuple[int, int]]:

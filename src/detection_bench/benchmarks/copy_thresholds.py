@@ -47,7 +47,7 @@ from ..pii_detect.radar import (
     STORED_COPY_PROBABILITY_CEILING,
 )
 from ..random_split.leak_metrics import ScrubbedFileAccumulator, default_classify
-from .eval import EVAL_VERSION, PRECISION_FROM_MASKS, STRICT, SpanAccumulator, _ratio, file_frame, source_stamp
+from .eval import EVAL_VERSION, PRECISION_FROM_MASKS, SpanAccumulator, _ratio, file_frame, source_stamp
 from .gold_anchor import anchor_record_spans
 from .registry import EVAL_BENCHMARK_NAMES, classify_benchmark_dir
 
@@ -109,9 +109,7 @@ def parse_gate(raw: object) -> list[GateTriple]:
     return [(int(start), int(end), float(probability)) for start, end, probability in triples]  # type: ignore[union-attr]
 
 
-def gated_detections(
-    text: str, gate: Sequence[GateTriple], copy_thr: float, *, detector_name: str = "radar"
-) -> list[PIIDetection]:
+def gated_detections(text: str, gate: Sequence[GateTriple], copy_thr: float) -> list[PIIDetection]:
     """One untyped detection per run of stored tokens under ``copy_thr``, in character coordinates.
 
     Mirrors `pii_detect.radar.redact_detections` on the sparse column: consecutive gated tokens form one run when the
@@ -143,7 +141,7 @@ def gated_detections(
                 start=start,
                 end=end,
                 score=1.0 - min(probability for _, _, probability in run),
-                detector_name=detector_name,
+                detector_name="radar",
             )
         )
     return detections
@@ -486,19 +484,17 @@ def corpus_frame(results: Iterable[Mapping[str, object]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def sweep_frame(
-    results: Iterable[Mapping[str, object]], splits: Collection[str] = SPLITS, *, mode: str = STRICT
-) -> pd.DataFrame:
+def sweep_frame(results: Iterable[Mapping[str, object]], splits: Collection[str] = SPLITS) -> pd.DataFrame:
     """One row per (file, threshold, split), from `eval.file_frame` for the benchmarks and `corpus_frame` for the stories.
 
-    A benchmark row's precision comes from the masks and its recall from the aligned track, so the rows of one file
-    compare with each other and with the ``radar_redact`` rows of `eval.file_frame`. `mode` (`eval.MODES`) picks the
-    reading behind `recall` / `precision` / `f1`; `family` says which vocabulary a row speaks.
+    A benchmark row's precision comes from the masks and its recall from the aligned track (strict), so the rows of one
+    file compare with each other and with the ``radar_redact`` rows of `eval.file_frame`; `family` says which
+    vocabulary a row speaks.
     """
     flat = split_results(results, splits)
     benchmarks = [r for r in flat if r.get("family", BENCHMARK_FAMILY) == BENCHMARK_FAMILY]
     corpora = [r for r in flat if r.get("family") == CORPUS_FAMILY]
-    frames = [frame for frame in (file_frame(benchmarks, mode=mode), corpus_frame(corpora)) if not frame.empty]
+    frames = [frame for frame in (file_frame(benchmarks), corpus_frame(corpora)) if not frame.empty]
     if not frames:
         return pd.DataFrame()
     frame = pd.concat(frames, ignore_index=True)
@@ -525,22 +521,18 @@ def _at(group: pd.DataFrame, copy_thr: float, column: str) -> float:
     return row.iloc[0] if len(row) else math.nan
 
 
-def calibrated_frame(
-    frame: pd.DataFrame,
-    *,
-    metric: str = "f1",
-    default: float = DEFAULT_COPY_THRESHOLD,
-    by: Sequence[str] = GROUP_KEYS,
-) -> pd.DataFrame:
-    """The held-out protocol per group: choose the threshold on the calibration split, report the evaluation split.
+def calibrated_frame(frame: pd.DataFrame, *, metric: str = "f1") -> pd.DataFrame:
+    """The held-out protocol per (benchmark, scrubber): choose the threshold on the calibration split, report the
+    evaluation split.
 
     Columns: `calibrated_copy_threshold` (the argmax of `metric` on the calibration tenth), the evaluation split's
-    `recall` / `precision` / `metric` at that threshold and at the run's `default`, and the evaluation split's own best
-    as `oracle_*`, the ceiling the calibrated choice is measured against (`gap_vs_oracle`). A group missing either
+    `recall` / `precision` / `metric` at that threshold and at `DEFAULT_COPY_THRESHOLD`, and the evaluation split's own
+    best as `oracle_*`, the ceiling the calibrated choice is measured against (`gap_vs_oracle`). A group missing either
     split, or whose metric is NaN on the calibration split, is left out.
     """
+    default = DEFAULT_COPY_THRESHOLD
     rows = []
-    for keys, group in frame.groupby(list(by), sort=False):
+    for keys, group in frame.groupby(list(GROUP_KEYS), sort=False):
         calibration = group.loc[group[SPLIT_KEY] == CALIBRATION_SPLIT]
         evaluation = group.loc[group[SPLIT_KEY] == EVAL_SPLIT]
         chosen = _pick(calibration, metric)
@@ -551,7 +543,7 @@ def calibrated_frame(
         calibrated_metric = _at(evaluation, copy_thr, metric)
         rows.append(
             {
-                **dict(zip(by, keys if isinstance(keys, tuple) else (keys,))),
+                **dict(zip(GROUP_KEYS, keys)),
                 "calibrated_copy_threshold": copy_thr,
                 f"calibration_{metric}": chosen[metric],
                 "recall": _at(evaluation, copy_thr, "recall"),

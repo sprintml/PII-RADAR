@@ -71,15 +71,12 @@ RESULTS = [
 def test_surrogate_counters_split_by_outcome():
     counters = surrogate_counters({"surrogates": RADAR_A})
     assert counters["PERSON_NAME"] == Counter({"Alex Carter": 3, "Sam Lee": 1, "[Name]": 2})
-    regenerated = surrogate_counters({"surrogates": RADAR_A}, (REGENERATED,))
-    assert regenerated["PERSON_NAME"] == Counter({"Alex Carter": 3, "Sam Lee": 1})
 
 
 def test_pooled_counters_sum_the_benchmarks_and_skip_files_without_surrogates():
     pooled = pooled_counters(RESULTS)
     assert set(pooled) == {("anonymizer_4b", "PERSON_NAME"), ("anonymizer_4b", "EMAIL")}
     assert pooled[("anonymizer_4b", "PERSON_NAME")] == Counter({"Alex Carter": 5, "Sam Lee": 1, "[Name]": 2})
-    assert pooled_counters(RESULTS, (PLACEHOLDER,)) == {("anonymizer_4b", "PERSON_NAME"): Counter({"[Name]": 2})}
 
 
 def test_gold_counters_count_spans_and_documents(tmp_path):
@@ -117,4 +114,3 @@ def test_gold_counters_or_load_caches_on_the_documents_stamp(tmp_path, monkeypat
     documents.write_text(json.dumps({"spans": [{"label": "EMAIL", "value": "x@y.com"}]}) + "\n")
     recomputed = gold_counters_or_load("spy_legal", benchmarks_dir=tmp_path, cache_dir=cache_dir)
     assert recomputed.values == {"EMAIL": Counter({"x@y.com": 1})}, "a rewritten export invalidates the cache"
-    assert gold_counters_or_load("spy_legal", benchmarks_dir=tmp_path, cache_dir=cache_dir, force=True) == recomputed

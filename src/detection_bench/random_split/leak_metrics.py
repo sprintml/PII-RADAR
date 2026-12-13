@@ -137,13 +137,6 @@ def partial_name_leak(matcher: ValueMatcher, scrubbed: str, tokens: Sequence[str
     return bool(kept) and any(matcher.contains(scrubbed, t, ignore_case=False) for t in kept)
 
 
-def type_accuracy(per_type_counts: Mapping[str, Counter]) -> float:
-    """Overall conditional type accuracy: correct-type masks over all mask true positives."""
-    total = sum(counts["total"] for counts in per_type_counts.values())
-    correct = sum(counts["correct"] for counts in per_type_counts.values())
-    return correct / total if total else float("nan")
-
-
 def mask_verdicts(
     scrubbed: str,
     text: str,

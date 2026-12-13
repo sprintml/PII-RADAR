@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,29 +30,24 @@ GOLD_COUNTERS_KEY = "counters"
 PARTIAL_SUFFIX = ".partial"
 
 
-def surrogate_counters(
-    radar: Mapping[str, object], outcomes: Sequence[str] = SURROGATE_OUTCOMES
-) -> dict[str, Counter[str]]:
-    """Per gold label, `Counter(surrogate -> spans)` over the given outcomes."""
+def surrogate_counters(radar: Mapping[str, object]) -> dict[str, Counter[str]]:
+    """Per gold label, `Counter(surrogate -> spans)` over the `SURROGATE_OUTCOMES`."""
     counters: dict[str, Counter[str]] = defaultdict(Counter)
-    wanted = set(outcomes)
     for key, count in radar["surrogates"].items():  # type: ignore[union-attr]
         label, outcome, surrogate = key.split("|", 2)
-        if outcome in wanted:
+        if outcome in SURROGATE_OUTCOMES:
             counters[label][surrogate] += count
     return dict(counters)
 
 
-def pooled_counters(
-    results: Iterable[Mapping[str, object]], outcomes: Sequence[str] = SURROGATE_OUTCOMES
-) -> dict[tuple[str, str], Counter[str]]:
+def pooled_counters(results: Iterable[Mapping[str, object]]) -> dict[tuple[str, str], Counter[str]]:
     """The surrogates per (scrubber, label), summed over benchmarks (documents never overlap)."""
     pooled: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for result in results:
         radar = result["span_eval"].get("radar")  # type: ignore[union-attr]
         if not radar:
             continue
-        for label, counter in surrogate_counters(radar, outcomes).items():
+        for label, counter in surrogate_counters(radar).items():
             pooled[(str(result["scrubber"]), label)].update(counter)
     return dict(pooled)
 
@@ -92,7 +87,6 @@ def gold_counters_or_load(
     *,
     benchmarks_dir: Path = BENCHMARKS_DIR,
     cache_dir: Path = BENCHMARK_EVAL_DIR,
-    force: bool = False,
 ) -> GoldCounters:
     """`gold_counters`, cached as `<cache_dir>/<benchmark>.gold_counters.json`.
 
@@ -104,7 +98,7 @@ def gold_counters_or_load(
     documents = Path(benchmarks_dir) / benchmark / DOCUMENTS_FILENAME
     stamp = source_stamp(documents)
     cache_path = gold_counters_cache_path(benchmark, cache_dir)
-    if not force and cache_path.exists():
+    if cache_path.exists():
         payload = json.loads(cache_path.read_text(encoding="utf-8"))
         if (
             payload.get("eval_version") == EVAL_VERSION

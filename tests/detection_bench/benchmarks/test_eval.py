@@ -361,11 +361,16 @@ def test_replacement_outcome_rules_directly():
     )
 
 
-def test_max_examples_caps_both_layers(tmp_path):
+def test_max_examples_caps_both_layers(tmp_path, monkeypatch):
     path = _write(
         tmp_path, [_record(TEXT, sample_id="b:1"), _record(TEXT, sample_id="b:2")]
     )
-    result = evaluate_benchmark_file(path, max_examples=1)
+    assert all(
+        len(examples) == 2
+        for examples in evaluate_benchmark_file(path)["span_eval"]["examples"].values()
+    ), "two examples stay under the cap"
+    monkeypatch.setattr(bench_eval, "MAX_EXAMPLES", 1)
+    result = evaluate_benchmark_file(path)
     assert all(
         len(examples) == 1 for examples in result["span_eval"]["examples"].values()
     )
@@ -377,12 +382,6 @@ def test_max_examples_caps_both_layers(tmp_path):
         example["value"] == "2024-01-02"
         and "2024-01-02" in example["context"]
         and len(example["context"]) < len(TEXT)
-    )
-    assert all(
-        len(examples) == 2
-        for examples in evaluate_benchmark_file(path, max_examples=None)["span_eval"][
-            "examples"
-        ].values()
     )
 
 

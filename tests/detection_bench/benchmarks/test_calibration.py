@@ -130,13 +130,13 @@ def test_load_null_caches_until_a_population_file_changes(tmp_path, monkeypatch)
     assert refreshed.set_index(["benchmark", "label"]).loc[("big", "PERSON_NAME"), "n_distinct"] == 151
 
 
-def test_load_gold_collapses_the_scrubbers_copies_and_population_files_filter_by_benchmark(tmp_path):
+def test_load_gold_collapses_the_scrubbers_copies(tmp_path):
     for scrubber in ("s1", "s2"):
         _frame(_population_rows("a", scrubber, "PERSON_NAME", FEW_NAMES)).to_parquet(
             tmp_path / f"a.{scrubber}.parquet", index=False
         )
     _frame(_population_rows("b", "s1", "PERSON_NAME", FEW_NAMES[:5])).to_parquet(tmp_path / "b.s1.parquet", index=False)
-    assert [p.name for p in calibration.population_files(tmp_path, benchmark="a")] == ["a.s1.parquet", "a.s2.parquet"]
-    assert len(calibration.population_files(tmp_path)) == 3
-    gold = calibration.load_gold(calibration.population_files(tmp_path, benchmark="a"))
+    files = calibration.population_files(tmp_path)
+    assert [p.name for p in files] == ["a.s1.parquet", "a.s2.parquet", "b.s1.parquet"]
+    gold = calibration.load_gold(files[:2])
     assert list(gold.columns) == list(calibration.GOLD_KEY) and len(gold) == 20, "one row per document, not per scrubber"

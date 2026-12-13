@@ -321,8 +321,6 @@ def test_sweep_results_carry_the_spill_and_char_counters(tmp_path) -> None:
     assert list(frame.char_precision) == pytest.approx([9 / 15, 19 / 25])
     assert list(frame.char_recall) == pytest.approx([9 / 25, 19 / 25])
     assert list(frame[bench_eval.CHAR_RELAXED]) == pytest.approx([9 / 25, 19 / 25])
-    relaxed_frame = sweep.sweep_frame(results.values(), (EVAL_SPLIT,), mode=bench_eval.RELAXED)
-    assert list(relaxed_frame.precision) == pytest.approx([2 / 3, 1.0])
 
 
 def test_frames_carry_the_threshold(tmp_path) -> None:

@@ -1,7 +1,6 @@
 """The leak metrics on records that carry their own gold spans (the benchmark path)."""
 
 import json
-import math
 
 from src.detection_bench.common.jsonl import read_jsonl
 from src.detection_bench.openpii_corpus.profile_values import mask_spans_in_filled
@@ -10,7 +9,6 @@ from src.detection_bench.random_split.leak_metrics import (
     extract_clean_chunks,
     mask_coverage,
     mask_verdicts,
-    type_accuracy,
 )
 
 TEXT = (
@@ -93,11 +91,6 @@ def test_mask_coverage_fraction():
     assert mask_coverage(masks, 0, 5) == 1.0
     assert mask_coverage(masks, 3, 9) == 0.5
     assert mask_coverage(masks, 5, 8) == 0.0
-
-
-def test_type_accuracy_is_correct_over_total_and_nan_without_true_positives():
-    assert type_accuracy({"NAME": {"total": 4, "correct": 3}, "CREDIT_CARD": {"total": 4, "correct": 2}}) == 5 / 8
-    assert math.isnan(type_accuracy({}))
 
 
 def test_clean_chunks_come_from_the_gaps_between_gold_spans():

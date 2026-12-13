@@ -277,8 +277,7 @@ def test_explicit_scope_uniform_ignored_and_cache_identity(tmp_path):
     result = s.evaluate_file(source, **kw)
     assert s.evaluate_file(source, **kw) == result
     scores, _ = r.full_population([result])
-    uniform, _ = r.full_population([result], counts_key='uniform_counts')
-    assert scores.documents.iloc[0] == uniform.documents.iloc[0] == 2
+    assert scores.documents.iloc[0] == 2
     with gzip.open(result['records_path'], 'rt') as stream:
         docs = [json.loads(line) for line in stream]
     assert docs[0]['counts']['char_fp'] == 0

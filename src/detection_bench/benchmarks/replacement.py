@@ -323,7 +323,7 @@ def _gold_units(counts, level, masking):
     return counts[f'gold_{level}'] if masking else counts.get(f'{level}_tp', 0) + counts.get(f'{level}_fn', 0)
 
 
-def _read_documents(run, counts_key='counts'):
+def _read_documents(run):
     """The cached per-document rows of one run keyed by (id, fingerprint, occurrence)."""
     masking = run['header'].get('scoring_policy') == 'mask_coverage_v1'
     docs = {}
@@ -333,8 +333,8 @@ def _read_documents(run, counts_key='counts'):
             key = _document_key(doc)
             if key in docs or doc['track'] not in (('verified', 'estimated', 'unavailable') if masking else ('verified', 'estimated')):
                 raise ValueError('Duplicate or unavailable records')
-            if not isinstance(doc.get(counts_key), dict):
-                raise ValueError(f'Missing {counts_key}; re-evaluate outputs')
+            if not isinstance(doc.get('counts'), dict):
+                raise ValueError('Missing counts; re-evaluate outputs')
             docs[key] = doc
     if len(docs) != sum(run['records'].values()):
         raise ValueError('Incomplete record cache')
@@ -367,7 +367,7 @@ def verified_population(results, systems=None, *, include_estimated=False):
     return population
 
 
-def full_population(results, systems=None, *, counts_key='counts', scope_policy='common', population=None, include_estimated=False):
+def full_population(results, systems=None, *, scope_policy='common', population=None, include_estimated=False):
     """Score every input; missing runs are diagnostics, invalid runs are errors.
 
     Under mask coverage a score row counts verified documents (plus estimates when include_estimated=True),
@@ -408,7 +408,7 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
             policies.add(json.dumps({k: header.get(k) for k in policy_keys}, sort_keys=True))
             if len(policies) > 1:
                 raise ValueError('Incompatible evaluation policies or category scopes')
-            docs = _read_documents(run, counts_key)
+            docs = _read_documents(run)
             if inputs is not None and set(docs) != inputs:
                 raise ValueError(f'Mismatched input populations: {benchmark}/{system}')
             inputs = set(docs)
@@ -423,9 +423,9 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
             def scored(doc):
                 return (doc['track'] in _usable_tracks(masking and include_estimated)
                         and (scored_keys is None or _document_key(doc) in scored_keys))
-            gold = {key: tuple(_gold_units(doc[counts_key], level, masking) for level in s.LEVELS)
+            gold = {key: tuple(_gold_units(doc['counts'], level, masking) for level in s.LEVELS)
                     for key, doc in docs.items()}
-            if scope_policy == 'common' and counts_key != 'supported_counts' and denominators is not None and gold != denominators:
+            if scope_policy == 'common' and denominators is not None and gold != denominators:
                 raise ValueError('Mismatched common-scope gold denominators')
             denominators = gold
             metadata = dict(benchmark=benchmark, scrubber=system, documents=len(docs),
@@ -434,13 +434,11 @@ def full_population(results, systems=None, *, counts_key='counts', scope_policy=
                             incomplete_gold=benchmark in SINGLE_PERSON_BENCHMARKS,
                             population='shared' if scored_keys is not None else 'own',
                             include_estimated=include_estimated)
-            if counts_key == 'supported_counts':
-                metadata['kinds'] = sorted(claimed_scope(system, PII_KINDS))
             if masking:
                 from .mask_coverage import aggregate as mask_aggregate
-                scores = mask_aggregate(d[counts_key] for d in docs.values() if scored(d))
+                scores = mask_aggregate(d['counts'] for d in docs.values() if scored(d))
             else:
-                scores = aggregate(d[counts_key] for d in docs.values())
+                scores = aggregate(d['counts'] for d in docs.values())
             coverage = dict(**metadata, status='complete', scored_documents=scores['scored_documents'],
                             excluded_no_gold_documents=scores['excluded_no_gold_documents'])
             if masking:

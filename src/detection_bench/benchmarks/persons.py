@@ -706,14 +706,13 @@ def load_frames(
     workers: int = 1,
     benchmarks_dir: Path = BENCHMARKS_DIR,
     cache_dir: Path = CACHE_DIR,
-    force: bool = False,
 ) -> pd.DataFrame:
     """One row per document of every benchmark; a benchmark whose table is missing or stale is counted first."""
     benchmarks = list(benchmarks)
     stale = [
         benchmark
         for benchmark in benchmarks
-        if force or not is_cached(benchmark, benchmarks_dir=benchmarks_dir, cache_dir=cache_dir)
+        if not is_cached(benchmark, benchmarks_dir=benchmarks_dir, cache_dir=cache_dir)
     ]
     build = partial(build_and_write, benchmarks_dir=Path(benchmarks_dir), cache_dir=Path(cache_dir))
     if workers > 1 and len(stale) > 1:
@@ -1007,12 +1006,11 @@ def examples(
     benchmark: str,
     *,
     count: int = 2,
-    min_persons: int = 2,
     benchmarks_dir: Path = BENCHMARKS_DIR,
 ) -> list[str]:
-    """Printable accounts of `count` documents (spread over the file) whose gold names `min_persons` people or
-    more: the whole names and the single parts left after containment, and the identity kinds with several values."""
-    candidates = frame[frame[BENCHMARK].eq(benchmark) & frame[PERSONS].ge(min_persons)].sort_values(POSITION)
+    """Printable accounts of `count` documents (spread over the file) whose gold names two people or more: the whole
+    names and the single parts left after containment, and the identity kinds with several values."""
+    candidates = frame[frame[BENCHMARK].eq(benchmark) & frame[PERSONS].ge(2)].sort_values(POSITION)
     if candidates.empty or count < 1:
         return []
     spread = np.linspace(0, len(candidates) - 1, num=min(count, len(candidates))).round().astype(int)
@@ -1108,19 +1106,19 @@ def needs_figure(frame: pd.DataFrame) -> Figure:
     return figure
 
 
-def _coverage_axes(axes: Sequence[plt.Axes], covered: pd.Series, guides: Sequence[float]) -> None:
+def _coverage_axes(axes: Sequence[plt.Axes], covered: pd.Series) -> None:
     """The shared y axis of the coverage panels: dotted guides, a floor a step under the lowest share, percent ticks."""
     lower = max(0.0, math.floor((covered.min() - Y_MARGIN) / Y_STEP) * Y_STEP) if len(covered) else 0.0
     for axis in axes:
-        for guide in guides:
+        for guide in COVERAGE_GUIDES:
             axis.axhline(guide, zorder=1, **REFERENCE_LINE_STYLE)
         axis.set_ylim(lower, 1.0 + Y_HEADROOM)
         axis.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
         axis.grid(axis="y")
 
 
-def _label_guides(axis: plt.Axes, guides: Sequence[float]) -> None:
-    for guide in guides:
+def _label_guides(axis: plt.Axes) -> None:
+    for guide in COVERAGE_GUIDES:
         axis.annotate(
             f"{100 * guide:g}%",
             xy=(1.0, guide),
@@ -1133,7 +1131,7 @@ def _label_guides(axis: plt.Axes, guides: Sequence[float]) -> None:
         )
 
 
-def coverage_figure(coverage_frame: pd.DataFrame, *, guides: Sequence[float] = COVERAGE_GUIDES) -> Figure:
+def coverage_figure(coverage_frame: pd.DataFrame) -> Figure:
     """The share of the annotated documents that K profiles cover, over K: the persons from names left and the
     profiles needed right, a line per benchmark, dotted guides at 90 / 95 / 99 %."""
     order = _order(coverage_frame)
@@ -1143,7 +1141,7 @@ def coverage_figure(coverage_frame: pd.DataFrame, *, guides: Sequence[float] = C
     figure, axes = plt.subplots(
         1, len(READINGS), sharey=True, figsize=(FIGURE_SIZE_TWOCOL_IN[0], 2.9), layout="constrained"
     )
-    _coverage_axes(axes, data["covered"].dropna(), guides)
+    _coverage_axes(axes, data["covered"].dropna())
     for axis, reading in zip(axes, READINGS, strict=True):
         sns.lineplot(
             data=data[data[READING].eq(reading)],
@@ -1166,7 +1164,7 @@ def coverage_figure(coverage_frame: pd.DataFrame, *, guides: Sequence[float] = C
         axis.set_xticks(sorted(data["k"].unique()))
         axis.set_xlabel("Profiles per document (K)")
         axis.set_ylabel("Documents covered")
-    _label_guides(axes[-1], guides)
+    _label_guides(axes[-1])
     handles, labels = axes[0].get_legend_handles_labels()
     axes[0].get_legend().remove()
     figure.legend(handles, labels, loc="outside lower center", ncol=math.ceil(len(labels) / 2))
@@ -1177,7 +1175,6 @@ def design_figure(
     design_frame: pd.DataFrame,
     *,
     benchmarks: Sequence[str] = DESIGN_FIGURE_BENCHMARKS,
-    guides: Sequence[float] = COVERAGE_GUIDES,
 ) -> Figure:
     """The share of the documents with any profile field that K profiles cover when only the first field groups get
     K values (`design_coverage`): a panel per benchmark, a line per design from the names alone to the whole profile,
@@ -1189,7 +1186,7 @@ def design_figure(
         rows, DESIGN_COLUMNS, sharey=True, squeeze=False, figsize=(FIGURE_SIZE_TWOCOL_IN[0], 3.8), layout="constrained"
     )
     cells = list(axes.ravel())
-    _coverage_axes(cells[: len(present)], data["covered"].dropna(), guides)
+    _coverage_axes(cells[: len(present)], data["covered"].dropna())
     for axis, benchmark in zip(cells, present):
         sns.lineplot(
             data=data[data[BENCHMARK].eq(benchmark)],
@@ -1213,7 +1210,7 @@ def design_figure(
         axis.set_xlabel("")
         axis.set_ylabel("")
     # The guides are labelled once, right of the first row's last panel (shared y).
-    _label_guides(cells[min(DESIGN_COLUMNS, len(present)) - 1], guides)
+    _label_guides(cells[min(DESIGN_COLUMNS, len(present)) - 1])
     handles, labels = cells[0].get_legend_handles_labels()
     cells[0].get_legend().remove()
     for axis in cells[len(present):]:

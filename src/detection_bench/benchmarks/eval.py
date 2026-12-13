@@ -918,7 +918,7 @@ class SpanAccumulator:
         }
 
 
-def evaluate_benchmark_file(path: Path, *, max_examples: int | None = MAX_EXAMPLES) -> dict:
+def evaluate_benchmark_file(path: Path) -> dict:
     """Record-type and span-level statistics of one scrubbed benchmark file, from a single pass."""
     path = Path(path)
     benchmark = path.parent.name
@@ -927,8 +927,8 @@ def evaluate_benchmark_file(path: Path, *, max_examples: int | None = MAX_EXAMPL
         raise ValueError(f"{path} is not under a benchmark directory (known: {EVAL_BENCHMARK_NAMES})")
     dataset, data_type = classified
     _, scrubber = split_scrubbed_stem(path)
-    record_accumulator = ScrubbedFileAccumulator(path, max_examples=max_examples)
-    span_accumulator = SpanAccumulator(benchmark, scrubber=scrubber, max_examples=max_examples)
+    record_accumulator = ScrubbedFileAccumulator(path, max_examples=MAX_EXAMPLES)
+    span_accumulator = SpanAccumulator(benchmark, scrubber=scrubber, max_examples=MAX_EXAMPLES)
     for record in read_jsonl(path):
         anchored, changes = anchor_record(record, benchmark)
         view = record_accumulator.add(anchored)
@@ -1059,7 +1059,6 @@ def evaluate_or_load(
     *,
     cache_dir: Path = BENCHMARK_EVAL_DIR,
     force: bool = False,
-    max_examples: int | None = MAX_EXAMPLES,
 ) -> dict:
     """Cached evaluation of one scrubbed benchmark file; recomputes when the source or the eval changed."""
     scrubbed_path = Path(scrubbed_path)
@@ -1068,7 +1067,7 @@ def evaluate_or_load(
         if cached is not None:
             return cached
     stamp = source_stamp(scrubbed_path)
-    result = evaluate_benchmark_file(scrubbed_path, max_examples=max_examples)
+    result = evaluate_benchmark_file(scrubbed_path)
     payload = {
         "eval_version": EVAL_VERSION,
         "data_universe": DATA_UNIVERSE,
@@ -1091,8 +1090,6 @@ def evaluate_or_load_many(
     *,
     workers: int,
     cache_dir: Path = BENCHMARK_EVAL_DIR,
-    force: bool = False,
-    max_examples: int | None = MAX_EXAMPLES,
 ) -> list[dict]:
     """`evaluate_or_load` of every path, in order: cache hits read here, only the stale files go to a process pool.
 
@@ -1102,14 +1099,13 @@ def evaluate_or_load_many(
     """
     paths = [Path(path) for path in scrubbed_paths]
     loaded: dict[int, dict] = {}
-    if not force:
-        for index, path in enumerate(paths):
-            cached = load_cached(path, cache_dir=cache_dir)
-            if cached is not None:
-                loaded[index] = cached
+    for index, path in enumerate(paths):
+        cached = load_cached(path, cache_dir=cache_dir)
+        if cached is not None:
+            loaded[index] = cached
     stale = [index for index in range(len(paths)) if index not in loaded]
     if stale:
-        job = partial(evaluate_or_load, cache_dir=cache_dir, force=force, max_examples=max_examples)
+        job = partial(evaluate_or_load, cache_dir=cache_dir)
         with ProcessPoolExecutor(max_workers=max(1, min(workers, len(stale)))) as pool:
             loaded.update(zip(stale, pool.map(job, [paths[index] for index in stale])))
     return [loaded[index] for index in range(len(paths))]
@@ -1303,10 +1299,8 @@ def token_counts(span_eval: Mapping[str, object]) -> dict[str, int]:
     }
 
 
-def token_source(span_eval: Mapping[str, object]) -> str | None:
-    """What masked a token in this file: the masks, or the word diff of a rewriter; None without token data."""
-    if span_eval.get(TOKEN_OUTCOMES_KEY) is None:
-        return None
+def token_source(span_eval: Mapping[str, object]) -> str:
+    """What masked a token in this file: the masks, or the word diff of a rewriter."""
     return PRECISION_FROM_DIFF if span_eval.get("word_confusion") else PRECISION_FROM_MASKS
 
 

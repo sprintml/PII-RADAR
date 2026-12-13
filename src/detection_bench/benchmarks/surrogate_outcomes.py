@@ -236,14 +236,15 @@ def accepted_shares(frame: pd.DataFrame, *, kinds: Sequence[str] = tuple(sc.ALTE
     return pd.concat(tables, axis=1, names=[LABEL, None]) if tables else pd.DataFrame()
 
 
-def reason_table(frame: pd.DataFrame, *, top: int = TOP_REASONS) -> pd.DataFrame:
-    """The `top` reasons a (scrubber, kind) cell's surrogates are not valid, each with its spans and share of the cell."""
+def reason_table(frame: pd.DataFrame) -> pd.DataFrame:
+    """The `TOP_REASONS` reasons a (scrubber, kind) cell's surrogates are not valid, each with its spans and share of
+    the cell."""
     totals = frame.groupby([SCRUBBER, LABEL])[SPANS].sum()
     failing = frame[frame[CATEGORY] != VALID]
     grouped = failing.groupby([SCRUBBER, LABEL, CATEGORY, REASON], dropna=False)[SPANS].sum().reset_index()
     grouped = grouped.sort_values([SCRUBBER, LABEL, SPANS], ascending=[True, True, False])
     grouped[RANK] = grouped.groupby([SCRUBBER, LABEL]).cumcount() + 1
-    grouped = grouped[grouped[RANK] <= top].copy()
+    grouped = grouped[grouped[RANK] <= TOP_REASONS].copy()
     grouped[SHARE] = grouped[SPANS] / totals.reindex(pd.MultiIndex.from_frame(grouped[[SCRUBBER, LABEL]])).to_numpy()
     grouped[REASON] = [reason_name(category, reason) for category, reason in zip(grouped[CATEGORY], grouped[REASON])]
     return grouped.reindex(columns=list(REASON_COLUMNS)).reset_index(drop=True)

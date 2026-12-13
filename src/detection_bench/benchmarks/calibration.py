@@ -143,12 +143,9 @@ def resolver(null: pd.DataFrame, *, quantile: str = DEFAULT_QUANTILE) -> Thresho
 # --- Cache over the population files ------------------------------------------------------------------------
 
 
-def population_files(
-    populations_dir: Path = BENCHMARK_POPULATIONS_DIR, *, benchmark: str | None = None
-) -> list[Path]:
-    """The population parquets, or those of one benchmark (`<benchmark>.<scrubber>.parquet`)."""
-    stem = "*" if benchmark is None else f"{benchmark}.*"
-    return sorted(Path(populations_dir).glob(f"{stem}{FILE_SUFFIX}"))
+def population_files(populations_dir: Path = BENCHMARK_POPULATIONS_DIR) -> list[Path]:
+    """The population parquets (`<benchmark>.<scrubber>.parquet`)."""
+    return sorted(Path(populations_dir).glob(f"*{FILE_SUFFIX}"))
 
 
 def load_gold(paths: Iterable[Path]) -> pd.DataFrame:
@@ -167,11 +164,10 @@ def load_null(
     paths: Iterable[Path] | None = None,
     *,
     cache_dir: Path = BENCHMARK_CALIBRATION_DIR,
-    force: bool = False,
 ) -> pd.DataFrame:
     """The null table over the population files (all of `BENCHMARK_POPULATIONS_DIR` by default), cached.
 
-    Recomputed when a population file was added, removed or rewritten, when the constants changed, or with `force`.
+    Recomputed when a population file was added, removed or rewritten, or when the constants changed.
     """
     paths = population_files() if paths is None else sorted(Path(path) for path in paths)
     manifest = {
@@ -188,7 +184,7 @@ def load_null(
         and manifest_path.exists()
         and json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
     )
-    if fresh and not force:
+    if fresh:
         return pd.read_parquet(cache_path)
     null = null_table(load_gold(paths))
     cache_dir.mkdir(parents=True, exist_ok=True)
