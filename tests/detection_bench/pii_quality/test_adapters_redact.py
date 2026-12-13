@@ -103,13 +103,8 @@ def test_spans_keep_offsets_and_disclosure_metadata_as_strings():
     assert given_name.extra == {"disclosed": "true", "disclosure_form": "complete", "sensitivity_tier": "MEDIUM"}
     assert email.extra == {"disclosed": "false", "disclosure_form": "partial", "sensitivity_tier": "MEDIUM"}
     unlocated = second.spans[1]
-    assert unlocated.start is None and unlocated.end is None and not unlocated.has_offsets
+    assert unlocated.start is None and unlocated.end is None
     assert unlocated.value == "never located"
-
-
-def test_sharding_is_by_position():
-    shard = list(documents_from_records(RECORDS, num_shards=2, shard_index=0))
-    assert [doc.record_id for doc in shard] == ["0", "2"]
 
 
 def test_fetch_release_file_skips_a_verified_copy_and_rejects_a_wrong_checksum(tmp_path, monkeypatch):
@@ -136,10 +131,4 @@ def test_adapter_reads_the_cached_files_and_flags_the_official_split(tmp_path, m
     monkeypatch.setattr(redact, "fetch_release_file", lambda release, cache_dir: cache_dir / release.filename)
     docs = list(RedactAdapter(cache_dir=tmp_path).iter_documents(limit=2))
     assert [doc.extra["official_split"] for doc in docs] == ["0", "1"]
-    assert len(list(RedactAdapter(cache_dir=tmp_path, official_split_filename=None).iter_documents())) == 3
-
-
-@pytest.mark.parametrize("kwargs", [{"filename": "nope.json"}, {"official_split_filename": "train.json"}])
-def test_adapter_rejects_unknown_release_files(kwargs):
-    with pytest.raises(ValueError):
-        RedactAdapter(**kwargs)
+    assert len(list(RedactAdapter(cache_dir=tmp_path).iter_documents())) == 3

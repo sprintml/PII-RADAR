@@ -1,9 +1,8 @@
-"""Reference lookups for names, cities and occupations, which measure realism rather than validity.
+"""Reference lookups for personal names, which measure realism rather than validity.
 
-A miss is never INVALID: no gazetteer is complete, so a miss is SUSPECT and a hit is VALID. Each
-set on disk is a sorted `uint64` `.npy` array of `digest(fold(value))` keys, memory-mapped and
+Each set on disk is a sorted `uint64` `.npy` array of `digest(fold(value))` keys, memory-mapped and
 binary-searched; postal registries are `postal/<CC>.tsv.gz` keyed by `fold(postcode)`. When a file
-is absent every check here reports UNCHECKED.
+is absent a lookup answers None.
 """
 
 from __future__ import annotations
@@ -22,13 +21,10 @@ from ..common.paths import QUALITY_ROOT
 from ..common.text import strip_marks
 
 REFERENCE_DIR = Path(os.environ.get("PII_QUALITY_REFERENCE_DIR", QUALITY_ROOT / "reference"))
+POSTAL_DIR = REFERENCE_DIR / "postal"
 
-CITIES = "cities"
 GIVEN_NAMES = "given_names"
 FAMILY_NAMES = "family_names"
-OCCUPATIONS = "occupations"
-
-SET_NAMES = (CITIES, GIVEN_NAMES, FAMILY_NAMES, OCCUPATIONS)
 
 # `[\W_]` rather than `[^0-9a-z]`, which would fold every non-Latin value to the empty string.
 _NON_ALNUM_RE = re.compile(r"[\W_]+", re.UNICODE)
@@ -50,14 +46,10 @@ def build_set(values: Iterable[str]) -> np.ndarray:
     return np.sort(np.fromiter(digests, dtype=np.uint64, count=len(digests)))
 
 
-def set_path(name: str) -> Path:
-    return REFERENCE_DIR / f"{name}.npy"
-
-
-@lru_cache(maxsize=len(SET_NAMES))
+@lru_cache(maxsize=4)
 def load_set(name: str) -> np.ndarray | None:
     """Memory-map one reference set, or None when it has not been fetched."""
-    path = set_path(name)
+    path = REFERENCE_DIR / f"{name}.npy"
     if not path.exists():
         return None
     return np.load(path, mmap_mode="r")
@@ -76,29 +68,10 @@ def contains(name: str, value: str) -> bool | None:
     return index < table.size and bool(table[index] == key)
 
 
-def any_contains(name: str, values: Iterable[str]) -> bool | None:
-    """Whether any of the candidate spellings is in the set."""
-    unknown = False
-    for value in values:
-        found = contains(name, value)
-        if found is None:
-            unknown = True
-        elif found:
-            return True
-    return None if unknown else False
-
-
-POSTAL_DIR = REFERENCE_DIR / "postal"
-
-
-def postal_path(region: str) -> Path:
-    return POSTAL_DIR / f"{region.upper()}.tsv.gz"
-
-
 @lru_cache(maxsize=32)
 def postal_places(region: str) -> Mapping[str, tuple[str, ...]] | None:
     """Folded postcode to the place names it covers, loaded and cached per country."""
-    path = postal_path(region)
+    path = POSTAL_DIR / f"{region.upper()}.tsv.gz"
     if not path.exists():
         return None
     places_by_code: dict[str, tuple[str, ...]] = {}
@@ -108,10 +81,3 @@ def postal_places(region: str) -> Mapping[str, tuple[str, ...]] | None:
             if code:
                 places_by_code[code] = tuple(joined.split("|")) if joined else ()
     return places_by_code
-
-
-def available() -> dict[str, bool]:
-    """Which reference sets are present, for the report's config block."""
-    status = {name: set_path(name).exists() for name in SET_NAMES}
-    status["postal"] = POSTAL_DIR.exists() and any(POSTAL_DIR.glob("*.tsv.gz"))
-    return status

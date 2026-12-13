@@ -24,11 +24,10 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ...common.env import DEFAULT_HF_HOME
+from .base import BaseAdapter, RawDocument, RawSpan
 
 if TYPE_CHECKING:
     from faker import Faker
-
-from .base import BaseAdapter, GOLD, RawDocument, RawSpan, shard_filter
 
 REPO_ID = "mks-logic/SPY"
 FAKER_RANDOM_SEED = 42
@@ -114,7 +113,8 @@ def filled_text_and_spans(
     spans: list[dict[str, object]] = []
     position = 0
     for token, tag in zip(tokens, ent_tags):
-        value = value_by_type.get(tag[len(BEGIN_TAG_PREFIX):]) if tag.startswith(BEGIN_TAG_PREFIX) else None
+        ent_type = tag[len(BEGIN_TAG_PREFIX):] if tag.startswith(BEGIN_TAG_PREFIX) else None
+        value = value_by_type.get(ent_type) if ent_type is not None else None
         if value is None:
             pieces.append(token)
             position += len(token)
@@ -123,7 +123,7 @@ def filled_text_and_spans(
         trailing = token[len(token.rstrip()):] if token.strip() else ""
         pieces.append(leading)
         position += len(leading)
-        spans.append({"label": tag[len(BEGIN_TAG_PREFIX):], "value": value, "start": position, "end": position + len(value)})
+        spans.append({"label": ent_type, "value": value, "start": position, "end": position + len(value)})
         pieces.append(value)
         position += len(value)
         pieces.append(trailing)
@@ -136,48 +136,32 @@ class SpyAdapter(BaseAdapter):
 
     name = "spy"
 
-    def __init__(self, *, config: str, seed: int = FAKER_RANDOM_SEED) -> None:
+    def __init__(self, *, config: str) -> None:
         if config not in CONFIGS:
             raise ValueError(f"config must be one of {CONFIGS}, got {config!r}")
         self.config = config
-        self.seed = seed
 
-    def _root(self) -> Path:
+    def _iter_all(self) -> Iterator[RawDocument]:
         os.environ.setdefault("HF_HOME", DEFAULT_HF_HOME)
+        from faker import Faker
         from huggingface_hub import snapshot_download
 
-        return Path(snapshot_download(repo_id=REPO_ID, repo_type="dataset", allow_patterns=list(ALLOW_PATTERNS)))
-
-    def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        from faker import Faker
-
-        root = self._root()
-        rows_by_config = {
-            config: [json.loads(line) for line in (root / FILENAME_BY_CONFIG[config]).open(encoding="utf-8") if line.strip()]
-            for config in CONFIGS
-        }
+        root = Path(snapshot_download(repo_id=REPO_ID, repo_type="dataset", allow_patterns=list(ALLOW_PATTERNS)))
+        rows_by_config = {}
+        for config in CONFIGS:
+            with (root / FILENAME_BY_CONFIG[config]).open(encoding="utf-8") as handle:
+                rows_by_config[config] = [json.loads(line) for line in handle if line.strip()]
         counts_by_config = {config: len(rows) for config, rows in rows_by_config.items()}
-        value_rows = generate_value_rows(Faker(), counts_by_config, self.seed)[self.config]
+        value_rows = generate_value_rows(Faker(), counts_by_config, FAKER_RANDOM_SEED)[self.config]
         for index, row in enumerate(rows_by_config[self.config]):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
             text, records = filled_text_and_spans(row["tokens"], row["ent_tags"], value_rows[index])
             yield RawDocument(
                 dataset=self.name,
                 record_id=f"{self.config}:{index}",
                 text=text,
                 split=self.config,
-                spans=tuple(
-                    RawSpan(
-                        label=str(record["label"]),
-                        value=str(record["value"]),
-                        start=int(record["start"]),
-                        end=int(record["end"]),
-                        annotation_set=GOLD,
-                    )
-                    for record in records
-                ),
+                spans=tuple(RawSpan(**record) for record in records),
                 language="en",
                 script="Latn",
-                extra={"faker_random_seed": str(self.seed)},
+                extra={"faker_random_seed": str(FAKER_RANDOM_SEED)},
             )
