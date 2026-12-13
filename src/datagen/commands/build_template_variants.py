@@ -1,44 +1,17 @@
-"""Build, finalize and check the training variant of the templates, `multiperson`, in the `old_pii` and `new_pii` PII
-sets.
-
-- `old_pii`: the 19 v1 types, read from the v1 templates (TEMPLATES_ROOT) by default.
-- `new_pii`: those plus USERNAME, URL, OCCUPATION, EMPLOYER, GENERIC_ID, ACCOUNT_NUMBER and IBAN, read from the v3
-  templates (TEMPLATES_V3_ROOT) by default.
-
-The variant has a root of its own (TEMPLATES_MULTIPERSON_ROOT) with one directory per PII
-set and, inside it, one per source (`<root>/<pii set>/<source>`); see `src/datagen/templates/variants.py`.
-
-    python -m src.datagen.commands.build_template_variants build \
-        --variant multiperson --pii old_pii --source openpii
-    python -m src.datagen.commands.build_template_variants finalize \
-        --variant multiperson --pii old_pii --source openpii
-    python -m src.datagen.commands.build_template_variants check \
-        --variant multiperson --pii old_pii --source openpii
-"""
-
-from __future__ import annotations
+"""Build, finalize and check the training variant of the templates, `multiperson`, in two PII sets: `old_pii` (the 19 v1
+types, read from the v1 templates) and `new_pii` (those plus USERNAME, URL, OCCUPATION, EMPLOYER, GENERIC_ID,
+ACCOUNT_NUMBER and IBAN, read from v3). Written to `<TEMPLATES_MULTIPERSON_ROOT>/<pii set>/<source>`."""
 
 from pathlib import Path
 from types import MappingProxyType
 
 import typer
 
-from src.datagen.common.paths import (
-    TEMPLATES_MULTIPERSON_ROOT,
-    TEMPLATES_ROOT,
-    TEMPLATES_V3_ROOT,
-)
+from src.datagen.commands._cli import check_choice, echo_lines, exit_if
+from src.datagen.common.paths import TEMPLATES_MULTIPERSON_ROOT, TEMPLATES_ROOT, TEMPLATES_V3_ROOT
 from src.datagen.templates.export import SOURCES
 from src.datagen.templates.variants import (
-    MULTIPERSON,
-    NEW_PII,
-    OLD_PII,
-    PII_SETS,
-    VARIANTS,
-    build,
-    check,
-    finalize,
-    pii_set_root,
+    MULTIPERSON, NEW_PII, OLD_PII, PII_SETS, VARIANTS, build, check, finalize, pii_set_root,
 )
 
 app = typer.Typer(add_completion=False)
@@ -50,15 +23,11 @@ PII_HELP = "old_pii (the 19 v1 types, from v1) or new_pii (plus the seven v2 tra
 IN_ROOT_HELP = "Defaults to v1 for old_pii and v3 for new_pii."
 
 
-def _roots(variant: str, pii_set: str, source: str, in_root: Path | None,
-           out_root: Path | None) -> tuple[Path, Path]:
+def _roots(variant: str, pii_set: str, source: str, in_root: Path | None, out_root: Path | None) -> tuple[Path, Path]:
     """The input and output template roots."""
-    if variant not in VARIANTS:
-        raise typer.BadParameter(f"--variant must be one of {VARIANTS}")
-    if pii_set not in PII_SETS:
-        raise typer.BadParameter(f"--pii must be one of {PII_SETS}")
-    if source not in SOURCES:
-        raise typer.BadParameter(f"--source must be one of {SOURCES}")
+    check_choice(variant, VARIANTS, "--variant")
+    check_choice(pii_set, PII_SETS, "--pii")
+    check_choice(source, SOURCES, "--source")
     return in_root or IN_ROOT_BY_PII_SET[pii_set], out_root or OUT_ROOT_BY_VARIANT[variant]
 
 
@@ -109,13 +78,11 @@ def check_command(
     workers: int = typer.Option(32, "--workers"),
 ) -> None:
     """Check every row against its input row: offsets, text, value ids, order personas, K and the type set."""
-    checked, bad, problems = check(variant, pii_set, source, *_roots(variant, pii_set, source, in_root, out_root),
-                                   workers=workers)
-    for problem in problems[:MAX_PROBLEMS]:
-        typer.echo(problem)
+    roots = _roots(variant, pii_set, source, in_root, out_root)
+    checked, bad, problems = check(variant, pii_set, source, *roots, workers=workers)
+    echo_lines(problems[:MAX_PROBLEMS])
     typer.echo(f"{variant}/{pii_set}/{source}: {checked:,} rows checked, {bad:,} with problems")
-    if bad or problems:
-        raise typer.Exit(code=1)
+    exit_if(bad or problems)
     typer.echo("all invariants hold")
 
 

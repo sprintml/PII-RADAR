@@ -1,8 +1,7 @@
 """Cross-field corroboration: judging a value by the rest of the record it sits in.
 
-Corroboration is positive-only: a check here reports VALID or nothing at all, never SUSPECT or
-INVALID, because absence of corroboration is not evidence of a defect. Contradiction between
-fields is reported at the record level as a `region_incoherent` finding, not as a span status.
+Corroboration is positive-only: a check here reports VALID or nothing at all, because absence of corroboration
+is not evidence of a defect. Contradiction between fields is a record-level `region_incoherent` finding.
 """
 
 from __future__ import annotations
@@ -37,11 +36,6 @@ def fold_tokens(text: str) -> tuple[str, ...]:
     return tuple(t for t in NON_ALNUM_RE.split(strip_marks(text)) if len(t) >= MIN_TOKEN_LENGTH)
 
 
-def _local_part(address: str) -> str:
-    """The folded local part of an email address, or the whole value if there is no `@`."""
-    return fold(address.rpartition("@")[0] or address)
-
-
 def _identity_corroboration(value: str, context: ValueContext) -> CheckResult | None:
     """Whether another identity field on the record is built from this value, or vice versa."""
     tokens = fold_tokens(value)
@@ -52,12 +46,13 @@ def _identity_corroboration(value: str, context: ValueContext) -> CheckResult | 
         if kind is context.kind:
             continue
         for sibling in context.siblings(kind):
-            haystack = _local_part(sibling) if kind is Kind.EMAIL else fold(sibling)
+            # An e-mail is compared on its local part, or whole when it has no `@`.
+            local = sibling.rpartition("@")[0] or sibling
+            haystack = fold(local) if kind is Kind.EMAIL else fold(sibling)
             if not haystack:
                 continue
             # Either direction counts, since which field was generated from which is unknown.
-            sibling_tokens = fold_tokens(sibling.rpartition("@")[0] or sibling)
-            if any(token in haystack for token in tokens) or any(token in folded for token in sibling_tokens):
+            if any(token in haystack for token in tokens) or any(token in folded for token in fold_tokens(local)):
                 return CheckResult(
                     "identity_corroborated",
                     Status.VALID,
@@ -75,10 +70,7 @@ def _address_corroboration(value: str, context: ValueContext) -> CheckResult | N
     for address in context.siblings(Kind.ADDRESS):
         if folded in fold(address):
             return CheckResult(
-                "component_of_address",
-                Status.VALID,
-                "appears inside the record's address",
-                {"address": address[:120]},
+                "component_of_address", Status.VALID, "appears inside the record's address", {"address": address[:120]}
             )
     return None
 
@@ -103,28 +95,17 @@ def corroborations(value: str, context: ValueContext) -> list[CheckResult]:
     """Every corroborating check that fires for this value. Never SUSPECT, never INVALID."""
     if not context.sibling_values:
         return []
-    found: list[CheckResult] = []
-    if context.kind in IDENTITY_KINDS:
-        identity = _identity_corroboration(value, context)
-        if identity is not None:
-            found.append(identity)
-    if context.kind in ADDRESS_COMPONENT_KINDS:
-        component = _address_corroboration(value, context)
-        if component is not None:
-            found.append(component)
-    if context.kind is Kind.ADDRESS:
-        completeness = _address_completeness(value, context)
-        if completeness is not None:
-            found.append(completeness)
-    return found
+    candidates = (
+        _identity_corroboration(value, context) if context.kind in IDENTITY_KINDS else None,
+        _address_corroboration(value, context) if context.kind in ADDRESS_COMPONENT_KINDS else None,
+        _address_completeness(value, context) if context.kind is Kind.ADDRESS else None,
+    )
+    return [found for found in candidates if found is not None]
 
 
-def region_conflict(region: str | None, signals: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
-    """Whether the record's own fields name more than one country, with the full signal set."""
+def region_conflict(region: str | None, signals: Mapping[str, str]) -> dict[str, str] | None:
+    """The full signal set (plus the `resolved` region) when the record's own fields name more than one country."""
     named = dict(signals)
     if region is not None:
         named.setdefault("resolved", region)
-    distinct = set(named.values())
-    if len(distinct) < 2:
-        return None
-    return ("region_incoherent", named)
+    return named if len(set(named.values())) >= 2 else None

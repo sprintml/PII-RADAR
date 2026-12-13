@@ -7,6 +7,7 @@ checked reports UNCHECKED rather than VALID.
 from __future__ import annotations
 
 import importlib
+import random
 import re
 from collections.abc import Sequence
 from types import MappingProxyType
@@ -88,82 +89,39 @@ def load_stdnum_module(module_name: str) -> object:
 
 
 def _module_name(region: str, name: str) -> str:
-    """The `stdnum` module name of a `(region, name)` candidate: `("PL", "pesel")` -> `pl.pesel`."""
+    """`("PL", "pesel")` -> `pl.pesel`."""
     return f"{region.lower()}.{name}"
 
 
-# Candidate `stdnum.<cc>.<module>` names per (kind, region). Probed below; misses are discarded.
+def _candidates(kind: Kind, names_by_region: dict[str, str]) -> dict[tuple[Kind, str], tuple[str, ...]]:
+    return {(kind, region): tuple(names.split()) for region, names in names_by_region.items()}
+
+
+# Candidate `stdnum.<cc>.<module>` names per (kind, region), in the order they are tried. Probed below; misses are
+# discarded.
 _MODULE_CANDIDATES = {
-    (Kind.NATIONAL_ID, "US"): ("ssn",),
-    (Kind.NATIONAL_ID, "PL"): ("pesel",),
-    (Kind.NATIONAL_ID, "DE"): ("idnr",),
-    (Kind.NATIONAL_ID, "FR"): ("nir",),
-    (Kind.NATIONAL_ID, "IT"): ("codicefiscale",),
-    (Kind.NATIONAL_ID, "ES"): ("dni", "nie"),
-    (Kind.NATIONAL_ID, "NL"): ("bsn",),
-    (Kind.NATIONAL_ID, "BE"): ("nn",),
-    (Kind.NATIONAL_ID, "SE"): ("personnummer",),
-    (Kind.NATIONAL_ID, "NO"): ("fodselsnummer",),
-    (Kind.NATIONAL_ID, "DK"): ("cpr",),
-    (Kind.NATIONAL_ID, "FI"): ("hetu",),
-    (Kind.NATIONAL_ID, "CZ"): ("rc",),
-    (Kind.NATIONAL_ID, "SK"): ("rc",),
-    (Kind.NATIONAL_ID, "RO"): ("cnp",),
-    (Kind.NATIONAL_ID, "BG"): ("egn",),
-    (Kind.NATIONAL_ID, "HR"): ("oib",),
-    (Kind.NATIONAL_ID, "GR"): ("amka",),
-    (Kind.NATIONAL_ID, "TR"): ("tckimlik",),
-    (Kind.NATIONAL_ID, "KR"): ("rrn",),
-    (Kind.NATIONAL_ID, "CN"): ("ric",),
-    (Kind.NATIONAL_ID, "BR"): ("cpf",),
-    (Kind.NATIONAL_ID, "MX"): ("curp",),
-    (Kind.NATIONAL_ID, "ZA"): ("idnr",),
-    (Kind.NATIONAL_ID, "IL"): ("idnr",),
-    (Kind.NATIONAL_ID, "CA"): ("sin",),
-    (Kind.NATIONAL_ID, "EE"): ("ik",),
-    (Kind.NATIONAL_ID, "LT"): ("asmens",),
-    (Kind.NATIONAL_ID, "PT"): ("cc",),
-    (Kind.NATIONAL_ID, "IE"): ("pps",),
-    (Kind.NATIONAL_ID, "AT"): ("vnr",),
-    (Kind.SSN, "US"): ("ssn",),
-    (Kind.SSN, "CA"): ("sin",),
-    (Kind.SSN, "CH"): ("ssn",),
-    (Kind.TAX_ID, "US"): ("ein", "itin"),
-    (Kind.TAX_ID, "PL"): ("nip",),
-    (Kind.TAX_ID, "DE"): ("stnr", "vat"),
-    (Kind.TAX_ID, "FR"): ("nif", "tva"),
-    (Kind.TAX_ID, "IT"): ("iva",),
-    (Kind.TAX_ID, "ES"): ("nif", "cif"),
-    (Kind.TAX_ID, "NL"): ("btw",),
-    (Kind.TAX_ID, "PT"): ("nif",),
-    (Kind.TAX_ID, "GB"): ("utr", "vat"),
-    (Kind.TAX_ID, "BR"): ("cnpj",),
-    (Kind.TAX_ID, "MX"): ("rfc",),
-    (Kind.TAX_ID, "RU"): ("inn",),
-    (Kind.TAX_ID, "AU"): ("tfn", "abn"),
-    (Kind.TAX_ID, "ID"): ("npwp",),
-    (Kind.TAX_ID, "VN"): ("mst",),
-    (Kind.TAX_ID, "SE"): ("orgnr",),
-    (Kind.TAX_ID, "DK"): ("cvr",),
-    (Kind.TAX_ID, "FI"): ("ytunnus",),
-    (Kind.TAX_ID, "GR"): ("vat",),
-    (Kind.TAX_ID, "BE"): ("vat",),
-    (Kind.TAX_ID, "AT"): ("uid",),
-    (Kind.TAX_ID, "HU"): ("anum",),
-    (Kind.TAX_ID, "CZ"): ("dic",),
-    (Kind.TAX_ID, "SK"): ("dph",),
-    (Kind.TAX_ID, "SI"): ("ddv",),
-    (Kind.TAX_ID, "LV"): ("pvn",),
-    (Kind.TAX_ID, "LT"): ("pvm",),
-    (Kind.TAX_ID, "EE"): ("kmkr",),
-    (Kind.TAX_ID, "RO"): ("cf",),
-    (Kind.TAX_ID, "BG"): ("vat",),
-    (Kind.TAX_ID, "JP"): ("cn",),
-    (Kind.TAX_ID, "CN"): ("uscc",),
-    (Kind.TAX_ID, "AR"): ("cuit",),
-    (Kind.TAX_ID, "MY"): ("nric",),
-    (Kind.TAX_ID, "TH"): ("moa",),
-    (Kind.TAX_ID, "IL"): ("hp",),
+    **_candidates(
+        Kind.NATIONAL_ID,
+        {
+            "US": "ssn", "PL": "pesel", "DE": "idnr", "FR": "nir", "IT": "codicefiscale", "ES": "dni nie",
+            "NL": "bsn", "BE": "nn", "SE": "personnummer", "NO": "fodselsnummer", "DK": "cpr", "FI": "hetu",
+            "CZ": "rc", "SK": "rc", "RO": "cnp", "BG": "egn", "HR": "oib", "GR": "amka", "TR": "tckimlik",
+            "KR": "rrn", "CN": "ric", "BR": "cpf", "MX": "curp", "ZA": "idnr", "IL": "idnr", "CA": "sin",
+            "EE": "ik", "LT": "asmens", "PT": "cc", "IE": "pps", "AT": "vnr",
+        },
+    ),
+    **_candidates(Kind.SSN, {"US": "ssn", "CA": "sin", "CH": "ssn"}),
+    **_candidates(
+        Kind.TAX_ID,
+        {
+            "US": "ein itin", "PL": "nip", "DE": "stnr vat", "FR": "nif tva", "IT": "iva", "ES": "nif cif",
+            "NL": "btw", "PT": "nif", "GB": "utr vat", "BR": "cnpj", "MX": "rfc", "RU": "inn", "AU": "tfn abn",
+            "ID": "npwp", "VN": "mst", "SE": "orgnr", "DK": "cvr", "FI": "ytunnus", "GR": "vat", "BE": "vat",
+            "AT": "uid", "HU": "anum", "CZ": "dic", "SK": "dph", "SI": "ddv", "LV": "pvn", "LT": "pvm",
+            "EE": "kmkr", "RO": "cf", "BG": "vat", "JP": "cn", "CN": "uscc", "AR": "cuit", "MY": "nric",
+            "TH": "moa", "IL": "hp",
+        },
+    ),
 }
 
 
@@ -178,50 +136,39 @@ def module_accepts(module: object, variants: Sequence[str]) -> bool:
     return False
 
 
-def _probe_modules() -> MappingProxyType:
-    """Import each candidate once; keep only the ones this `stdnum` release actually ships."""
-    available: dict[tuple[Kind, str], tuple[str, ...]] = {}
-    for (kind, region), names in _MODULE_CANDIDATES.items():
-        found = []
-        for name in names:
-            try:
-                load_stdnum_module(_module_name(region, name))
-            except ImportError:
-                continue
-            found.append(name)
-        if found:
-            available[(kind, region)] = tuple(found)
-    return MappingProxyType(available)
+def _ships(module_name: str) -> bool:
+    try:
+        load_stdnum_module(module_name)
+    except ImportError:
+        return False
+    return True
 
 
-STDNUM_MODULES_BY_KIND_REGION = _probe_modules()
-
-# Fixed sample and seed, so every process and shard trusts the same modules for the any-region sweep.
-_SPECIFICITY_SAMPLE_SEED = 0
-_SPECIFICITY_SAMPLE_PER_LENGTH = 60
-_SPECIFICITY_LENGTHS = (9, 10, 11)
+# Only the candidates this `stdnum` release actually ships.
+STDNUM_MODULES_BY_KIND_REGION = MappingProxyType(
+    {
+        key: found
+        for key, names in _MODULE_CANDIDATES.items()
+        if (found := tuple(name for name in names if _ships(_module_name(key[1], name))))
+    }
+)
 
 
 def _discriminative_modules() -> frozenset[str]:
-    """Modules that reject every random digit string.
+    """Modules that reject every random digit string of a fixed sample.
 
     Range-checked modules such as `de.stnr` and `us.ssn` accept a large share of random digits and
-    would mark almost anything VALID in the any-region sweep, so only checksummed modules join it.
+    would mark almost anything VALID in the any-region sweep, so only checksummed modules join it. The
+    fixed sample and seed make every process and shard trust the same modules.
     """
-    import random
-
-    rng = random.Random(_SPECIFICITY_SAMPLE_SEED)
-    samples = [
-        "".join(rng.choice("0123456789") for _ in range(length))
-        for length in _SPECIFICITY_LENGTHS
-        for _ in range(_SPECIFICITY_SAMPLE_PER_LENGTH)
-    ]
-    discriminative = set()
-    for (_, region), names in STDNUM_MODULES_BY_KIND_REGION.items():
-        for name in names:
-            if not module_accepts(load_stdnum_module(_module_name(region, name)), samples):
-                discriminative.add(_module_name(region, name))
-    return frozenset(discriminative)
+    rng = random.Random(0)
+    samples = ["".join(rng.choice("0123456789") for _ in range(length)) for length in (9, 10, 11) for _ in range(60)]
+    return frozenset(
+        _module_name(region, name)
+        for (_, region), names in STDNUM_MODULES_BY_KIND_REGION.items()
+        for name in names
+        if not module_accepts(load_stdnum_module(_module_name(region, name)), samples)
+    )
 
 
 DISCRIMINATIVE_MODULES = _discriminative_modules()
@@ -242,75 +189,60 @@ def _format_only(text: str) -> CheckResult:
 
 
 def _any_region_checksum(text: str, kind: Kind) -> CheckResult:
-    """Whether the value is a valid identifier of this kind in any discriminative region.
-
-    One-sided: a pass is VALID somewhere, a miss stays UNCHECKED because most countries ship no
-    checksum module.
-    """
+    """VALID when some discriminative region's module accepts the value; a miss stays UNCHECKED, because most
+    countries ship no checksum module."""
     variants = _separator_variants(text)
-    for (candidate_kind, candidate_region), modules in STDNUM_MODULES_BY_KIND_REGION.items():
+    for (candidate_kind, region), names in STDNUM_MODULES_BY_KIND_REGION.items():
         if candidate_kind is not kind:
             continue
-        for name in modules:
-            module_name = _module_name(candidate_region, name)
-            if module_name not in DISCRIMINATIVE_MODULES:
-                continue
-            if module_accepts(load_stdnum_module(module_name), variants):
+        for module_name in (_module_name(region, name) for name in names):
+            if module_name in DISCRIMINATIVE_MODULES and module_accepts(load_stdnum_module(module_name), variants):
                 return CheckResult(
                     "checksum_any_region",
                     Status.VALID,
-                    f"valid {candidate_region} identifier",
-                    {"region": candidate_region, "module": module_name},
+                    f"valid {region} identifier",
+                    {"region": region, "module": module_name},
                 )
     return CheckResult("checksum_unavailable", Status.UNCHECKED, "no region, and no module accepts it")
 
 
-def _checksum_checks(text: str, kind: Kind, region: str | None, source: str | None = None) -> list[CheckResult]:
+def _checksum_check(text: str, kind: Kind, region: str | None, source: str | None) -> CheckResult:
     """Run whichever national checksum modules apply, or explain why none did."""
     modules = STDNUM_MODULES_BY_KIND_REGION.get((kind, region)) if region is not None else None
     if not modules:
-        return [_any_region_checksum(text, kind)]
+        return _any_region_checksum(text, kind)
     variants = _separator_variants(text)
     for name in modules:
         if module_accepts(load_stdnum_module(_module_name(region, name)), variants):
-            return [
-                CheckResult(
-                    "checksum",
-                    Status.VALID,
-                    evidence={"module": _module_name(region, name), "region_source": source or ""},
-                )
-            ]
+            return CheckResult(
+                "checksum", Status.VALID, evidence={"module": _module_name(region, name), "region_source": source or ""}
+            )
     status = region_failure_status(source)
     detail = f"fails {region} validation" + (f" (region inferred from {source})" if status is Status.SUSPECT else "")
-    return [
-        CheckResult("checksum", status, detail, {"modules": ",".join(modules), "region_source": source or ""})
-    ]
+    return CheckResult("checksum", status, detail, {"modules": ",".join(modules), "region_source": source or ""})
 
 
 @register(Kind.SSN)
 def check_ssn(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
-    checks = [_format_only(text)]
-    if checks[0].status is Status.INVALID:
-        return checks
+    shape = _format_only(text)
+    if shape.status is Status.INVALID:
+        return [shape]
     if context.region == "US":
         valid = module_accepts(us_ssn, _separator_variants(text))
         status = Status.VALID if valid else region_failure_status(context.region_source)
-        checks.append(CheckResult("checksum", status, "" if valid else "not a US SSN"))
-        return checks
+        return [shape, CheckResult("checksum", status, "" if valid else "not a US SSN")]
     # Deliberately no US fallback without a region: `us.ssn` is a range check, not a checksum.
-    checks.extend(_checksum_checks(text, Kind.SSN, context.region, context.region_source))
-    return checks
+    return [shape, _checksum_check(text, Kind.SSN, context.region, context.region_source)]
 
 
 @register(Kind.NATIONAL_ID, Kind.TAX_ID)
 def check_national_identifier(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
-    checks = [_format_only(text)]
-    if checks[0].status is Status.INVALID:
-        return checks
-    checks.extend(_checksum_checks(text, context.kind, context.region, context.region_source))
-    return checks
+    shape = _format_only(text)
+    if shape.status is Status.INVALID:
+        return [shape]
+    return [shape, _checksum_check(text, context.kind, context.region, context.region_source)]
 
 
 _NATIONAL_FORMAT_BY_KIND = {
@@ -325,11 +257,8 @@ def _national_format_check(text: str, context: ValueContext) -> CheckResult | No
     Never INVALID, since format lists go stale. Under an inferred region a mismatch is omitted
     entirely while a match still counts.
     """
-    entry = _NATIONAL_FORMAT_BY_KIND.get(context.kind)
-    if entry is None or context.region is None:
-        return None
-    name, table = entry
-    pattern = table.get(context.region)
+    name, table = _NATIONAL_FORMAT_BY_KIND.get(context.kind, (None, {}))
+    pattern = table.get(context.region) if context.region is not None else None
     if pattern is None:
         return None
     compact = text.strip() if context.kind is Kind.DRIVER_LICENSE else NON_ALNUM_RE.sub("", text).upper()
@@ -348,24 +277,22 @@ def check_opaque_identifier(value: str, context: ValueContext) -> Sequence[Check
     if checks[0].status is Status.INVALID:
         return checks
     if context.kind is Kind.PASSPORT:
-        compact = NON_ALNUM_RE.sub("", text).upper()
-        status = Status.VALID if ICAO_PASSPORT_RE.fullmatch(compact) else Status.SUSPECT
-        checks.append(CheckResult("icao_shape", status, "" if status is Status.VALID else "not ICAO 9303 shaped"))
+        valid = ICAO_PASSPORT_RE.fullmatch(NON_ALNUM_RE.sub("", text).upper())
+        status, detail = (Status.VALID, "") if valid else (Status.SUSPECT, "not ICAO 9303 shaped")
+        checks.append(CheckResult("icao_shape", status, detail))
     national = _national_format_check(text, context)
-    if national is not None:
-        checks.append(national)
-        return checks
-    checks.append(CheckResult("checksum_unavailable", Status.UNCHECKED, "no public checksum for this kind"))
+    checks.append(
+        national
+        if national is not None
+        else CheckResult("checksum_unavailable", Status.UNCHECKED, "no public checksum for this kind")
+    )
     return checks
 
 
 @register(Kind.IBAN)
 def check_iban(value: str, context: ValueContext) -> Sequence[CheckResult]:
-    text = NON_ALNUM_RE.sub("", normalize_text(value)).upper()
-    valid = module_accepts(iban, (text,))
-    return [
-        CheckResult("iban_checksum", Status.VALID if valid else Status.INVALID, "" if valid else "mod-97 mismatch")
-    ]
+    valid = module_accepts(iban, (NON_ALNUM_RE.sub("", normalize_text(value)).upper(),))
+    return [CheckResult("iban_checksum", Status.VALID if valid else Status.INVALID, "" if valid else "mod-97 mismatch")]
 
 
 @register(Kind.ACCOUNT_NUMBER)
@@ -374,12 +301,10 @@ def check_account_number(value: str, context: ValueContext) -> Sequence[CheckRes
     text = NON_ALNUM_RE.sub("", normalize_text(value)).upper()
     if len(text) > 4 and text[:2].isalpha() and text[2:4].isdigit():
         return list(check_iban(value, context))
-    checks = [_format_only(normalize_text(value).strip())]
-    if checks[0].status is Status.INVALID:
-        return checks
+    shape = _format_only(normalize_text(value).strip())
+    if shape.status is Status.INVALID:
+        return [shape]
     if text.isdigit() and luhn.is_valid(text):
         # Some account schemes are Luhn-protected, so a pass is weak positive evidence.
-        checks.append(CheckResult("luhn", Status.VALID))
-    else:
-        checks.append(CheckResult("checksum_unavailable", Status.UNCHECKED, "no universal account format"))
-    return checks
+        return [shape, CheckResult("luhn", Status.VALID)]
+    return [shape, CheckResult("checksum_unavailable", Status.UNCHECKED, "no universal account format")]

@@ -14,8 +14,6 @@ VALIDATOR_BY_KIND: dict[Kind, Validator] = {}
 
 
 def register(*kinds: Kind) -> Callable[[Validator], Validator]:
-    """Bind a validator function to one or more kinds."""
-
     def decorate(validator: Validator) -> Validator:
         for kind in kinds:
             if kind in VALIDATOR_BY_KIND:
@@ -26,14 +24,10 @@ def register(*kinds: Kind) -> Callable[[Validator], Validator]:
     return decorate
 
 
-def _ensure_checks_loaded() -> None:
-    """Import the check modules for their registration side effects."""
-    from . import checks as _checks  # noqa: F401
-
-
 def validate_value(value: str, context: ValueContext) -> Verdict:
     """Run the validator registered for `context.kind` and fold its checks into one verdict."""
-    _ensure_checks_loaded()
+    from . import checks as _registers_validators  # noqa: F401
+
     validator = VALIDATOR_BY_KIND.get(context.kind)
     if validator is None:
         reason = "kind_unchecked" if context.kind not in CHECKABLE_KINDS else "no_value_validator"

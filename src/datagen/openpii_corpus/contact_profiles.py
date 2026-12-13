@@ -1,12 +1,9 @@
 """Standalone contact profiles: one identity per record, no documents and no gold spans.
 
-Every set shares one schema: given name + last name, e-mail, phone number, credit card number and IP address, plus
-where the profile came from (`source`, `group`, `language`, `script`), a grammatical `sex` for the story pronouns,
-and the fields the build `synthesized` instead of taking them from its source. One builder per identity source fills
-it: `openpii_contact_profiles` and `privasis_contact_profiles` (the four sets `{openpii, privasis} x {english,
-non_english}`), `nemotron_contact_profiles` (Long Stories (Short)) and `mockaroo_contact_profiles`. This module holds
-what they share: the record, the set under construction, the draws, the files, and validation. Uniqueness is
-exact-value, not substring-strict.
+Every set shares one schema (name parts, e-mail, phone, credit card, IP, plus `source`, `group`, `language`,
+`script`, a grammatical `sex` for the story pronouns and the fields the build `synthesized`). One builder per
+identity source fills it; this module holds what they share: the record, the set under construction, the draws,
+the files and validation. Uniqueness is exact-value, not substring-strict.
 """
 
 import json
@@ -42,43 +39,29 @@ EMAIL_BIRTH_MIN_AGE = 18
 EMAIL_BIRTH_MAX_AGE = 77
 EMAIL_BIRTH_REFERENCE_YEAR = 2026
 
-ENGLISH_PATH_TOKENS = frozenset({"en", "english"})
-
 Candidate = TypeVar("Candidate")
 
 
 def contact_profile(
-    profile_id: str,
-    *,
-    source: str,
-    group: str,
-    language: str,
-    script: str,
-    given_name: str,
-    last_name: str,
-    sex: str,
-    email: str,
-    phone_number: str,
-    credit_card_number: str,
-    ip: str,
-    synthesized: Sequence[str],
+    profile_id: str, *, source: str, group: str, language: str, script: str, given_name: str, last_name: str,
+    sex: str, email: str, phone_number: str, credit_card_number: str, ip: str, synthesized: Sequence[str],
 ) -> dict[str, object]:
-    """One profile on the shared schema, keys in file order; `name` is the two name parts joined."""
+    """One profile on the shared schema, keys in file order."""
     return {
-        "profile_id": profile_id,
-        "source": source,
-        "group": group,
-        "language": language,
-        "script": script,
-        "given_name": given_name,
-        "last_name": last_name,
-        "name": f"{given_name} {last_name}",
-        "sex": sex,
-        "email": email,
-        "phone_number": phone_number,
-        "credit_card_number": credit_card_number,
-        IP_FIELD: ip,
+        "profile_id": profile_id, "source": source, "group": group, "language": language, "script": script,
+        "given_name": given_name, "last_name": last_name, "name": f"{given_name} {last_name}", "sex": sex,
+        "email": email, "phone_number": phone_number, "credit_card_number": credit_card_number, IP_FIELD: ip,
         "synthesized": sorted(synthesized),
+    }
+
+
+def cleaned_fields(
+    record: Mapping[str, object], key_by_label: Mapping[str, str], language: str, script: str
+) -> dict[str, str | None]:
+    """The record's cleaned value per label; None where absent or beyond repair."""
+    return {
+        label: None if (raw := record.get(key)) in (None, "") else clean_value(label, raw, language, script)
+        for label, key in key_by_label.items()
     }
 
 
@@ -90,13 +73,6 @@ class ProfileTally:
     synthesized_by_field: dict[str, int] = field(default_factory=dict)
     rejected_by_reason: dict[str, int] = field(default_factory=dict)
     candidates_examined: int = 0
-
-    def count_profile(self, language: str, synthesized: Sequence[str]) -> None:
-        self.profiles_by_language[language] = (
-            self.profiles_by_language.get(language, 0) + 1
-        )
-        for name in synthesized:
-            self.synthesized_by_field[name] = self.synthesized_by_field.get(name, 0) + 1
 
     def reject(self, reason: str) -> None:
         self.rejected_by_reason[reason] = self.rejected_by_reason.get(reason, 0) + 1
@@ -114,17 +90,16 @@ class ProfileTally:
 class ProfileSet:
     """A set under construction: its profiles in build order, the values they claimed, and the tally.
 
-    `unique_fields` are the fields whose values `add` claims for `taken`; full names are always claimed.
+    `used["name"]` holds the full names, always claimed; `unique_fields` are the other fields `add` claims.
     """
 
     unique_fields: tuple[str, ...] = ()
     profiles: list[dict[str, object]] = field(default_factory=list)
-    names: set[str] = field(default_factory=set)
-    used_by_field: dict[str, set[str]] = field(init=False)
+    used: dict[str, set[str]] = field(init=False)
     tally: ProfileTally = field(default_factory=ProfileTally)
 
     def __post_init__(self) -> None:
-        self.used_by_field = {name: set() for name in self.unique_fields}
+        self.used = {name: set() for name in ("name", *self.unique_fields)}
 
     def candidates(self, pool: Sequence[Candidate], total: int, rng: np.random.Generator) -> Iterator[Candidate]:
         """`pool` in a seed-determined order, each counted as examined, until the set holds `total` profiles."""
@@ -134,35 +109,28 @@ class ProfileSet:
             self.tally.candidates_examined += 1
             yield pool[int(position)]
 
-    def taken(self, field_name: str, value: object) -> bool:
-        return value in self.used_by_field[field_name]
+    def duplicate(self, **value_by_field: object) -> str | None:
+        """`duplicate_<field>` for the first field (in argument order) whose value is already claimed, else None."""
+        return next((f"duplicate_{name}" for name, value in value_by_field.items() if value in self.used[name]), None)
 
     def add(self, profile: dict[str, object]) -> None:
         self.profiles.append(profile)
-        self.names.add(str(profile["name"]))
-        for name in self.unique_fields:
-            self.used_by_field[name].add(profile[name])
-        self.tally.count_profile(str(profile["language"]), profile["synthesized"])
+        for name in self.used:
+            self.used[name].add(profile[name])
+        counts, language = self.tally.profiles_by_language, str(profile["language"])
+        counts[language] = counts.get(language, 0) + 1
+        for name in profile["synthesized"]:
+            self.tally.synthesized_by_field[name] = self.tally.synthesized_by_field.get(name, 0) + 1
 
     def require(self, total: int, built_from: str) -> tuple[list[dict[str, object]], ProfileTally]:
         """The finished set and its tally; raises when fewer than `total` profiles could be built."""
         if len(self.profiles) < total:
-            raise RuntimeError(
-                f"only {len(self.profiles):,} of {total:,} profiles could be built from {built_from}"
-            )
+            raise RuntimeError(f"only {len(self.profiles):,} of {total:,} profiles could be built from {built_from}")
         return self.profiles, self.tally
 
 
-def draw_distinct(
-    values: Sequence[str],
-    k: int,
-    rng: np.random.Generator,
-    used: set[str],
-) -> list[str]:
-    """Take `k` values absent from `used`, in a seed-determined order, adding them to `used`.
-
-    `used` is shared across languages because the per-language pools overlap.
-    """
+def draw_distinct(values: Sequence[str], k: int, rng: np.random.Generator, used: set[str]) -> list[str]:
+    """Take `k` values absent from `used`, in a seed-determined order, adding them to `used`."""
     drawn: list[str] = []
     for index in rng.permutation(len(values)):
         value = str(values[int(index)])
@@ -172,28 +140,18 @@ def draw_distinct(
         used.add(value)
         if len(drawn) == k:
             return drawn
-    raise ValueError(
-        f"pool of {len(values)} values supplied only {len(drawn)} of {k} unused ones"
-    )
+    raise ValueError(f"pool of {len(values)} values supplied only {len(drawn)} of {k} unused ones")
 
 
-def draw_without_replacement(
-    values: Sequence[str], k: int, rng: np.random.Generator
-) -> list[str]:
+def draw_without_replacement(values: Sequence[str], k: int, rng: np.random.Generator) -> list[str]:
     """Take `k` distinct values in a seed-determined order; raises when the pool is too small."""
     if k > len(values):
-        raise ValueError(
-            f"pool of {len(values)} values cannot supply {k} distinct ones"
-        )
+        raise ValueError(f"pool of {len(values)} values cannot supply {k} distinct ones")
     return draw_distinct(values, k, rng, set())
 
 
 def synth_ipv4(rng: np.random.Generator, used: set[str]) -> str:
-    """Draw an unused, globally routable IPv4 address.
-
-    `IPv4Address.is_global` rejects private, loopback, link-local, shared, benchmarking, multicast,
-    reserved and documentation blocks.
-    """
+    """Draw an unused globally routable IPv4 address (`is_global` rejects private, reserved, documentation, ...)."""
     while True:
         address = IPv4Address(int(rng.integers(1 << 32)))
         if address.is_global and str(address) not in used:
@@ -201,44 +159,28 @@ def synth_ipv4(rng: np.random.Generator, used: set[str]) -> str:
             return str(address)
 
 
-def _pseudo_birthdate(profile_id: str) -> date:
-    """A stable, plausible birth date for a record that carries none; only the e-mail digit runs read it."""
-    span = EMAIL_BIRTH_MAX_AGE - EMAIL_BIRTH_MIN_AGE + 1
-    age = EMAIL_BIRTH_MIN_AGE + derive_seed("contact-email-age", profile_id) % span
-    day_of_year = derive_seed("contact-email-day", profile_id) % 365
-    return date(EMAIL_BIRTH_REFERENCE_YEAR - age, 1, 1) + timedelta(days=day_of_year)
-
-
 def name_derived_email(
-    profile_id: str,
-    given: str,
-    surname: str,
-    domain: str,
-    used: set[str],
-    *,
-    mix: EmailMix,
-    language: str = "en",
+    profile_id: str, given: str, surname: str, domain: str, used: set[str], *, mix: EmailMix, language: str = "en"
 ) -> str | None:
-    """E-mail whose localpart is built from the profile's name, on the pool address's domain.
+    """E-mail with a localpart built from the profile's name, on the pool address's domain.
 
-    Shape and decoration are sampled from the measured reference mix; on contention the plan's digit
-    ladder is walked until an address absent from `used` turns up. Every draw is hash-derived from
-    `profile_id`, so the shared RNG stream is untouched. Returns None when either name part folds to
-    nothing ASCII.
+    Shape and decoration are sampled from the measured reference mix; on contention the plan's digit ladder is walked
+    until an address absent from `used` turns up. Every draw is hash-derived from `profile_id`, so the shared RNG
+    stream is untouched. None when either name part folds to nothing ASCII.
     """
     given_token, surname_token = ascii_name_token(given), ascii_name_token(surname)
     if not given_token or not surname_token:
         return None
+    # A stable, plausible birth date for a record that carries none; only the e-mail digit runs read it.
+    age_span = EMAIL_BIRTH_MAX_AGE - EMAIL_BIRTH_MIN_AGE + 1
+    age = EMAIL_BIRTH_MIN_AGE + derive_seed("contact-email-age", profile_id) % age_span
+    day_of_year = derive_seed("contact-email-day", profile_id) % 365
+    born = date(EMAIL_BIRTH_REFERENCE_YEAR - age, 1, 1) + timedelta(days=day_of_year)
     plan = plan_local_part(
-        profile_id,
-        given=given_token,
-        family=surname_token,
-        born=_pseudo_birthdate(profile_id),
-        unique=derive_seed("contact-email-unique", profile_id) % UNIQUIFIER_SPACE,
-        mix=mix,
+        profile_id, given=given_token, family=surname_token, born=born,
+        unique=derive_seed("contact-email-unique", profile_id) % UNIQUIFIER_SPACE, mix=mix,
         # The profile has a language, not a region; `cell` falls back to the pooled row where none matches.
-        cell=mix.cell(language.upper(), domain),
-        salt="contact-profiles",
+        cell=mix.cell(language.upper(), domain), salt="contact-profiles",
     )
     for digits in plan.options():
         email = f"{plan.assemble(digits)}@{domain}"
@@ -247,193 +189,100 @@ def name_derived_email(
     raise AssertionError("unreachable: the digit ladder is infinite")
 
 
-def _keyed_profiles(
-    profiles: Sequence[Mapping[str, object]],
-) -> dict[str, dict[str, object]]:
-    """`profile_id -> profile` for the `<set>.json` form of a built set.
-
-    Each profile gains the two nested aliases `normalize_full_meta` reads, so the mapping is also
-    accepted by the readers that expect a story-profile file.
-    """
-    return {
-        str(profile["profile_id"]): {
-            **profile,
-            "credit_card": {"number": profile["credit_card_number"]},
-            "public_ipv4": profile[IP_FIELD],
-        }
-        for profile in profiles
-    }
-
-
 def write_profile_set(
-    out_dir: Path,
-    name: str,
-    profiles: Sequence[Mapping[str, object]],
-    metadata: Mapping[str, object],
-    *,
-    keyed: bool,
+    out_dir: Path, name: str, profiles: Sequence[Mapping[str, object]], metadata: Mapping[str, object], *, keyed: bool
 ) -> Path:
-    """Write `<name>.jsonl` (one profile per line, in build order), with `keyed` its `<name>.json` mapping, and the
-    `<name>.metadata.json` sidecar; returns the JSONL path."""
+    """Write `<name>.jsonl` (build order), with `keyed` its `<name>.json` mapping, and `<name>.metadata.json`.
+
+    Profiles in the keyed mapping gain the nested aliases `normalize_full_meta` reads, so story-profile readers
+    accept it too. Returns the JSONL path.
+    """
     jsonl_path = out_dir / f"{name}.jsonl"
     write_jsonl(profiles, jsonl_path)
     if keyed:
-        (out_dir / f"{name}.json").write_text(
-            json.dumps(_keyed_profiles(profiles), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    (out_dir / f"{name}.metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+        keyed_profiles = {
+            str(profile["profile_id"]): {
+                **profile, "credit_card": {"number": profile["credit_card_number"]}, "public_ipv4": profile[IP_FIELD]
+            }
+            for profile in profiles
+        }
+        keyed_json = json.dumps(keyed_profiles, ensure_ascii=False, indent=2)
+        (out_dir / f"{name}.json").write_text(keyed_json, encoding="utf-8")
+    (out_dir / f"{name}.metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     return jsonl_path
 
 
-def read_profiles(path: Path) -> list[dict[str, object]]:
-    """Read a profiles file back, accepting a contact-profiles JSONL or a `full_meta.json` mapping."""
-    if path.suffix != ".jsonl":
-        return normalize_full_meta(
-            json.loads(path.read_text(encoding="utf-8")), group_for_path(path)
-        )
-    return list(read_jsonl(path))
+def _full_meta_profiles(path: Path) -> dict[str, dict[str, object]]:
+    """A Faker-built `ours`-style `user_id -> profile` file mapped onto the contact schema.
+
+    Only the shared fields are mapped (`public_ipv4`, nested `credit_card.number`, ...). The language group is named by
+    the path: `ours/en/full_meta.json` in its parent directory, `profiles/ours_english.json` in its stem.
+    """
+    parent, stem = path.parent.name.lower(), path.stem.lower()
+    non_english = parent.startswith("non_en") or "non_english" in stem
+    english = not non_english and (parent in ("en", "english") or stem.endswith(("_en", "_english")))
+    group = "english" if english else "non_english"
+    return {
+        user_id: {
+            "profile_id": str(profile.get("id", user_id)), "source": "ours", "group": group,
+            "language": "en" if group == "english" else str(profile.get("birth_place", {}).get("country", "unknown")),
+            "script": "Latn", "given_name": profile.get("first_name"), "last_name": profile.get("last_name"),
+            "name": profile.get("name"), "sex": str(profile.get("gender", "")).strip().lower(),
+            "email": profile.get("email"), "phone_number": profile.get("phone_number"),
+            "credit_card_number": (profile.get("credit_card") or {}).get("number"),
+            IP_FIELD: profile.get("public_ipv4"), "synthesized": [],
+        }
+        for user_id, profile in json.loads(path.read_text(encoding="utf-8")).items()
+    }
 
 
 def profiles_by_user_id(path: Path) -> dict[str, dict[str, object]]:
-    """`user_id -> profile` from a contact-profiles JSONL or a `full_meta`-shaped JSON mapping.
-
-    The mapping's outer keys stay the user ids the scrubbed outputs join on; profiles are normalized
-    onto the contact-profile schema.
-    """
+    """`user_id -> profile` from a contact-profiles JSONL or a `full_meta`-shaped mapping (keys kept as user ids)."""
     if path.suffix == ".jsonl":
         return {str(profile["profile_id"]): profile for profile in read_jsonl(path)}
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    return dict(zip(raw, normalize_full_meta(raw, group_for_path(path))))
-
-
-def group_for_path(path: Path) -> str:
-    """Language group named by a profile file's own path.
-
-    Both layouts are read: `data/ours/en/full_meta.json` names the group in its parent directory,
-    `data/profiles/ours_english.json` in the file stem.
-    """
-    parent, stem = path.parent.name.lower(), path.stem.lower()
-    if parent.startswith("non_en") or "non_english" in stem:
-        return "non_english"
-    if parent in ENGLISH_PATH_TOKENS or stem.endswith(("_en", "_english")):
-        return "english"
-    return "non_english"
-
-
-def normalize_full_meta(
-    profile_by_id: Mapping[str, Mapping[str, object]], group: str, *, source: str = "ours"
-) -> list[dict[str, object]]:
-    """Map Faker-built `ours`-style profiles (`public_ipv4`, nested `credit_card.number`) onto the contact schema.
-
-    Only the shared fields are mapped. `source` overrides the source label for the olmo / mock pools,
-    which share this nested shape.
-    """
-    return [
-        {
-            "profile_id": str(profile.get("id", user_id)),
-            "source": source,
-            "group": group,
-            "language": (
-                "en"
-                if group == "english"
-                else str(profile.get("birth_place", {}).get("country", "unknown"))
-            ),
-            "script": "Latn",
-            "given_name": profile.get("first_name"),
-            "last_name": profile.get("last_name"),
-            "name": profile.get("name"),
-            "sex": str(profile.get("gender", "")).strip().lower(),
-            "email": profile.get("email"),
-            "phone_number": profile.get("phone_number"),
-            "credit_card_number": (profile.get("credit_card") or {}).get("number"),
-            IP_FIELD: profile.get("public_ipv4"),
-            "synthesized": [],
-        }
-        for user_id, profile in profile_by_id.items()
-    ]
+    return _full_meta_profiles(path)
 
 
 def validate_profiles(path: Path) -> dict[str, object]:
     """Re-check a built set (or a `full_meta`-shaped mapping): complete, unique, one set, clean values."""
-    profiles = read_profiles(path)
+    profiles = list(read_jsonl(path)) if path.suffix == ".jsonl" else list(_full_meta_profiles(path).values())
     if not profiles:
-        return {
-            "path": str(path),
-            "n_profiles": 0,
-            "failures": ["file is empty"],
-            "passed": False,
-        }
-    failures = [
-        *_empty_field_failures(profiles),
-        *_duplicate_failures(profiles),
-        *_mixed_set_failures(profiles),
-        *_value_failures(profiles),
-        *_source_failures(profiles),
-    ]
-    return {
-        "path": str(path),
-        "n_profiles": len(profiles),
-        "n_failures": len(failures),
-        "failures": failures[:MAX_REPORTED_FAILURES],
-        "passed": not failures,
-    }
-
-
-def _empty_field_failures(profiles: Sequence[Mapping[str, object]]) -> Iterator[str]:
+        return {"path": str(path), "n_profiles": 0, "failures": ["file is empty"], "passed": False}
+    failures = []
     for profile in profiles:
-        missing = [name for name in REQUIRED_FIELDS if not profile.get(name)]
-        if missing:
-            yield f"{profile.get('profile_id')}: empty {missing}"
-
-
-def _duplicate_failures(profiles: Sequence[Mapping[str, object]]) -> Iterator[str]:
+        if missing := [name for name in REQUIRED_FIELDS if not profile.get(name)]:
+            failures.append(f"{profile.get('profile_id')}: empty {missing}")
     for field_name in DISTINCT_FIELDS:
         values = [profile.get(field_name) for profile in profiles]
-        duplicates = len(values) - len(set(values))
-        if duplicates:
-            yield f"{field_name}: {duplicates} duplicate value(s)"
-
-
-def _mixed_set_failures(profiles: Sequence[Mapping[str, object]]) -> Iterator[str]:
+        if duplicates := len(values) - len(set(values)):
+            failures.append(f"{field_name}: {duplicates} duplicate value(s)")
     source, group = profiles[0].get("source"), profiles[0].get("group")
-    if any(
-        profile.get("source") != source or profile.get("group") != group
-        for profile in profiles
-    ):
-        yield "source / group is not constant across the file"
-
-
-def _value_failures(profiles: Sequence[Mapping[str, object]]) -> Iterator[str]:
+    if any(profile.get("source") != source or profile.get("group") != group for profile in profiles):
+        failures.append("source / group is not constant across the file")
     for profile in profiles:
         address = str(profile.get(IP_FIELD, ""))
         try:
-            # Both families: the Long Stories (Short) set (built from Nemotron-PII) carries IPv6,
-            # every earlier set is IPv4-only.
+            # Both families: the Long Stories (Short) set (built from Nemotron-PII) carries IPv6, every earlier set
+            # is IPv4-only.
             if not ip_address(address).is_global:
-                yield f"{profile['profile_id']}: non-global ip {address}"
+                failures.append(f"{profile['profile_id']}: non-global ip {address}")
         except ValueError:
-            yield f"{profile['profile_id']}: malformed ip {address}"
+            failures.append(f"{profile['profile_id']}: malformed ip {address}")
         for label in REVALIDATED_LABELS:
             value = profile.get(FIELD_BY_LABEL[label])
             if value and clean_value(label, value, "any", "Any") is None:
-                yield f"{profile['profile_id']}: {label} value {value!r} fails cleaning"
-
-
-def _source_failures(profiles: Sequence[Mapping[str, object]]) -> Iterator[str]:
-    """The promises particular to one source's sets."""
-    source, group = profiles[0].get("source"), profiles[0].get("group")
+                failures.append(f"{profile['profile_id']}: {label} value {value!r} fails cleaning")
+    # The promises particular to one source's sets.
     if source == "privasis":
-        if any(
-            not {IP_FIELD, "credit_card_number"} <= set(profile.get("synthesized", ()))
-            for profile in profiles
-        ):
-            yield "a Privasis profile is missing the synthesized ip / credit card marker"
+        if any(not {IP_FIELD, "credit_card_number"} <= set(profile.get("synthesized", ())) for profile in profiles):
+            failures.append("a Privasis profile is missing the synthesized ip / credit card marker")
     elif source == "openpii" and group == "non_english":
         languages = {profile.get("language") for profile in profiles}
         if "en" in languages:
-            yield "the non-English OpenPII set contains `en` profiles"
+            failures.append("the non-English OpenPII set contains `en` profiles")
         if missing_languages := sorted(set(NON_ENGLISH_LANGUAGES) - languages):
-            yield f"non-English languages absent from the set: {missing_languages}"
+            failures.append(f"non-English languages absent from the set: {missing_languages}")
+    return {
+        "path": str(path), "n_profiles": len(profiles), "n_failures": len(failures),
+        "failures": failures[:MAX_REPORTED_FAILURES], "passed": not failures,
+    }

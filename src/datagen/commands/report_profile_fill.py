@@ -1,9 +1,4 @@
-"""Per-field fill of a profile root: the share of rows that state each field and how many distinct values it holds.
-
-    python -m src.datagen.commands.report_profile_fill --root data/datasets/dataset_training/profiles --out fill.md
-"""
-
-from __future__ import annotations
+"""Per-field fill of a profile root: the share of rows that state each field and how many distinct values it holds."""
 
 import json
 from pathlib import Path

@@ -1,7 +1,7 @@
 """Privy's train split out of the dataset zip as JSONL, with a census of its providers.
 
 Privy ships each split as one JSON array inside a zip; it is decoded incrementally, so the split never sits in memory
-whole, and only the fields the adapter (`privy.templatize_privy`) reads are kept.
+whole, and only the fields the adapter (`privy.templatize_privy`) reads are kept: Privy's own `tokens` and `tags` go.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from typing import IO
 from .privy import provider_spans, slot_kind, unwrap_bytes_repr
 
 JSON_CHUNK_CHARS = 1 << 22
-# The record fields `prepare_jsonl` keeps; `tokens` / `tags` (Privy's own tokenization) are dropped.
 KEPT_RECORD_FIELDS = ("full_text", "masked", "spans", "template_id")
 
 
@@ -71,11 +70,6 @@ def iter_json_array(stream: IO[str], chunk_chars: int = JSON_CHUNK_CHARS) -> Ite
         position = end
 
 
-def compact_record(record: Mapping[str, object]) -> dict[str, object]:
-    """The fields the adapter reads, dropping Privy's tokens and tags."""
-    return {name: record.get(name) for name in KEPT_RECORD_FIELDS}
-
-
 def census(records: Iterable[Mapping[str, object]]) -> dict[str, object]:
     """Provider counts (with Privy's own label for each) and the share of repr-wrapped and escaped texts."""
     providers: Counter[str] = Counter()
@@ -94,14 +88,10 @@ def census(records: Iterable[Mapping[str, object]]) -> dict[str, object]:
             providers[provider] += 1
             labels_by_provider.setdefault(provider, Counter())[str(span["entity_type"])] += 1
     return {
-        "n_records": n_records,
-        "n_bytes_repr": n_bytes_repr,
-        "n_bytes_repr_escaped": n_escaped,
+        "n_records": n_records, "n_bytes_repr": n_bytes_repr, "n_bytes_repr_escaped": n_escaped,
         "n_provider_mismatch": n_mismatch,
-        "providers": {
-            name: {"n": n, "privy_labels": dict(labels_by_provider[name].most_common(3)), "kind": slot_kind(name)}
-            for name, n in providers.most_common()
-        },
+        "providers": {name: {"n": n, "privy_labels": dict(labels_by_provider[name].most_common(3)),
+                             "kind": slot_kind(name)} for name, n in providers.most_common()},
     }
 
 
@@ -109,13 +99,10 @@ def prepare_jsonl(zip_path: Path, member: str, target: Path) -> dict[str, object
     """Stream one split's JSON array out of the dataset zip into `target` as JSONL; return the split's census."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f"{target.name}.partial")
-    with zipfile.ZipFile(zip_path) as archive, archive.open(member) as raw, \
-            partial.open("w", encoding="utf-8") as sink:
-        stream = io.TextIOWrapper(raw, encoding="utf-8")
-
+    with zipfile.ZipFile(zip_path) as archive, archive.open(member) as raw, partial.open("w", encoding="utf-8") as sink:
         def written() -> Iterator[dict[str, object]]:
-            for record in iter_json_array(stream):
-                compact = compact_record(record)  # type: ignore[arg-type]
+            for record in iter_json_array(io.TextIOWrapper(raw, encoding="utf-8")):
+                compact = {name: record.get(name) for name in KEPT_RECORD_FIELDS}  # type: ignore[union-attr]
                 sink.write(json.dumps(compact, ensure_ascii=False) + "\n")
                 yield compact
 

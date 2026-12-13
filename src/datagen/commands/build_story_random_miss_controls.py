@@ -1,19 +1,12 @@
 """Write one of the two random-miss controls of the Long Stories (Short) stories: the original stories with their
-profile values replaced at random, leaving as many whole as PII-RADAR did (see
-`src/datagen/story_eval/random_miss_controls.py`).
-
-Writes `data/scrubbed/external/long_stories_english.<tag>.jsonl`.
-
-    .venv/bin/python -m src.datagen.commands.build_story_random_miss_controls --variant faker
-"""
-
-from __future__ import annotations
+profile values replaced at random, leaving as many whole as PII-RADAR did."""
 
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from src.datagen.commands._cli import check_choice
 from src.datagen.common.jsonl import write_jsonl
 from src.datagen.story_eval.radar_controls import STORIES_DIR, STORY_PROFILES, control_file, load_radar_stories
 from src.datagen.story_eval.random_miss_controls import TAG_BY_VARIANT, build_random_miss_control
@@ -31,9 +24,8 @@ def main(
         Path, typer.Option("--story-profiles", help="The contact profiles the stories were filled from.")
     ] = STORY_PROFILES,
 ) -> None:
-    """Write one random-miss rewrite of the stories."""
-    if variant not in TAG_BY_VARIANT:
-        raise typer.BadParameter(f"variant must be one of {sorted(TAG_BY_VARIANT)}")
+    """Write one random-miss rewrite of the stories to `<out-dir>/long_stories_english.<tag>.jsonl`."""
+    check_choice(variant, sorted(TAG_BY_VARIANT), "--variant")
     output = control_file(out_dir, TAG_BY_VARIANT[variant])
     if output.exists():
         raise typer.BadParameter(f"{output} exists; delete it first to rebuild")

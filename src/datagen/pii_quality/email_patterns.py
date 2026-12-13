@@ -39,19 +39,8 @@ CROSS_SCRIPT = "cross_script"
 OPAQUE = "opaque"
 
 SHAPES = (
-    GIVEN_FAMILY,
-    FAMILY_GIVEN,
-    INITIAL_FAMILY,
-    FAMILY_INITIAL,
-    GIVEN_INITIAL,
-    INITIALS,
-    GIVEN_ONLY,
-    FAMILY_ONLY,
-    TRUNCATED,
-    PARTIAL,
-    FOREIGN_NAME,
-    CROSS_SCRIPT,
-    OPAQUE,
+    GIVEN_FAMILY, FAMILY_GIVEN, INITIAL_FAMILY, FAMILY_INITIAL, GIVEN_INITIAL, INITIALS, GIVEN_ONLY, FAMILY_ONLY,
+    TRUNCATED, PARTIAL, FOREIGN_NAME, CROSS_SCRIPT, OPAQUE,
 )
 
 FREEMAIL = "freemail"
@@ -116,6 +105,8 @@ _ROMAN_BY_CHAR = {
     "θ": "th", "σ": "s", "ς": "s", "φ": "f", "χ": "ch", "ψ": "ps",
 }
 
+_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+
 
 def romanize(text: str) -> str:
     """A best-effort Latin spelling of a Cyrillic or Greek string, or the text unchanged."""
@@ -134,7 +125,7 @@ class Decoration:
         return f"sep={self.separator}|digits={self.digits}|extra={int(self.extra_alpha)}"
 
     @classmethod
-    def from_key(cls, key: str) -> "Decoration":
+    def from_key(cls, key: str) -> Decoration:
         """Parse `sep=dot|digits=3-4|extra=1`, the form `key` writes."""
         fields = dict(part.split("=", 1) for part in key.split("|"))
         return cls(
@@ -164,10 +155,9 @@ def fold(text: str) -> str:
 
 def name_tokens(name: str) -> tuple[str, ...]:
     """The name's words, folded, in source order, with particles bound to the token that follows."""
-    words = [w for w in gazetteers.fold(name).split() if w]
     bound: list[str] = []
     pending: list[str] = []
-    for word in words:
+    for word in gazetteers.fold(name).split():
         pending.append(word)
         if word not in NAME_PARTICLES:
             bound.append("".join(pending))
@@ -186,9 +176,6 @@ def domain_of(address: str) -> str:
     return address.rpartition("@")[2].strip().rstrip(".").lower()
 
 
-_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
-
-
 def classify_domain(address: str) -> str:
     """Which population of addresses this one belongs to."""
     from .checks.contact import RESERVED_EMAIL_DOMAINS
@@ -202,23 +189,11 @@ def classify_domain(address: str) -> str:
     suffix = extracted.suffix
     if suffix == "edu" or suffix.startswith(_ACADEMIC_PREFIXES) or ".edu." in f".{suffix}.":
         return ACADEMIC
-    if extracted.domain in FREEMAIL_LABELS:
-        return FREEMAIL
-    return OTHER
-
-
-def _find_free(haystack: str, needle: str, used: list[bool]) -> int | None:
-    """First occurrence of `needle` not overlapping an already-claimed span."""
-    start = haystack.find(needle)
-    while start != -1:
-        if not any(used[start : start + len(needle)]):
-            return start
-        start = haystack.find(needle, start + 1)
-    return None
+    return FREEMAIL if extracted.domain in FREEMAIL_LABELS else OTHER
 
 
 def _align(local: str, tokens: Sequence[str]) -> tuple[dict[int, int], list[bool]]:
-    """Claim each name token's span in the folded local part.
+    """Claim each name token's span in the folded local part, at its first occurrence not overlapping a claimed one.
 
     Longest token first: aligning `li` before `liying` would consume the `li` inside it.
     """
@@ -226,14 +201,15 @@ def _align(local: str, tokens: Sequence[str]) -> tuple[dict[int, int], list[bool
     position_by_index: dict[int, int] = {}
     for index in sorted(range(len(tokens)), key=lambda i: -len(tokens[i])):
         token = tokens[index]
-        start = _find_free(local, token, used)
-        if start is None:
+        start = local.find(token)
+        while start != -1 and any(used[start : start + len(token)]):
+            start = local.find(token, start + 1)
+        if start == -1:
             continue
         if len(token) < ANCHORED_TOKEN_LENGTH and start != 0 and start + len(token) != len(local):
             continue
         position_by_index[index] = start
-        for offset in range(start, start + len(token)):
-            used[offset] = True
+        used[start : start + len(token)] = [True] * len(token)
     return position_by_index, used
 
 
@@ -253,67 +229,30 @@ def _initial_beside(local: str, used: Sequence[bool], span_start: int, span_end:
     return None
 
 
-def _truncation(local: str, tokens: Sequence[str]) -> bool:
-    """Whether the local part opens with a recognizable prefix of one of the name's tokens."""
-    return any(
-        len(token) > MIN_TRUNCATION and local.startswith(token[:length])
-        for token in tokens
-        for length in range(MIN_TRUNCATION, len(token))
-    )
-
-
 def _names_someone_else(local: str) -> bool:
     """Whether the local part spells a real personal name that is not on this record."""
     for run in _ALPHA_RUN_RE.findall(local.casefold()):
         # The run is tested whole and with a leading initial stripped (`pstewart`).
         for candidate in (run, run[1:]):
-            if len(candidate) < MIN_FOREIGN_RUN:
-                continue
-            if gazetteers.contains(gazetteers.GIVEN_NAMES, candidate) or gazetteers.contains(
-                gazetteers.FAMILY_NAMES, candidate
+            if len(candidate) >= MIN_FOREIGN_RUN and (
+                gazetteers.contains(gazetteers.GIVEN_NAMES, candidate)
+                or gazetteers.contains(gazetteers.FAMILY_NAMES, candidate)
             ):
                 return True
     return False
 
 
-@dataclass(frozen=True)
-class _Alignment:
-    """One pass of token matching, shared by every axis so the work is done once."""
-
-    tokens: tuple[str, ...]
-    raw_local: str
-    local: str
-    positions: Mapping[int, int]
-    used: tuple[bool, ...]
-    cross_script: bool
-
-
-def _analyze(name: str, address: str) -> _Alignment:
-    tokens = name_tokens(name)
-    raw_local = local_part(address)
-    local = fold(raw_local)
-    positions: dict[int, int] = {}
-    used = [False] * len(local)
-    cross_script = False
-    if tokens and local:
-        positions, used = _align(local, tokens)
-        if not positions and not is_ascii_foldable(name) and is_ascii_foldable(raw_local):
-            romanized = name_tokens(romanize(gazetteers.fold(name)))
-            retry_positions, retry_used = _align(local, romanized) if romanized else ({}, used)
-            if retry_positions:
-                tokens, positions, used = romanized, retry_positions, retry_used
-            else:
-                cross_script = True
-    return _Alignment(tokens, raw_local, local, positions, tuple(used), cross_script)
-
-
-def _shape(alignment: _Alignment) -> str:
+def _shape(
+    tokens: Sequence[str],
+    raw_local: str,
+    local: str,
+    positions: Mapping[int, int],
+    used: Sequence[bool],
+    cross_script: bool,
+) -> str:
     """Which name parts the address's local part carries, and in what order."""
-    tokens, local, positions = alignment.tokens, alignment.local, alignment.positions
-    used = list(alignment.used)
     if not tokens or not local:
         return OPAQUE
-
     given, family = tokens[0], tokens[-1]
     given_at = positions.get(0)
     family_at = positions.get(len(tokens) - 1)
@@ -336,27 +275,23 @@ def _shape(alignment: _Alignment) -> str:
         return INITIALS
     if any(index in positions for index in range(1, len(tokens) - 1)):
         return PARTIAL
-    if _truncation(local, tokens):
+    # A recognizable prefix of one of the name's tokens opens the local part.
+    if any(
+        len(token) > MIN_TRUNCATION and local.startswith(token[:length])
+        for token in tokens
+        for length in range(MIN_TRUNCATION, len(token))
+    ):
         return TRUNCATED
-    if alignment.cross_script:
+    if cross_script:
         # Alignment could not have succeeded, so FOREIGN_NAME or OPAQUE would judge the method.
         return CROSS_SCRIPT
-    if _names_someone_else(alignment.raw_local):
-        return FOREIGN_NAME
-    return OPAQUE
+    return FOREIGN_NAME if _names_someone_else(raw_local) else OPAQUE
 
 
-def _decoration(alignment: _Alignment) -> Decoration:
+def _decoration(raw_local: str, local: str, positions: Mapping[int, int], used: Sequence[bool]) -> Decoration:
     """Punctuation, digit padding, and whether anything in the local part is left unexplained."""
-    raw_local = alignment.raw_local
     separators = {SEPARATOR_BY_CHAR[c] for c in raw_local if c in SEPARATOR_BY_CHAR}
-    if not separators:
-        separator = "none"
-    elif len(separators) == 1:
-        separator = next(iter(separators))
-    else:
-        separator = "mixed"
-
+    separator = next(iter(separators)) if len(separators) == 1 else "mixed" if separators else "none"
     n_digits = len(_DIGIT_RE.findall(raw_local))
     if n_digits == 0:
         digits = "none"
@@ -367,20 +302,30 @@ def _decoration(alignment: _Alignment) -> Decoration:
         digits = "3-4"
     else:
         digits = "5+"
-
-    leftover = "".join(
-        c for c, claimed in zip(alignment.local, alignment.used) if not claimed and not c.isdigit()
-    )
-    extra = bool(alignment.positions) and len(leftover) > 1
-    return Decoration(separator=separator, digits=digits, extra_alpha=extra)
+    leftover = "".join(c for c, claimed in zip(local, used) if not claimed and not c.isdigit())
+    return Decoration(separator=separator, digits=digits, extra_alpha=bool(positions) and len(leftover) > 1)
 
 
 def classify(name: str, address: str) -> Pattern:
-    """The full classification of one pair."""
-    alignment = _analyze(name, address)
+    """The full classification of one pair, from one pass of token matching shared by every axis."""
+    tokens = name_tokens(name)
+    raw_local = local_part(address)
+    local = fold(raw_local)
+    positions: dict[int, int] = {}
+    used = [False] * len(local)
+    cross_script = False
+    if tokens and local:
+        positions, used = _align(local, tokens)
+        if not positions and not is_ascii_foldable(name) and is_ascii_foldable(raw_local):
+            romanized = name_tokens(romanize(gazetteers.fold(name)))
+            retry_positions, retry_used = _align(local, romanized) if romanized else ({}, used)
+            if retry_positions:
+                tokens, positions, used = romanized, retry_positions, retry_used
+            else:
+                cross_script = True
     return Pattern(
-        shape=_shape(alignment),
-        decoration=_decoration(alignment),
+        shape=_shape(tokens, raw_local, local, positions, used, cross_script),
+        decoration=_decoration(raw_local, local, positions, used),
         domain_class=classify_domain(address),
     )
 
@@ -391,9 +336,8 @@ def jensen_shannon(left: Mapping[str, float], right: Mapping[str, float]) -> flo
     right_total = sum(right.values())
     if left_total <= 0 or right_total <= 0:
         return float("nan")
-    keys = set(left) | set(right)
     divergence = 0.0
-    for key in keys:
+    for key in set(left) | set(right):
         p = left.get(key, 0.0) / left_total
         q = right.get(key, 0.0) / right_total
         mean = (p + q) / 2
@@ -415,12 +359,9 @@ def support_coverage(observed: Mapping[str, float], reference: Mapping[str, floa
     return sum(1 for k in meaningful if observed.get(k, 0)) / len(meaningful)
 
 
-REFERENCE_NAME = "email_patterns.json"
-
-
 def reference_path() -> Path:
     """Resolved on each call, so a test or a changed environment can redirect it."""
-    return gazetteers.REFERENCE_DIR / REFERENCE_NAME
+    return gazetteers.REFERENCE_DIR / "email_patterns.json"
 
 
 @lru_cache(maxsize=1)
@@ -438,9 +379,6 @@ def slice_shapes(counts: Mapping[str, int], region: str | None, domain_class: st
     for key, count in counts.items():
         key_region, _, rest = key.partition("|")
         key_class, _, key_shape = rest.partition("|")
-        if region is not None and key_region != region:
-            continue
-        if domain_class is not None and key_class != domain_class:
-            continue
-        shapes[key_shape] = shapes.get(key_shape, 0.0) + count
+        if (region is None or key_region == region) and (domain_class is None or key_class == domain_class):
+            shapes[key_shape] = shapes.get(key_shape, 0.0) + count
     return shapes

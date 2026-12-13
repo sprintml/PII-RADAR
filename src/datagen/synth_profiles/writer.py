@@ -1,8 +1,7 @@
-"""Writing shards, in the two formats the two audiences need, and the file layout of a profile root.
+"""The file layout of a profile root and the two shard formats.
 
 Parquet (dictionary-encoded, zstd) is the training artifact; the gzipped JSONL mirror is what
 `pii_quality.adapters.profiles.ProfileAdapter` reads, keeping the acceptance gate independent.
-Only the fields the renderer may re-spell carry a `_canonical` twin.
 """
 
 from __future__ import annotations
@@ -10,7 +9,6 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pyarrow as pa
@@ -30,34 +28,14 @@ def shard_stem(shard_index: int, num_shards: int) -> str:
     return f"part-{shard_index:05d}-of-{num_shards:05d}"
 
 
-def column_names() -> tuple[str, ...]:
-    """Every column, in schema order: bookkeeping, values, canonical twins, provenance."""
-    return (
-        *META_FIELDS,
-        *PII_FIELDS,
-        *(canonical_field(name) for name in VARIANT_FIELDS),
-        "provenance",
-    )
-
-
-def arrow_schema() -> pa.Schema:
-    fields = [pa.field(name, pa.string()) for name in column_names() if name != "provenance"]
-    fields.append(pa.field("provenance", pa.map_(pa.string(), pa.string())))
-    return pa.schema(fields)
-
-
 def rows_table(rows: Sequence[dict[str, object]]) -> pa.Table:
-    """Profile rows as an `arrow_schema` table; each row's provenance pairs keep the row's own order."""
-    columns = {
-        name: pa.array([row.get(name) for row in rows], pa.string())
-        for name in column_names()
-        if name != "provenance"
-    }
-    columns["provenance"] = pa.array(
-        [list(row.get("provenance", {}).items()) for row in rows],  # type: ignore[union-attr]
-        pa.map_(pa.string(), pa.string()),
-    )
-    return pa.table({name: columns[name] for name in column_names()}, schema=arrow_schema())
+    """Rows as bookkeeping, values, canonical twins of the variant fields, then provenance in each row's own order."""
+    names = (*META_FIELDS, *PII_FIELDS, *(canonical_field(name) for name in VARIANT_FIELDS))
+    provenance_type = pa.map_(pa.string(), pa.string())
+    arrays = [pa.array([row.get(name) for row in rows], pa.string()) for name in names]
+    arrays.append(pa.array([list(row.get("provenance", {}).items()) for row in rows], provenance_type))  # type: ignore
+    schema = pa.schema([*(pa.field(name, pa.string()) for name in names), pa.field("provenance", provenance_type)])
+    return pa.Table.from_arrays(arrays, schema=schema)
 
 
 def write_parquet(table: pa.Table, path: Path) -> None:
@@ -72,39 +50,13 @@ def write_jsonl(path: Path, rows: Iterable[dict[str, object]], *, sort_keys: boo
             handle.write("\n")
 
 
-@dataclass
-class ShardStats:
-    """What one shard produced, merged into the build manifest."""
-
-    shard_index: int
-    n_records: int = 0
-    n_nulled_fields: dict[str, int] = field(default_factory=dict)
-    n_rebuilt: int = 0
-    status_counts: dict[str, int] = field(default_factory=dict)
-
-    def merge(self, other: "ShardStats") -> None:
-        self.n_records += other.n_records
-        for source, target in (
-            (other.n_nulled_fields, self.n_nulled_fields),
-            (other.status_counts, self.status_counts),
-        ):
-            for key, value in source.items():
-                target[key] = target.get(key, 0) + value
-        self.n_rebuilt += other.n_rebuilt
-
-
 class ShardWriter:
     """Accumulates rows for one shard and writes both formats on close."""
 
     def __init__(self, out_dir: Path, shard_index: int, *, num_shards: int) -> None:
         self.out_dir = Path(out_dir)
-        self.shard_index = shard_index
-        self.num_shards = num_shards
+        self.stem = shard_stem(shard_index, num_shards)
         self.rows: list[dict[str, object]] = []
-
-    @property
-    def stem(self) -> str:
-        return shard_stem(self.shard_index, self.num_shards)
 
     def add(self, row: dict[str, object]) -> None:
         self.rows.append(row)
@@ -134,7 +86,3 @@ def parquet_shards(root: Path) -> list[Path]:
     if not paths:
         raise FileNotFoundError(f"no parquet shards under {Path(root) / PARQUET_DIR}")
     return paths
-
-
-def jsonl_paths(out_dir: Path) -> Sequence[Path]:
-    return sorted((Path(out_dir) / JSONL_DIR).glob("*.jsonl.gz"))

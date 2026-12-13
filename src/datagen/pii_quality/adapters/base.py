@@ -47,17 +47,18 @@ class RawDocument:
 
 
 class BaseAdapter:
-    """Reads one dataset into `RawDocument`s, shardably and without materializing it.
-
-    `iter_documents` is shard-then-limit over a subclass's `_iter_all`.
-    """
+    """Reads one dataset into `RawDocument`s, shardably and without materializing it."""
 
     name: str
 
     def iter_documents(
         self, *, limit: int | None = None, num_shards: int = 1, shard_index: int = 0
     ) -> Iterator[RawDocument]:
-        return take(self._iter_all(num_shards=num_shards, shard_index=shard_index), limit)
+        """A subclass's `_iter_all`, sharded and then limited, so `--limit` means per shard."""
+        for count, document in enumerate(self._iter_all(num_shards=num_shards, shard_index=shard_index)):
+            if limit is not None and count >= limit:
+                return
+            yield document
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         raise NotImplementedError
@@ -74,49 +75,32 @@ def in_shard(rows: Iterable[_Row], *, num_shards: int, shard_index: int) -> Iter
             yield index, row
 
 
-def take(iterator: Iterator[RawDocument], limit: int | None) -> Iterator[RawDocument]:
-    """Yield at most `limit` documents. Applied after sharding so `--limit` means per-shard."""
-    if limit is None:
-        yield from iterator
-        return
-    for count, document in enumerate(iterator):
-        if count >= limit:
-            return
-        yield document
-
-
 # Imported lazily, so reading a local corpus never pulls in `datasets` or torch.
 _ADAPTER_SPECS: Mapping[str, tuple[str, str]] = {
     "corpora": (".corpora", "CorpusDirAdapter"),
     "profiles": (".profiles", "ProfileAdapter"),
     "mockaroo": (".mockaroo", "MockarooAdapter"),
-    "openpii_upstream": (".openpii_upstream", "OpenPIIUpstreamAdapter"),
+    "openpii_upstream": (".hub", "OpenPIIUpstreamAdapter"),
     "privasis_zero": (".privasis_zero", "PrivasisZeroAdapter"),
-    "nemotron": (".nemotron", "NemotronPIIAdapter"),
-    "gretel": (".gretel", "GretelPIIAdapter"),
-    "typica_fr": (".typica_fr", "TypicaFrAdapter"),
-    "roberta_synth": (".conll", "ConllBioAdapter"),
+    "nemotron": (".hub", "NemotronPIIAdapter"),
+    "gretel": (".hub", "GretelPIIAdapter"),
+    "typica_fr": (".hub", "TypicaFrAdapter"),
+    "roberta_synth": (".hub", "ConllBioAdapter"),
 }
-
-
-def list_adapters() -> tuple[str, ...]:
-    return tuple(sorted(_ADAPTER_SPECS))
 
 
 def get_adapter(adapter: str, /, **kwargs: object) -> BaseAdapter:
     """Construct an adapter by name; positional-only because adapters take their own `name` keyword."""
     spec = _ADAPTER_SPECS.get(adapter)
     if spec is None:
-        raise KeyError(f"unknown adapter {adapter!r}; choose from {list_adapters()}")
+        raise KeyError(f"unknown adapter {adapter!r}; choose from {tuple(sorted(_ADAPTER_SPECS))}")
     module_path, class_name = spec
-    adapter_class = getattr(importlib.import_module(module_path, package=__package__), class_name)
-    return adapter_class(**kwargs)
+    return getattr(importlib.import_module(module_path, package=__package__), class_name)(**kwargs)
 
 
-def spans_from_records(
-    records: Sequence[Mapping[str, object]], *, annotation_set: str = GOLD
-) -> tuple[RawSpan, ...]:
-    """Build spans from `{start, end, label, value}` mappings, tolerating `text` as a value key."""
+def spans_from_records(records: Sequence[Mapping[str, object]], *, annotation_set: str = GOLD) -> tuple[RawSpan, ...]:
+    """Build spans from `{start, end, label, value}` mappings, tolerating `text` or `entity` as the value key and
+    `entity_type` or `type` as the label key."""
     spans = []
     for record in records:
         value = record.get("value", record.get("text", record.get("entity")))

@@ -27,16 +27,10 @@ DOTTED_QUAD_RE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
 NAME_LIKE_KINDS = frozenset({Kind.PERSON_NAME, Kind.CITY, Kind.STREET, Kind.ORGANIZATION, Kind.OCCUPATION})
 
 MAX_LENGTH_BY_KIND = {
-    Kind.PERSON_NAME: MAX_NAME_LENGTH,
-    Kind.CITY: MAX_PLACE_LENGTH,
-    Kind.STREET: MAX_PLACE_LENGTH,
-    Kind.ADDRESS: MAX_FREE_TEXT_LENGTH,
-    Kind.ORGANIZATION: MAX_PLACE_LENGTH,
-    Kind.OCCUPATION: MAX_PLACE_LENGTH,
-    Kind.USERNAME: MAX_NAME_LENGTH,
-    Kind.FREE_TEXT: MAX_FREE_TEXT_LENGTH,
+    **dict.fromkeys((Kind.PERSON_NAME, Kind.USERNAME), MAX_NAME_LENGTH),
+    **dict.fromkeys((Kind.CITY, Kind.STREET, Kind.ORGANIZATION, Kind.OCCUPATION), MAX_PLACE_LENGTH),
+    **dict.fromkeys((Kind.ADDRESS, Kind.FREE_TEXT), MAX_FREE_TEXT_LENGTH),
 }
-
 
 # Thoroughfare types by language. A miss is only ever SUSPECT (`Broadway`), and languages absent
 # from the table are not judged.
@@ -89,8 +83,7 @@ def _street_type_check(text: str, context: ValueContext) -> CheckResult | None:
     types = STREET_TYPES_BY_LANGUAGE.get((context.language or "").lower())
     if types is None:
         return None
-    tokens = set(gazetteers.fold(text).split())
-    hit = tokens & types
+    hit = set(gazetteers.fold(text).split()) & types
     if hit:
         return CheckResult("street_type", Status.VALID, evidence={"type": sorted(hit)[0]})
     return CheckResult("street_type", Status.SUSPECT, f"no {context.language} thoroughfare type in the value")
@@ -107,8 +100,7 @@ def _name_known_check(text: str) -> CheckResult | None:
     if given is None and family is None:
         return None
     if given or family:
-        source = "given" if given else "family"
-        return CheckResult("name_known", Status.VALID, evidence={"matched": source})
+        return CheckResult("name_known", Status.VALID, evidence={"matched": "given" if given else "family"})
     return CheckResult("name_known", Status.SUSPECT, "no part of the value is a recorded personal name")
 
 
@@ -145,48 +137,29 @@ def _misclassified_as(text: str) -> str | None:
 
 
 @register(
-    Kind.PERSON_NAME,
-    Kind.USERNAME,
-    Kind.STREET,
-    Kind.CITY,
-    Kind.ADDRESS,
-    Kind.ORGANIZATION,
-    Kind.OCCUPATION,
+    Kind.PERSON_NAME, Kind.USERNAME, Kind.STREET, Kind.CITY, Kind.ADDRESS, Kind.ORGANIZATION, Kind.OCCUPATION,
     Kind.FREE_TEXT,
 )
 def check_textlike(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
-    checks: list[CheckResult] = []
-
     if has_artifacts(text, ARTIFACT_PATTERNS):
-        checks.append(CheckResult("artifact_in_value", Status.INVALID, "generation leftover inside the value"))
-        return checks
-    checks.append(CheckResult("artifact_in_value", Status.VALID))
-
+        return [CheckResult("artifact_in_value", Status.INVALID, "generation leftover inside the value")]
+    checks = [CheckResult("artifact_in_value", Status.VALID)]
     mistaken = _misclassified_as(text)
     if mistaken is not None:
-        checks.append(
-            CheckResult("label_kind_mismatch", Status.INVALID, f"labelled {context.label} but is a {mistaken}")
-        )
-        return checks
+        detail = f"labelled {context.label} but is a {mistaken}"
+        return [*checks, CheckResult("label_kind_mismatch", Status.INVALID, detail)]
     checks.append(CheckResult("label_kind_mismatch", Status.VALID))
-
-    limit = MAX_LENGTH_BY_KIND.get(context.kind, MAX_FREE_TEXT_LENGTH)
-    if len(text) > limit:
+    if len(text) > MAX_LENGTH_BY_KIND.get(context.kind, MAX_FREE_TEXT_LENGTH):
         checks.append(CheckResult("length_bounds", Status.SUSPECT, f"{len(text)} characters"))
     else:
         checks.append(CheckResult("length_bounds", Status.VALID))
-
     if context.kind in NAME_LIKE_KINDS and context.script:
         checks.append(_script_consistency(text, context))
-
     authority = _authority_check(text, context)
-    if authority is not None:
-        checks.append(authority)
-        return checks
-    # A placeholder that a later cross-field corroboration supersedes.
-    checks.append(CheckResult("no_value_validator", Status.UNCHECKED, "no authority for this kind"))
-    return checks
+    # Without an authority, a placeholder that a later cross-field corroboration supersedes.
+    placeholder = CheckResult("no_value_validator", Status.UNCHECKED, "no authority for this kind")
+    return [*checks, authority if authority is not None else placeholder]
 
 
 def _script_consistency(text: str, context: ValueContext) -> CheckResult:
@@ -199,9 +172,5 @@ def _script_consistency(text: str, context: ValueContext) -> CheckResult:
     share = len(stripped) / len(alphabetic)
     if share >= 1.0:
         return CheckResult("script_consistency", Status.VALID)
-    return CheckResult(
-        "script_consistency",
-        Status.SUSPECT,
-        f"{1 - share:.0%} of letters outside {context.script}",
-        {"script": context.script or ""},
-    )
+    detail = f"{1 - share:.0%} of letters outside {context.script}"
+    return CheckResult("script_consistency", Status.SUSPECT, detail, {"script": context.script or ""})

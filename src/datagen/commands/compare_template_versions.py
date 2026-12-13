@@ -1,15 +1,10 @@
-"""Check that a newer template build differs from an older one only in the ways its version allows; the v1 -> v2
-and v2 -> v3 rules are in `datagen/templates/compare.py`.
-
-    python -m src.datagen.commands.compare_template_versions --source privasis
-"""
-
-from __future__ import annotations
+"""Check that a newer template build differs from an older one only in the ways its version allows."""
 
 from pathlib import Path
 
 import typer
 
+from src.datagen.commands._cli import echo_lines, exit_if
 from src.datagen.common.paths import TEMPLATES_V2_ROOT, TEMPLATES_V3_ROOT
 from src.datagen.templates.compare import compare_builds
 from src.datagen.templates.dataset import UNVERSIONED_MANIFEST_VERSION, built_version, shard_paths, source_dir
@@ -33,11 +28,9 @@ def main(
     typer.echo(f"{source}: comparing {old_root} -> {new_root} (v{new_version} rules)")
     result = compare_builds(source, old_paths, new_paths, v3=new_version >= TEMPLATE_VERSION_V3)
     typer.echo(f"{source}: {result.n_rows:,} row pairs, allowed differences: {dict(sorted(result.counts.items()))}")
-    for problem in result.problems:
-        typer.echo(f"  {problem}")
+    echo_lines(f"  {problem}" for problem in result.problems)
     typer.echo(f"{source}: {result.n_problems:,} problems")
-    if result.n_problems:
-        raise typer.Exit(code=1)
+    exit_if(result.n_problems)
 
 
 if __name__ == "__main__":

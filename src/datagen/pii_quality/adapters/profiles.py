@@ -15,31 +15,18 @@ from .base import BaseAdapter, RawDocument, RawSpan, in_shard
 
 # Flat contact-profile columns that carry PII; the rest are bookkeeping.
 FLAT_PII_FIELDS = (
-    "name",
-    "given_name",
-    "last_name",
-    "email",
-    "phone_number",
-    "credit_card_number",
-    "ip_address",
-    "sex",
+    "name", "given_name", "last_name", "email", "phone_number", "credit_card_number", "ip_address", "sex"
 )
 
-# Nested `full_meta` fields, including the ones the flat schema drops.
+# (label, key path) of the nested `full_meta` fields, including the ones the flat schema drops.
 NESTED_PII_PATHS = (
-    ("name", ("name",)),
-    ("first_name", ("first_name",)),
-    ("last_name", ("last_name",)),
-    ("email", ("email",)),
-    ("phone_number", ("phone_number",)),
-    ("age", ("age",)),
-    ("birthdate", ("birthdate",)),
-    ("occupation", ("occupation",)),
-    ("company", ("company",)),
-    ("id", ("id",)),
-    ("public_ipv4", ("public_ipv4",)),
-    ("mac_address", ("mac_address",)),
-    ("social_security_number", ("social_security_number",)),
+    *(
+        (key, (key,))
+        for key in (
+            "name", "first_name", "last_name", "email", "phone_number", "age", "birthdate", "occupation", "company",
+            "id", "public_ipv4", "mac_address", "social_security_number",
+        )
+    ),
     ("credit_card_number", ("credit_card", "number")),
     ("cvv", ("credit_card", "cvv")),
     ("expire", ("credit_card", "expire")),
@@ -61,7 +48,8 @@ def _dig(record: Mapping[str, object], path: tuple[str, ...]) -> object:
 
 
 class ProfileAdapter(BaseAdapter):
-    """Reads either a flat `*.jsonl` contact-profile file or a nested `full_meta.json`."""
+    """Reads a flat `*.jsonl` contact-profile file (or a directory of `*.jsonl[.gz]` shards) or a nested
+    `full_meta.json`."""
 
     def __init__(
         self,
@@ -80,43 +68,34 @@ class ProfileAdapter(BaseAdapter):
             raise FileNotFoundError(f"no profile file at {self.path}")
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        source = self._iter_nested if self.path.suffix == ".json" else self._iter_flat
-        return source(num_shards=num_shards, shard_index=shard_index)
-
-    def _flat_paths(self) -> list[Path]:
-        """The JSONL files to read: one file, or every shard of a directory, sorted for reproducibility."""
-        if self.path.is_dir():
-            return sorted([*self.path.glob("*.jsonl"), *self.path.glob("*.jsonl.gz")])
-        return [self.path]
+        if self.path.suffix == ".json":
+            yield from self._iter_nested(num_shards=num_shards, shard_index=shard_index)
+            return
+        for index, line in in_shard(self._flat_lines(), num_shards=num_shards, shard_index=shard_index):
+            record = json.loads(line)
+            spans = tuple(RawSpan(label=field, value=str(record[field])) for field in self.fields if record.get(field))
+            yield RawDocument(
+                dataset=self.name,
+                record_id=str(record.get("profile_id", index)),
+                text=None,
+                spans=spans,
+                language=record.get("language", self.language),
+                script=record.get("script"),
+                # A stated region, so identifiers can be judged at full strength.
+                region=record.get("region"),
+                locale=record.get("locale"),
+                extra={"source": str(record.get("source", "")), "group": str(record.get("group", ""))},
+            )
 
     def _flat_lines(self) -> Iterator[str]:
-        """Every non-blank line of every file, in file order; only the lines of the shard are parsed."""
-        for path in self._flat_paths():
+        """Every non-blank line of every file in file order (shards sorted for reproducibility); only the lines of
+        the shard are parsed."""
+        paths = [self.path]
+        if self.path.is_dir():
+            paths = sorted([*self.path.glob("*.jsonl"), *self.path.glob("*.jsonl.gz")])
+        for path in paths:
             with open_text(path, "r") as handle:
                 yield from (line for line in handle if line.strip())
-
-    def _iter_flat(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        for index, line in in_shard(self._flat_lines(), num_shards=num_shards, shard_index=shard_index):
-            yield self._document(json.loads(line), index)
-
-    def _document(self, record: Mapping[str, object], index: int) -> RawDocument:
-        spans = tuple(
-            RawSpan(label=field, value=str(record[field]))
-            for field in self.fields
-            if record.get(field)
-        )
-        return RawDocument(
-            dataset=self.name,
-            record_id=str(record.get("profile_id", index)),
-            text=None,
-            spans=spans,
-            language=record.get("language", self.language),
-            script=record.get("script"),
-            # A stated region, so identifiers can be judged at full strength.
-            region=record.get("region"),
-            locale=record.get("locale"),
-            extra={"source": str(record.get("source", "")), "group": str(record.get("group", ""))},
-        )
 
     def _iter_nested(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         payload = json.loads(self.path.read_text(encoding="utf-8"))
@@ -130,10 +109,4 @@ class ProfileAdapter(BaseAdapter):
                 for field, path in NESTED_PII_PATHS
                 if (value := _dig(profile, path)) not in (None, "")
             )
-            yield RawDocument(
-                dataset=self.name,
-                record_id=str(user_id),
-                text=None,
-                spans=spans,
-                language=self.language,
-            )
+            yield RawDocument(dataset=self.name, record_id=str(user_id), text=None, spans=spans, language=self.language)

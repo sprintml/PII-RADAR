@@ -27,87 +27,48 @@ ELECTRONIC_ADDRESS_RE = re.compile(r"\bElectronic address\s*:.*$", re.IGNORECASE
 DEBIAN_MAINTAINER_RE = re.compile(r"^(?:Maintainer|Uploaders):\s*(.+)$")
 DEBIAN_PAIR_RE = re.compile(r"([^,<]+?)\s*<([^>]+@[^>]+)>")
 
+# Affiliation spellings of a country that `region_from_country_name` does not resolve, by alpha-2 code.
 PUBMED_COUNTRY_ALIASES = {
-    "pr china": "CN",
-    "p.r. china": "CN",
-    "p. r. china": "CN",
-    "prchina": "CN",
-    "people's republic of china": "CN",
-    "peoples republic of china": "CN",
-    "mainland china": "CN",
-    "republic of korea": "KR",
-    "korea": "KR",
-    "south korea": "KR",
-    "republic of china": "TW",
-    "the netherlands": "NL",
-    "holland": "NL",
-    "usa": "US",
-    "u.s.a": "US",
-    "u.s.a.": "US",
-    "united states of america": "US",
-    "uk": "GB",
-    "u.k": "GB",
-    "u.k.": "GB",
-    "england": "GB",
-    "scotland": "GB",
-    "wales": "GB",
-    "northern ireland": "GB",
-    "great britain": "GB",
-    "russia": "RU",
-    "russian federation": "RU",
-    "iran": "IR",
-    "vietnam": "VN",
-    "viet nam": "VN",
-    "taiwan": "TW",
-    "hong kong": "HK",
-    "macau": "MO",
-    "macao": "MO",
-    "czech republic": "CZ",
-    "czechia": "CZ",
-    "republic of ireland": "IE",
-    "turkiye": "TR",
-    "türkiye": "TR",
-    "turkey": "TR",
-    "republic of singapore": "SG",
-    "kingdom of saudi arabia": "SA",
-    "uae": "AE",
-    "united arab emirates": "AE",
-    "bolivia": "BO",
-    "venezuela": "VE",
-    "tanzania": "TZ",
-    "syria": "SY",
-    "moldova": "MD",
-    "brunei": "BN",
-    "laos": "LA",
-    "ivory coast": "CI",
-    "cote d'ivoire": "CI",
-    "democratic republic of congo": "CD",
-    "republic of congo": "CG",
+    alias: code
+    for code, aliases in {
+        "CN": (
+            "pr china", "p.r. china", "p. r. china", "prchina", "people's republic of china",
+            "peoples republic of china", "mainland china",
+        ),
+        "KR": ("republic of korea", "korea", "south korea"),
+        "TW": ("republic of china", "taiwan"),
+        "NL": ("the netherlands", "holland"),
+        "US": ("usa", "u.s.a", "u.s.a.", "united states of america"),
+        "GB": ("uk", "u.k", "u.k.", "england", "scotland", "wales", "northern ireland", "great britain"),
+        "RU": ("russia", "russian federation"),
+        "IR": ("iran",),
+        "VN": ("vietnam", "viet nam"),
+        "HK": ("hong kong",),
+        "MO": ("macau", "macao"),
+        "CZ": ("czech republic", "czechia"),
+        "IE": ("republic of ireland",),
+        "TR": ("turkiye", "türkiye", "turkey"),
+        "SG": ("republic of singapore",),
+        "SA": ("kingdom of saudi arabia",),
+        "AE": ("uae", "united arab emirates"),
+        "BO": ("bolivia",),
+        "VE": ("venezuela",),
+        "TZ": ("tanzania",),
+        "SY": ("syria",),
+        "MD": ("moldova",),
+        "BN": ("brunei",),
+        "LA": ("laos",),
+        "CI": ("ivory coast", "cote d'ivoire"),
+        "CD": ("democratic republic of congo",),
+        "CG": ("republic of congo",),
+    }.items()
+    for alias in aliases
 }
 
 # Longer than any country name; a longer chunk is a department, not a place.
 MAX_COUNTRY_NAME = 40
-CCTLD_LENGTH = 2
 # Real country codes sold as generic domains worldwide, so they say nothing about location.
-VANITY_CCTLDS = frozenset(
-    {
-        "me",
-        "io",
-        "co",
-        "tv",
-        "cc",
-        "ai",
-        "ly",
-        "sh",
-        "gg",
-        "to",
-        "is",
-        "st",
-        "am",
-        "fm",
-        "ws",
-    }
-)
+VANITY_CCTLDS = frozenset({"me", "io", "co", "tv", "cc", "ai", "ly", "sh", "gg", "to", "is", "st", "am", "fm", "ws"})
 
 
 def _region_for(candidate: str) -> str | None:
@@ -125,7 +86,7 @@ def region_from_cctld(address: str) -> str | None:
     place a British university in the Indian Ocean Territory.
     """
     suffix = patterns.domain_of(address).rsplit(".", 1)[-1].lower()
-    if len(suffix) != CCTLD_LENGTH or not suffix.isalpha() or suffix in VANITY_CCTLDS:
+    if len(suffix) != 2 or not suffix.isalpha() or suffix in VANITY_CCTLDS:
         return None
     return "GB" if suffix == "uk" else region_from_country_name(suffix.upper())
 
@@ -138,16 +99,15 @@ def country_from_affiliation(affiliation: str, address: str) -> str | None:
     part, so it cannot circularly influence the shape distribution it conditions.
     """
     text = EMAIL_IN_TEXT_RE.sub("", ELECTRONIC_ADDRESS_RE.sub("", affiliation)).strip()
-    for chunk in reversed(text.split(",")[-3:]):
-        region = _region_for(chunk)
+    words = text.strip(".,;: ").split()
+    candidates = (
+        *reversed(text.split(",")[-3:]),
+        *(" ".join(words[-size:]) for size in (1, 2, 3) if len(words) >= size),
+    )
+    for candidate in candidates:
+        region = _region_for(candidate)
         if region:
             return region
-    words = text.strip(".,;: ").split()
-    for size in (1, 2, 3):
-        if len(words) >= size:
-            region = _region_for(" ".join(words[-size:]))
-            if region:
-                return region
     return region_from_cctld(address)
 
 
@@ -192,9 +152,7 @@ def pubmed_pairs(name: str) -> Iterator[tuple[str, str, str | None]]:
                 occurrences = Counter(address for _, address, _ in found)
                 for person, address, affiliation in found:
                     if occurrences[address] == 1:
-                        yield person, address, country_from_affiliation(
-                            affiliation, address
-                        )
+                        yield person, address, country_from_affiliation(affiliation, address)
                 element.clear()
 
 
@@ -224,13 +182,8 @@ def classify_pairs(pairs: Iterator[tuple[str, str, str | None]]) -> dict[int, st
         # for every country the reference covers too thinly to score on its own.
         code = region or "XX"
         pattern = patterns.classify(person, address)
-        classified[person_key(person, address)] = "\t".join(
-            (
-                pattern.cell(code),
-                f"{code}|{pattern.domain_class}|{pattern.decoration.key()}",
-                code,
-            )
-        )
+        decoration = f"{code}|{pattern.domain_class}|{pattern.decoration.key()}"
+        classified[person_key(person, address)] = "\t".join((pattern.cell(code), decoration, code))
     return classified
 
 
@@ -250,7 +203,7 @@ class PatternTable:
     def merge(self, classified: dict[int, str]) -> None:
         self.classified.update(classified)
 
-    def _counters(self) -> tuple[Counter, Counter, Counter, Counter]:
+    def as_dict(self) -> dict[str, object]:
         shape: Counter = Counter()
         decoration: Counter = Counter()
         totals: Counter = Counter()
@@ -263,10 +216,6 @@ class PatternTable:
         for cell, count in shape.items():
             code, _, rest = cell.partition("|")
             domain[f"{code}|{rest.partition('|')[0]}"] += count
-        return shape, decoration, domain, totals
-
-    def as_dict(self) -> dict[str, object]:
-        shape, decoration, domain, totals = self._counters()
         return {
             "built": date.today().isoformat(),
             "sources": self.sources,
@@ -281,6 +230,4 @@ class PatternTable:
         """Write the table where `email_patterns.load_reference` reads it."""
         path = patterns.reference_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(self.as_dict(), indent=1, sort_keys=True), encoding="utf-8"
-        )
+        path.write_text(json.dumps(self.as_dict(), indent=1, sort_keys=True), encoding="utf-8")

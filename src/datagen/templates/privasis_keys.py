@@ -12,60 +12,24 @@ from functools import lru_cache
 from types import MappingProxyType
 
 from ..benchmarks import labels as benchmark_labels
-from .types import (
-    ADDRESS,
-    ADDRESS_BUILDINGNUM,
-    ADDRESS_CITY,
-    ADDRESS_COUNTRY,
-    ADDRESS_STATE,
-    ADDRESS_STREET,
-    ADDRESS_ZIPCODE,
-    CREDIT_CARD,
-    DATE,
-    DOB,
-    DRIVER_LICENSE,
-    EMAIL,
-    FULL_NAME,
-    GIVEN_NAME,
-    KEPT_ACCOUNT_NUMBER,
-    KEPT_AGE,
-    KEPT_BLOOD_TYPE,
-    KEPT_ETHNICITY,
-    KEPT_GENERIC_ID,
-    KEPT_IBAN,
-    KEPT_IP_ADDRESS,
-    KEPT_LICENSE_NUMBER,
-    KEPT_MARITAL_STATUS,
-    KEPT_MEDICAL_CONDITION,
-    KEPT_NATIONALITY,
-    KEPT_OCCUPATION,
-    KEPT_ORGANIZATION,
-    KEPT_RANK,
-    KEPT_RELIGION,
-    KEPT_SEX,
-    KEPT_URL,
-    KEPT_USERNAME,
-    NATIONAL_ID,
-    PASSPORT,
-    PHONE,
-    RANK_BY_TYPE,
-    SURNAME,
-    TAX_ID,
-    tokens_of,
-)
+from .types import (ADDRESS, ADDRESS_BUILDINGNUM, ADDRESS_CITY, ADDRESS_COUNTRY, ADDRESS_STATE, ADDRESS_STREET,
+                    ADDRESS_ZIPCODE, CREDIT_CARD, DATE, DOB, DRIVER_LICENSE, EMAIL, FULL_NAME, GIVEN_NAME,
+                    KEPT_ACCOUNT_NUMBER, KEPT_AGE, KEPT_GENERIC_ID, KEPT_IBAN, KEPT_IP_ADDRESS, KEPT_LICENSE_NUMBER,
+                    KEPT_NATIONALITY, KEPT_OCCUPATION, KEPT_ORGANIZATION, KEPT_RANK, KEPT_SEX, KEPT_URL,
+                    KEPT_USERNAME, NATIONAL_ID, PASSPORT, PHONE, RANK_BY_TYPE, SURNAME, TAX_ID, tokens_of)
 
 
 @dataclass(frozen=True)
 class KeyClass:
     """What a Privasis attribute key contributes: a masked template type or a kept label.
 
-    `dob_by_context` marks the bare `date` key, whose hits are DOB only when a born/DOB cue precedes them.
+    `dob_by_context` marks the bare `date` key, whose hits are DOB only when a born/DOB cue precedes them. `loose`
+    marks a `*_name` key with an unknown stem: its value must look like a person name to be searched.
     """
 
     type: str | None = None
     kept_label: str | None = None
     dob_by_context: bool = False
-    # A `*_name` key with an unknown stem: its value must look like a person name to be searched.
     loose: bool = False
 
     @property
@@ -85,77 +49,66 @@ def _kept(label: str) -> KeyClass:
     return KeyClass(kept_label=label)
 
 
-
-def _table(class_by_keys: Mapping[str, KeyClass]) -> dict[tuple[str, ...], KeyClass]:
-    return {tokens_of(key): key_class for key, key_class in class_by_keys.items()}
-
-
 def _keys(spelled: str, key_class: KeyClass) -> dict[str, KeyClass]:
-    return {key: key_class for key in spelled.split()}
+    return dict.fromkeys(spelled.split(), key_class)
 
 
+_EXACT_CLASS_BY_KEY = {
+    **_keys("full_name name person_name full_legal_name legal_name", _masked(FULL_NAME)),
+    # Signature fields hold hashes and job titles as often as names: the value decides.
+    **_keys("signature signature_name prepared_by signed_by", KeyClass(type=FULL_NAME, loose=True)),
+    **_keys("first_name given_name forename middle_name", _masked(GIVEN_NAME)),
+    **_keys("last_name surname family_name", _masked(SURNAME)),
+    **_keys("email email_address e_mail", _masked(EMAIL)),
+    **_keys("phone phone_number telephone mobile mobile_number mobile_phone phone_mobile fax contact_number cell "
+            "cellphone whatsapp", _masked(PHONE)),
+    **_keys("address residential_address home_address mailing_address current_address postal_address residence "
+            "current_residence primary_residence registered_address addresses", _masked(ADDRESS)),
+    **_keys("street street_name street_address", _masked(ADDRESS_STREET)),
+    **_keys("house_number building_number", _masked(ADDRESS_BUILDINGNUM)),
+    **_keys("city town municipality hometown current_city city_of_residence residence_city", _masked(ADDRESS_CITY)),
+    **_keys("state province county", _masked(ADDRESS_STATE)),
+    **_keys("postal_code postcode zip zip_code zipcode pin_code pincode", _masked(ADDRESS_ZIPCODE)),
+    **_keys("country residence_country country_of_residence home_country", _masked(ADDRESS_COUNTRY)),
+    **_keys("passport passport_number passport_no passport_num internal_passport_number", _masked(PASSPORT)),
+    **_keys("ssn social_security_number national_insurance_number national_id national_id_number "
+            "national_id_card_number national_identity_card_number national_identity_number "
+            "national_identification_number identity_card_number identification_number "
+            "identity_document_number resident_registration_number resident_identity_card_number "
+            "national_registration_card_number personal_identity_number aadhaar aadhaar_number "
+            "aadhaar_card_number aadhaar_no aadhar_number personnummer cpr_number bsn curp ktp_number "
+            "pesel nric cnic my_number emirates_id personalausweis_number thai_national_id "
+            "south_african_id_number rg_number voter_id dni cedula cedula_number rut cuil nik mykad ic_number sin nino "
+            "hkid tc_kimlik kimlik_no cnp jmbg oib egn amka nin bvn ghana_card_number national_insurance_no",
+            _masked(NATIONAL_ID)),
+    **_keys("tax_id tax_identification_number taxpayer_id tin pan cpf nif nie vat_number ein afm codice_fiscale "
+            "steuer_id utr itin abn", _masked(TAX_ID)),
+    **_keys("driver_license driver_license_number drivers_license_number driving_licence_number "
+            "driving_license_number drivers_licence_number", _masked(DRIVER_LICENSE)),
+    **_keys("account_number bank_account_number bank_account account_no", _kept(KEPT_ACCOUNT_NUMBER)),
+    **_keys("iban bank_iban", _kept(KEPT_IBAN)),
+    **_keys("credit_card_number card_number debit_card_number", _masked(CREDIT_CARD)),
+    **_keys("date_of_birth dob birth_date birthdate birthday", _masked(DOB)),
+    "date": KeyClass(type=DATE, dob_by_context=True),
+    "age": _kept(KEPT_AGE),
+    **_keys("sex gender", _kept(KEPT_SEX)),
+    **_keys("user_handle username user_name handle nickname screen_name display_name", _kept(KEPT_USERNAME)),
+    **_keys("url website personal_website linkedin linkedin_profile linkedin_url homepage", _kept(KEPT_URL)),
+    **_keys("nationality citizenship", _kept(KEPT_NATIONALITY)),
+    **_keys("occupation position job_title role profession", _kept(KEPT_OCCUPATION)),
+    **_keys("employer company organization organisation", _kept(KEPT_ORGANIZATION)),
+    "blood_type": _kept("BLOOD_TYPE"),
+    "ethnicity": _kept("ETHNICITY"),
+    "religion": _kept("RELIGION"),
+    "marital_status": _kept("MARITAL_STATUS"),
+    **_keys("medical_condition diagnosis", _kept("MEDICAL_CONDITION")),
+    "ip_address": _kept(KEPT_IP_ADDRESS),
+    **_keys("employee_id case_number policy_number reference_number patient_id customer_id member_id student_id",
+            _kept(KEPT_GENERIC_ID)),
+}
 EXACT_CLASS_BY_TOKENS: Mapping[tuple[str, ...], KeyClass] = MappingProxyType(
-    _table(
-        {
-            **_keys("full_name name person_name full_legal_name legal_name", _masked(FULL_NAME)),
-            # Signature fields hold hashes and job titles as often as names: the value decides.
-            **_keys("signature signature_name prepared_by signed_by", KeyClass(type=FULL_NAME, loose=True)),
-            **_keys("first_name given_name forename middle_name", _masked(GIVEN_NAME)),
-            **_keys("last_name surname family_name", _masked(SURNAME)),
-            **_keys("email email_address e_mail", _masked(EMAIL)),
-            **_keys("phone phone_number telephone mobile mobile_number mobile_phone phone_mobile fax "
-                    "contact_number cell cellphone whatsapp", _masked(PHONE)),
-            **_keys("address residential_address home_address mailing_address current_address postal_address "
-                    "residence current_residence primary_residence registered_address addresses", _masked(ADDRESS)),
-            **_keys("street street_name street_address", _masked(ADDRESS_STREET)),
-            **_keys("house_number building_number", _masked(ADDRESS_BUILDINGNUM)),
-            **_keys("city town municipality hometown current_city city_of_residence residence_city",
-                    _masked(ADDRESS_CITY)),
-            **_keys("state province county", _masked(ADDRESS_STATE)),
-            **_keys("postal_code postcode zip zip_code zipcode pin_code pincode", _masked(ADDRESS_ZIPCODE)),
-            **_keys("country residence_country country_of_residence home_country", _masked(ADDRESS_COUNTRY)),
-            **_keys("passport passport_number passport_no passport_num internal_passport_number",
-                    _masked(PASSPORT)),
-            **_keys("ssn social_security_number national_insurance_number national_id national_id_number "
-                    "national_id_card_number national_identity_card_number national_identity_number "
-                    "national_identification_number identity_card_number identification_number "
-                    "identity_document_number resident_registration_number resident_identity_card_number "
-                    "national_registration_card_number personal_identity_number aadhaar aadhaar_number "
-                    "aadhaar_card_number aadhaar_no aadhar_number personnummer cpr_number bsn curp ktp_number "
-                    "pesel nric cnic my_number emirates_id personalausweis_number thai_national_id "
-                    "south_african_id_number rg_number voter_id dni cedula cedula_number rut cuil nik mykad ic_number sin nino hkid "
-                    "tc_kimlik kimlik_no cnp jmbg oib egn amka nin bvn ghana_card_number national_insurance_no",
-                    _masked(NATIONAL_ID)),
-            **_keys("tax_id tax_identification_number taxpayer_id tin pan cpf nif nie vat_number ein afm codice_fiscale "
-                    "steuer_id utr itin abn", _masked(TAX_ID)),
-            **_keys("driver_license driver_license_number drivers_license_number driving_licence_number "
-                    "driving_license_number drivers_licence_number", _masked(DRIVER_LICENSE)),
-            **_keys("account_number bank_account_number bank_account account_no", _kept(KEPT_ACCOUNT_NUMBER)),
-            **_keys("iban bank_iban", _kept(KEPT_IBAN)),
-            **_keys("credit_card_number card_number debit_card_number", _masked(CREDIT_CARD)),
-            **_keys("date_of_birth dob birth_date birthdate birthday", _masked(DOB)),
-            "date": KeyClass(type=DATE, dob_by_context=True),
-            "age": _kept(KEPT_AGE),
-            **_keys("sex gender", _kept(KEPT_SEX)),
-            **_keys("user_handle username user_name handle nickname screen_name display_name",
-                    _kept(KEPT_USERNAME)),
-            **_keys("url website personal_website linkedin linkedin_profile linkedin_url homepage",
-                    _kept(KEPT_URL)),
-            **_keys("nationality citizenship", _kept(KEPT_NATIONALITY)),
-            **_keys("occupation position job_title role profession", _kept(KEPT_OCCUPATION)),
-            **_keys("employer company organization organisation", _kept(KEPT_ORGANIZATION)),
-            "blood_type": _kept(KEPT_BLOOD_TYPE),
-            "ethnicity": _kept(KEPT_ETHNICITY),
-            "religion": _kept(KEPT_RELIGION),
-            "marital_status": _kept(KEPT_MARITAL_STATUS),
-            **_keys("medical_condition diagnosis", _kept(KEPT_MEDICAL_CONDITION)),
-            "ip_address": _kept(KEPT_IP_ADDRESS),
-            **_keys("employee_id case_number policy_number reference_number patient_id customer_id member_id "
-                    "student_id", _kept(KEPT_GENERIC_ID)),
-        }
-    )
+    {tokens_of(key): key_class for key, key_class in _EXACT_CLASS_BY_KEY.items()}
 )
-ID_NUMBER_TOKENS = ("id", "number")
 
 # Compound keys ending in one of these describe a value, not a value itself.
 DENY_LAST_TOKENS = frozenset(
@@ -168,26 +121,20 @@ DENY_LAST_TOKENS = frozenset(
 PLACE_QUALIFIERS = frozenset("residence residential home address location current mailing permanent".split())
 DOB_SUFFIXES = (("date", "of", "birth"), ("dob",), ("birth", "date"), ("birthdate",), ("birthday",))
 DATE_LAST_TOKENS = frozenset("date dates datetime expiry expires expiration deadline".split())
-DATE_ONLY_WITH_DATE_TOKEN = frozenset({"issued"})
 DATE_SUFFIXES = (("valid", "until"), ("valid", "till"), ("date", "time"))
 PHONE_LAST_TOKENS = frozenset("phone mobile fax telephone cellphone whatsapp".split())
-PHONE_SUFFIXES = (
-    ("phone", "number"), ("contact", "number"), ("mobile", "number"), ("phone", "no"),
-    ("telephone", "number"), ("fax", "number"), ("cell", "number"),
-)
+PHONE_SUFFIXES = (("phone", "number"), ("contact", "number"), ("mobile", "number"), ("phone", "no"),
+                  ("telephone", "number"), ("fax", "number"), ("cell", "number"))
 NON_POSTAL_ADDRESS_PREFIXES = frozenset("email e mail ip mac wallet web url bitcoin crypto server memory".split())
 ZIPCODE_SUFFIXES = (("postal", "code"), ("zip", "code"), ("zip",), ("postcode",), ("pin", "code"), ("pincode",))
 STREET_SUFFIXES = (("street",), ("street", "address"), ("street", "name"))
 PASSPORT_SUFFIXES = (("passport", "number"), ("passport", "no"), ("passport",))
 LICENSE_SUFFIXES = (("license", "number"), ("licence", "number"), ("license", "no"), ("licence", "no"))
 DRIVER_TOKENS = frozenset("driver drivers driving dl".split())
-ID_SUFFIXES = (
-    ("id", "number"), ("id", "card", "number"), ("identity", "card", "number"), ("id", "no"),
-    ("identity", "number"), ("identification", "number"),
-)
+ID_SUFFIXES = (("id", "number"), ("id", "card", "number"), ("identity", "card", "number"), ("id", "no"),
+               ("identity", "number"), ("identification", "number"))
 NATIONAL_TOKENS = frozenset("national identity resident citizen citizenship aadhaar aadhar government state".split())
 ACCOUNT_SUFFIXES = (("account", "number"), ("account", "no"), ("bank", "account"))
-IBAN_SUFFIXES = (("iban",),)
 CARD_SUFFIXES = (("card", "number"), ("card", "no"))
 CREDIT_TOKENS = frozenset("credit debit payment visa mastercard amex".split())
 TAX_TOKENS = frozenset("tax pan".split())
@@ -249,12 +196,10 @@ def _classify_name_key(tokens: tuple[str, ...]) -> KeyClass | None:
         return None
     if _ends_with_any(tokens, USERNAME_SUFFIXES):
         return _kept(KEPT_USERNAME)
-    if _ends_with_any(tokens, GIVEN_NAME_SUFFIXES):
-        return _masked(GIVEN_NAME)
-    if _ends_with_any(tokens, SURNAME_SUFFIXES):
-        return _masked(SURNAME)
-    if _ends_with_any(tokens, FULL_NAME_SUFFIXES):
-        return _masked(FULL_NAME)
+    for suffixes, type_name in ((GIVEN_NAME_SUFFIXES, GIVEN_NAME), (SURNAME_SUFFIXES, SURNAME),
+                                (FULL_NAME_SUFFIXES, FULL_NAME)):
+        if _ends_with_any(tokens, suffixes):
+            return _masked(type_name)
     if tokens[-1] == "name":
         stem = tokens[:-1]
         if _stem_matches(stem, ORGANIZATION_STEMS):
@@ -278,7 +223,7 @@ def classify_key(key: str, *, id_type: str = "") -> KeyClass | None:
     exact = EXACT_CLASS_BY_TOKENS.get(tokens)
     if exact is not None:
         return exact
-    if tokens == ID_NUMBER_TOKENS:
+    if tokens == ("id", "number"):
         return _masked(id_type_family(id_type))
     last = tokens[-1]
     if last in DENY_LAST_TOKENS or tokens[0] == "number":
@@ -289,37 +234,34 @@ def classify_key(key: str, *, id_type: str = "") -> KeyClass | None:
         return _masked(DOB)
     if last in DATE_LAST_TOKENS or tokens[:2] == ("date", "of") or _ends_with_any(tokens, DATE_SUFFIXES):
         return _masked(DATE)
-    if last in DATE_ONLY_WITH_DATE_TOKEN and "date" in tokens:
+    if last == "issued" and "date" in tokens:
         return _masked(DATE)
-    if last == "email" or tokens[-2:] == ("email", "address") or tokens[-2:] == ("e", "mail"):
+    if last == "email" or tokens[-2:] in (("email", "address"), ("e", "mail")):
         return _masked(EMAIL)
     if last in PHONE_LAST_TOKENS or _ends_with_any(tokens, PHONE_SUFFIXES):
         return _masked(PHONE)
     if last == "address":
         return None if tokens[-2] in NON_POSTAL_ADDRESS_PREFIXES else _masked(ADDRESS)
-    if last == "city":
-        return _masked(ADDRESS_CITY)
-    if last == "state":
-        return _masked(ADDRESS_STATE)
-    if last == "country":
-        return _masked(ADDRESS_COUNTRY)
+    if last in ("city", "state", "country"):
+        return _masked({"city": ADDRESS_CITY, "state": ADDRESS_STATE, "country": ADDRESS_COUNTRY}[last])
     if _ends_with_any(tokens, ZIPCODE_SUFFIXES):
         return _masked(ADDRESS_ZIPCODE)
     if _ends_with_any(tokens, STREET_SUFFIXES):
         return _masked(ADDRESS_STREET)
     if _ends_with_any(tokens, PASSPORT_SUFFIXES):
         return _masked(PASSPORT)
+    driver = bool(DRIVER_TOKENS & set(tokens))
     if _ends_with_any(tokens, LICENSE_SUFFIXES):
-        return _masked(DRIVER_LICENSE) if DRIVER_TOKENS & set(tokens) else _kept(KEPT_LICENSE_NUMBER)
+        return _masked(DRIVER_LICENSE) if driver else _kept(KEPT_LICENSE_NUMBER)
     if last in ("license", "licence"):
-        return _masked(DRIVER_LICENSE) if DRIVER_TOKENS & set(tokens) else None
+        return _masked(DRIVER_LICENSE) if driver else None
     if _ends_with_any(tokens, SSN_SUFFIXES):
         return _masked(NATIONAL_ID)
     if _ends_with_any(tokens, TAX_SUFFIXES):
         return _masked(TAX_ID)
     if _ends_with_any(tokens, ACCOUNT_SUFFIXES):
         return _kept(KEPT_ACCOUNT_NUMBER)
-    if _ends_with_any(tokens, IBAN_SUFFIXES):
+    if last == "iban":
         return _kept(KEPT_IBAN)
     if _ends_with_any(tokens, CARD_SUFFIXES):
         if CREDIT_TOKENS & set(tokens):

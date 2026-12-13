@@ -1,13 +1,5 @@
-"""Write the training view of a profile root: the same rows reduced to the unified schema (the fields both
-the synthetic set and the Mockaroo export state, under the synthetic set's names, plus `source`), shard
-for shard, parquet and jsonl. Canonical twins, provenance and the audit lists never make it across.
-
-    python -m src.datagen.commands.export_training_profiles \\
-        --full-root data/datasets/dataset_full/profiles \\
-        --out data/datasets/dataset_training/profiles
-"""
-
-from __future__ import annotations
+"""Write the training view of a profile root: the same rows, shard for shard, reduced to the unified schema (the fields
+both the synthetic set and the Mockaroo export state, under the synthetic set's names, plus `source`)."""
 
 from pathlib import Path
 

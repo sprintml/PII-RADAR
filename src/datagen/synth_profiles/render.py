@@ -1,10 +1,9 @@
 """Re-spelling values without changing them.
 
-Each record renders each field in one of several valid spellings and keeps the canonical value
-alongside. Nothing here constructs or alters a value, and every variant must reach the same
-verdict as the canonical form. The variant is chosen by hashing the profile id outside the RNG
-stream, so adding a variant does not shift any other field. `postcode` and `passport` vary in
-case only and `driver_license` not at all, because the validator compares those as raw strings.
+Each field renders in one of several spellings that must reach the same verdict as the canonical value, which the
+row keeps alongside. The variant is hashed from the profile id outside the RNG stream, so adding a variant shifts
+no other field. `postcode` and `passport` vary in case only and `driver_license` not at all, because the validator
+compares those as raw strings.
 """
 
 from __future__ import annotations
@@ -14,11 +13,9 @@ from datetime import date
 from types import MappingProxyType
 
 from ..common.email_forms import OBFUSCATED_AT_TOKENS
-
 from .financial import format_card, format_iban
-from .geo import compose_address
-from .network import format_mac
 from .phones import format_variants as phone_variants
+from .record import compose_address, format_mac
 from .rng import variant_choice
 from .tables import FAMILY_NAME_FIRST_REGIONS
 
@@ -44,41 +41,19 @@ def _render_email(value: str, index: int) -> str:
     return f"{local}{token}{domain}"
 
 
-def _render_date(value: str, index: int) -> str:
-    return date.fromisoformat(value).strftime(RENDER_DATE_FORMATS[index % len(RENDER_DATE_FORMATS)])
-
-
-def _name_parts(value: str, region: str, given: str | None, family: str | None) -> tuple[str, str] | None:
-    """`(given, family)` for a full name, or None when it cannot be established.
-
-    Splitting must honor `FAMILY_NAME_FIRST_REGIONS`, or the family name gets initialized.
-    """
-    if given and family:
-        return given, family
-    tokens = value.split()
-    if len(tokens) != 2:
-        return None
-    return (tokens[1], tokens[0]) if region in FAMILY_NAME_FIRST_REGIONS else (tokens[0], tokens[1])
-
-
-def _render_name(
-    value: str, index: int, *, region: str, given: str | None = None, family: str | None = None
-) -> str:
+def _render_name(value: str, index: int, region: str, given: str | None, family: str | None) -> str:
+    """Plain, `Family, Given` or `G. Family`; a split full name honors `FAMILY_NAME_FIRST_REGIONS`."""
     style = NAME_STYLES[index % len(NAME_STYLES)]
     if style == "plain":
         return value
-    parts = _name_parts(value, region, given, family)
-    if parts is None:
-        return value
-    given_part, family_part = parts
+    if not (given and family):
+        tokens = value.split()
+        if len(tokens) != 2:
+            return value
+        given, family = (tokens[1], tokens[0]) if region in FAMILY_NAME_FIRST_REGIONS else (tokens[0], tokens[1])
     if style == "comma":
-        return f"{family_part}, {given_part}"
-    return f"{given_part[:1]}. {family_part}" if given_part else value
-
-
-def _render_postcode(value: str, index: int) -> str:
-    """Case only; anything else changes the folded key the postal registry is searched by."""
-    return value.upper() if index % 2 else value
+        return f"{family}, {given}"
+    return f"{given[:1]}. {family}" if given else value
 
 
 def _render_url(value: str, index: int) -> str:
@@ -87,13 +62,7 @@ def _render_url(value: str, index: int) -> str:
         return value.replace("https://", "")
     if style == 2:
         return value.replace("www.", "")
-    if style == 3:
-        return f"{value}/about"
-    return value
-
-
-def _render_passport(value: str, index: int) -> str:
-    return value.lower() if index % 3 == 1 else value
+    return f"{value}/about" if style == 3 else value
 
 
 def _render_identifier(value: str, index: int) -> str:
@@ -105,18 +74,18 @@ def _render_identifier(value: str, index: int) -> str:
     return separator.join((value[:third], value[third : 2 * third], value[2 * third :]))
 
 
-def _render_country(value: str, index: int, region: str) -> str:
-    return region if COUNTRY_STYLES[index % len(COUNTRY_STYLES)] == "alpha2" else value
-
-
 # `field -> (n_variants, renderer)`; a field absent here is emitted verbatim.
 RENDERER_BY_FIELD: Mapping[str, tuple[int, Callable[[str, int], str]]] = MappingProxyType(
     {
         "email": (5, _render_email),
-        "date_of_birth": (len(RENDER_DATE_FORMATS), _render_date),
-        "postcode": (2, _render_postcode),
+        "date_of_birth": (
+            len(RENDER_DATE_FORMATS),
+            lambda v, i: date.fromisoformat(v).strftime(RENDER_DATE_FORMATS[i % len(RENDER_DATE_FORMATS)]),
+        ),
+        # Case only; anything else changes the folded key the postal registry is searched by.
+        "postcode": (2, lambda v, i: v.upper() if i % 2 else v),
         "url": (4, _render_url),
-        "passport": (3, _render_passport),
+        "passport": (3, lambda v, i: v.lower() if i % 3 == 1 else v),
         "national_id": (3, _render_identifier),
         "tax_id": (3, _render_identifier),
         "credit_card_number": (len(CARD_STYLES), lambda v, i: format_card(v, CARD_STYLES[i % len(CARD_STYLES)])),
@@ -130,15 +99,9 @@ VARIANT_FIELDS = tuple(sorted({*RENDERER_BY_FIELD, "name", "phone_number", "coun
 
 
 def render(
-    field: str,
-    value: str | None,
-    *,
-    profile_id: str,
-    region: str,
-    seed: object = 0,
-    given_name: str | None = None,
+    field: str, value: str | None, *, profile_id: str, region: str, seed: object = 0, given_name: str | None = None,
     last_name: str | None = None,
-) -> str | None:
+) -> str | None:  # fmt: skip
     """One valid spelling of `value`, chosen deterministically from the profile id."""
     if value is None or value == "":
         return value
@@ -146,14 +109,14 @@ def render(
         variants = tuple(phone_variants(value, region))
         return variants[variant_choice(profile_id, field, len(variants), salt=seed)]
     if field == "country":
-        return _render_country(value, variant_choice(profile_id, field, len(COUNTRY_STYLES), salt=seed), region)
+        index = variant_choice(profile_id, field, len(COUNTRY_STYLES), salt=seed)
+        return region if COUNTRY_STYLES[index % len(COUNTRY_STYLES)] == "alpha2" else value
     if field == "name":
         index = variant_choice(profile_id, field, len(NAME_STYLES), salt=seed)
-        return _render_name(value, index, region=region, given=given_name, family=last_name)
-    entry = RENDERER_BY_FIELD.get(field)
-    if entry is None:
+        return _render_name(value, index, region, given_name, last_name)
+    if field not in RENDERER_BY_FIELD:
         return value
-    n_variants, renderer = entry
+    n_variants, renderer = RENDERER_BY_FIELD[field]
     return renderer(value, variant_choice(profile_id, field, n_variants, salt=seed))
 
 
@@ -161,15 +124,10 @@ def render_all(
     values: Mapping[str, str | None], *, profile_id: str, region: str, seed: object = 0
 ) -> dict[str, str | None]:
     """Every field re-spelled, with the address recomposed so its rendered components still appear in it verbatim."""
+    given_name, last_name = values.get("given_name"), values.get("last_name")
     rendered = {
         name: render(
-            name,
-            value,
-            profile_id=profile_id,
-            region=region,
-            seed=seed,
-            given_name=values.get("given_name"),
-            last_name=values.get("last_name"),
+            name, value, profile_id=profile_id, region=region, seed=seed, given_name=given_name, last_name=last_name
         )
         for name, value in values.items()
     }
@@ -185,4 +143,3 @@ def render_all(
 
 def canonical_field(field: str) -> str:
     return f"{field}_canonical"
-

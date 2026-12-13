@@ -1,16 +1,11 @@
-"""Turn our stories and the benchmark documents into fill-in templates for the CTC length check (the
-conversion is `datagen/templates/length_check.py`).
-
-    python -m src.datagen.commands.length_check_templates --dataset nemotron_test
-"""
-
-from __future__ import annotations
+"""Turn our stories and the benchmark documents into fill-in templates for the CTC length check."""
 
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from src.datagen.commands._cli import check_choice
 from src.datagen.templates.length_check import DATASETS, DEFAULT_MAX_DOCUMENTS, OUT_ROOT, write_templates
 
 app = typer.Typer(add_completion=False)
@@ -25,8 +20,7 @@ def main(
     ] = DEFAULT_MAX_DOCUMENTS,
 ) -> None:
     """Write the templates of one dataset where the training code's data builder can read them."""
-    if dataset not in DATASETS:
-        raise typer.BadParameter(f"unknown dataset {dataset!r}; choose one of {DATASETS}")
+    check_choice(dataset, DATASETS, "--dataset")
     rows, path = write_templates(dataset, out_root, max_documents)
     pieces = sum(len(row["spans"]) + len(row["kept_pii"]) for row in rows)
     typer.echo(f"{dataset}: {len(rows)} templates with {pieces} pieces of personal data -> {path}")

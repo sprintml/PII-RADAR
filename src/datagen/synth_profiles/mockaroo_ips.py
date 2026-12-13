@@ -15,8 +15,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from .constants import PROVENANCE_ABSENT, PROVENANCE_SYNTHETIC
-from .mockaroo_phones import PROVENANCE_PENDING, existing_provenance, as_text
-from .network import CLEAN_V4_SPACE, ipv4_for
+from .mockaroo_phones import PROVENANCE_PENDING, Enriched, as_text, claim_kept, existing_provenance, next_free
+from .record import CLEAN_V4_SPACE, ipv4_for
 
 IP_FIELD = "ip_address"
 PROVENANCE_IP_KEPT = "mockaroo:verified"
@@ -24,10 +24,6 @@ PROVENANCE_IP_REGENERATED = f"{PROVENANCE_SYNTHETIC}:public_ipv4"
 ABSENT_IP_CAPACITY = f"{PROVENANCE_ABSENT}:ipv4_space_exhausted"
 # Salts the Feistel key of `ipv4_for`, whose unsalted key issued the synth set's addresses.
 IP_KEY_SALT = ("mockaroo",)
-
-TALLY_IP_REGENERATED = "regenerated"
-TALLY_IP_REGENERATED_DUPLICATE = "regenerated:duplicate_in_set"
-TALLY_IP_REGENERATED_TAKEN = "regenerated:taken_by_other_set"
 
 
 @dataclass(frozen=True)
@@ -38,10 +34,6 @@ class IpChoice:
     provenance: str
 
 
-def is_kept_ip(provenance: str) -> bool:
-    return provenance == PROVENANCE_IP_KEPT
-
-
 def choose_ip(row: Mapping[str, object], *, reissue_regenerated: bool = False) -> IpChoice:
     """Mockaroo's address when the export kept it; a consolidated row keeps its earlier choice.
 
@@ -49,57 +41,36 @@ def choose_ip(row: Mapping[str, object], *, reissue_regenerated: bool = False) -
     """
     existing = existing_provenance(row).get(IP_FIELD)
     if existing is not None and existing != PROVENANCE_PENDING:
-        if reissue_regenerated and not is_kept_ip(existing):
-            return IpChoice(value=None, provenance=PROVENANCE_PENDING)
-        return IpChoice(value=as_text(row.get(IP_FIELD)) or None, provenance=existing)
+        if reissue_regenerated and existing != PROVENANCE_IP_KEPT:
+            return IpChoice(None, PROVENANCE_PENDING)
+        return IpChoice(as_text(row.get(IP_FIELD)) or None, existing)
     value = as_text(row.get(IP_FIELD))
-    if value:
-        return IpChoice(value=value, provenance=PROVENANCE_IP_KEPT)
-    return IpChoice(value=None, provenance=PROVENANCE_PENDING)
+    return IpChoice(value, PROVENANCE_IP_KEPT) if value else IpChoice(None, PROVENANCE_PENDING)
 
 
-def apply_ip_choice(values: MutableMapping[str, str | None], provenance: MutableMapping[str, str], choice: IpChoice) -> None:
+def apply_ip_choice(
+    values: MutableMapping[str, str | None], provenance: MutableMapping[str, str], choice: IpChoice
+) -> None:
     values[IP_FIELD] = choice.value
     provenance[IP_FIELD] = choice.provenance
 
 
 def assign_regenerated_ips(
-    rows: Sequence[tuple[MutableMapping[str, str | None], MutableMapping[str, str]]],
-    *,
-    taken: AbstractSet[str] = frozenset(),
-    seed: int = 0,
+    rows: Sequence[Enriched], *, taken: AbstractSet[str] = frozenset(), seed: int = 0
 ) -> Counter[str]:
     """Give every row without a kept address a fresh public one, in place, and settle uniqueness.
 
-    Kept addresses are claimed in row order; a later row holding an address an earlier row (or
-    `taken`, the other sets' addresses) already holds is regenerated. Regenerated addresses walk one
-    cursor through `ipv4_for`, skipping anything claimed, so the result depends only on row order
-    and the seed.
+    Regenerated addresses walk one cursor through `ipv4_for`, skipping anything claimed, so the result depends
+    only on row order and the seed.
     """
     tally: Counter[str] = Counter()
-    claimed: set[str] = set()
-    pending: list[tuple[int, str]] = []
-    for index, (values, provenance) in enumerate(rows):
-        value = values.get(IP_FIELD)
-        if provenance.get(IP_FIELD) == PROVENANCE_PENDING or not value:
-            pending.append((index, TALLY_IP_REGENERATED))
-        elif value in taken:
-            pending.append((index, TALLY_IP_REGENERATED_TAKEN))
-        elif value in claimed:
-            pending.append((index, TALLY_IP_REGENERATED_DUPLICATE))
-        else:
-            claimed.add(value)
-
-    cursor = 0
+    claimed, pending = claim_kept(rows, field=IP_FIELD, value_field=IP_FIELD, taken=taken)
+    cursors: Counter[str] = Counter()
     for index, reason in pending:
         values, provenance = rows[index]
-        address = None
-        while cursor < CLEAN_V4_SPACE:
-            candidate = ipv4_for(cursor, seed=seed, key_parts=IP_KEY_SALT)
-            cursor += 1
-            if candidate not in taken and candidate not in claimed:
-                address = candidate
-                break
+        address = next_free(
+            cursors, IP_FIELD, CLEAN_V4_SPACE, lambda i: ipv4_for(i, seed=seed, key_parts=IP_KEY_SALT), (taken, claimed)
+        )
         if address is None:
             apply_ip_choice(values, provenance, IpChoice(None, ABSENT_IP_CAPACITY))
             tally[ABSENT_IP_CAPACITY] += 1

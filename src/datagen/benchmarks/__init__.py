@@ -1,1 +1,1 @@
-"""External PII benchmarks exported into the corpus record schema the scrubber eval reads."""
+"""What data creation reads of the external PII benchmarks: their names, name-key word lists and gold person counts."""

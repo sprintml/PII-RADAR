@@ -14,17 +14,8 @@ from functools import lru_cache
 from .value_patterns import HYPHEN_EQUIVALENTS, SPACE_EQUIVALENTS
 
 # Latin-script characters NFKD cannot decompose to ASCII.
-ASCII_FOLD_BY_CHAR = {
-    "ß": "ss",
-    "æ": "ae",
-    "œ": "oe",
-    "ø": "o",
-    "đ": "d",
-    "ð": "d",
-    "þ": "th",
-    "ł": "l",
-    "ı": "i",
-}
+ASCII_FOLD_BY_CHAR = {"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "đ": "d", "ð": "d", "þ": "th", "ł": "l", "ı": "i"}
+_ASCII_FOLD_TABLE = str.maketrans(ASCII_FOLD_BY_CHAR)
 
 # `[\W_]` rather than `[^0-9a-z]`, which would fold every non-Latin script to the empty string.
 NON_ALNUM_RE = re.compile(r"[\W_]+", re.UNICODE)
@@ -32,33 +23,30 @@ NON_ALNUM_RE = re.compile(r"[\W_]+", re.UNICODE)
 # Values this short or purely numeric need non-alphanumeric boundaries to count as a match.
 MIN_UNANCHORED_LENGTH = 4
 
-MATCH_TABLE = str.maketrans(
-    {**{c: " " for c in SPACE_EQUIVALENTS}, **{c: "-" for c in HYPHEN_EQUIVALENTS}}
-)
+MATCH_TABLE = str.maketrans({**{c: " " for c in SPACE_EQUIVALENTS}, **{c: "-" for c in HYPHEN_EQUIVALENTS}})
 
 _DIGIT_RE = re.compile(r"\d")
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 
 
+def _nfkd(text: str) -> str:
+    return unicodedata.normalize("NFKD", text)
+
+
 def strip_marks(text: str, *, ascii_fold: bool = False) -> str:
     """Casefolded NFKD text with combining marks dropped; `ascii_fold` first maps `ß`, `ł`, `ø` to ASCII."""
-    pre = "".join(ASCII_FOLD_BY_CHAR.get(c, c) for c in text.casefold()) if ascii_fold else text.casefold()
-    decomposed = unicodedata.normalize("NFKD", pre)
-    return "".join(c for c in decomposed if not unicodedata.combining(c))
+    folded = text.casefold().translate(_ASCII_FOLD_TABLE) if ascii_fold else text.casefold()
+    return "".join(c for c in _nfkd(folded) if not unicodedata.combining(c))
 
 
 def ascii_name_token(text: str) -> str:
     """Lowercase ASCII letters/digits of `text`, diacritics stripped; '' when none survive."""
-    folded = "".join(ASCII_FOLD_BY_CHAR.get(char, char) for char in text.lower())
-    decomposed = unicodedata.normalize("NFKD", folded)
-    return "".join(char for char in decomposed if char.isascii() and char.isalnum())
+    return "".join(c for c in _nfkd(text.lower().translate(_ASCII_FOLD_TABLE)) if c.isascii() and c.isalnum())
 
 
 def is_ascii_foldable(text: str) -> bool:
     """Whether the string is written in the Latin script, once accents are folded away."""
-    folded = "".join(ASCII_FOLD_BY_CHAR.get(c, c) for c in text)
-    decomposed = unicodedata.normalize("NFKD", folded)
-    return all(c.isascii() for c in decomposed if c.isalpha())
+    return all(c.isascii() for c in _nfkd(text.translate(_ASCII_FOLD_TABLE)) if c.isalpha())
 
 
 def is_latin_script(text: str) -> bool:
@@ -66,15 +54,10 @@ def is_latin_script(text: str) -> bool:
     return all(not char.isalpha() or "LATIN" in unicodedata.name(char, "") for char in text)
 
 
-def _is_word_char(char: str) -> bool:
-    """Letters and decimal digits only: `str.isalnum` also accepts superscripts and footnote marks."""
-    return char.isalpha() or char.isdecimal()
-
-
 def _is_boundary(text: str, start: int, end: int) -> bool:
-    before_ok = start == 0 or not _is_word_char(text[start - 1])
-    after_ok = end == len(text) or not _is_word_char(text[end])
-    return before_ok and after_ok
+    """No letter or decimal digit beside `[start, end)`; `str.isalnum` would also count superscripts and footnotes."""
+    neighbours = (text[start - 1] if start else "") + text[end : end + 1]
+    return not any(c.isalpha() or c.isdecimal() for c in neighbours)
 
 
 def overlaps_any(start: int, end: int, regions: Iterable[tuple[int, int]]) -> bool:
@@ -82,23 +65,14 @@ def overlaps_any(start: int, end: int, regions: Iterable[tuple[int, int]]) -> bo
     return any(region_start < end and start < region_end for region_start, region_end in regions)
 
 
-def find_all(
-    text: str,
-    value: str,
-    claimed: list[tuple[int, int]],
-    require_boundary: bool,
-) -> list[tuple[int, int]]:
+def find_all(text: str, value: str, claimed: list[tuple[int, int]], require_boundary: bool) -> list[tuple[int, int]]:
     """All non-overlapping occurrences of `value` outside already-claimed regions."""
     hits: list[tuple[int, int]] = []
     cursor = 0
     while (start := text.find(value, cursor)) != -1:
-        end = start + len(value)
-        cursor = end
-        if require_boundary and not _is_boundary(text, start, end):
-            continue
-        if overlaps_any(start, end, claimed):
-            continue
-        hits.append((start, end))
+        end = cursor = start + len(value)
+        if (not require_boundary or _is_boundary(text, start, end)) and not overlaps_any(start, end, claimed):
+            hits.append((start, end))
     return hits
 
 
@@ -126,24 +100,19 @@ def match_view(text: str) -> str:
 
 
 def strip_diacritics(text: str) -> str:
-    """`text` with combining marks dropped and `ß`, `ł`, `ø` mapped to ASCII, case and spacing kept.
+    """The case-preserving sibling of `strip_marks`: `Zoë Müller` -> `Zoe Muller`, `Łukasz` -> `Lukasz`.
 
-    The case-preserving sibling of `strip_marks`: `Zoë Müller` -> `Zoe Muller`, `Łukasz` -> `Lukasz`, while
-    `JOHN  smith` is returned as is. Only marks on ASCII base letters go: a Cyrillic `й` or a Greek `ά` also
-    decomposes under NFKD, but its mark is part of the letter, so non-Latin characters pass through untouched.
+    Only marks on ASCII base letters go: a Cyrillic `й` or a Greek `ά` also decomposes under NFKD, but its mark is
+    part of the letter, so non-Latin characters pass through untouched.
     """
-    return "".join(_strip_char_marks(_fold_char(char)) for char in text)
+    return "".join(_strip_char_diacritics(char) for char in text)
 
 
-def _fold_char(char: str) -> str:
+def _strip_char_diacritics(char: str) -> str:
     mapped = ASCII_FOLD_BY_CHAR.get(char.lower())
-    if mapped is None:
+    if mapped is not None:
+        return mapped.upper() if char.isupper() else mapped
+    decomposed = _nfkd(char)
+    if not decomposed[0].isascii():
         return char
-    return mapped.upper() if char.isupper() else mapped
-
-
-def _strip_char_marks(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    if not decomposed or not decomposed[0].isascii():
-        return text
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
+    return "".join(c for c in decomposed if not unicodedata.combining(c))

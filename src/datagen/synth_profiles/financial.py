@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
@@ -26,13 +25,10 @@ from .rng import random_string
 # `iban.dat` writes each BBAN as a run of `<length>!<type>` groups: `4!n4!n12!c`.
 BBAN_TOKEN_RE = re.compile(r"(\d+)!([nac])")
 ALPHABET_BY_TOKEN = {"n": DIGITS, "a": UPPER, "c": ALNUM}
-
 # Fresh BBANs to draw before giving up; the national check is repaired in place, so one is normally enough.
 IBAN_BBAN_ATTEMPTS = 4
-
 # Total index space the card decode covers; each issuer range owns a slice proportional to its weight.
 CARD_INDEX_SPACE = 100_000_000
-
 CVV_LENGTH = 3
 AMEX_CVV_LENGTH = 4
 AMEX_BRAND = "amex"
@@ -50,11 +46,6 @@ class CardRange:
     offset: int
     capacity: int
 
-    @property
-    def body_length(self) -> int:
-        """Digits between the IIN and the Luhn check digit."""
-        return self.length - len(self.iin) - 1
-
 
 @lru_cache(maxsize=1)
 def card_ranges() -> tuple[tuple[CardRange, ...], tuple[int, ...]]:
@@ -67,8 +58,7 @@ def card_ranges() -> tuple[tuple[CardRange, ...], tuple[int, ...]]:
     total_weight = sum(weight for *_, weight in tables.CARD_IIN_WEIGHTS)
     for brand, iin, length, weight in tables.CARD_IIN_WEIGHTS:
         capacity = max(1, int(CARD_INDEX_SPACE * weight / total_weight))
-        body_length = length - len(iin) - 1
-        body_space = 10**body_length
+        body_space = 10 ** (length - len(iin) - 1)
         if capacity > body_space:
             raise ValueError(f"{brand} {iin}: capacity {capacity} exceeds body space {body_space}")
         ranges.append(CardRange(brand, iin, length, offset, capacity))
@@ -77,8 +67,7 @@ def card_ranges() -> tuple[tuple[CardRange, ...], tuple[int, ...]]:
 
 
 def card_capacity() -> int:
-    ranges, _ = card_ranges()
-    return sum(r.capacity for r in ranges)
+    return sum(r.capacity for r in card_ranges()[0])
 
 
 def card_for(index: int) -> str:
@@ -87,25 +76,18 @@ def card_for(index: int) -> str:
     total = card_capacity()
     if not 0 <= index < total:
         raise ValueError(f"card index {index} exceeds capacity {total}")
-    position = bisect.bisect_right(offsets, index) - 1
-    issuer = ranges[position]
-    body = f"{index - issuer.offset:0{issuer.body_length}d}"
-    partial = f"{issuer.iin}{body}"
+    issuer = ranges[bisect.bisect_right(offsets, index) - 1]
+    partial = f"{issuer.iin}{index - issuer.offset:0{issuer.length - len(issuer.iin) - 1}d}"
     return partial + luhn.calc_check_digit(partial)
 
 
 def card_brand(number: str) -> str:
-    ranges, _ = card_ranges()
-    for issuer in ranges:
-        if number.startswith(issuer.iin):
-            return issuer.brand
-    return ""
+    return next((issuer.brand for issuer in card_ranges()[0] if number.startswith(issuer.iin)), "")
 
 
 def cvv_for(number: str, rng: np.random.Generator) -> str:
     """Three digits, or four for American Express, which is the only brand that differs."""
-    length = AMEX_CVV_LENGTH if card_brand(number) == AMEX_BRAND else CVV_LENGTH
-    return random_string(rng, DIGITS, length)
+    return random_string(rng, DIGITS, AMEX_CVV_LENGTH if card_brand(number) == AMEX_BRAND else CVV_LENGTH)
 
 
 def card_expiry(reference: date, rng: np.random.Generator) -> str:
@@ -118,9 +100,8 @@ def card_expiry(reference: date, rng: np.random.Generator) -> str:
 @lru_cache(maxsize=1)
 def bban_structures() -> dict[str, str]:
     """Country -> BBAN structure string, read from `stdnum`'s own `iban.dat` so generation and validation agree."""
-    path = Path(stdnum.__file__).parent / "iban.dat"
     structures: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in (Path(stdnum.__file__).parent / "iban.dat").read_text(encoding="utf-8").splitlines():
         if line.startswith("#") or not line.strip():
             continue
         country, _, rest = line.partition(" ")
@@ -130,26 +111,8 @@ def bban_structures() -> dict[str, str]:
     return structures
 
 
-def _random_bban(structure: str, rng: np.random.Generator) -> str:
-    """One draw per `<length>!<type>` group of the structure, in order."""
-    return "".join(
-        random_string(rng, ALPHABET_BY_TOKEN[token], int(length)) for length, token in BBAN_TOKEN_RE.findall(structure)
-    )
-
-
 def _assemble(country: str, bban: str) -> str:
     return f"{country}{iban.calc_check_digits(country + '00' + bban)}{bban}"
-
-
-def _digit_windows(structure: str) -> tuple[tuple[int, int], ...]:
-    """One- and two-character all-digit windows of a BBAN, as `(start, width)`, pairs first."""
-    kinds: list[str] = []
-    for length, token in BBAN_TOKEN_RE.findall(structure):
-        kinds.extend(token * int(length))
-    numeric = [index for index, token in enumerate(kinds) if ALPHABET_BY_TOKEN[token] == DIGITS]
-    numeric_set = set(numeric)
-    pairs = tuple((index, 2) for index in numeric if index + 1 in numeric_set)
-    return pairs + tuple((index, 1) for index in numeric)
 
 
 # Country -> the window that fixed its BBAN last time, so the search runs once per country (per process).
@@ -157,13 +120,15 @@ _REPAIR_WINDOW_BY_COUNTRY: dict[str, tuple[int, int]] = {}
 
 
 def _repair_bban(country: str, structure: str, bban: str) -> str | None:
-    """Overwrite one narrow window of `bban` until the whole IBAN validates."""
+    """Overwrite one narrow all-digit window of `bban` (pairs first, then single digits) until the IBAN validates."""
+    kinds = [token for length, token in BBAN_TOKEN_RE.findall(structure) for _ in range(int(length))]
+    numeric = [index for index, token in enumerate(kinds) if ALPHABET_BY_TOKEN[token] == DIGITS]
+    numeric_set = set(numeric)
+    windows = tuple((index, 2) for index in numeric if index + 1 in numeric_set) + tuple((i, 1) for i in numeric)
     cached = _REPAIR_WINDOW_BY_COUNTRY.get(country)
-    windows = _digit_windows(structure)
     for start, width in ((cached,) if cached else ()) + tuple(w for w in windows if w != cached):
         for value in range(10**width):
-            patched = f"{bban[:start]}{value:0{width}d}{bban[start + width:]}"
-            candidate = _assemble(country, patched)
+            candidate = _assemble(country, f"{bban[:start]}{value:0{width}d}{bban[start + width:]}")
             if iban.is_valid(candidate):
                 _REPAIR_WINDOW_BY_COUNTRY[country] = (start, width)
                 return candidate
@@ -180,7 +145,9 @@ def iban_for(country: str, rng: np.random.Generator) -> str | None:
     if structure is None:
         return None
     for _ in range(IBAN_BBAN_ATTEMPTS):
-        bban = _random_bban(structure, rng)
+        # One draw per `<length>!<type>` group of the structure, in order.
+        groups = BBAN_TOKEN_RE.findall(structure)
+        bban = "".join(random_string(rng, ALPHABET_BY_TOKEN[token], int(length)) for length, token in groups)
         candidate = _assemble(country, bban)
         if iban.is_valid(candidate):
             return candidate
@@ -191,23 +158,17 @@ def iban_for(country: str, rng: np.random.Generator) -> str | None:
 
 
 def format_card(number: str, style: str) -> str:
-    """One of the spellings `CREDITCARD_RE` accepts: grouped by four, hyphenated, or bare."""
+    """One of the spellings `CREDITCARD_RE` accepts: grouped by four (Amex 4-6-5), hyphenated, or bare."""
     if style == "bare":
         return number
-    groups = _card_groups(number)
-    separator = "-" if style == "hyphen" else " "
-    return separator.join(groups)
-
-
-def _card_groups(number: str) -> Sequence[str]:
     if card_brand(number) == AMEX_BRAND:
-        return (number[:4], number[4:10], number[10:])
-    return tuple(number[i : i + 4] for i in range(0, len(number), 4))
+        groups = (number[:4], number[4:10], number[10:])
+    else:
+        groups = tuple(number[i : i + 4] for i in range(0, len(number), 4))
+    return ("-" if style == "hyphen" else " ").join(groups)
 
 
 def format_iban(value: str, style: str) -> str:
     if style == "grouped":
         return " ".join(value[i : i + 4] for i in range(0, len(value), 4))
-    if style == "lower":
-        return value.lower()
-    return value
+    return value.lower() if style == "lower" else value

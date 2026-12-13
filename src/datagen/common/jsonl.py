@@ -46,25 +46,20 @@ def write_jsonl(
 
 def template_key(record: Mapping[str, object], key_fields: Sequence[str] = DEFAULT_TEMPLATE_KEYS) -> object | None:
     """The first truthy value among `key_fields`, or None when the record names no template."""
-    for key in key_fields:
-        value = record.get(key)
-        if value:
-            return value
-    return None
+    return next((value for key in key_fields if (value := record.get(key))), None)
 
 
 def iter_deduplicated(
     path: Path, *, key_fields: Sequence[str] = DEFAULT_TEMPLATE_KEYS, limit: int | None = None
 ) -> Iterator[dict]:
-    """Records of a JSONL file, keeping only the first record per template key."""
+    """Records of a JSONL file, keeping only the first record per template key; stops after `limit` records."""
     seen: set[object] = set()
     kept = 0
     for record in read_jsonl(path):
         key = template_key(record, key_fields)
-        if key is not None:
-            if key in seen:
-                continue
-            seen.add(key)
+        if key is not None and key in seen:
+            continue
+        seen.add(key)
         yield record
         kept += 1
         if limit is not None and kept >= limit:

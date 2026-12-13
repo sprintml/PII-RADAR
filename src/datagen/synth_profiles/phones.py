@@ -20,46 +20,31 @@ from .rng import feistel, feistel_key, generator_for
 
 TAIL_DIGITS = 4
 TAIL_SPACE = 10**TAIL_DIGITS
-
 # VOIP and premium-rate lines would make a population of people look wrong.
 CANDIDATE_TYPES = (PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE, PhoneNumberType.FIXED_LINE_OR_MOBILE)
-
 # How many random national numbers to try per region while hunting for prefixes.
 PREFIX_SEARCH_ATTEMPTS = 4000
 # Capacity per region is `MAX_PREFIXES_PER_REGION * TAIL_SPACE`, 640,000 numbers.
 MAX_PREFIXES_PER_REGION = 64
 
 
-def _national_lengths(region: str) -> tuple[int, ...]:
-    """National-number lengths the region's example numbers use, longest first."""
-    lengths = []
-    for number_type in CANDIDATE_TYPES:
-        example = phonenumbers.example_number_for_type(region, number_type)
-        if example is not None:
-            # `national_significant_number` keeps Italy's significant leading zero; the integer form drops it.
-            lengths.append(len(phonenumbers.national_significant_number(example)))
-    return tuple(sorted(set(lengths), reverse=True))
-
-
-def _parse_national(region: str, national: str) -> phonenumbers.PhoneNumber | None:
-    """`national` parsed for `region` if it round-trips as the significant national number, else None."""
-    try:
-        parsed = phonenumbers.parse(national, region)
-    except phonenumbers.NumberParseException:
-        return None
-    return parsed if phonenumbers.national_significant_number(parsed) == national else None
-
-
-def _is_line(parsed: phonenumbers.PhoneNumber) -> bool:
-    """Valid and of a type a person holds; an UNKNOWN type passes `is_valid_number` in a few regions."""
-    return phonenumbers.is_valid_number(parsed) and phonenumbers.number_type(parsed) in CANDIDATE_TYPES
+def _is_line(parsed: phonenumbers.PhoneNumber, region: str) -> bool:
+    """Valid, of a type a person holds (an UNKNOWN type passes `is_valid_number` in a few regions), and attributed
+    to this region rather than to a parent plan's owner."""
+    return (
+        phonenumbers.is_valid_number(parsed)
+        and phonenumbers.number_type(parsed) in CANDIDATE_TYPES
+        and phonenumbers.region_code_for_number(parsed) == region
+    )
 
 
 def _is_owned_line(region: str, national: str) -> bool:
-    """Whether `national` round-trips as the significant national number, is a typed line, and is attributed
-    to this region rather than to a parent plan's owner."""
-    parsed = _parse_national(region, national)
-    return parsed is not None and _is_line(parsed) and phonenumbers.region_code_for_number(parsed) == region
+    """Whether `national` round-trips as the region's significant national number and is one of its lines."""
+    try:
+        parsed = phonenumbers.parse(national, region)
+    except phonenumbers.NumberParseException:
+        return False
+    return phonenumbers.national_significant_number(parsed) == national and _is_line(parsed, region)
 
 
 def candidate_prefixes(
@@ -72,11 +57,16 @@ def candidate_prefixes(
     only the longest.
     """
     rng = generator_for("phone-prefix", seed, region)
+    lengths = set()
+    for number_type in CANDIDATE_TYPES:
+        example = phonenumbers.example_number_for_type(region, number_type)
+        if example is not None:
+            # `national_significant_number` keeps Italy's significant leading zero; the integer form drops it.
+            lengths.add(len(phonenumbers.national_significant_number(example)))
     found_by_length: list[dict[str, None]] = []
-    for length in _national_lengths(region):
+    for length in sorted(lengths, reverse=True):
         if length <= TAIL_DIGITS:
             continue
-        head = length - TAIL_DIGITS
         found: dict[str, None] = {}
         for _ in range(attempts):
             # Leading zeros are not filtered here: Italy's is significant, and elsewhere the round-trip rejects them.
@@ -84,27 +74,13 @@ def candidate_prefixes(
             # On a shared plan (NANP, +7) a random national is usually valid as the parent's number, so
             # ownership is checked here or the Dominican Republic never sees its own 809 prefixes.
             if _is_owned_line(region, national):
-                found.setdefault(national[:head], None)
+                found.setdefault(national[: length - TAIL_DIGITS], None)
                 if len(found) >= limit * 2:
                     break
         if found:
             found_by_length.append(found)
-    interleaved: dict[str, None] = {}
-    for group in zip_longest(*found_by_length):
-        for prefix in group:
-            if prefix is not None:
-                interleaved.setdefault(prefix, None)
-    return tuple(interleaved)
-
-
-def prefix_is_total(region: str, prefix: str) -> bool:
-    """Whether every one of the prefix's 10,000 completions is a line of `region`, which lets runtime skip validation.
-
-    Ownership is part of the test because territories on a shared calling code are allotted blocks
-    narrower than a prefix: Cocos (Keeling) Islands owns +61 8 5106 0xxx while the rest of 8 5106
-    xxxx is Australia, so a prefix whose tail 0000 is the territory's is not thereby all its own.
-    """
-    return all(_is_owned_line(region, f"{prefix}{tail:04d}") for tail in range(TAIL_SPACE))
+    interleaved = (prefix for group in zip_longest(*found_by_length) for prefix in group if prefix is not None)
+    return tuple(dict.fromkeys(interleaved))
 
 
 def build_prefix_table(
@@ -112,17 +88,18 @@ def build_prefix_table(
 ) -> tuple[str, ...]:
     """The verified prefix table for one region; prepare-time only.
 
-    Only prefixes the region owns are kept: a territory on a parent's plan gets an empty table and is
-    excluded rather than shipped `region_incoherent`. A territory with a single area code needs far
-    more `attempts` than a country, since only one random national in a thousand is its own.
+    A prefix is kept only when all 10,000 completions are lines the region owns: territories on a shared
+    calling code are allotted blocks narrower than a prefix (Cocos owns +61 8 5106 0xxx, the rest of 8 5106
+    xxxx is Australia), and a territory on a parent's plan gets an empty table and is excluded rather than
+    shipped `region_incoherent`. A territory with a single area code needs far more `attempts` than a country,
+    since only one random national in a thousand is its own.
     """
     owned: list[str] = []
     for prefix in candidate_prefixes(region, seed=seed, attempts=attempts, limit=limit):
-        if not prefix_is_total(region, prefix):
-            continue
-        owned.append(prefix)
-        if len(owned) >= limit:
-            break
+        if all(_is_owned_line(region, f"{prefix}{tail:04d}") for tail in range(TAIL_SPACE)):
+            owned.append(prefix)
+            if len(owned) >= limit:
+                break
     return tuple(sorted(owned))
 
 
@@ -132,13 +109,9 @@ def _prefix_table_job(args: tuple[str, object, int, int]) -> tuple[str, list[str
 
 
 def build_prefix_tables(
-    regions: Sequence[str],
-    *,
-    seed: object = 0,
-    limit: int = MAX_PREFIXES_PER_REGION,
-    attempts: int = PREFIX_SEARCH_ATTEMPTS,
-    processes: int,
-) -> list[tuple[str, list[str]]]:
+    regions: Sequence[str], *, seed: object = 0, limit: int = MAX_PREFIXES_PER_REGION,
+    attempts: int = PREFIX_SEARCH_ATTEMPTS, processes: int,
+) -> list[tuple[str, list[str]]]:  # fmt: skip
     """`build_prefix_table` for every region, in order, on a pool of `processes`; a region may come back empty."""
     with mp.Pool(processes) as pool:
         return pool.map(_prefix_table_job, [(region, seed, limit, attempts) for region in regions])
@@ -150,19 +123,12 @@ def capacity(prefixes: Sequence[str]) -> int:
 
 
 def canonical_line_number(text: str, region: str) -> str | None:
-    """The E.164 form of a spelled number that is a valid line of `region`, or None.
-
-    Unlike `_is_owned_line`, which judges a bare national number at prepare time, this accepts any spelling
-    (`86(434)869-8388`, `+7 914 265 9260`) and applies the same three conditions the generator
-    guarantees: valid, attributed to the region itself, and a mobile or fixed line.
-    """
+    """The E.164 form of any spelling (`86(434)869-8388`, `+7 914 265 9260`) of a valid line of `region`, or None."""
     try:
         parsed = phonenumbers.parse(text, region)
     except phonenumbers.NumberParseException:
         return None
-    if not _is_line(parsed) or phonenumbers.region_code_for_number(parsed) != region:
-        return None
-    return phonenumbers.format_number(parsed, PhoneNumberFormat.E164)
+    return phonenumbers.format_number(parsed, PhoneNumberFormat.E164) if _is_line(parsed, region) else None
 
 
 def phone_for(
@@ -179,16 +145,13 @@ def phone_for(
     if not 0 <= index < space:
         raise ValueError(f"phone index {index} exceeds {region} capacity {space}")
     permuted = feistel(index, feistel_key(seed, region, "phone", *key_parts), space)
-    prefix = prefixes[permuted // TAIL_SPACE]
-    national = f"{prefix}{permuted % TAIL_SPACE:04d}"
-    parsed = phonenumbers.parse(national, region)
+    parsed = phonenumbers.parse(f"{prefixes[permuted // TAIL_SPACE]}{permuted % TAIL_SPACE:04d}", region)
     return phonenumbers.format_number(parsed, PhoneNumberFormat.E164)
 
 
 def _round_trips(text: str, e164: str, region: str) -> bool:
     """Whether a spelling parses back to the same valid number, which is what makes it safe to ship."""
-    digits = sum(char.isdigit() for char in text)
-    if not MIN_PHONE_DIGITS <= digits <= MAX_PHONE_DIGITS:
+    if not MIN_PHONE_DIGITS <= sum(char.isdigit() for char in text) <= MAX_PHONE_DIGITS:
         return False
     try:
         parsed = phonenumbers.parse(text, region)
@@ -198,7 +161,7 @@ def _round_trips(text: str, e164: str, region: str) -> bool:
 
 
 def _bracket_group(spaced: str, position: int) -> str | None:
-    """Bracket one space-separated group: `+48 22 123 45 67` -> `+48 (22) 123 45 67`, `030 12345678` -> `(030) 12345678`."""
+    """Bracket one space-separated group: `+48 22 123 45 67` -> `+48 (22) 123 45 67`, `030 123` -> `(030) 123`."""
     parts = spaced.split(" ")
     if len(parts) < 3 or "(" in spaced:
         return None

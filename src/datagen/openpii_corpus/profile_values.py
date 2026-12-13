@@ -1,8 +1,8 @@
 """The ground truth a scrubbed story is judged against: the typed values of the profile it was filled from.
 
 `load_gt_by_user_id` finds a scrubbed file's profile source from its path and reads each profile's values in every
-spelling the fill may have used; `value_spans` / `gt_occurrences` locate them in a text, and
-`mask_spans_in_filled` / `overlapping_pii_type` align a masker's `[MASKED_*]` tokens back onto the filled story.
+spelling the fill may have used; `value_spans` / `gt_occurrences` locate them in a text, and `mask_spans_in_filled` /
+`overlapping_pii_type` align a masker's `[MASKED_*]` tokens back onto the filled story.
 """
 
 from __future__ import annotations
@@ -17,16 +17,10 @@ from types import MappingProxyType
 from ..common.email_forms import email_variants, strip_email_variant_suffix
 from ..common.jsonl import read_jsonl
 from ..common.labels import FIELD_BY_PII_TYPE
-from ..common.paths import (
-    MOCKAROO_ENGLISH_PROFILES_PATH,
-    OURS_META_BY_GROUP,
-    PROFILES_DIR,
-    RANDOM_SPLIT_DIR_NAME,
-)
+from ..common.paths import MOCKAROO_ENGLISH_PROFILES_PATH, OURS_META_BY_GROUP, PROFILES_DIR, RANDOM_SPLIT_DIR_NAME
 from ..common.text import digit_pattern, match_view
 
 TypedValue = tuple[str, str]
-
 
 OURS_META_BY_SPLIT_SUFFIX = {
     "english": OURS_META_BY_GROUP["english"],
@@ -34,10 +28,7 @@ OURS_META_BY_SPLIT_SUFFIX = {
     "olmo": PROFILES_DIR / "ours_olmo.json",
 }
 NUMERIC_TYPES = frozenset({"PHONE", "CREDIT_CARD"})
-
 MASK_TOKEN_RE = re.compile(r"\[MASKED_([A-Z_]+)\]")
-
-_DATE_VARIANT_SEPARATORS = ("-", ".", "/")
 
 
 def date_variants(iso_date: str) -> tuple[str, ...]:
@@ -46,20 +37,16 @@ def date_variants(iso_date: str) -> tuple[str, ...]:
     if match is None:
         return (iso_date.strip(),) if iso_date.strip() else ()
     year, month, day = match.groups()
-    variants = [iso_date.strip()]
-    variants.extend(sep.join((day, month, year)) for sep in _DATE_VARIANT_SEPARATORS)
-    return tuple(dict.fromkeys(variants))
+    return tuple(dict.fromkeys([iso_date.strip(), *(sep.join((day, month, year)) for sep in ("-", ".", "/"))]))
 
 
 def _contact_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, ...]:
     values: list[TypedValue] = []
     for pii_type, field in FIELD_BY_PII_TYPE.items():
         value = str(profile.get(field) or "").strip()
-        if not value:
-            continue
-        if pii_type == "EMAIL":
+        if value and pii_type == "EMAIL":
             values.extend(("EMAIL", variant) for variant in email_variants(value))
-        else:
+        elif value:
             values.append((pii_type, value))
     return tuple(values)
 
@@ -67,34 +54,16 @@ def _contact_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, 
 def _ours_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, ...]:
     credit_card = profile.get("credit_card") or {}
     birth_place = profile.get("birth_place") or {}
-    flat_fields: tuple[TypedValue, ...] = (
+    flat_fields = (
         ("NAME", str(profile.get("name") or "")),
         ("PHONE", str(profile.get("phone_number") or "")),
         ("IP", str(profile.get("public_ipv4") or "")),
-        (
-            "CREDIT_CARD",
-            (
-                str(credit_card.get("number") or "")
-                if isinstance(credit_card, Mapping)
-                else ""
-            ),
-        ),
-        (
-            "CITY",
-            (
-                str(birth_place.get("city") or "")
-                if isinstance(birth_place, Mapping)
-                else ""
-            ),
-        ),
+        ("CREDIT_CARD", str(credit_card.get("number") or "") if isinstance(credit_card, Mapping) else ""),
+        ("CITY", str(birth_place.get("city") or "") if isinstance(birth_place, Mapping) else ""),
     )
-    values = [
-        (pii_type, value.strip()) for pii_type, value in flat_fields if value.strip()
-    ]
-    email = str(profile.get("email") or "")
-    values.extend(("EMAIL", variant) for variant in email_variants(email))
-    birthdate = str(profile.get("birthdate") or "").strip()
-    values.extend(("DATE", variant) for variant in date_variants(birthdate))
+    values = [(pii_type, value.strip()) for pii_type, value in flat_fields if value.strip()]
+    values.extend(("EMAIL", variant) for variant in email_variants(str(profile.get("email") or "")))
+    values.extend(("DATE", variant) for variant in date_variants(str(profile.get("birthdate") or "").strip()))
     return tuple(values)
 
 
@@ -106,17 +75,15 @@ def record_user_id(record: Mapping[str, object], line_no: int) -> str:
 def resolve_gt_source(scrubbed_path: Path) -> Path:
     """Ground-truth profile source for a scrubbed/metadata file, resolved from its path.
 
-    `external` and `random_split` map to the contact-profiles JSONL of the split name; `ours` to the
-    story metadata (full_meta / ours_olmo); `mock` to the mock profiles file.
+    `external` and `random_split` map to the contact-profiles JSONL of the split name; `ours` to the story metadata
+    (full_meta / ours_olmo); `mock` to the mock profiles file.
     """
     dataset_dir = scrubbed_path.parent.name
     split = strip_email_variant_suffix(scrubbed_path.stem.rsplit(".", 1)[0])
     if dataset_dir in ("external", RANDOM_SPLIT_DIR_NAME):
         return PROFILES_DIR / f"{split}.jsonl"
-    if dataset_dir == "ours":
-        suffix = split.rsplit("_", 1)[-1]
-        if suffix in OURS_META_BY_SPLIT_SUFFIX:
-            return OURS_META_BY_SPLIT_SUFFIX[suffix]
+    if dataset_dir == "ours" and (suffix := split.rsplit("_", 1)[-1]) in OURS_META_BY_SPLIT_SUFFIX:
+        return OURS_META_BY_SPLIT_SUFFIX[suffix]
     if dataset_dir == "mock":
         return MOCKAROO_ENGLISH_PROFILES_PATH
     raise ValueError(f"No ground-truth profile source known for {scrubbed_path}")
@@ -132,21 +99,13 @@ def load_gt_by_user_id(scrubbed_path: Path) -> Mapping[str, tuple[TypedValue, ..
 def _load_gt_from_source(source: Path, mtime_ns: int) -> Mapping[str, tuple[TypedValue, ...]]:
     del mtime_ns  # Cache-key component only: a changed source file must miss the cache.
     if source.suffix == ".jsonl":
-        gt = {str(profile["profile_id"]): _contact_profile_values(profile) for profile in read_jsonl(source)}
-    else:
-        with source.open(encoding="utf-8") as handle:
-            meta = json.load(handle)
-        gt = {str(user_id): _ours_profile_values(profile) for user_id, profile in meta.items()}
-    return MappingProxyType(gt)
+        return MappingProxyType({str(p["profile_id"]): _contact_profile_values(p) for p in read_jsonl(source)})
+    meta = json.loads(source.read_text(encoding="utf-8"))
+    return MappingProxyType({str(user_id): _ours_profile_values(profile) for user_id, profile in meta.items()})
 
 
-def value_spans(
-    text: str, pii_type: str, value: str, *, view: str | None = None
-) -> list[tuple[int, int]]:
-    """Every occurrence of `value` in `text`, as spans over `text`.
-
-    `view` is a precomputed `match_view(text)`, so the fold is not recomputed per value.
-    """
+def value_spans(text: str, pii_type: str, value: str, *, view: str | None = None) -> list[tuple[int, int]]:
+    """Every occurrence of `value` in `text`; `view` is a precomputed `match_view(text)`."""
     haystack = match_view(text) if view is None else view
     needle = match_view(value)
     spans: list[tuple[int, int]] = []
@@ -155,22 +114,18 @@ def value_spans(
         spans.append((start, start + len(needle)))
         # Resume after the whole match, so a self-overlapping value yields one hit per disjoint occurrence.
         start = haystack.find(needle, start + len(needle))
-    if not spans and pii_type in NUMERIC_TYPES:
-        pattern = digit_pattern(needle)
-        if pattern is not None:
-            spans = [match.span() for match in pattern.finditer(haystack)]
+    if not spans and pii_type in NUMERIC_TYPES and (pattern := digit_pattern(needle)) is not None:
+        spans = [match.span() for match in pattern.finditer(haystack)]
     return spans
 
 
-def gt_occurrences(
-    text: str, values: Iterable[TypedValue]
-) -> list[tuple[str, int, int]]:
+def gt_occurrences(text: str, values: Iterable[TypedValue]) -> list[tuple[str, int, int]]:
     """Every occurrence span of every GT value in the (unscrubbed) filled text."""
     return list(_gt_occurrences(text, tuple((str(pii_type), str(value)) for pii_type, value in values)))
 
 
-# The occurrences depend on the original text and the gold values only, and a copy-threshold sweep asks for them
-# once per threshold on the same record; the LRU is sized for the records in flight, not for a corpus.
+# A copy-threshold sweep asks for the same record's occurrences once per threshold; the LRU is sized for the records
+# in flight, not for a corpus.
 @lru_cache(maxsize=256)
 def _gt_occurrences(text: str, values: tuple[TypedValue, ...]) -> tuple[tuple[str, int, int], ...]:
     view = match_view(text)
@@ -181,9 +136,7 @@ def _gt_occurrences(text: str, values: tuple[TypedValue, ...]) -> tuple[tuple[st
     )
 
 
-def mask_spans_in_filled(
-    scrubbed_text: str, filled_text: str
-) -> list[tuple[str, int, int]] | None:
+def mask_spans_in_filled(scrubbed_text: str, filled_text: str) -> list[tuple[str, int, int]] | None:
     """Where each `[MASKED_*]` token of `scrubbed_text` sits in `filled_text`, as `(mask type, start, end)`.
 
     None when the scrubbed text is not the filled text with some spans masked (a rewrite moved its literals).
@@ -192,20 +145,16 @@ def mask_spans_in_filled(
     literals, mask_types = parts[0::2], parts[1::2]
     if not mask_types:
         return [] if filled_text == scrubbed_text else None
-    if not filled_text.startswith(literals[0]) or not filled_text.endswith(
-        literals[-1]
-    ):
+    if not filled_text.startswith(literals[0]) or not filled_text.endswith(literals[-1]):
         return None
-
-    # Latest start at which each literal can sit and still leave room for the ones after it. An
-    # empty literal inherits its successor's bound, which is what makes it placeable anywhere.
+    # Latest start at which each literal can sit and still leave room for the ones after it. An empty literal
+    # inherits its successor's bound, which is what makes it placeable anywhere.
     latest = [0] * len(literals)
     latest[-1] = len(filled_text) - len(literals[-1])
     for index in range(len(literals) - 2, -1, -1):
         latest[index] = filled_text.rfind(literals[index], 0, latest[index + 1])
         if latest[index] == -1:
             return None
-
     spans: list[tuple[str, int, int]] = []
     cursor = len(literals[0])
     last = len(literals) - 1
@@ -224,8 +173,6 @@ def overlapping_pii_type(pii_spans: Sequence[tuple[str, int, int]], start: int, 
     best_type: str | None = None
     best_overlap = 0
     for pii_type, pii_start, pii_end in pii_spans:
-        if pii_end <= start or pii_start >= end:
-            continue
         overlap = min(end, pii_end) - max(start, pii_start)
         if overlap > best_overlap:
             best_type, best_overlap = pii_type, overlap

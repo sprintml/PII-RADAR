@@ -23,6 +23,5 @@ Contract for the radar_train build (also in the dataset's README):
 The steps, one module each: `census` (every template's eligibility as a block), `plan` (quotas and each document's
 blocks), `assemble` (blocks merged into documents), `build` (the dataset and its manifest), `check` (the contract
 above), `report` (the markdown report and the evaluation set); `persons` attributes a template's values to its persons.
-Work files (census, quotas, build statistics, report) live under `common.WORK_DIR`; the dataset under
-`TEMPLATES_ROOT/multi_person`.
+Work files live under `common.WORK_DIR`; the dataset under `TEMPLATES_ROOT/multi_person`.
 """

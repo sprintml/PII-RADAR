@@ -18,8 +18,6 @@ from ..common.jsonl import read_jsonl
 from .datasets import DROP_SPAN, MOVE_TO_IGNORE
 from .verdict import Status
 
-QUALITY_REASON = "quality"
-
 
 @dataclass(frozen=True)
 class FilterPolicy:
@@ -95,7 +93,6 @@ def filter_corpus_documents(
             gold = list(record.get("spans", ()))
             ignored = list(record.get("ignore_spans", ()))
             report.n_spans_in += len(gold) + len(ignored)
-
             retired_here = retired.get(str(record["sample_id"]), {})
             kept_gold, moved = [], []
             for index, span in enumerate(gold):
@@ -105,11 +102,9 @@ def filter_corpus_documents(
                     continue
                 report.n_spans_retired += 1
                 report.retired_by_label[str(span.get("label"))] += 1
-                for name in failed:
-                    report.retired_by_check[f"{span.get('label')}:{name}"] += 1
+                report.retired_by_check.update(f"{span.get('label')}:{name}" for name in failed)
                 if move_to_ignore:
-                    moved.append({**span, "reason": QUALITY_REASON, "failed_checks": failed})
-
+                    moved.append({**span, "reason": "quality", "failed_checks": failed})
             record["spans"] = kept_gold
             # Keep the two ignore populations distinguishable: third-party PII carries no `reason`.
             record["ignore_spans"] = [*ignored, *moved]
@@ -124,18 +119,11 @@ def write_dropped_manifest(retired: Mapping[str, Mapping[int, list[str]]], path:
     with path.open("w", encoding="utf-8") as handle:
         for record_id, spans in retired.items():
             for span_index, failed in spans.items():
-                handle.write(
-                    json.dumps(
-                        {"record_id": record_id, "span_index": span_index, "failed_checks": failed},
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
+                record = {"record_id": record_id, "span_index": span_index, "failed_checks": failed}
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def filter_personas(
-    personas_path: Path, filtered_documents_path: Path, out_path: Path
-) -> tuple[int, Counter]:
+def filter_personas(personas_path: Path, filtered_documents_path: Path, out_path: Path) -> tuple[int, Counter]:
     """Rewrite `personas.json` so `covered_labels` and `pii_by_label` match the filtered documents."""
     labels_by_person: dict[int, set[str]] = {}
     for record in read_jsonl(filtered_documents_path):
@@ -147,8 +135,7 @@ def filter_personas(
     dropped_by_label: Counter = Counter()
     for persona in personas:
         covered = labels_by_person.get(int(persona["person_id"]), set())
-        for label in set(persona.get("covered_labels", ())) - covered:
-            dropped_by_label[label] += 1
+        dropped_by_label.update(set(persona.get("covered_labels", ())) - covered)
         persona["covered_labels"] = sorted(covered)
         persona["pii_by_label"] = {
             label: value

@@ -1,7 +1,5 @@
 """The external PII benchmarks' names and the file each one's documents live in (`commands.length_check_templates`)."""
 
-from __future__ import annotations
-
 NEMOTRON_TEST = "nemotron_test"
 PII_MASKING_300K_VALIDATION = "pii_masking_300k_validation"
 SPY_LEGAL = "spy_legal"

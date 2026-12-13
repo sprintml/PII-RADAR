@@ -3,7 +3,7 @@
 Each register ships in its own shape (PESEL CSVs per sex, INSEE zips with per-year or per-decade
 columns, one SCB workbook, the IBGE ranking API), so the fetch step reduces them all to one
 three-column table, `name  sex  count`, and the pack builder never sees the originals. Names are
-written title-cased because the registers are upper-case throughout.
+written title-cased (`KOWALSKA-NOWAK` -> `Kowalska-Nowak`) because the registers are upper-case throughout.
 """
 
 from __future__ import annotations
@@ -31,39 +31,16 @@ SEX_ANY = "any"
 # One normalized row: which pool it feeds, the name as it will be emitted, the sex it is recorded under, bearers.
 RegistryRow = tuple[str, str, str, int]
 
-PESEL_GIVEN_MALE_URL = (
-    "https://api.dane.gov.pl/resources/1159669,lista-imion-meskich-w-rejestrze-pesel-stan-na-20012026-imie-pierwsze/csv"
-)
-PESEL_GIVEN_FEMALE_URL = (
-    "https://api.dane.gov.pl/resources/1159670,lista-imion-zenskich-w-rejestrze-pesel-stan-na-20012026-imie-pierwsze/csv"
-)
-PESEL_FAMILY_MALE_URL = "https://api.dane.gov.pl/resources/63886,nazwiska-meskie-stan-na-2025-01-22/csv"
-PESEL_FAMILY_FEMALE_URL = "https://api.dane.gov.pl/resources/63883,nazwiska-zenskie-stan-na-2025-01-22/csv"
-INSEE_GIVEN_URL = "https://www.insee.fr/fr/statistiques/fichier/8595130/prenoms-2025-nat_csv.zip"
-INSEE_FAMILY_URL = "https://www.insee.fr/fr/statistiques/fichier/3536630/noms2008nat_txt.zip"
-SCB_URL = (
-    "https://www.scb.se/contentassets/9fe7dbb460994c72b835163dbc491ef9/"
-    "namn-med-minst-tva-barare-31-december-2022.xlsx"
-)
+PESEL_URL = "https://api.dane.gov.pl/resources/"
+PESEL_GIVEN_SUFFIX = "-w-rejestrze-pesel-stan-na-20012026-imie-pierwsze/csv"
 IBGE_RANKING_URL = "https://servicodados.ibge.gov.br/api/v1/censos/nomes/ranking?qtd={count}&sexo={sex}"
 IBGE_RANKING_SIZE = 5000
-
 # INSEE aggregates every rare spelling under one sentinel row per file.
 INSEE_RARE_SENTINEL = "_PRENOMS_RARES"
 INSEE_FAMILY_SENTINEL = "AUTRES NOMS"
 # SCB's workbook: the sheets that hold the name people go by (not every registered forename) and the surnames.
 SCB_SHEET_SEX = (("Tilltalsnamn kvinnor", SEX_FEMALE), ("Tilltalsnamn män", SEX_MALE))
 SCB_FAMILY_SHEET = "Efternamn"
-
-
-def title_case(name: str) -> str:
-    """`KOWALSKA-NOWAK` -> `Kowalska-Nowak`, `O'NEILL` -> `O'Neill`; registers are upper-case throughout."""
-    return name.strip().title()
-
-
-def _read_csv(path: Path, *, delimiter: str = ",") -> Iterator[dict[str, str]]:
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        yield from csv.DictReader(handle, delimiter=delimiter)
 
 
 def zip_member_lines(archive: Path, suffix: str) -> Iterator[str]:
@@ -76,11 +53,12 @@ def zip_member_lines(archive: Path, suffix: str) -> Iterator[str]:
             yield from io.TextIOWrapper(raw, encoding="utf-8", errors="replace")
 
 
-def _counted(path: Path, name_column: str, count_column: str, *, delimiter: str = ",") -> Iterator[tuple[str, int]]:
-    for row in _read_csv(path, delimiter=delimiter):
-        name, count = row.get(name_column, ""), row.get(count_column, "")
-        if name and count.isdigit():
-            yield title_case(name), int(count)
+def _counted(path: Path, name_column: str, count_column: str) -> Iterator[tuple[str, int]]:
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            name, count = row.get(name_column, ""), row.get(count_column, "")
+            if name and count.isdigit():
+                yield name.strip().title(), int(count)
 
 
 def pesel_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
@@ -101,30 +79,14 @@ def insee_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
         if not name or name == INSEE_RARE_SENTINEL or not row.get("valeur", "").isdigit():
             continue
         sex = SEX_MALE if row.get("sexe") == "1" else SEX_FEMALE
-        given[(title_case(name), sex)] += int(row["valeur"])
+        given[(name.strip().title(), sex)] += int(row["valeur"])
     for (name, sex), count in given.items():
         yield KIND_GIVEN, name, sex, count
     for row in csv.DictReader(zip_member_lines(files["family"], ".txt"), delimiter="\t"):
         name = row.get("NOM", "")
         count = sum(int(value) for key, value in row.items() if key != "NOM" and value and value.isdigit())
         if name and count and name != INSEE_FAMILY_SENTINEL:
-            yield KIND_FAMILY, title_case(name), SEX_ANY, count
-
-
-def _scb_sheet(workbook: object, title: str) -> Iterator[tuple[str, int]]:
-    """`(name, bearers)` from one SCB sheet; the table starts after a header row naming the sheet's kind."""
-    sheet = workbook[title]  # type: ignore[index]
-    started = False
-    for row in sheet.iter_rows(values_only=True):
-        if not started:
-            started = bool(row) and row[0] in (SCB_FAMILY_SHEET, "Tilltalsnamn", "Förnamn")
-            continue
-        if not row or row[0] is None or row[1] is None:
-            continue
-        try:
-            yield title_case(str(row[0])), int(row[1])
-        except (TypeError, ValueError):
-            continue
+            yield KIND_FAMILY, name.strip().title(), SEX_ANY, count
 
 
 def scb_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
@@ -132,10 +94,25 @@ def scb_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
     import openpyxl
 
     workbook = openpyxl.load_workbook(files["workbook"], read_only=True)
+
+    def sheet_rows(title: str) -> Iterator[tuple[str, int]]:
+        """`(name, bearers)` from one sheet; the table starts after a header row naming the sheet's kind."""
+        started = False
+        for row in workbook[title].iter_rows(values_only=True):
+            if not started:
+                started = bool(row) and row[0] in (SCB_FAMILY_SHEET, "Tilltalsnamn", "Förnamn")
+                continue
+            if not row or row[0] is None or row[1] is None:
+                continue
+            try:
+                yield str(row[0]).strip().title(), int(row[1])
+            except (TypeError, ValueError):
+                continue
+
     for title, sex in SCB_SHEET_SEX:
-        for name, count in _scb_sheet(workbook, title):
+        for name, count in sheet_rows(title):
             yield KIND_GIVEN, name, sex, count
-    for name, count in _scb_sheet(workbook, SCB_FAMILY_SHEET):
+    for name, count in sheet_rows(SCB_FAMILY_SHEET):
         yield KIND_FAMILY, name, SEX_ANY, count
 
 
@@ -145,7 +122,7 @@ def ibge_rows(files: Mapping[str, Path]) -> Iterator[RegistryRow]:
         for entry in json.loads(files[key].read_text(encoding="utf-8")):
             name, count = entry.get("nome", ""), entry.get("freq", 0)
             if name and isinstance(count, int) and count > 0:
-                yield KIND_GIVEN, title_case(name), sex, count
+                yield KIND_GIVEN, name.strip().title(), sex, count
 
 
 @dataclass(frozen=True)
@@ -163,20 +140,31 @@ REGISTRY_SPECS: tuple[RegistrySpec, ...] = (
         region="PL",
         label="pl_pesel",
         url_by_key={
-            "given_male": PESEL_GIVEN_MALE_URL,
-            "given_female": PESEL_GIVEN_FEMALE_URL,
-            "family_male": PESEL_FAMILY_MALE_URL,
-            "family_female": PESEL_FAMILY_FEMALE_URL,
+            "given_male": f"{PESEL_URL}1159669,lista-imion-meskich{PESEL_GIVEN_SUFFIX}",
+            "given_female": f"{PESEL_URL}1159670,lista-imion-zenskich{PESEL_GIVEN_SUFFIX}",
+            "family_male": f"{PESEL_URL}63886,nazwiska-meskie-stan-na-2025-01-22/csv",
+            "family_female": f"{PESEL_URL}63883,nazwiska-zenskie-stan-na-2025-01-22/csv",
         },
         parse=pesel_rows,
     ),
     RegistrySpec(
         region="FR",
         label="fr_insee",
-        url_by_key={"given": INSEE_GIVEN_URL, "family": INSEE_FAMILY_URL},
+        url_by_key={
+            "given": "https://www.insee.fr/fr/statistiques/fichier/8595130/prenoms-2025-nat_csv.zip",
+            "family": "https://www.insee.fr/fr/statistiques/fichier/3536630/noms2008nat_txt.zip",
+        },
         parse=insee_rows,
     ),
-    RegistrySpec(region="SE", label="se_scb", url_by_key={"workbook": SCB_URL}, parse=scb_rows),
+    RegistrySpec(
+        region="SE",
+        label="se_scb",
+        url_by_key={
+            "workbook": "https://www.scb.se/contentassets/9fe7dbb460994c72b835163dbc491ef9/"
+            "namn-med-minst-tva-barare-31-december-2022.xlsx"
+        },
+        parse=scb_rows,
+    ),
     RegistrySpec(
         region="BR",
         label="br_ibge",
@@ -204,8 +192,7 @@ def write_registry(region: str, rows: Iterator[RegistryRow], *, registry_dir: Pa
     registry_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, int] = {}
     for kind, counts in count_by_key.items():
-        path = registry_path(region, kind, registry_dir=registry_dir)
-        with path.open("w", encoding="utf-8") as handle:
+        with registry_path(region, kind, registry_dir=registry_dir).open("w", encoding="utf-8") as handle:
             for (name, sex), count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
                 handle.write(f"{name}\t{sex}\t{count}\n")
         written[kind] = len(counts)
@@ -230,8 +217,5 @@ def available_regions(*, registry_dir: Path | None = None) -> frozenset[str]:
     registry_dir = registry_dir or REGISTRY_DIR
     if not registry_dir.exists():
         return frozenset()
-    return frozenset(
-        path.name.split(".")[0]
-        for path in registry_dir.glob(f"*.{KIND_GIVEN}.tsv")
-        if registry_path(path.name.split(".")[0], KIND_FAMILY, registry_dir=registry_dir).exists()
-    )
+    regions = (path.name.split(".")[0] for path in registry_dir.glob(f"*.{KIND_GIVEN}.tsv"))
+    return frozenset(r for r in regions if registry_path(r, KIND_FAMILY, registry_dir=registry_dir).exists())

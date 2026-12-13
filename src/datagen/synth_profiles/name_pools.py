@@ -16,21 +16,10 @@ from dataclasses import dataclass
 from ..common.text import ascii_name_token
 from ..pii_quality.email_patterns import NAME_PARTICLES
 from . import name_registries, tables
-from .constants import (
-    MAX_FALLBACK_FAMILY_RANK,
-    MAX_FALLBACK_GIVEN_RANK,
-    MIN_NAME_POOL,
-    MIN_REGISTRY_FAMILY_COUNT,
-    MIN_REGISTRY_GIVEN_COUNT,
-    PROVENANCE_NAME_CURATED,
-    PROVENANCE_NAME_REGISTRY,
-    PROVENANCE_NAMES,
-)
+from .constants import MAX_FALLBACK_FAMILY_RANK, MAX_FALLBACK_GIVEN_RANK, MIN_NAME_POOL, MIN_REGISTRY_FAMILY_COUNT
+from .constants import MIN_REGISTRY_GIVEN_COUNT, PROVENANCE_NAME_CURATED, PROVENANCE_NAME_REGISTRY, PROVENANCE_NAMES
 from .identity import script_for_name
-
-SEX_FEMALE = name_registries.SEX_FEMALE
-SEX_MALE = name_registries.SEX_MALE
-SEX_ANY = name_registries.SEX_ANY
+from .name_registries import KIND_FAMILY, KIND_GIVEN, SEX_ANY, SEX_FEMALE, SEX_MALE
 
 SOURCE_REGISTRY = "registry"
 SOURCE_FAKER = "faker"
@@ -46,7 +35,6 @@ MAX_REPEATED_LETTER = 2
 # A family name is at most a double barrel with a particle between (`Ferreira Da Silva`, `van der Berg`); every
 # token is capitalized or a known particle, and the last one is never a particle (`Dussen van` is a list error).
 MAX_FAMILY_TOKENS = 3
-
 # Faker's base provider is `("Doe",)`; a locale that keeps it stores its surnames under another name.
 FAKER_PLACEHOLDER_SURNAMES = frozenset({"Doe"})
 
@@ -71,27 +59,16 @@ class NamePoolRows:
 
 
 def _letters_ok(name: str, *, allow_space: bool) -> bool:
+    """Letters, with inner marks (and spaces, if allowed) only right after a letter and never at either end."""
     if not name or name[0] in INNER_MARKS or name[-1] in INNER_MARKS or name[0] == " " or name[-1] == " ":
         return False
     previous = ""
     for char in name:
-        if char.isalpha():
-            pass
-        elif char in INNER_MARKS or (char == " " and allow_space):
-            if not previous.isalpha():
+        if not char.isalpha():
+            if not (char in INNER_MARKS or (char == " " and allow_space)) or not previous.isalpha():
                 return False
-        else:
-            return False
         previous = char
     return True
-
-
-def _family_tokens_ok(tokens: Sequence[str]) -> bool:
-    if len(tokens) > MAX_FAMILY_TOKENS or any(len(token) < MIN_NAME_LENGTH for token in tokens):
-        return False
-    if not tokens[-1][0].isupper():
-        return False
-    return all(token[0].isupper() or token.casefold() in NAME_PARTICLES for token in tokens)
 
 
 def _has_letter_run(name: str, longer_than: int) -> bool:
@@ -107,13 +84,17 @@ def _has_letter_run(name: str, longer_than: int) -> bool:
 def is_clean_name(name: str, *, kind: str, script: str | None) -> bool:
     """The hygiene rule every source passes: letters and inner marks only, one token for a given name,
     sane length, no stutter (`Paulinkaa` is two letters and passes; `Aaagnieszka` is not), the language's script."""
-    allow_space = kind == name_registries.KIND_FAMILY
-    if not MIN_NAME_LENGTH <= len(name) <= MAX_NAME_LENGTH:
+    allow_space = kind == KIND_FAMILY
+    if not MIN_NAME_LENGTH <= len(name) <= MAX_NAME_LENGTH or not _letters_ok(name, allow_space=allow_space):
         return False
-    if not _letters_ok(name, allow_space=allow_space):
-        return False
-    if allow_space and not _family_tokens_ok(name.split()):
-        return False
+    if allow_space:
+        tokens = name.split()
+        if len(tokens) > MAX_FAMILY_TOKENS or any(len(token) < MIN_NAME_LENGTH for token in tokens):
+            return False
+        if not tokens[-1][0].isupper():
+            return False
+        if not all(token[0].isupper() or token.casefold() in NAME_PARTICLES for token in tokens):
+            return False
     if _has_letter_run(name, MAX_REPEATED_LETTER):
         return False
     return script is None or script_for_name(name) == script
@@ -132,12 +113,9 @@ def clean_rows(rows: Iterable[NameRow], *, kind: str, script: str | None) -> tup
 
 
 def registry_rows(region: str, kind: str) -> tuple[NameRow, ...]:
-    floor = MIN_REGISTRY_GIVEN_COUNT if kind == name_registries.KIND_GIVEN else MIN_REGISTRY_FAMILY_COUNT
-    return tuple(
-        NameRow(name, sex, float(count))
-        for name, sex, count in name_registries.read_registry(region, kind)
-        if count >= floor
-    )
+    floor = MIN_REGISTRY_GIVEN_COUNT if kind == KIND_GIVEN else MIN_REGISTRY_FAMILY_COUNT
+    rows = name_registries.read_registry(region, kind)
+    return tuple(NameRow(name, sex, float(count)) for name, sex, count in rows if count >= floor)
 
 
 def _faker_list(provider: object, attribute: str) -> Sequence[tuple[str, float]]:
@@ -152,7 +130,7 @@ def _faker_list(provider: object, attribute: str) -> Sequence[tuple[str, float]]
 def faker_rows(locale: str, kind: str) -> tuple[NameRow, ...]:
     """A Faker locale's curated lists; weights are Faker's own where it ships them (`OrderedDict`), else uniform."""
     provider = importlib.import_module(f"faker.providers.person.{locale}").Provider
-    if kind == name_registries.KIND_GIVEN:
+    if kind == KIND_GIVEN:
         return tuple(
             NameRow(name, sex, weight)
             for attribute, sex in (("first_names_female", SEX_FEMALE), ("first_names_male", SEX_MALE))
@@ -187,7 +165,7 @@ def weighted_by_registry(rows: Sequence[NameRow], region: str, kind: str) -> tup
 
 def names_dataset_rows(dataset: object, region: str, kind: str) -> tuple[NameRow, ...]:
     """The head of names-dataset's per-country ranking, Zipf-weighted (`1 / rank`)."""
-    if kind == name_registries.KIND_GIVEN:
+    if kind == KIND_GIVEN:
         records, cap = dataset.first_names, MAX_FALLBACK_GIVEN_RANK  # type: ignore[attr-defined]
     else:
         records, cap = dataset.last_names, MAX_FALLBACK_FAMILY_RANK  # type: ignore[attr-defined]
@@ -196,11 +174,10 @@ def names_dataset_rows(dataset: object, region: str, kind: str) -> tuple[NameRow
         rank = record.get("rank", {}).get(region)
         if not rank or rank > cap:
             continue
-        if kind == name_registries.KIND_GIVEN:
+        sex = SEX_ANY
+        if kind == KIND_GIVEN:
             gender = record.get("gender") or {}
             sex = SEX_FEMALE if gender.get("F", 0) >= gender.get("M", 0) else SEX_MALE
-        else:
-            sex = SEX_ANY
         rows.append(NameRow(name, sex, 1.0 / rank))
     return tuple(rows)
 
@@ -217,7 +194,7 @@ def _component_rows(component: str, region: str, kind: str, *, dataset: object) 
             label = f"{label}_weighted_by_{name_registries.SPEC_BY_REGION[region].label}"
         return rows, label
     if source == SOURCE_NAMES_DATASET:
-        cap = MAX_FALLBACK_GIVEN_RANK if kind == name_registries.KIND_GIVEN else MAX_FALLBACK_FAMILY_RANK
+        cap = MAX_FALLBACK_GIVEN_RANK if kind == KIND_GIVEN else MAX_FALLBACK_FAMILY_RANK
         pool_region = argument or region
         donor = "" if pool_region == region else f"donor_{pool_region}_"
         return names_dataset_rows(dataset, pool_region, kind), f"{PROVENANCE_NAMES}:{donor}rank<={cap}"
@@ -241,7 +218,7 @@ def build_pool(region: str, spec: str, *, dataset: object, min_rows: int = MIN_N
     script = tables.SCRIPT_BY_LANGUAGE.get(tables.LANGUAGE_BY_REGION.get(region, ""))
     chosen: dict[str, tuple[tuple[NameRow, ...], str]] = {}
     relaxed = False
-    for kind in (name_registries.KIND_GIVEN, name_registries.KIND_FAMILY):
+    for kind in (KIND_GIVEN, KIND_FAMILY):
         chosen[kind] = ((), "")
         for component in spec.split(SOURCE_SEPARATOR):
             rows, label = _component_rows(component, region, kind, dataset=dataset)
@@ -252,8 +229,5 @@ def build_pool(region: str, spec: str, *, dataset: object, min_rows: int = MIN_N
             if len(cleaned) >= min_rows:
                 chosen[kind] = (cleaned, label)
                 break
-    given, given_source = chosen[name_registries.KIND_GIVEN]
-    family, family_source = chosen[name_registries.KIND_FAMILY]
-    return NamePoolRows(
-        given=given, family=family, given_source=given_source, family_source=family_source, script_relaxed=relaxed
-    )
+    (given, given_source), (family, family_source) = chosen[KIND_GIVEN], chosen[KIND_FAMILY]
+    return NamePoolRows(given, family, given_source, family_source, script_relaxed=relaxed)
