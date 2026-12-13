@@ -34,26 +34,12 @@ DEFAULT_OUT_DIR = OUTPUTS_DIR / "value_ranks"
 # The rewriters whose replacements are ranked, in the order they are drawn. Only `--mode replace` runs produce a pool
 # of surrogate values, so the Privasis pair is the replace-mode 0.6B and 4B rather than the deletion-mode cleaner.
 SYSTEMS: tuple[str, ...] = (
-    "openpipe_radar",
-    "privasis_cleaner_replace",
-    "privasis_cleaner_4b_replace",
-    "anonymizer_0_6b",
-    "anonymizer_1_7b",
-    "anonymizer_4b",
-    "radar_lora_2x",
+    "openpipe_radar", "privasis_cleaner_replace", "privasis_cleaner_4b_replace",
+    "anonymizer_0_6b", "anonymizer_1_7b", "anonymizer_4b", "radar_lora_2x",
 )
 # `privasis_cleaner_replace` is not in the `FANCY_NAMES` allowlist (which also selects the systems of the masking
 # tables), so its display name lives here.
 NAMES = {**FANCY_NAMES, "privasis_cleaner_replace": "Privasis Cleaner 0.6B"}
-
-
-def rewriter_paths() -> list[Path]:
-    """Every complete scrubbed benchmark file of a system in `SYSTEMS`."""
-    return [
-        path
-        for path in bench.benchmark_files()
-        if split_scrubbed_stem(path)[1] in SYSTEMS and bench.is_complete(path)
-    ]
 
 
 def main(
@@ -66,7 +52,7 @@ def main(
 ) -> None:
     """Build and write the rank-frequency frames and figures."""
     setup_matplotlib()
-    paths = rewriter_paths()
+    paths = [p for p in bench.benchmark_files() if split_scrubbed_stem(p)[1] in SYSTEMS and bench.is_complete(p)]
     typer.echo(f"{len(paths)} rewriter outputs; caches to compute: {sum(not bench.is_cached(p) for p in paths)}")
     results = bench.evaluate_or_load_many(paths, workers=workers)
     gold_by_benchmark = {
@@ -74,12 +60,7 @@ def main(
         for benchmark in EVAL_BENCHMARK_NAMES
     }
     ranks = value_ranks.build(
-        results,
-        gold_by_benchmark,
-        kinds=COMMON_KINDS,
-        order=SYSTEMS,
-        names=NAMES,
-        top=top,
+        results, gold_by_benchmark, kinds=COMMON_KINDS, order=SYSTEMS, names=NAMES, top=top,
         min_cell_spans=min_cell_spans,
     )
     written = value_ranks.write(ranks, out_dir)

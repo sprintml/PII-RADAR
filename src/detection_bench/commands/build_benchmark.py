@@ -45,12 +45,8 @@ def main(
         target = out_dir or BENCHMARKS_DIR / benchmark
         documents_path, metadata = export_benchmark(spec, target, limit=limit, git_commit=commit)
         expected = spec.expected_documents
-        typer.echo(
-            f"[{benchmark}] wrote {metadata['n_documents']:,} documents "
-            f"(expected {expected:,}){' with --limit' if limit else ''} -> {documents_path}"
-            if expected is not None
-            else f"[{benchmark}] wrote {metadata['n_documents']:,} documents -> {documents_path}"
-        )
+        note = "" if expected is None else f" (expected {expected:,}){' with --limit' if limit else ''}"
+        typer.echo(f"[{benchmark}] wrote {metadata['n_documents']:,} documents{note} -> {documents_path}")
         typer.echo(
             f"  chars={metadata['n_chars']:,} spans={metadata['n_spans']:,} dropped_spans={metadata['dropped_spans']:,} "
             f"distinct_source_labels={metadata['n_distinct_source_labels']:,}"

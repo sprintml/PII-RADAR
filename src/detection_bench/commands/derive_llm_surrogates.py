@@ -19,6 +19,7 @@ from pathlib import Path
 import typer
 
 from src.detection_bench.benchmarks.replacement import _ledger_alignment
+from src.detection_bench.common.jsonl import read_jsonl, write_jsonl
 from src.detection_bench.common.paths import split_scrubbed_stem
 from src.detection_bench.pii_detect.base import PLACEHOLDER_FORMAT
 from src.detection_bench.pii_detect.prompted_llm import (
@@ -51,13 +52,6 @@ def twin_name(scrubber: str) -> str:
 def default_output(input_path: Path) -> Path:
     split, scrubber = split_scrubbed_stem(input_path)
     return input_path.with_name(f"{split}.{twin_name(scrubber)}.jsonl")
-
-
-def read_records(path: Path) -> Iterator[dict[str, object]]:
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            if line.strip():
-                yield json.loads(line)
 
 
 def record_spans(record: Mapping[str, object]) -> tuple[tuple[Entity, ...], tuple[MatchedSpan, ...]]:
@@ -114,24 +108,23 @@ def main(
         typer.echo(f"{destination} exists; pass --overwrite to rebuild")
         raise typer.Exit(0)
     verdicts: Counter[str] = Counter()
-    written = replaced = kept = 0
-    temporary = destination.with_suffix(".jsonl.partial")
+    spans: Counter[str] = Counter()
+
+    def rows() -> Iterator[dict[str, object]]:
+        for record in read_jsonl(input_path):
+            row, unchanged, verdict = twin_record(record)
+            spans.update(kept=unchanged, replaced=len(json.loads(str(row[REPLACEMENTS_COLUMN]))))
+            verdicts[verdict] += 1
+            yield row
+
     try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            for record in read_records(input_path):
-                row, unchanged, verdict = twin_record(record)
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-                written += 1
-                kept += unchanged
-                replaced += len(json.loads(str(row[REPLACEMENTS_COLUMN])))
-                verdicts[verdict] += 1
+        written = write_jsonl(rows(), destination, atomic=True)
     except (TwinError, KeyError, ValueError) as error:
-        temporary.unlink(missing_ok=True)
-        raise typer.BadParameter(f"{input_path} record {written}: {error!r}") from error
-    temporary.replace(destination)
+        destination.with_name(destination.name + ".partial").unlink(missing_ok=True)
+        raise typer.BadParameter(f"{input_path} record {verdicts.total()}: {error!r}") from error
     typer.echo(
-        f"Wrote {written} records to {destination}: {replaced} spans replaced, {kept} left as they were; "
-        f"ledger replay {dict(verdicts)}"
+        f"Wrote {written} records to {destination}: {spans['replaced']} spans replaced, {spans['kept']} left as they "
+        f"were; ledger replay {dict(verdicts)}"
     )
     if verdicts["missing_ledger"] or verdicts["ledger_replay_mismatch"]:
         raise typer.Exit(1)

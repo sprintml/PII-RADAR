@@ -41,10 +41,6 @@ app = typer.Typer(add_completion=False)
 DEFAULT_OUT = OUTPUTS_DIR / "cost_comparison.tex"
 
 
-def _format(value: float, digits: int) -> str:
-    return f"{value:.{digits}f}"
-
-
 def _backend_note(rows: list[tuple[Row, Pooled]]) -> str:
     """Which rows ran on vLLM: the OpenPipe rows only once they were re-timed there."""
     pooled_by_tag = {row.tag: pooled for row, pooled in rows}
@@ -72,11 +68,11 @@ def _latex(rows: list[tuple[Row, Pooled]], reference: Pooled, documents: int, ch
         if not row.track and track:
             track = ""
             lines.append(r"\midrule")
-        gpu_hours = "---" if row.device == CPU_DEVICE else _format(pooled.gpu_seconds / pooled.documents * 1e6 / 3600.0, 1)
+        gpu_hours = "---" if row.device == CPU_DEVICE else f"{pooled.gpu_seconds / pooled.documents * 1e6 / 3600.0:.1f}"
         lines.append(
-            f"{row.label:<{width}} & {row.device:<13} & {_format(pooled.seconds_per_document, 4):>6} & "
-            f"{_format(pooled.kchars_per_second, 2):>6} & {gpu_hours:>5} & "
-            f"{_format(pooled.seconds_per_document / reference.seconds_per_document, 3)} \\\\"
+            f"{row.label:<{width}} & {row.device:<13} & {pooled.seconds_per_document:>6.4f} & "
+            f"{pooled.kchars_per_second:>6.2f} & {gpu_hours:>5} & "
+            f"{pooled.seconds_per_document / reference.seconds_per_document:.3f} \\\\"
         )
     return "\n".join(
         [

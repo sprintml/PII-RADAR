@@ -12,7 +12,6 @@ through slurm (`bash_scripts/detection_bench/extract_replaced_spans.sbatch`).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 from src.detection_bench.common.env import load_project_env
@@ -29,15 +28,6 @@ from src.detection_bench.common.plot_utils import FANCY_NAMES
 from src.detection_bench.common.scrubber_names import is_rewrite_scrubber
 
 
-def rewriter_paths(scrubbers: list[str], benchmarks: list[str]) -> list[Path]:
-    """Every complete scrubbed benchmark file of the given rewriters and benchmarks."""
-    return [
-        path
-        for path in bench.benchmark_files()
-        if split_scrubbed_stem(path)[1] in scrubbers and path.parent.name in benchmarks and bench.is_complete(path)
-    ]
-
-
 def main(
     workers: Annotated[int, typer.Option(help="Processes for the tables that must be (re)built.")] = 4,
     scrubber: Annotated[
@@ -49,7 +39,11 @@ def main(
     """Build (or refresh) the replaced-span and gold tables."""
     scrubbers = scrubber or [tag for tag in FANCY_NAMES if is_rewrite_scrubber(tag)]
     benchmarks = benchmark or list(EVAL_BENCHMARK_NAMES)
-    paths = rewriter_paths(scrubbers, benchmarks)
+    paths = [
+        path
+        for path in bench.benchmark_files()
+        if split_scrubbed_stem(path)[1] in scrubbers and path.parent.name in benchmarks and bench.is_complete(path)
+    ]
     stale = [path for path in paths if force or not replaced_spans.is_cached(path)]
     typer.echo(f"{len(paths)} rewriter outputs of {', '.join(scrubbers)}; tables to build: {len(stale)}")
     replaced = replaced_spans.load_many(paths, workers=workers, force=force)

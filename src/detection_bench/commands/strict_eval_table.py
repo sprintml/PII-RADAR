@@ -6,8 +6,6 @@ its own scrubber claims inside `PII_KINDS`, the notebook's standing scope.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from src.detection_bench.common.env import load_project_env
 
 load_project_env()

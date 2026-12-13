@@ -1,6 +1,7 @@
 """Build the independent notebook for output-based rewriter estimates."""
-import json
 from pathlib import Path
+
+from src.detection_bench.commands._notebook import notebook, numbered, write
 
 CELLS = [
 ('markdown', '''# Rewriter output evaluation
@@ -164,18 +165,10 @@ Use the sample key and source file recorded in the cache header to inspect the c
 
 
 def build():
-    cells = []
-    for i, (kind, source) in enumerate(CELLS):
-        cell = dict(cell_type=kind, id=f'rewriter-{i:02d}', metadata={}, source=source.splitlines(keepends=True))
-        if kind == 'code':
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    return dict(cells=cells, metadata={'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},
-                                      'language_info': {'name': 'python'}}, nbformat=4, nbformat_minor=5)
+    return notebook(numbered('rewriter', CELLS))
 
 
 if __name__ == '__main__':
     target = Path(__file__).resolve().parents[3] / 'notebooks/archive/benchmark_rewriter_eval_pre_unification_2026-09-24.ipynb'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(build(), indent=1, ensure_ascii=False) + '\n')
+    write(build(), target)
     print(target)

@@ -1,8 +1,28 @@
 """Build the unified masking coverage notebook."""
 from pathlib import Path
-import json
+
+from src.detection_bench.commands._notebook import MAGIC, notebook, numbered, write
 
 TARGET = Path(__file__).resolve().parents[3] / 'notebooks/benchmark_eval.ipynb'
+# Shared with the ablation notebook (`_build_benchmark_eval_ablations_nb`).
+PATHS = """print(selection.tokenizer_info())
+paths = sorted(p for p in benchmark_files() if split_scrubbed_stem(p)[1] in SCRUBBERS)
+complete_paths = [p for p in paths if is_complete(p)]
+print("Incomplete runs:", [str(p) for p in paths if p not in complete_paths])"""
+EVALUATE = """results = evaluate_paths(
+    complete_paths,
+    workers=WORKERS,
+    mode="selection",
+    copy_threshold=RADAR_COPY_THRESHOLD,
+    force=FORCE,
+    supported_types_only=KIND_SCOPE == "claimed",
+    kinds=EVAL_KINDS,
+    scoring_policy="mask_coverage",
+)
+if not results:
+    raise RuntimeError("No complete runs")"""
+EVIDENCE_MD = """## Selection evidence and gold coverage
+Scores use reconstructed source masks or verified selection evidence. Rewriter evidence labels identify estimated alignment; these estimates are usable masking decisions, not proof of semantic privacy. Coverage includes all input documents and all surviving gold, including unavailable selections."""
 CELLS = [
 ('markdown', """# Full-population masking coverage evaluation
 
@@ -46,10 +66,7 @@ OUT_TAG = {"pii": "_pii_types", "claimed": "", "all": "_all_types"}[KIND_SCOPE] 
     "" if SHARED_POPULATION else "_own_evidence"
 )
 OUT_TAG+=f'_{RADAR_COPY_THRESHOLD}'"""),
-('code', """print(selection.tokenizer_info())
-paths = sorted(p for p in benchmark_files() if split_scrubbed_stem(p)[1] in SCRUBBERS)
-complete_paths = [p for p in paths if is_complete(p)]
-print("Incomplete runs:", [str(p) for p in paths if p not in complete_paths])"""),
+('code', PATHS),
 ('code', """from src.detection_bench.benchmarks.population_audit import audit_runs
 
 population_audit = audit_runs(
@@ -59,20 +76,8 @@ population_audit = audit_runs(
     / f"_{RADAR_COPY_THRESHOLD}_benchmark_masking_population_errors.json",
 )
 display(pd.DataFrame(population_audit["runs"]))"""),
-('code', """results = evaluate_paths(
-    complete_paths,
-    workers=WORKERS,
-    mode="selection",
-    copy_threshold=RADAR_COPY_THRESHOLD,
-    force=FORCE,
-    supported_types_only=KIND_SCOPE == "claimed",
-    kinds=EVAL_KINDS,
-    scoring_policy="mask_coverage",
-)
-if not results:
-    raise RuntimeError("No complete runs")"""),
-('markdown', """## Selection evidence and gold coverage
-Scores use reconstructed source masks or verified selection evidence. Rewriter evidence labels identify estimated alignment; these estimates are usable masking decisions, not proof of semantic privacy. Coverage includes all input documents and all surviving gold, including unavailable selections."""),
+('code', EVALUATE),
+('markdown', EVIDENCE_MD),
 ('code', """coverage = pd.DataFrame([dict(benchmark=r['benchmark'], scrubber=r['scrubber'],
     records=r['records'], evidence=r['evidence'], failures=r['failures']) for r in results])
 display(coverage)
@@ -278,8 +283,7 @@ for metric in cost_frontier.METRICS:
 ]
 
 
-# Appended after the sweep and cost-frontier cells under their own `persons-*` ids. The section reads only the gold,
-# so `sync_cells('persons-')` can write it into an executed notebook without the cells above it.
+# Appended after the sweep and cost-frontier cells under their own `persons-*` ids; the section reads only the gold.
 PERSON_CELLS = [
 ('markdown', """## Persons per document in the gold
 PII-RADAR rewrites a document from **one** profile -- one per piece of up to 8,192 tokens, one value per field -- and its
@@ -401,13 +405,6 @@ for figure in field_figures.values():
 ]
 
 
-MAGIC = """%cd ..
-%load_ext autoreload
-%autoreload 2
-"""
-
-
-
 KIND_SCOPE_SWITCH = "KIND_SCOPE = 'claimed'"
 
 
@@ -415,50 +412,16 @@ def build(kind_scope='claimed'):
     """The unified masking notebook; supported categories within the project PII taxonomy by default."""
     if kind_scope not in ('pii', 'claimed', 'all'):
         raise ValueError(f'Unknown kind scope {kind_scope!r}')
-    cells = []
     selected = [('code', MAGIC), *CELLS, *SWEEP_CELLS]
     if kind_scope != 'claimed':
         assert sum(source.count(KIND_SCOPE_SWITCH) for _, source in selected) == 1
         selected = [(kind, source.replace(KIND_SCOPE_SWITCH, f"KIND_SCOPE = '{kind_scope}'")) for kind, source in selected]
-    numbered = [(f'masking-{i:02d}', kind, source) for i, (kind, source) in enumerate(selected)]
-    numbered += [(f'persons-{i:02d}', kind, source) for i, (kind, source) in enumerate(PERSON_CELLS)]
-    for cell_id, kind, source in numbered:
-        cell = dict(cell_type=kind, id=cell_id, metadata={}, source=source.splitlines(keepends=True))
-        if kind == 'code':
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    return dict(cells=cells, metadata={'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},
-                                     'language_info': {'name': 'python'}}, nbformat=4, nbformat_minor=5)
+    return notebook([*numbered('masking', selected), *numbered('persons', PERSON_CELLS)])
 
 
 def main():
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(json.dumps(build(), indent=1, ensure_ascii=False) + '\n')
+    write(build(), TARGET)
     print(f'wrote {TARGET}')
-
-
-def sync_cells(prefix, target=TARGET):
-    """Write the built cells whose id starts with `prefix` into the notebook on disk; every other cell keeps its
-    source and outputs.
-
-    The executed notebook carries hand edits the builder does not, which `main()` would overwrite. A cell already in
-    the notebook is replaced in place (its outputs dropped), a new one appended. Returns the ids written.
-    """
-    import nbformat
-
-    fresh = [nbformat.from_dict(cell) for cell in build()['cells'] if cell['id'].startswith(prefix)]
-    if not fresh:
-        raise ValueError(f'No built cell id starts with {prefix!r}')
-    notebook = nbformat.read(target, as_version=4)
-    index_by_id = {cell.get('id'): index for index, cell in enumerate(notebook.cells)}
-    for cell in fresh:
-        if cell['id'] in index_by_id:
-            notebook.cells[index_by_id[cell['id']]] = cell
-        else:
-            notebook.cells.append(cell)
-    nbformat.write(notebook, target)
-    return [cell['id'] for cell in fresh]
-
 
 
 if __name__ == '__main__':

@@ -99,19 +99,12 @@ EXTRAPOLATED: Final = ("anonymizer_0_6b", "anonymizer_1_7b", "anonymizer_4b")
 EXTRAPOLATED_REFERENCE: Final = "anonymizer_0_6b"
 
 
-def _format(value: float, digits: int) -> str:
-    return f"{value:.{digits}f}"
-
-
 def _row_line(label: str, device: str, chars_per_document: float, seconds: float, reference: float, width: int) -> str:
     """One row. `chars_per_document` is the corpus mean, so a mix-matched rate is not divided by the character
     mix of the slice its run happened to reach."""
-    gpu_hours = "---" if device == CPU_DEVICE else _format(seconds * 1e6 / 3600.0, 1)
+    gpu_hours = "---" if device == CPU_DEVICE else f"{seconds * 1e6 / 3600.0:.1f}"
     kchars = chars_per_document / seconds / 1000.0
-    return (
-        f"{label:<{width}} & {device:<13} & {_format(kchars, 2):>6} & {gpu_hours:>6} & "
-        f"{_format(seconds / reference, 2):>6} \\\\"
-    )
+    return f"{label:<{width}} & {device:<13} & {kchars:>6.2f} & {gpu_hours:>6} & {seconds / reference:>6.2f} \\\\"
 
 
 def entry_for(
@@ -223,9 +216,9 @@ def main(
 
     # `\ours` is the reference in both tables; it has no vLLM build, so its transformers rate is used throughout.
     reference_entry = entry_for(next(row for row in ROWS if row.tag == REFERENCE_TAG), TRANSFORMERS, pooled)
-    reference = None if reference_entry is None else reference_entry[2]
-    if reference is None:
+    if reference_entry is None:
         raise typer.BadParameter(f"no usable runs for the reference {REFERENCE_TAG!r}")
+    reference = reference_entry[2].seconds_per_document
 
     mean_chars = characters / documents
     width = max(len(row.label) for row in rows) + len(MIX_MATCHED_MARK)
@@ -237,35 +230,32 @@ def main(
             if found is None and backend == TRANSFORMERS and row.tag in carried:
                 seconds, within = carried[row.tag]
                 extrapolated.append((row.label, within))
-                lines.extend(_track_heading(row, track, bool(lines)))
-                track = row.track or track
-                lines.append(_row_line(row.label + EXTRAPOLATED_MARK, row.device, mean_chars, seconds,
-                                       reference.seconds_per_document, width))
+                label = row.label + EXTRAPOLATED_MARK
+            elif found is None:
                 continue
-            if found is None:
-                continue
-            tag, engine, entry = found
-            complaints = complaints_for(entry)
-            per_benchmark = {b: v for (t, e, b), v in by_benchmark.items() if t == tag and e == engine}
-            slowest = min((v.gpu_seconds for v in per_benchmark.values()), default=0.0)
-            if slowest < MIN_RESOLVABLE_S:
-                complaints.append(f"a benchmark ran in {slowest:.0f} s, below the {MIN_RESOLVABLE_S:.0f} s the clock resolves")
-            if complaints:
-                typer.echo(f"drop {row.tag} ({backend}): {'; '.join(complaints)}")
-                continue
-            # A timing that stopped early is reported mix-matched; a complete one is unchanged by the reweight.
-            partial = entry.documents < documents
-            seconds = (
-                mix_matched_seconds_per_document(per_benchmark, docs_by_benchmark)
-                if partial
-                else entry.seconds_per_document
-            )
-            if partial:
-                mix_matched.append((row.label, entry.documents))
+            else:
+                tag, engine, entry = found
+                complaints = complaints_for(entry)
+                per_benchmark = {b: v for (t, e, b), v in by_benchmark.items() if t == tag and e == engine}
+                slowest = min((v.gpu_seconds for v in per_benchmark.values()), default=0.0)
+                if slowest < MIN_RESOLVABLE_S:
+                    complaints.append(
+                        f"a benchmark ran in {slowest:.0f} s, below the {MIN_RESOLVABLE_S:.0f} s the clock resolves"
+                    )
+                if complaints:
+                    typer.echo(f"drop {row.tag} ({backend}): {'; '.join(complaints)}")
+                    continue
+                # A timing that stopped early is reported mix-matched; a complete one is unchanged by the reweight.
+                partial = entry.documents < documents
+                seconds = entry.seconds_per_document
+                label = row.label
+                if partial:
+                    seconds = mix_matched_seconds_per_document(per_benchmark, docs_by_benchmark)
+                    mix_matched.append((row.label, entry.documents))
+                    label += MIX_MATCHED_MARK
             lines.extend(_track_heading(row, track, bool(lines)))
             track = row.track or track
-            label = row.label + (MIX_MATCHED_MARK if partial else "")
-            lines.append(_row_line(label, row.device, mean_chars, seconds, reference.seconds_per_document, width))
+            lines.append(_row_line(label, row.device, mean_chars, seconds, reference, width))
         if not lines:
             continue
         caption = (

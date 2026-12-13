@@ -42,14 +42,7 @@ DEFAULT_LOGS_DIR = Path("outputs/logs/detection_bench/scrub")
 DEFAULT_METRICS_DIR = OUTPUTS_DIR / "scrub_metrics"
 DEFAULT_OUT_DIR = OUTPUTS_DIR / "scrub_cost"
 PRINTED_SUMMARY_COLUMNS = (
-    "detector",
-    "device",
-    "n_runs",
-    "samples",
-    "wall_h",
-    "gpu_h",
-    "median_samples_per_s",
-    "median_seconds_per_sample",
+    "detector", "device", "n_runs", "samples", "wall_h", "gpu_h", "median_samples_per_s", "median_seconds_per_sample",
 )
 
 
