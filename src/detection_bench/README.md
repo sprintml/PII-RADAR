@@ -97,11 +97,15 @@ PKG_CONFIG_PATH=<icu-73.1-prefix>/lib/pkgconfig LD_LIBRARY_PATH=<icu-73.1-prefix
 ```
 
 An rpath to `<icu-73.1-prefix>/lib` works in place of `LD_LIBRARY_PATH`, which otherwise has to be set at run time as
-well. vLLM is not part of the project
-environment: `setup_vllm_venv.sh` builds a second interpreter at `.venv-vllm/`, and the launchers of the Anonymizer,
-OpenPipe, Privasis Cleaner 4B, Gemma and OPF Triton runs use it (`PYTHON_BIN` or `VLLM_PYTHON_BIN` points them
-elsewhere). The scrub jobs run with `HF_HUB_OFFLINE=1`, so every checkpoint must already be in the Hugging Face cache;
-the Blablador runs need `BLABLADOR_API_KEY`.
+well. vLLM is not part of the project environment: `setup_vllm_venv.sh` builds a second interpreter at
+`.venv-vllm/`, and the launchers of the Anonymizer, OpenPipe, Privasis Cleaner 4B, Gemma and OPF Triton runs use it
+(`PYTHON_BIN` or `VLLM_PYTHON_BIN` points them elsewhere). The Blablador runs need `BLABLADOR_API_KEY`.
+
+Models and datasets are read from the Hugging Face cache, at Hugging Face's standard location unless `HF_HOME` says
+otherwise; a shared model cache is set through `HF_HOME` in the repository's `.env` or in the environment. The
+launchers run with `HF_HUB_OFFLINE=1`, so every checkpoint must be in that cache before a job starts. PII-RADAR's
+export ships its own model code, which `transformers` copies under `HF_MODULES_CACHE` (by default inside `HF_HOME`):
+when `HF_HOME` is a read-only shared cache, point `HF_MODULES_CACHE` at a writable directory.
 
 Submit every launcher from the repository root. Slurm does not create the log directory: the `submit_*.sh` scripts
 and most jobs create `outputs/logs/detection_bench/scrub/`, so run `mkdir -p outputs/logs/detection_bench/scrub`
@@ -117,6 +121,15 @@ to `outputs/detection_bench/benchmark_masking_metrics_own_evidence_0.95.csv`. Th
 `outputs/detection_bench/benchmark_masking_metrics_radar_abl_own_evidence_0.9.csv`. The steps below produce their
 inputs.
 
+Scored on the scrubber outputs they were computed from, these notebooks reproduce the published tables exactly.
+Scrubbing again in another software environment moves a small share of borderline decisions. On a 64-document
+SPY-legal sample, Presidio (score threshold 0.7) and Piiranha reproduced their saved outputs exactly (64 of 64
+documents), the OpenAI Privacy Filter matched on 63 of 64 documents and OpenPipe on 31 of 32. A fresh PII-RADAR
+export sampled the same conditioning profile for every document and gave the same gate decision at threshold 0.95 on
+99.8% of the stored tokens (11 of 5,525 differed), and the fresh and the original export gave identical outputs, so
+the difference comes from the software environment (the PyTorch version), not the export. Freshly scrubbed numbers may
+therefore differ slightly from the published ones.
+
 ### 1. Export the benchmarks
 
 ```bash
@@ -130,10 +143,14 @@ Each benchmark lands in `data/detection_bench/benchmarks/<name>/documents.jsonl`
 ### 2. Export PII-RADAR
 
 ```bash
+bash bash_scripts/cache/precompute_10m_profiles.bash --workers <n>    # the 10M pool cache, built once
 python -m src.radar.hub.export --revision pii_radar --device cuda:0    # -> outputs/hub/PII-RADAR-pii_radar
 ```
 
-`python -m src.radar.hub.releases` lists the registered revisions. `RADAR_MODEL_DIR`, `run_scrub --model` or a bare
+The export samples its conditioning profiles from the 10M pool cache, which must exist first. The precompute script,
+described in the [developer guide](../README.md), reads the profile parquet under `data/datasets/dataset_training`
+and the pinned GeoNames snapshot under `data/sources/gazetteer`. `run_scrub --radar-profile-pool <dir>` points a run
+at another pool cache. `python -m src.radar.hub.releases` lists the registered revisions. `RADAR_MODEL_DIR`, `run_scrub --model` or a bare
 revision name points the scrubber at another export.
 
 ### 3. Scrub the benchmarks
