@@ -42,8 +42,12 @@ from ..common.plot_utils import (
 from . import replaced_spans as rs
 from . import structural_checks as sc
 from .shapes import SAME_TYPE, is_placeholder, looks_like, shape_verdict
-from .validity import GOLD, TEXT, TEXT_KINDS
+from .variety import GOLD
 
+# An invalid surrogate is described by what it is shaped like instead (`shapes.looks_like`); the word shapes (a name,
+# a place, an address, a handle) all mean "words, no structure" in a structured slot and are reported as one bucket.
+TEXT: Final = "TEXT"
+TEXT_KINDS: Final = frozenset({"PERSON_NAME", "CITY", "COUNTRY", "STREET", "ADDRESS", "USERNAME"})
 PLACEHOLDER_TOKEN: Final = "placeholder"
 INVALID: Final = "invalid"
 VALID: Final = "valid"

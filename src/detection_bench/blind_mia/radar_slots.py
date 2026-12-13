@@ -34,6 +34,10 @@ DIGIT_FIELDS = frozenset({"phone_number", "credit_card_number"})
 MAX_CANDIDATE_LENGTH = 160
 MAX_NAME_WORDS = 6
 CANDIDATE_STRIP_CHARS = " \t\r\n,;:()[]{}<>-"
+# A PII value never spans a sentence break, so a capture holding one ran past a deleted anchor. The
+# word before the period must be long enough to rule out honorifics and initials ("Mrs.", "J.G.")
+# and address abbreviations ("Apt."), which genuine surrogates do contain.
+RUNAWAY_CAPTURE_RE = re.compile(r"[^\W\d_]{4,}\.\s|\n")
 
 
 def normalize_value(value: object, field: str) -> str:
@@ -45,6 +49,11 @@ def normalize_value(value: object, field: str) -> str:
 
 def trim_candidate(text: str) -> str:
     return text.strip(CANDIDATE_STRIP_CHARS)
+
+
+def is_runaway_capture(output: str) -> bool:
+    """Whether a value captured between template anchors ran away past a deleted anchor."""
+    return len(output) > MAX_CANDIDATE_LENGTH or RUNAWAY_CAPTURE_RE.search(output) is not None
 
 
 @dataclass(frozen=True)

@@ -15,10 +15,10 @@ from ..openpii_corpus.profile_values import (
     gt_occurrences,
     load_gt_by_user_id,
     mask_spans_in_filled,
+    overlapping_pii_type,
     resolve_gt_source,
     value_spans,
 )
-from ..openpii_corpus.training_metadata import overlapping_pii_type
 
 OURS_PLACEHOLDER_RE = re.compile(r"\[([A-Z_]+)\]")
 NAME_TOKEN_RE = re.compile(r"\w{3,}", re.UNICODE)

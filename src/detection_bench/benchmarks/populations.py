@@ -21,7 +21,6 @@ from types import MappingProxyType
 
 import pandas as pd
 
-from ..blind_mia.attack import TEXT_FIELD
 from ..common.jsonl import read_jsonl
 from ..common.labels import FIELD_BY_PII_TYPE
 from ..common.paths import BENCHMARK_POPULATIONS_DIR, split_scrubbed_stem
@@ -31,8 +30,9 @@ from .gold_anchor import anchor_record_spans
 from .radar import PLACEHOLDER, REGENERATED
 from .registry import classify_benchmark_dir
 
-# Gold labels with a tuned n-gram setting in `attack.VECTORIZER_PARAMS_BY_FIELD`; every other label attacks
-# with the generic `TEXT_FIELD` setting.
+# Gold labels with a tuned n-gram setting of the blind-MIA attack (Das et al., 2024, arXiv:2406.16201); every other
+# label attacks with the generic `TEXT_FIELD` setting (benchmark kinds such as URL, DATE or ADDRESS).
+TEXT_FIELD = "text"
 VECTORIZER_FIELD_BY_LABEL = MappingProxyType(
     {
         "PERSON_NAME": FIELD_BY_PII_TYPE["NAME"],

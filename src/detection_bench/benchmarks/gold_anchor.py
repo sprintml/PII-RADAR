@@ -39,7 +39,7 @@ from ..common.value_patterns import (
     MAX_PHONE_DIGITS,
     MIN_PHONE_DIGITS,
 )
-from .gold_label import LABEL_KEY, RELABELLED, relabel_record
+from .gold_label import LABEL_KEY, relabel_record
 from .gold_prefix import END_KEY, SPANS_KEY, START_KEY, VALUE_KEY, strip_record_prefixes
 from .gold_sensitivity import NON_PII, annotates_non_pii
 

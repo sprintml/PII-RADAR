@@ -22,7 +22,7 @@ from ..common.jsonl import read_jsonl
 from ..common.paths import BENCHMARK_EVAL_DIR, SCRUBBED_DIR, split_scrubbed_stem
 from ..common.scrubber_names import base_scrubber, is_rewrite_scrubber, presidio_threshold
 from ..common.text import match_view
-from ..openpii_corpus.training_metadata import overlapping_pii_type
+from ..openpii_corpus.profile_values import overlapping_pii_type
 from ..pii_detect.anonymizer import REPLACEMENTS_COLUMN, STATUS_COLUMN, UNMATCHED_COLUMN
 from ..random_split.leak_metrics import (
     IGNORED_GT_TYPE,

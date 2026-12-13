@@ -8,7 +8,6 @@ from src.detection_bench.benchmarks import eval as bench_eval
 from src.detection_bench.benchmarks.eval import EVAL_VERSION, PRIMARY_TRACK, VALUE_TRACK
 from src.detection_bench.benchmarks.gold_anchor import (
     MOVED,
-    RELABELLED,
     RETIRED,
     UNCHANGED,
     UNEXTRACTED,
@@ -18,6 +17,7 @@ from src.detection_bench.benchmarks.gold_anchor import (
     annotates_partial_disclosure,
     extract_value,
 )
+from src.detection_bench.benchmarks.gold_label import RELABELLED
 from src.detection_bench.pii_quality.taxonomy import Kind, kind_for
 
 

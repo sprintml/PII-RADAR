@@ -16,8 +16,7 @@ from dataclasses import dataclass
 
 from rapidfuzz.distance import Levenshtein
 
-from ..blind_mia.generated_profiles import is_runaway_capture
-from ..blind_mia.radar_slots import Slot, normalize_value, trim_candidate
+from ..blind_mia.radar_slots import Slot, is_runaway_capture, normalize_value, trim_candidate
 from ..common.text import match_view
 from ..faker_radar.replace import REPLACEMENTS_COLUMN as FAKER_REPLACEMENTS_COLUMN
 from ..openpii_corpus.profile_values import NUMERIC_TYPES
@@ -51,7 +50,7 @@ SHORT_ANCHOR = "short_anchor"
 MISSING_ANCHOR = "missing_anchor"
 NONUNIQUE_ANCHOR = "nonunique_anchor"
 # The anchors closed over a prose chunk (a deletion took the adjacent comma with it, so the right anchor matched
-# hundreds of characters downstream); judged with `generated_profiles.is_runaway_capture`.
+# hundreds of characters downstream); judged with `radar_slots.is_runaway_capture`.
 RUNAWAY_CAPTURE = "runaway_capture"
 
 # Same value as `pii_detect.openpipe_detector.REPLACEMENTS_COLUMN`; importing that module loads torch, which

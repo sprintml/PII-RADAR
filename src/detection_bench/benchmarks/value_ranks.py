@@ -30,8 +30,7 @@ from ..common.plot_utils import FIGURE_SIZE_ONECOL_IN, FIGURE_SIZE_TWOCOL_IN, FI
 from ..scrub_cost.pooling import REFERENCE_TAG
 from .cost_frontier import colors
 from .surrogate_outcomes import KIND_NAMES
-from .validity import GOLD
-from .variety import pooled_counters
+from .variety import GOLD, pooled_counters
 
 SCRUBBER: Final = "scrubber"
 LABEL: Final = "label"

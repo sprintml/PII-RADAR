@@ -1,10 +1,11 @@
-"""The ground-truth PII values of the profile behind a scrubbed story, and where they occur in its text."""
+"""The ground-truth PII values of the profile behind a scrubbed story, where they occur in its text, and which of
+them a scrubber's mask covers."""
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -18,7 +19,6 @@ from ..common.paths import (
     PROFILES_DIR,
     RANDOM_SPLIT_DIR_NAME,
 )
-# `digit_pattern` is also imported from here by `random_split.leak_metrics`.
 from ..common.text import digit_pattern, match_view
 
 TypedValue = tuple[str, str]
@@ -162,6 +162,19 @@ def _gt_occurrences(text: str, values: tuple[TypedValue, ...]) -> tuple[tuple[st
         for pii_type, value in values
         for start, end in value_spans(text, pii_type, value, view=view)
     )
+
+
+def overlapping_pii_type(pii_spans: Sequence[tuple[str, int, int]], start: int, end: int) -> str | None:
+    """The PII type whose occurrence overlaps `[start, end)` the most, or None."""
+    best_type: str | None = None
+    best_overlap = 0
+    for pii_type, pii_start, pii_end in pii_spans:
+        if pii_end <= start or pii_start >= end:
+            continue
+        overlap = min(end, pii_end) - max(start, pii_start)
+        if overlap > best_overlap:
+            best_type, best_overlap = pii_type, overlap
+    return best_type
 
 
 def mask_spans_in_filled(scrubbed_text: str, filled_text: str) -> list[tuple[str, int, int]] | None:

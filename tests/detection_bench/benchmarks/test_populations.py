@@ -7,7 +7,6 @@ import pandas as pd
 from src.detection_bench.benchmarks import populations
 from src.detection_bench.benchmarks.eval import FULL, MISSED, PARTIAL
 from src.detection_bench.benchmarks.radar import PLACEHOLDER, REGENERATED
-from src.detection_bench.blind_mia.attack import TEXT_FIELD
 
 TEXT = "Dear Mary Jones, mail mary@example.com or ann@example.org, call 555-123-4567 from 10.1.2.3 (nurse)."
 SPANS = [
@@ -50,7 +49,7 @@ def test_collect_keeps_every_label_with_its_primary_outcome(tmp_path):
     assert by_value.loc["555-123-4567", "outcome"] == PARTIAL
     assert by_value.loc["10.1.2.3", "outcome"] == MISSED and by_value.loc["10.1.2.3", "field"] == "ip_address"
     assert by_value.loc["nurse", "outcome"] == MISSED, "kinds without a tuned attack field are kept"
-    assert by_value.loc["nurse", "field"] == TEXT_FIELD
+    assert by_value.loc["nurse", "field"] == populations.TEXT_FIELD
     assert frame.distance.isna().all(), "a masker yields no surrogate rows"
     assert set(frame.benchmark) == {"spy_medical"} and set(frame.scrubber) == {"toy"}
 

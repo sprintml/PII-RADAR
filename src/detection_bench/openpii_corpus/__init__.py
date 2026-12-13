@@ -1,1 +1,1 @@
-"""Profile ground truth, mask attribution and story-fill tables the evaluation and the export share."""
+"""Profile ground truth and mask attribution the evaluation shares."""

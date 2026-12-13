@@ -24,12 +24,13 @@ from typing import Any
 import numpy as np
 import torch
 
-from ..blind_mia.radar_profiles import ENGLISH_REGIONS
 from ..common.paths import OUTPUTS_DIR
 
 logger = logging.getLogger(__name__)
 
 ENGLISH_PLAIN_EMAIL = "english_plain_email"
+# The regions whose PII-RADAR-sampled profiles count as English.
+ENGLISH_REGIONS = frozenset({"AU", "CA", "GB", "IE", "NZ", "UK", "US"})
 PROFILE_FILTERS: tuple[str, ...] = (ENGLISH_PLAIN_EMAIL,)
 CACHE_DIR_ENV = "RADAR_PROFILE_FILTER_CACHE"
 DEFAULT_CACHE_DIR = OUTPUTS_DIR / "radar_pool_filters"
