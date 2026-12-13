@@ -1,16 +1,5 @@
-"""Build the multi-person training templates (`datagen/templates/multi_person/`): census, plan, build, check, report.
-
-    python -m src.datagen.commands.build_multi_person_templates census --workers 32
-    python -m src.datagen.commands.build_multi_person_templates plan
-    python -m src.datagen.commands.build_multi_person_templates build --workers 32 --overwrite
-    python -m src.datagen.commands.build_multi_person_templates check
-    python -m src.datagen.commands.build_multi_person_templates report
-    python -m src.datagen.commands.build_multi_person_templates eval-set
-
-Every command takes the same build options, so `plan`, `build`, `check` and `report` agree on them.
-"""
-
-from __future__ import annotations
+"""Build the multi-person training templates (`datagen/templates/multi_person/`): census, plan, build, check, report,
+eval-set. The commands share the build options, so `plan`, `build`, `check` and `report` agree on them."""
 
 import json
 from pathlib import Path
@@ -18,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from src.datagen.commands._cli import echo_lines, exit_if
 from src.datagen.common.paths import TEMPLATES_ROOT
 from src.datagen.templates.multi_person import build as mp_build
 from src.datagen.templates.multi_person import census as mp_census
@@ -44,6 +34,8 @@ SeedOption = Annotated[int, typer.Option("--seed")]
 WorkersOption = Annotated[int, typer.Option("--workers")]
 WorkDirOption = Annotated[Path, typer.Option("--work-dir")]
 OutRootOption = Annotated[Path, typer.Option("--out-root", help="Templates root the source directory is written to.")]
+TemplatesRootOption = Annotated[Path, typer.Option("--templates-root")]
+DEFAULT_PER_K = ",".join(f"{k}={n}" for k, n in mp.DEFAULT_TARGETS.items())
 
 
 def parse_targets(text: str) -> dict[int, int]:
@@ -57,46 +49,15 @@ def parse_targets(text: str) -> dict[int, int]:
     return targets
 
 
-def settings_from(
-    per_k: str,
-    min_groups: int,
-    fallback_groups: int,
-    max_uses: int,
-    temper: float,
-    hybrid_share: float,
-    header_share: float,
-    max_tokens: int,
-    validation_percent: int,
-    seed: int,
-) -> Settings:
-    """The build settings from the shared options."""
-    return Settings(
-        targets=parse_targets(per_k),
-        min_groups=min_groups,
-        fallback_groups=fallback_groups,
-        max_uses=max_uses,
-        temper=temper,
-        hybrid_share=hybrid_share,
-        header_share=header_share,
-        max_tokens=max_tokens,
-        validation_percent=validation_percent,
-        seed=seed,
-    )
-
-
-DEFAULT_PER_K = ",".join(f"{k}={n}" for k, n in mp.DEFAULT_TARGETS.items())
-
-
 @app.command()
 def census(
     workers: WorkersOption = 32,
     work_dir: WorkDirOption = mp.WORK_DIR,
-    templates_root: Annotated[Path, typer.Option("--templates-root")] = TEMPLATES_ROOT,
+    templates_root: TemplatesRootOption = TEMPLATES_ROOT,
 ) -> None:
     """Census every OpenPII and Privasis template as a block (eligibility, persons, groups, tokens, bucket)."""
     tally = mp_census.census(templates_root=templates_root, work_dir=work_dir, workers=workers)
-    for key, count in tally.items():
-        typer.echo(f"{key:<40} {count:>10,}")
+    echo_lines(f"{key:<40} {count:>10,}" for key, count in tally.items())
 
 
 @app.command()
@@ -114,10 +75,9 @@ def plan(
     work_dir: WorkDirOption = mp.WORK_DIR,
 ) -> None:
     """Print the block pools and the quotas the census allows, and write them to `quotas.json`."""
-    settings = settings_from(
-        per_k, min_groups, fallback_groups, max_uses, temper, hybrid_share, header_share, max_tokens,
-        validation_percent, seed,
-    )
+    settings = Settings(targets=parse_targets(per_k), min_groups=min_groups, fallback_groups=fallback_groups,
+                        max_uses=max_uses, temper=temper, hybrid_share=hybrid_share, header_share=header_share,
+                        max_tokens=max_tokens, validation_percent=validation_percent, seed=seed)
     blocks = mp_plan.candidates(mp_census.load_census(work_dir), settings)
     quotas = mp_plan.plan_quotas(blocks, settings)
     typer.echo("single blocks per language (rich = min-groups+):")
@@ -141,27 +101,18 @@ def build(
     seed: SeedOption = mp.DEFAULT_SEED,
     work_dir: WorkDirOption = mp.WORK_DIR,
     out_root: OutRootOption = TEMPLATES_ROOT,
-    templates_root: Annotated[Path, typer.Option("--templates-root")] = TEMPLATES_ROOT,
+    templates_root: TemplatesRootOption = TEMPLATES_ROOT,
     workers: WorkersOption = 32,
     num_shards: Annotated[int, typer.Option("--num-shards")] = mp.DEFAULT_NUM_SHARDS,
     jsonl: Annotated[bool, typer.Option("--jsonl/--no-jsonl")] = True,
     overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
 ) -> None:
     """Plan, assemble and write the dataset; the manifest is written last."""
-    settings = settings_from(
-        per_k, min_groups, fallback_groups, max_uses, temper, hybrid_share, header_share, max_tokens,
-        validation_percent, seed,
-    )
-    payload = mp_build.build(
-        settings,
-        templates_root=templates_root,
-        out_root=out_root,
-        work_dir=work_dir,
-        workers=workers,
-        num_shards=num_shards,
-        jsonl=jsonl,
-        overwrite=overwrite,
-    )
+    settings = Settings(targets=parse_targets(per_k), min_groups=min_groups, fallback_groups=fallback_groups,
+                        max_uses=max_uses, temper=temper, hybrid_share=hybrid_share, header_share=header_share,
+                        max_tokens=max_tokens, validation_percent=validation_percent, seed=seed)
+    payload = mp_build.build(settings, templates_root=templates_root, out_root=out_root, work_dir=work_dir,
+                             workers=workers, num_shards=num_shards, jsonl=jsonl, overwrite=overwrite)
     typer.echo(json.dumps({key: payload[key] for key in ("n_rows", "rows_by_composition", "build_stats")}, indent=1))
 
 
@@ -177,11 +128,9 @@ def check(
     """Check the contract's invariants on every row; exit 1 on any problem."""
     settings = Settings(fallback_groups=fallback_groups, max_tokens=max_tokens, validation_percent=validation_percent)
     result = mp_check.check(settings, out_root=out_root, workers=workers)
-    for problem in result["problems"][:max_errors]:
-        typer.echo(problem)
+    echo_lines(result["problems"][:max_errors])
     typer.echo(f"{result['rows']:,} rows, {len(result['problems']):,} problems")
-    if result["problems"]:
-        raise typer.Exit(code=1)
+    exit_if(result["problems"])
     typer.echo("all invariants hold")
 
 
@@ -192,8 +141,7 @@ def report(
     work_dir: WorkDirOption = mp.WORK_DIR,
 ) -> None:
     """Write and print the markdown report of the built dataset."""
-    settings = Settings(targets=parse_targets(per_k))
-    typer.echo(mp_report.report(settings, out_root=out_root, work_dir=work_dir))
+    typer.echo(mp_report.report(Settings(targets=parse_targets(per_k)), out_root=out_root, work_dir=work_dir))
 
 
 @app.command("eval-set")

@@ -1,11 +1,4 @@
-"""Rebuild the e-mail column of a built profile set and settle who gets which handle (the e-mail
-contention pass); the engine is `src/datagen/synth_profiles/email_allocation.py`.
-
-    python -m src.datagen.commands.rewrite_profile_emails --root data/datagen/pii_quality/synth_profiles_radar --report-only
-    python -m src.datagen.commands.rewrite_profile_emails --root data/datagen/pii_quality/synth_profiles_radar --write
-"""
-
-from __future__ import annotations
+"""Rebuild the e-mail column of a built profile set and settle who gets which handle (the e-mail contention pass)."""
 
 from pathlib import Path
 
@@ -16,10 +9,7 @@ from src.datagen.common.env import load_project_env
 load_project_env()
 
 from src.datagen.synth_profiles import email_allocation  # noqa: E402
-from src.datagen.synth_profiles.constants import (  # noqa: E402
-    DEFAULT_OUT_ROOT,
-    DEFAULT_PACK_DIR,
-)
+from src.datagen.synth_profiles.constants import DEFAULT_OUT_ROOT, DEFAULT_PACK_DIR  # noqa: E402
 
 app = typer.Typer(add_completion=False)
 
@@ -34,9 +24,8 @@ def main(
     keep_suffix: str = typer.Option("_v2", help="Suffix the replaced directories are kept under."),
 ) -> None:
     """Rebuild every address, resolve contention, and score the result against the reference."""
-    email_allocation.rewrite(
-        root, pack, workers=workers, write=write, sample=sample, keep_suffix=keep_suffix, echo=typer.echo
-    )
+    email_allocation.rewrite(root, pack, workers=workers, write=write, sample=sample, keep_suffix=keep_suffix,
+                             echo=typer.echo)
 
 
 if __name__ == "__main__":

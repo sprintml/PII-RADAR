@@ -1,16 +1,8 @@
 """Verified phone-prefix tables for every region a profile set names, merged with a pack's existing table.
 
-The resource pack only verifies prefixes for countries with a postal registry; the Mockaroo export
-names 242 regions. This builds the missing ones with the same exhaustive check and writes one merged
-`phones.json` next to the pack's, leaving the pack itself untouched so the synth build stays reproducible.
-
-    python -m src.datagen.commands.build_phone_prefix_tables \\
-        --regions-from /storage4/multimodal_memorization/PII-RADAR/mockaroo_profiles/manifest.json \\
-        --base data/datagen/pii_quality/synth_profiles_radar/pack/phones.json \\
-        --out data/datagen/pii_quality/synth_profiles_radar/pack/phones_all_regions.json
+The resource pack only verifies prefixes for countries with a postal registry; the Mockaroo export names 242 regions.
+The merged table is written next to the pack's, leaving the pack itself untouched so the synth build stays reproducible.
 """
-
-from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -19,24 +11,11 @@ import phonenumbers
 import typer
 
 from src.datagen.synth_profiles.phones import (
-    MAX_PREFIXES_PER_REGION,
-    PREFIX_SEARCH_ATTEMPTS,
-    build_prefix_tables,
-    capacity,
+    MAX_PREFIXES_PER_REGION, PREFIX_SEARCH_ATTEMPTS, build_prefix_tables, capacity,
 )
 from src.datagen.synth_profiles.resources_build import write_phones
 
 app = typer.Typer(add_completion=False)
-
-REGION_COUNTS_KEY = "count_by_region"
-
-
-def _regions_from_manifest(path: Path) -> list[str]:
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    counts = manifest.get(REGION_COUNTS_KEY)
-    if not isinstance(counts, dict):
-        raise TypeError(f"{path} has no {REGION_COUNTS_KEY!r} map")
-    return sorted(counts)
 
 
 @app.command()
@@ -48,7 +27,7 @@ def main(
     workers: int = typer.Option(48),
     prefix_limit: int = typer.Option(MAX_PREFIXES_PER_REGION, help="Verified prefixes per region."),
     attempts: int = typer.Option(
-        PREFIX_SEARCH_ATTEMPTS, help="Random nationals sampled per number length; raise it for single-area-code territories."
+        PREFIX_SEARCH_ATTEMPTS, help="Random nationals per number length; raise it for single-area-code territories."
     ),
     rebuild_all: bool = typer.Option(
         False, help="Rebuild the base regions too (the current search mixes line types; older tables may not)."
@@ -56,31 +35,27 @@ def main(
 ) -> None:
     """Build tables for the regions `base` lacks (or all of them) and write the union to `out`."""
     prefixes_by_region: dict[str, list[str]] = json.loads(base.read_text(encoding="utf-8"))
-    wanted = _regions_from_manifest(regions_from)
+    counts = json.loads(regions_from.read_text(encoding="utf-8")).get("count_by_region")
+    if not isinstance(counts, dict):
+        raise TypeError(f"{regions_from} has no 'count_by_region' map")
+    wanted = sorted(counts)
     unsupported = [r for r in wanted if r not in phonenumbers.SUPPORTED_REGIONS]
-    missing = [
-        r
-        for r in wanted
-        if (rebuild_all or r not in prefixes_by_region) and r in phonenumbers.SUPPORTED_REGIONS
-    ]
+    supported = [r for r in wanted if r in phonenumbers.SUPPORTED_REGIONS]
+    missing = [r for r in supported if rebuild_all or r not in prefixes_by_region]
     typer.echo(f"{len(wanted)} regions wanted, {len(prefixes_by_region)} in base, {len(missing)} to build")
     if unsupported:
         typer.echo(f"  unknown to phonenumbers, skipped: {' '.join(unsupported)}")
-
-    results = build_prefix_tables(
-        missing, seed=seed, limit=prefix_limit, attempts=attempts, processes=min(workers, max(len(missing), 1))
-    )
+    results = build_prefix_tables(missing, seed=seed, limit=prefix_limit, attempts=attempts,
+                                  processes=min(workers, max(len(missing), 1)))
     empty = sorted(region for region, prefixes in results if not prefixes)
     built = {region: prefixes for region, prefixes in results if prefixes}
     prefixes_by_region.update(built)
-
     out.parent.mkdir(parents=True, exist_ok=True)
     n_regions = write_phones(out, prefixes_by_region)
     typer.echo(f"wrote {n_regions} regions to {out}")
     if empty:
         typer.echo(f"  no owned prefixes (parent numbering plan), left out: {' '.join(empty)}")
-    smallest = sorted(built.items(), key=lambda item: len(item[1]))[:10]
-    for region, prefixes in smallest:
+    for region, prefixes in sorted(built.items(), key=lambda item: len(item[1]))[:10]:
         typer.echo(f"  {region}: {len(prefixes)} prefixes, capacity {capacity(prefixes):,}")
 
 

@@ -1,10 +1,4 @@
-"""Convert scrubbed story files into training metadata with verified redaction tags.
-
-    uv run python -m src.datagen.commands.build_training_metadata
-    uv run python -m src.datagen.commands.build_training_metadata --focus-dir external --rebuild-all
-"""
-
-from __future__ import annotations
+"""Convert scrubbed story files into training metadata with verified redaction tags."""
 
 from pathlib import Path
 
@@ -20,15 +14,14 @@ app = typer.Typer(add_completion=False)
 def main(
     scrubbed_dir: Path = typer.Option(SCRUBBED_DIR, help="Root of the scrubbed outputs."),
     out_dir: Path = typer.Option(TRAINING_METADATA_DIR, help="Where the metadata JSON arrays are written."),
-    focus_dirs: list[str] = typer.Option(list(DEFAULT_FOCUS_DIRS), "--focus-dir", help="Scrubbed subdirectories to convert."),
+    focus_dirs: list[str] = typer.Option(list(DEFAULT_FOCUS_DIRS), "--focus-dir", help="Subdirectories to convert."),
     workers: int = typer.Option(DEFAULT_WORKERS, help="Files converted in parallel."),
-    dedup_templates: bool = typer.Option(True, "--dedup-templates/--no-dedup-templates", help="Keep one record per template."),
-    rebuild_all: bool = typer.Option(False, "--rebuild-all", help="Convert every file, not only stale or missing ones."),
+    dedup_templates: bool = typer.Option(True, "--dedup-templates/--no-dedup-templates", help="One per template."),
+    rebuild_all: bool = typer.Option(False, "--rebuild-all", help="Convert all files, not just stale or missing ones."),
 ) -> None:
     """Rebuild the metadata files whose scrubbed input or ground truth changed."""
-    results = convert_all(
-        scrubbed_dir, out_dir, focus_dirs, workers=workers, dedup_templates=dedup_templates, skip_fresh=not rebuild_all
-    )
+    results = convert_all(scrubbed_dir, out_dir, focus_dirs, workers=workers, dedup_templates=dedup_templates,
+                          skip_fresh=not rebuild_all)
     total_leaky = sum(res["records_with_unredacted"] for res in results)
     total_fp_masks = sum(res["fp_masks"] for res in results)
     total_fp_records = sum(res["records_with_fp"] for res in results)

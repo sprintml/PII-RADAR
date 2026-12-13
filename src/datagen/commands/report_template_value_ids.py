@@ -1,13 +1,6 @@
-"""Report on the `value_id`s of a v3 template build: how many documents hold two or more values of a type.
-
-Those documents are the pool that teaches "a -> a', b -> b'". The report also counts name mentions left ambiguous
-(a part contained in two people) and, for OpenPII, the agreement with the upstream `label_index` (the span
-`persona`), which counts distinct values per label.
-
-    python -m src.datagen.commands.report_template_value_ids --source privasis
-"""
-
-from __future__ import annotations
+"""Report on the `value_id`s of a v3 template build: how many documents hold two or more values of a type (the pool
+that teaches "a -> a', b -> b'"), the name mentions left ambiguous, and for OpenPII the agreement with the upstream
+`label_index`."""
 
 from pathlib import Path
 
@@ -32,17 +25,17 @@ def main(
         raise typer.BadParameter(f"no parquet shards under {source_dir(out_root, source)}")
     report = value_id_report(source, paths)
     n_rows, several = report.n_rows, report.rows_with_any_several
-    typer.echo(f"{source}: {n_rows:,} rows; rows with 2+ values of some family: {several:,} "
-               f"({several / n_rows:.1%})")
+    typer.echo(f"{source}: {n_rows:,} rows; rows with 2+ values of some family: {several:,} ({several / n_rows:.1%})")
     typer.echo(f"  {'family':<16} {'rows':>10} {'rows 2+ values':>15} {'share':>7} {'max':>5}")
     for family, count in report.rows_with.most_common():
         typer.echo(f"  {family:<16} {count:>10,} {report.rows_with_several[family]:>15,} "
                    f"{report.rows_with_several[family] / count:>7.1%} {report.max_values[family]:>5}")
     typer.echo(f"ambiguous name mentions: {report.ambiguous_mentions:,} in {report.rows_with_ambiguity:,} rows")
     if source == SOURCE_OPENPII and report.index_groups:
-        typer.echo(f"label_index agreement (non-name spans): {report.index_groups_one_id / report.index_groups:.2%} of "
-                   f"(type, label_index) groups hold one value_id; "
-                   f"{report.id_groups_one_index / report.id_groups:.2%} of value_ids sit under one (type, label_index)")
+        one_id = report.index_groups_one_id / report.index_groups
+        one_index = report.id_groups_one_index / report.id_groups
+        typer.echo(f"label_index agreement (non-name spans): {one_id:.2%} of (type, label_index) groups hold one "
+                   f"value_id; {one_index:.2%} of value_ids sit under one (type, label_index)")
 
 
 if __name__ == "__main__":
