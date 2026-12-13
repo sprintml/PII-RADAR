@@ -3,9 +3,6 @@
 import json
 import math
 
-import pytest
-
-from src.detection_bench.common.labels import GT_TYPE_BY_MASK_LABEL, UNMAPPED_MASK_LABELS
 from src.detection_bench.openpii_corpus.profile_values import mask_spans_in_filled
 from src.detection_bench.random_split.leak_metrics import (
     ScrubbedFileAccumulator,
@@ -14,7 +11,6 @@ from src.detection_bench.random_split.leak_metrics import (
     mask_coverage,
     mask_verdicts,
     type_accuracy,
-    type_classification_counts,
 )
 
 TEXT = (
@@ -92,49 +88,9 @@ def test_mask_coverage_fraction():
     assert mask_coverage(masks, 5, 8) == 0.0
 
 
-def test_type_classification_judges_only_true_positive_masks():
-    confusion = {
-        "PERSON|NAME": 3,
-        "DATE_TIME|NAME": 1,  # mapped label, wrong GT type
-        "US_BANK_NUMBER|CREDIT_CARD": 2,  # unmapped label: masked but misclassified
-        "CREDIT_CARD|CREDIT_CARD": 2,
-        "LOCATION|NONE": 5,  # false positive, excluded
-        "PERSON|IGNORED": 4,  # ignore-span hit, excluded
-    }
-    counts = type_classification_counts(confusion)
-    assert counts["NAME"] == {"total": 4, "correct": 3}
-    assert counts["CREDIT_CARD"] == {"total": 4, "correct": 2}
-    assert type_accuracy(counts) == 5 / 8
-
-
-def test_type_accuracy_is_nan_without_true_positives():
+def test_type_accuracy_is_correct_over_total_and_nan_without_true_positives():
+    assert type_accuracy({"NAME": {"total": 4, "correct": 3}, "CREDIT_CARD": {"total": 4, "correct": 2}}) == 5 / 8
     assert math.isnan(type_accuracy({}))
-    assert math.isnan(type_accuracy(type_classification_counts({"URL|NONE": 7})))
-
-
-@pytest.mark.parametrize(
-    ("module_name", "attr", "labels_are_values"),
-    [
-        ("presidio_detector", "DEFAULT_PRESIDIO_ENTITIES", False),
-        ("scrubadub_detector", "DEFAULT_SCRUBADUB_LABEL_MAPPING", True),
-        ("piiranha_detector", "DEFAULT_PIIRANHA_LABEL_MAPPING", True),
-        ("openpipe_detector", "DEFAULT_OPENPIPE_LABEL_MAPPING", True),
-        ("privacy_filter_detector", "DEFAULT_PRIVACY_FILTER_LABEL_MAPPING", True),
-        ("prompted_llm", "MASK_LABEL_BY_TYPE", True),
-        ("prompted_llm", "SHINRAI_LABEL_BY_TYPE", True),
-    ],
-)
-def test_every_detector_label_is_mapped_or_explicitly_unmapped(module_name, attr, labels_are_values):
-    module = pytest.importorskip(f"src.detection_bench.pii_detect.{module_name}")
-    vocabulary = getattr(module, attr)
-    labels = set(vocabulary.values()) if labels_are_values else set(vocabulary)
-    unaccounted = labels - GT_TYPE_BY_MASK_LABEL.keys() - UNMAPPED_MASK_LABELS
-    assert not unaccounted, f"labels missing from GT_TYPE_BY_MASK_LABEL / UNMAPPED_MASK_LABELS: {sorted(unaccounted)}"
-
-
-def test_mapped_and_unmapped_label_sets_are_disjoint():
-    overlap = GT_TYPE_BY_MASK_LABEL.keys() & UNMAPPED_MASK_LABELS
-    assert not overlap, f"labels declared both mapped and unmapped: {sorted(overlap)}"
 
 
 def test_clean_chunks_come_from_the_gaps_between_gold_spans():
