@@ -237,7 +237,8 @@ def test_summary_table_reads_the_threshold_and_the_difference_to_the_baseline():
     )
     assert table.loc[BASELINE, ("Span", "Δ F1 (pp)")] == 0
     with pytest.raises(ValueError, match="baseline"):
-        summary_table(_sweep(), 0.9, baseline="radar_ckpts_1")
+        sweep = _sweep()
+        summary_table(sweep[sweep.scrubber.ne(BASELINE)], 0.9)
 
 
 def test_benchmark_table_puts_the_complete_gold_average_last():
@@ -299,19 +300,6 @@ def test_tradeoff_figure_draws_the_paths_of_one_parameter():
     assert labels[:4] == ["Copy 0.1 / edit 0.1", "Copy 1 / edit 1", "PII-RADAR (step 7810)", "PII-RADAR (ours)"]
     assert "PII-RADAR, steps 7029, 8591" in labels and "Copy threshold 0.9" in labels
     assert figure.get_suptitle().startswith(f"{EQUAL_WEIGHTS} (PII-RADAR: copy 0.1 / edit 2, not on this series)")
-    plt.close(figure)
-
-
-def test_tradeoff_figure_names_the_baseline_by_its_setting_among_the_settings():
-    systems = ("radar_abl_frames3", "radar_abl_frames30", BASELINE)
-    sweep = _sweep()
-    sweep = pd.concat([sweep, sweep[sweep.scrubber.eq("radar_abl_frames3")].assign(scrubber="radar_abl_frames30")])
-    figure = tradeoff_figure(
-        sweep[sweep.scrubber.isin(systems)], FRAMES, references=(BASELINE,), band=(), with_title=False,
-        setting_suffix="×",
-    )
-    assert _legend_texts(figure) == ["3×", "10×", "30×"]
-    assert figure.legends[0].get_title().get_text() == FRAMES
     plt.close(figure)
 
 

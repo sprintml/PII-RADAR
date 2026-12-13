@@ -55,11 +55,11 @@ def sweep_systems(
     return with_steps(pd.concat(frames, ignore_index=True))
 
 
-def at_threshold(sweep: pd.DataFrame, threshold: float, *, benchmark: str = POOLED_BENCHMARK) -> pd.DataFrame:
-    """The rows of one benchmark (by default the complete-gold micro average) at one copy threshold."""
-    rows = sweep[sweep.copy_threshold.eq(threshold) & sweep.benchmark.eq(benchmark)]
+def at_threshold(sweep: pd.DataFrame, threshold: float) -> pd.DataFrame:
+    """The complete-gold micro-average rows at one copy threshold."""
+    rows = sweep[sweep.copy_threshold.eq(threshold) & sweep.benchmark.eq(POOLED_BENCHMARK)]
     if rows.empty:
-        raise ValueError(f"No sweep rows for {benchmark!r} at copy threshold {threshold:g}")
+        raise ValueError(f"No sweep rows for {POOLED_BENCHMARK!r} at copy threshold {threshold:g}")
     return rows
 
 
@@ -68,11 +68,12 @@ def _in_system_order(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(_order=frame.scrubber.map(order)).sort_values(["_order", "level"]).drop(columns="_order")
 
 
-def best_thresholds(sweep: pd.DataFrame, *, benchmark: str = POOLED_BENCHMARK) -> pd.DataFrame:
-    """Per (system, level): the grid threshold with the highest F1, and its precision, recall and F1."""
-    rows = sweep[sweep.benchmark.eq(benchmark)].dropna(subset=["f1"])
+def best_thresholds(sweep: pd.DataFrame) -> pd.DataFrame:
+    """Per (system, level): the grid threshold with the highest complete-gold micro F1, and its precision, recall and
+    F1."""
+    rows = sweep[sweep.benchmark.eq(POOLED_BENCHMARK)].dropna(subset=["f1"])
     if rows.empty:
-        raise ValueError(f"No scored sweep rows for {benchmark!r}")
+        raise ValueError(f"No scored sweep rows for {POOLED_BENCHMARK!r}")
     best = _in_system_order(rows.loc[rows.groupby(["scrubber", "level"]).f1.idxmax()])
     return best[["scrubber", STEP, "level", "copy_threshold", *METRICS]].reset_index(drop=True)
 
@@ -96,12 +97,11 @@ def recall_at_precision(points: Sequence[tuple[float, float]], target: float) ->
     return max(feasible), clean[-1][0] >= target
 
 
-def matched_precision(
-    sweep: pd.DataFrame, targets: Mapping[str, float], *, benchmark: str = POOLED_BENCHMARK
-) -> pd.DataFrame:
-    """Every system's `recall_at_precision` per level, at `targets[level]`, read along its copy-threshold path."""
+def matched_precision(sweep: pd.DataFrame, targets: Mapping[str, float]) -> pd.DataFrame:
+    """Every system's `recall_at_precision` per level, at `targets[level]`, read along its complete-gold micro-average
+    copy-threshold path."""
     rows = []
-    for (system, level), group in sweep[sweep.benchmark.eq(benchmark)].groupby(["scrubber", "level"]):
+    for (system, level), group in sweep[sweep.benchmark.eq(POOLED_BENCHMARK)].groupby(["scrubber", "level"]):
         if level not in targets:
             continue
         path = group.sort_values("copy_threshold")
@@ -118,5 +118,5 @@ def matched_precision(
             }
         )
     if not rows:
-        raise ValueError(f"No sweep rows for {benchmark!r} at the levels {sorted(targets)}")
+        raise ValueError(f"No sweep rows for {POOLED_BENCHMARK!r} at the levels {sorted(targets)}")
     return _in_system_order(pd.DataFrame(rows)).astype({STEP: "Int64"}).reset_index(drop=True)

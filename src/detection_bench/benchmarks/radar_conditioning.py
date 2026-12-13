@@ -19,7 +19,7 @@ import multiprocessing
 import os
 import re
 import tempfile
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -222,22 +222,18 @@ def merge_near_copy_labels(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(**{OWN: frame[OWN].map(merge_category)})
 
 
-def from_profile_title(from_profile: Set[str], *, merge_near_copies: bool = False) -> str:
+def from_profile_title(*, merge_near_copies: bool) -> str:
     """Short heatmap title for the categories that count as from the profile."""
     if merge_near_copies:
         return "profile value (near copies counted as correct)"
-    if set(from_profile) == set(FROM_PROFILE):
-        return "exact + reformatted (excludes near copies)"
-    return "selected profile-match categories"
+    return "exact + reformatted (excludes near copies)"
 
 
-def from_profile_colorbar(from_profile: Set[str], *, merge_near_copies: bool = False) -> str:
-    """Colorbar label for a heatmap of `from_profile`."""
+def from_profile_colorbar(*, merge_near_copies: bool) -> str:
+    """Colorbar label for a heatmap of the `FROM_PROFILE` share."""
     if merge_near_copies:
         return "Profile-value matches, including near copies (%)"
-    if set(from_profile) == set(FROM_PROFILE):
-        return "Exact + reformatted matches within the intended PII type (%)"
-    return "From-profile share (%)"
+    return "Exact + reformatted matches within the intended PII type (%)"
 
 
 def kind_name(kind: str) -> str:
@@ -718,13 +714,11 @@ def share_table(
     return table.reindex(index=[*[key for key in order if key in table.index], pooled])
 
 
-def _summary_table(
-    frame: pd.DataFrame, *, by: str, order: Sequence[str], from_profile: Set[str], categories: Sequence[str]
-) -> pd.DataFrame:
+def _summary_table(frame: pd.DataFrame, *, by: str, order: Sequence[str], categories: Sequence[str]) -> pd.DataFrame:
     own = share_table(frame, by=by, order=order, categories=categories)
     fields = frame[[by, NO_FIELD]]
     no_field = pd.concat([fields, fields.assign(**{by: POOLED_BY[by]})]).groupby(by)[NO_FIELD].mean()
-    from_profile_columns = [category for category in CATEGORIES if category in from_profile]
+    from_profile_columns = [category for category in CATEGORIES if category in FROM_PROFILE]
     return pd.DataFrame(
         {
             f"{FROM_PROFILE_SHARE}_{OWN}": own[from_profile_columns].sum(axis=1),
@@ -739,12 +733,11 @@ def summary_table(
     frame: pd.DataFrame,
     *,
     kinds: Sequence[str],
-    from_profile: Set[str] = FROM_PROFILE,
     categories: Sequence[str] = CATEGORIES,
 ) -> pd.DataFrame:
     """Per kind: the share of surrogates that are the profile's value against their own profile, the exact share, the
     share whose profile lacks the field, and `n`."""
-    return _summary_table(frame, by=rs.LABEL, order=kinds, from_profile=from_profile, categories=categories)
+    return _summary_table(frame, by=rs.LABEL, order=kinds, categories=categories)
 
 
 def benchmark_kind_shares(
@@ -753,12 +746,11 @@ def benchmark_kind_shares(
     benchmarks: Sequence[str],
     kinds: Sequence[str],
     min_spans: int = MIN_CELL_SPANS,
-    from_profile: Set[str] = FROM_PROFILE,
 ) -> pd.DataFrame:
     """Benchmark x kind (both with a pooled row and column): the profile-value share, cells under `min_spans`
     replaced spans left NaN."""
     data = frame[[rs.BENCHMARK, rs.LABEL, OWN]].dropna(subset=[OWN])
-    data = data.assign(**{FROM_PROFILE_SHARE: data[OWN].isin(from_profile)})
+    data = data.assign(**{FROM_PROFILE_SHARE: data[OWN].isin(FROM_PROFILE)})
     pooled = pd.concat(
         [
             data,
@@ -775,15 +767,13 @@ def benchmark_kind_shares(
     return shares.where(spans >= min_spans)
 
 
-def provenance_validity(
-    frame: pd.DataFrame, *, kinds: Sequence[str], from_profile: Set[str] = FROM_PROFILE
-) -> pd.DataFrame:
+def provenance_validity(frame: pd.DataFrame, *, kinds: Sequence[str]) -> pd.DataFrame:
     """Per kind: the valid share (`surrogate_outcomes`) of the surrogates that are the profile's value and of the rest.
 
     Only the kinds with a structural rule have a verdict; the rest of the rows are left out.
     """
     data = frame[[rs.LABEL, VALIDITY, OWN]].dropna(subset=[VALIDITY])
-    data = data.assign(provenance=np.where(data[OWN].isin(from_profile), COPIED, NOT_COPIED))
+    data = data.assign(provenance=np.where(data[OWN].isin(FROM_PROFILE), COPIED, NOT_COPIED))
     data = pd.concat([data, data.assign(**{rs.LABEL: ALL_KINDS})])
     valid = data.assign(valid=data[VALIDITY].eq(so.VALID)).groupby([rs.LABEL, "provenance"])["valid"]
     table = pd.concat({"valid": valid.mean(), SPANS: valid.size()}, axis=1).unstack("provenance")
@@ -919,18 +909,15 @@ def build(
     kinds: Sequence[str] = PROFILE_KINDS,
     benchmarks: Sequence[str] = EVAL_BENCHMARK_NAMES,
     name: str,
-    seed: int = SEED,
     min_spans: int = MIN_CELL_SPANS,
     workers: int = 1,
     cache_dir: Path | None = None,
-    from_profile: Set[str] = FROM_PROFILE,
     merge_near_copies: bool = False,
     figure_width_in: float = FIGURE_WIDTH_ICLR_IN,
 ) -> Conditioning:
     """The conditioning check of one profile-conditioned rewriter (`scrubber`) over its replaced spans of `kinds`.
 
-    `figure_width_in` is the width of the two bar figures (`plot_conditioning_bars`). `seed` is unused: the matching
-    draws nothing at random.
+    `figure_width_in` is the width of the two bar figures (`plot_conditioning_bars`).
     """
     frame = cached_conditioning_frame(
         spans[spans[rs.SCRUBBER] == scrubber],
@@ -945,20 +932,16 @@ def build(
     categories = MERGED_CATEGORIES if merge_near_copies else CATEGORIES
     own = share_table(reported, order=kinds, categories=categories)
     benchmark_own = share_table(reported, by=rs.BENCHMARK, order=benchmarks, categories=categories)
-    shares = benchmark_kind_shares(
-        reported, benchmarks=benchmarks, kinds=kinds, min_spans=min_spans, from_profile=from_profile
-    )
-    title = from_profile_title(from_profile, merge_near_copies=merge_near_copies)
+    shares = benchmark_kind_shares(reported, benchmarks=benchmarks, kinds=kinds, min_spans=min_spans)
+    title = from_profile_title(merge_near_copies=merge_near_copies)
     return Conditioning(
         frame=frame,
         own=own,
-        summary=summary_table(reported, kinds=kinds, from_profile=from_profile, categories=categories),
+        summary=summary_table(reported, kinds=kinds, categories=categories),
         benchmark_own=benchmark_own,
-        benchmark_summary=_summary_table(
-            reported, by=rs.BENCHMARK, order=benchmarks, from_profile=from_profile, categories=categories
-        ),
+        benchmark_summary=_summary_table(reported, by=rs.BENCHMARK, order=benchmarks, categories=categories),
         benchmark_kind=shares,
-        provenance=provenance_validity(reported, kinds=kinds, from_profile=from_profile),
+        provenance=provenance_validity(reported, kinds=kinds),
         figure=plot_conditioning_bars(
             own, name=kind_name, pooled=ALL_KINDS, categories=categories, width_in=figure_width_in
         ),
@@ -968,7 +951,7 @@ def build(
         heatmap=plot_benchmark_kind_heatmap(
             shares,
             title=f"{name}: {title}",
-            colorbar=from_profile_colorbar(from_profile, merge_near_copies=merge_near_copies),
+            colorbar=from_profile_colorbar(merge_near_copies=merge_near_copies),
         ),
         latex=conditioning_latex(
             own,

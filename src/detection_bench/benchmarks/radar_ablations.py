@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import re
 import textwrap
-from bisect import bisect
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import cycle
@@ -202,8 +201,6 @@ VALUE_INSIDE_PADDING_PT: Final = -8.0
 ZOOM_FLOOR_SPANS: Final = 0.6
 ZOOM_HEADROOM_SPANS: Final = 0.3
 Y_TICKS: Final = 4
-# Added after an axis label: higher is better along that axis.
-BETTER_ARROW: Final = r" $\rightarrow$"
 
 
 @dataclass(frozen=True)
@@ -316,22 +313,20 @@ def rename_latex(table: str, systems: Iterable[str]) -> str:
     return table
 
 
-def summary_table(
-    sweep: pd.DataFrame, threshold: float, *, baseline: str = BASELINE, benchmark: str = POOLED_BENCHMARK
-) -> pd.DataFrame:
+def summary_table(sweep: pd.DataFrame, threshold: float) -> pd.DataFrame:
     """One row per system at one threshold: the parameter it changes and its label, then per level its precision,
-    recall and F1 and each one's difference to `baseline` in percentage points."""
-    rows = at_threshold(sweep, threshold, benchmark=benchmark)
+    recall and F1 and each one's difference to `BASELINE` in percentage points."""
+    rows = at_threshold(sweep, threshold)
     scores = rows.pivot(index="scrubber", columns="level", values=list(METRICS))
-    if baseline not in scores.index:
-        raise ValueError(f"The baseline {baseline!r} has no row at copy threshold {threshold:g}")
+    if BASELINE not in scores.index:
+        raise ValueError(f"The baseline {BASELINE!r} has no row at copy threshold {threshold:g}")
     columns: dict[tuple[str, str], pd.Series] = {}
     for level in mask_coverage.LEVELS:
         for metric in METRICS:
             values = scores[(metric, level)]
             columns[(mask_coverage.LEVEL_NAMES[level], METRIC_NAMES[metric])] = values
             columns[(mask_coverage.LEVEL_NAMES[level], f"Δ {METRIC_NAMES[metric]} (pp)")] = 100 * (
-                values - values[baseline]
+                values - values[BASELINE]
             )
     systems = system_order(scores.index)
     table = pd.DataFrame(columns).reindex(systems)
@@ -356,11 +351,11 @@ def benchmark_table(
     return table.set_axis([display_name(system) for system in table.index], axis=0).rename_axis("System")
 
 
-def loss_weight_frame(sweep: pd.DataFrame, threshold: float, *, benchmark: str = POOLED_BENCHMARK) -> pd.DataFrame:
+def loss_weight_frame(sweep: pd.DataFrame, threshold: float) -> pd.DataFrame:
     """The loss ablations at one threshold, one row per (series, ablation, level) with both weights: series
     `COPY_FIXED_SERIES` holds the copy weight at PII-RADAR's, `COPY_EQUALS_EDIT_SERIES` sets both weights equal
     (copy 0.1 / edit 0.1 belongs to both)."""
-    rows = at_threshold(sweep, threshold, benchmark=benchmark)
+    rows = at_threshold(sweep, threshold)
     entries = [ABLATION_BY_TAG.get(system) for system in rows.scrubber]
     is_loss = [entry is not None and entry.family == LOSS_WEIGHTS for entry in entries]
     rows = rows[is_loss].assign(
@@ -430,15 +425,13 @@ class _Panel:
     missing: bool
 
 
-def _draw_references(
-    shade: Callable, line: Callable, values: pd.Series, references: Sequence[str], band: Sequence[str]
-) -> tuple[pd.Series, tuple[str, ...]]:
-    """The band systems' range shaded behind the bars (`shade`, `axhspan` or `axvspan`) and every reference with a
-    value a line across the panel (`line`); the band's values and the references drawn."""
-    band_values = values.reindex(band).dropna()
+def _draw_references(shade: Callable, line: Callable, values: pd.Series) -> tuple[pd.Series, tuple[str, ...]]:
+    """The `NOISE_BAND` range shaded behind the bars (`shade`, `axhspan` or `axvspan`) and every `RADAR_LINES` system
+    with a value a line across the panel (`line`); the band's values and the references drawn."""
+    band_values = values.reindex(NOISE_BAND).dropna()
     if not band_values.empty:
         shade(band_values.min(), band_values.max(), color=BAND_COLOR, linewidth=0, zorder=0)
-    drawn = tuple(system for system in references if system in values.index and not pd.isna(values[system]))
+    drawn = tuple(system for system in RADAR_LINES if system in values.index and not pd.isna(values[system]))
     for system in drawn:
         line(values[system], zorder=3, **REFERENCE_STYLES[system])
     return band_values, drawn
@@ -450,8 +443,6 @@ def _bar_panel(
     members: Sequence[str],
     parameter: str,
     *,
-    references: Sequence[str],
-    band: Sequence[str],
     panel_width_in: float,
 ) -> _Panel:
     """One panel: a bar per member at its setting (`SETTING_COLORS` in order) against the band and the references. A
@@ -470,7 +461,7 @@ def _bar_panel(
         container = axis.bar(position, height, width=BAR_WIDTH, color=color, zorder=2, **BAR_EDGE)
         if len(members) <= VALUE_LABEL_MAX_BARS:
             labelled.append((container, height))
-    band_values, drawn = _draw_references(axis.axhspan, axis.axhline, values, references, band)
+    band_values, drawn = _draw_references(axis.axhspan, axis.axhline, values)
     limits = _zoom_limits([*heights, *values.reindex(list(drawn)), *band_values])
     if limits is not None:
         axis.set_ylim(*limits)
@@ -518,9 +509,7 @@ def _overview_rows(groups: dict[str, list[str]]) -> list[_Row]:
     return rows
 
 
-def _overview_panel(
-    axis: plt.Axes, values: pd.Series, rows: Sequence[_Row], *, references: Sequence[str], band: Sequence[str]
-) -> _Panel:
+def _overview_panel(axis: plt.Axes, values: pd.Series, rows: Sequence[_Row]) -> _Panel:
     """One overview panel: a horizontal bar per row, labelled by the ablation's table label, against the band and the
     references. A row without a value gets `n/a` at its left end instead of a bar. `values` is indexed by system."""
     values = values.astype(float)
@@ -531,7 +520,7 @@ def _overview_panel(
                       color="0.35", fontsize="x-small")
             continue
         axis.barh(row.position, width, height=BAR_WIDTH, color=row.color, zorder=2, **BAR_EDGE)
-    band_values, drawn = _draw_references(axis.axvspan, axis.axvline, values, references, band)
+    band_values, drawn = _draw_references(axis.axvspan, axis.axvline, values)
     limits = _zoom_limits([*widths, *values.reindex(list(drawn)), *band_values])
     if limits is not None:
         axis.set_xlim(*limits)
@@ -558,24 +547,18 @@ def _panel_title(title: str, panel_width_in: float) -> str:
     return textwrap.fill(title, width=even, break_long_words=False)
 
 
-def _natural_key(label: str) -> list[int | str]:
-    """A sort key that orders the numbers inside a label by value, so \"10 frames\" sorts after \"5 frames\"."""
-    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", label)]
-
-
 def _reference_handles(systems: Iterable[str]) -> list[Line2D]:
     return [Line2D([], [], label=display_name(system), **REFERENCE_STYLES[system]) for system in systems]
 
 
-def _panel_handles(panels: Sequence[_Panel], references: Sequence[str], band: Sequence[str]) -> list[Line2D | Patch]:
-    """The legend entries of what any of `panels` drew: the references in their given order, the band named by its
+def _panel_handles(panels: Sequence[_Panel]) -> list[Line2D | Patch]:
+    """The legend entries of what any of `panels` drew: the references in `RADAR_LINES` order, the band named by its
     checkpoints' steps, and the `n/a` mark."""
     drawn = {system for panel in panels for system in panel.references}
-    handles: list[Line2D | Patch] = _reference_handles(system for system in references if system in drawn)
+    handles: list[Line2D | Patch] = _reference_handles(system for system in RADAR_LINES if system in drawn)
     if any(panel.band for panel in panels):
-        steps = sorted(step for step in map(checkpoint_step, band) if step is not None)
-        names = f"steps {steps[0]}–{steps[-1]}" if len(steps) == len(band) else ", ".join(map(display_name, band))
-        handles.append(Patch(color=BAND_COLOR, label=f"{PII_RADAR}, {names}"))
+        steps = sorted(map(checkpoint_step, NOISE_BAND))
+        handles.append(Patch(color=BAND_COLOR, label=f"{PII_RADAR}, steps {steps[0]}–{steps[-1]}"))
     if any(panel.missing for panel in panels):
         handles.append(Line2D([], [], linestyle="none", label=f"{MISSING_TEXT}: no score"))
     return handles
@@ -598,21 +581,14 @@ def _legend_layout(handles: Sequence[Line2D | Patch]) -> tuple[int, int]:
     return 1, len(labels)
 
 
-def _finish(
-    figure: Figure, handles: Sequence[Line2D | Patch], title: str, body_height_in: float, *, legend_title: str = ""
-) -> None:
+def _finish(figure: Figure, handles: Sequence[Line2D | Patch], title: str, body_height_in: float) -> None:
     """The figure legend under the panels and the title above them, the figure as tall as panels, title and legend
-    together need. An empty title draws none and takes no height. `legend_title` heads the legend as one more row."""
-    ncol, entry_rows = _legend_layout(handles) if handles else (1, 0)
-    rows = entry_rows + bool(legend_title)
+    together need."""
+    ncol, rows = _legend_layout(handles) if handles else (1, 0)
     if handles:
-        figure.legend(
-            handles=handles, loc="outside lower center", ncol=ncol, title=legend_title or None,
-            title_fontsize=plt.rcParams["legend.fontsize"],
-        )
-    if title:
-        figure.suptitle(title)
-    title_lines = title.count("\n") + 1 if title else 0
+        figure.legend(handles=handles, loc="outside lower center", ncol=ncol)
+    figure.suptitle(title)
+    title_lines = title.count("\n") + 1
     figure.set_size_inches(
         FIGURE_WIDTH_IN, body_height_in + TITLE_LINE_HEIGHT_IN * title_lines + LEGEND_ROW_HEIGHT_IN * rows + 0.1
     )
@@ -622,15 +598,11 @@ def detection_figure(
     sweep: pd.DataFrame,
     parameter: str,
     threshold: float,
-    *,
-    references: Sequence[str] = RADAR_LINES,
-    band: Sequence[str] = NOISE_BAND,
-    benchmark: str = POOLED_BENCHMARK,
 ) -> Figure:
     """What one parameter's ablations select at copy threshold `threshold`, against PII-RADAR: precision, recall and F1,
     one panel each, token level on top and span level below. A bar per ablation at its setting; every reference is a
     line across the panel and PII-RADAR's step range a band."""
-    rows = at_threshold(sweep, threshold, benchmark=benchmark)
+    rows = at_threshold(sweep, threshold)
     members = _members(parameter, rows.scrubber)
     levels = mask_coverage.LEVELS
     panel_width_in = FIGURE_WIDTH_IN / len(METRICS)
@@ -639,45 +611,28 @@ def detection_figure(
     for level_axes, level in zip(axes, levels, strict=True):
         level_rows = rows[rows.level.eq(level)].set_index("scrubber")
         for axis, metric in zip(level_axes, METRICS, strict=True):
-            panels.append(_bar_panel(axis, level_rows[metric], members, parameter, references=references, band=band,
-                                     panel_width_in=panel_width_in))
+            panels.append(_bar_panel(axis, level_rows[metric], members, parameter, panel_width_in=panel_width_in))
             axis.set_title(METRIC_NAMES[metric])
         level_axes[0].set_ylabel(f"{mask_coverage.LEVEL_NAMES[level]} level")
     title = _title(parameter, f"copy threshold {threshold:g}", set(rows.scrubber))
-    _finish(figure, _panel_handles(panels, references, band), title, PANEL_ROW_HEIGHT_IN * len(levels))
+    _finish(figure, _panel_handles(panels), title, PANEL_ROW_HEIGHT_IN * len(levels))
     return figure
 
 
-def tradeoff_figure(
-    sweep: pd.DataFrame,
-    parameter: str,
-    *,
-    references: Sequence[str] = RADAR_LINES,
-    band: Sequence[str] = NOISE_BAND,
-    marked_threshold: float | None = None,
-    benchmark: str = POOLED_BENCHMARK,
-    with_title: bool = True,
-    better_arrows: bool = False,
-    setting_suffix: str | None = None,
-) -> Figure:
+def tradeoff_figure(sweep: pd.DataFrame, parameter: str, *, marked_threshold: float) -> Figure:
     """The precision-recall path each of one parameter's ablations traces over the copy-threshold grid, token level
     left and span level right, against PII-RADAR's paths in their line styles; the band's other checkpoints are thin
     grey paths. Each path runs from the grid's lowest threshold (left) to its highest (right), and `marked_threshold`
-    rings every path's point at that threshold. `with_title=False` leaves out the figure title, for a paper caption.
-    `better_arrows=True` puts an arrow after both axis labels, pointing the way the values get better.
-    `setting_suffix` names every line by its setting alone, followed by that text ("×" gives 3×, 10×, 30×), under
-    a legend title that names the parameter; PII-RADAR at the ablations' step sits among the settings, where its
-    own setting sorts."""
-    rows = sweep[sweep.benchmark.eq(benchmark)]
+    rings every path's point at that threshold."""
+    rows = sweep[sweep.benchmark.eq(POOLED_BENCHMARK)]
     if rows.empty:
-        raise ValueError(f"No sweep rows for {benchmark!r}")
+        raise ValueError(f"No sweep rows for {POOLED_BENCHMARK!r}")
     members = _members(parameter, rows.scrubber)
     present = set(rows.scrubber)
-    shown = [system for system in references if system in present]
-    neighbours = [system for system in band if system not in references and system in present]
+    shown = [system for system in RADAR_LINES if system in present]
+    neighbours = [system for system in NOISE_BAND if system not in RADAR_LINES and system in present]
     colors = dict(zip(members, SETTING_COLORS))
     markers = dict(zip(members, cycle(SETTING_MARKERS)))
-    arrow = BETTER_ARROW if better_arrows else ""
     figure, axes = plt.subplots(1, len(mask_coverage.LEVELS), squeeze=False, layout="constrained")
     for axis, level in zip(axes[0], mask_coverage.LEVELS, strict=True):
         level_rows = rows[rows.level.eq(level)].sort_values("copy_threshold")
@@ -688,58 +643,38 @@ def tradeoff_figure(
             path = level_rows[level_rows.scrubber.eq(system)]
             axis.plot(path.recall, path.precision, color=colors[system], marker=markers[system], markersize=3.5,
                       linewidth=1.3, zorder=3)
-        if marked_threshold is not None:
-            marked = level_rows[
-                level_rows.copy_threshold.eq(marked_threshold) & level_rows.scrubber.isin([*members, *shown])
-            ]
-            axis.scatter(marked.recall, marked.precision, s=40, facecolors="none", edgecolors="black",
-                         linewidths=0.7, zorder=4)
+        marked = level_rows[
+            level_rows.copy_threshold.eq(marked_threshold) & level_rows.scrubber.isin([*members, *shown])
+        ]
+        axis.scatter(marked.recall, marked.precision, s=40, facecolors="none", edgecolors="black",
+                     linewidths=0.7, zorder=4)
         axis.set_title(f"{mask_coverage.LEVEL_NAMES[level]} level")
-        axis.set_xlabel("Recall" + arrow)
+        axis.set_xlabel("Recall")
         axis.grid(True)
-    axes[0][0].set_ylabel("Precision" + arrow)
-    by_setting = setting_suffix is not None
+    axes[0][0].set_ylabel("Precision")
     handles: list[Line2D | Patch] = [
         Line2D([], [], color=colors[system], marker=markers[system], markersize=3.5, linewidth=1.3,
-               label=f"{ABLATION_BY_TAG[system].setting(parameter)}{setting_suffix}" if by_setting
-               else display_name(system))
+               label=display_name(system))
         for system in members
     ]
-    named_baseline = by_setting and BASELINE in shown
-    if named_baseline:
-        baseline_label = f"{RADAR_SETTING_BY_PARAMETER[parameter]}{setting_suffix}"
-        setting_keys = [_natural_key(str(handle.get_label())) for handle in handles]
-        handles.insert(
-            bisect(setting_keys, _natural_key(baseline_label)),
-            Line2D([], [], label=baseline_label, **REFERENCE_STYLES[BASELINE]),
-        )
-    handles += _reference_handles(system for system in shown if not (named_baseline and system == BASELINE))
+    handles += _reference_handles(shown)
     if neighbours:
         steps = ", ".join(str(checkpoint_step(system)) for system in neighbours)
         handles.append(Line2D([], [], label=f"{PII_RADAR}, steps {steps}", **REFERENCE_STYLES[neighbours[0]]))
-    if marked_threshold is not None:
-        handles.append(Line2D([], [], marker="o", markersize=6, markerfacecolor="none", markeredgecolor="black",
-                              linestyle="none", label=f"Copy threshold {marked_threshold:g}"))
+    handles.append(Line2D([], [], marker="o", markersize=6, markerfacecolor="none", markeredgecolor="black",
+                          linestyle="none", label=f"Copy threshold {marked_threshold:g}"))
     thresholds = sorted(rows.copy_threshold.unique())
     detail = f"copy threshold {thresholds[0]:g} (left) to {thresholds[-1]:g} (right)"
-    _finish(figure, handles, _title(parameter, detail, present) if with_title else "", TRADEOFF_HEIGHT_IN,
-            legend_title=parameter if by_setting else "")
+    _finish(figure, handles, _title(parameter, detail, present), TRADEOFF_HEIGHT_IN)
     return figure
 
 
-def detection_overview_figure(
-    sweep: pd.DataFrame,
-    threshold: float,
-    *,
-    references: Sequence[str] = RADAR_LINES,
-    band: Sequence[str] = NOISE_BAND,
-    benchmark: str = POOLED_BENCHMARK,
-) -> Figure:
+def detection_overview_figure(sweep: pd.DataFrame, threshold: float) -> Figure:
     """What every parameter's ablations select at copy threshold `threshold`, against PII-RADAR: precision, recall and
     F1, one panel each, token level on top and span level below, with a horizontal bar per ablation. The rows run
     parameter by parameter (`_overview_rows`), each labelled once at the left by the ablation's table label;
     PII-RADAR's lines and band run down every panel."""
-    scores = at_threshold(sweep, threshold, benchmark=benchmark)
+    scores = at_threshold(sweep, threshold)
     groups = parameter_groups(scores.scrubber)
     if not groups:
         raise ValueError("No ablation among the systems")
@@ -755,12 +690,12 @@ def detection_overview_figure(
     for level_axes, level in zip(axes, levels, strict=True):
         level_scores = scores[scores.level.eq(level)].set_index("scrubber")
         for axis, metric, title in zip(level_axes, METRICS, titles, strict=True):
-            panels.append(_overview_panel(axis, level_scores[metric], rows, references=references, band=band))
+            panels.append(_overview_panel(axis, level_scores[metric], rows))
             axis.set_title(title)
         level_axes[0].set_ylabel(f"{mask_coverage.LEVEL_NAMES[level]} level")
     title_lines = max(title.count("\n") + 1 for title in titles)
     bars_in = (rows[-1].position + 1) * OVERVIEW_ROW_HEIGHT_IN
     height_in = len(levels) * (bars_in + OVERVIEW_FOOT_IN + OVERVIEW_TITLE_LINE_IN * title_lines)
     title = _title(None, f"copy threshold {threshold:g}", set(scores.scrubber))
-    _finish(figure, _panel_handles(panels, references, band), title, height_in)
+    _finish(figure, _panel_handles(panels), title, height_in)
     return figure
