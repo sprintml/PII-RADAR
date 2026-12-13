@@ -14,7 +14,12 @@
 #
 #   sbatch bash_scripts/detection_bench/run_radar_checkpoints.sbatch
 #   SCRUBBERS="$(python -c 'from src.detection_bench.common.scrubber_names import RADAR_CHECKPOINT_TAGS as t; print(*t)')" \
+#       BENCHMARK_EVAL_GENERIC_WORDS=ignore \
 #       sbatch --dependency=afterany:<array id> bash_scripts/detection_bench/warm_benchmark_eval.sbatch
+#   BENCHMARK_EVAL_GENERIC_WORDS=ignore python -m src.detection_bench.commands.radar_checkpoint_curve
+#
+# The checkpoint tables ignore generic words inside gold (benchmarks/generic_tokens.py), so their caches are warmed
+# and read under BENCHMARK_EVAL_GENERIC_WORDS=ignore; this job itself only scrubs and scores nothing.
 #
 # Resuming: finished outputs are skipped and the claims live under the array's own id, so a resubmission redoes only
 # what is missing. A run writes `<output>.partial` and renames it once complete; an out-of-memory run retries at a

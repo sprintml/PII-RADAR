@@ -110,8 +110,8 @@ from .registry import (
 # 17: the span level scores *disclosure*: every gold span is judged on its identifying units (`units.py`: the local
 #     part of an e-mail, the tokens of a name, the digits of a number; `gmail.com`, `Street` or `Dr` are none) with one
 #     rule for a mask and for a surrogate -- `full` when every unit is removed, `missed` when none is, `partial`
-#     between -- so `bartek@gmail.com -> gowniak@gmail.com` and `[EMAIL]@gmail.com` are both `full` and
-#     `bartek@icloud.com` is `missed`; the relaxed reading counts the spans that are not `missed`. The token and
+#     between -- so `daniel@gmail.com -> willard@gmail.com` and `[EMAIL]@gmail.com` are both `full` and
+#     `daniel@icloud.com` is `missed`; the relaxed reading counts the spans that are not `missed`. The token and
 #     character levels score the *edit* alone: the pseudo-masks are gone, a rewriter's token is covered only when the
 #     (case-insensitive) word diff changed it, the strict token recall counts fully covered tokens whatever the span
 #     verdict, and both levels count the characters of word tokens only, so a mask and a surrogate over the same words
@@ -786,7 +786,7 @@ class SpanAccumulator:
 
         Each gold span is judged on its identifying units under the masks (`units.covered_verdict`): `full` when every
         unit is covered whole, `missed` when none is touched, `partial` in between -- the rule the value track applies
-        to a rewrite, so `[EMAIL]@gmail.com` and `gowniak@gmail.com` read alike.
+        to a rewrite, so `[EMAIL]@gmail.com` and `willard@gmail.com` read alike.
         """
         masks = view.aligned_masks or []
         self.n_masks += len(masks)

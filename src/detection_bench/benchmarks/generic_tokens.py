@@ -24,6 +24,7 @@ Numbers, unit letters and the names of streets, places and states stay gold: the
 from __future__ import annotations
 
 import bisect
+import os
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
 
@@ -135,3 +136,31 @@ def generic_positions(text: str, spans: Iterable[LabelledSpan], tokens: Sequence
                 (generic if is_generic(text[x:y], label) else kept).update(range(max(x, start), min(y, end)))
             k += 1
     return frozenset(generic - kept)
+
+
+# Whether the scorers apply the generic-word rule above, read from `GENERIC_WORDS_ENV` at every call (worker
+# processes inherit it; set it before anything is scored):
+# - `count` (default): every gold word is a gold unit. The rule of the paper's detection tables, the copy-threshold
+#   sweep and the cost frontier.
+# - `ignore`: generic words inside gold are scored like an ignored region (`generic_positions`). The rule of the
+#   ablation and checkpoint tables.
+GENERIC_WORDS_ENV = "BENCHMARK_EVAL_GENERIC_WORDS"
+COUNT_GENERIC_WORDS = "count"
+IGNORE_GENERIC_WORDS = "ignore"
+
+
+def generic_words_policy() -> str:
+    """The generic-word policy in force: `COUNT_GENERIC_WORDS` unless `GENERIC_WORDS_ENV` says otherwise."""
+    policy = os.environ.get(GENERIC_WORDS_ENV, COUNT_GENERIC_WORDS)
+    if policy not in (COUNT_GENERIC_WORDS, IGNORE_GENERIC_WORDS):
+        raise ValueError(
+            f"{GENERIC_WORDS_ENV} must be {COUNT_GENERIC_WORDS!r} or {IGNORE_GENERIC_WORDS!r}, got {policy!r}"
+        )
+    return policy
+
+
+def scored_generic_positions(text: str, labelled: Iterable[LabelledSpan], tokens: Sequence[Span]) -> frozenset[int]:
+    """The generic positions a scorer leaves out of gold: `generic_positions` under `ignore`, none under `count`."""
+    if generic_words_policy() == IGNORE_GENERIC_WORDS:
+        return generic_positions(text, labelled, tokens)
+    return frozenset()

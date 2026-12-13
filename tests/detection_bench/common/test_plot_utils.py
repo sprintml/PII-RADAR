@@ -2,8 +2,6 @@
 
 import colorsys
 
-import pytest
-
 from src.detection_bench.benchmarks.registry import SPEC_BY_NAME
 from src.detection_bench.common.plot_utils import (
     BASELINE_COLOR,
@@ -15,6 +13,7 @@ from src.detection_bench.common.scrubber_names import (
     RADAR_ABLATION_TAGS,
     RADAR_CHECKPOINT_TAGS,
     REWRITE_SCRUBBERS,
+    is_rewrite_scrubber,
 )
 
 
@@ -30,15 +29,13 @@ def test_fancy_names_report_presidio_at_t07_only():
     assert "presidio" not in FANCY_NAMES
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects every non-checkpoint, non-ablation rewriter in REWRITE_SCRUBBERS to have "
-    "a FANCY_NAMES label, but many (anonymizer_1_7b, radar_final, pii_radar_fakerpool, ...) have none",
-)
-def test_fancy_names_cover_the_rewrite_scrubbers_with_unique_labels():
-    # The `radar_ckpts_<step>` tags are one training curve and the `radar_abl_*` tags one ablation study, both
-    # deliberately left out of the display tables.
-    assert REWRITE_SCRUBBERS - set(RADAR_CHECKPOINT_TAGS) - set(RADAR_ABLATION_TAGS) <= set(FANCY_NAMES)
+def test_fancy_names_rewriters_are_registered_rewrite_scrubbers_with_unique_labels():
+    # The tables show a selection of the rewriters, not all of them. Every rewriter they do show is a registered
+    # `REWRITE_SCRUBBERS` tag (not a `_faker` variant), and never one of the `radar_ckpts_<step>` tags (one training
+    # curve) or the `radar_abl_*` tags (one ablation study), both deliberately left out of the display tables.
+    shown_rewriters = {name for name in FANCY_NAMES if is_rewrite_scrubber(name)}
+    assert shown_rewriters
+    assert shown_rewriters <= REWRITE_SCRUBBERS - set(RADAR_CHECKPOINT_TAGS) - set(RADAR_ABLATION_TAGS)
     assert len(set(FANCY_NAMES.values())) == len(FANCY_NAMES)
 
 

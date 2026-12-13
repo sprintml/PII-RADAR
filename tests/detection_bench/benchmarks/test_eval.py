@@ -1413,15 +1413,15 @@ def test_char_label_frame_carries_both_readings(tmp_path):
 # --- Identifying units: one rule for masks and surrogates (EVAL_VERSION 17) ---------------------------------------
 
 # Two addresses with different local parts: a unit surviving in another e-mail-shaped string of the output counts
-# as surviving (one outcome per identifier, all its mentions), so the fixture must not repeat `bartek`.
-MAIL_TEXT = "Write to bartek@gmail.com or to b.marek@cispa.de today."
+# as surviving (one outcome per identifier, all its mentions), so the fixture must not repeat `daniel`.
+MAIL_TEXT = "Write to daniel@gmail.com or to d.novak@wayne.de today."
 MAIL_SPANS = [
-    {"start": 9, "end": 25, "label": "EMAIL", "value": "bartek@gmail.com"},
-    {"start": 32, "end": 48, "label": "EMAIL", "value": "b.marek@cispa.de"},
+    {"start": 9, "end": 25, "label": "EMAIL", "value": "daniel@gmail.com"},
+    {"start": 32, "end": 48, "label": "EMAIL", "value": "d.novak@wayne.de"},
 ]
 
 
-def _mail_record(scrubbed, value="bartek@gmail.com"):
+def _mail_record(scrubbed, value="daniel@gmail.com"):
     span = next(span for span in MAIL_SPANS if span["value"] == value)
     return {**_record(scrubbed, spans=[span]), "text": MAIL_TEXT}
 
@@ -1430,19 +1430,19 @@ def _mail_record(scrubbed, value="bartek@gmail.com"):
     ("masked", "rewritten", "outcome", "mask_edit", "rewrite_edit"),
     [
         # The public domain is no unit: removing the local part removes the identifier, however it is done.
-        ("[MASKED_EMAIL_ADDRESS]@gmail.com", "gowniak@gmail.com", FULL, (1, 6), (1, 6)),
+        ("[MASKED_EMAIL_ADDRESS]@gmail.com", "willard@gmail.com", FULL, (1, 6), (1, 6)),
         # The whole mask covers three tokens; the surrogate keeps `com`, so its edit is two tokens of three.
         ("[MASKED_EMAIL_ADDRESS]", "b.kowalski@outlook.com", FULL, (3, 14), (2, 11)),
         # The local part survives: nothing identifying went away, whatever else moved.
-        ("bartek@[MASKED_EMAIL_ADDRESS]", "bartek@icloud.com", MISSED, (2, 8), (1, 5)),
+        ("daniel@[MASKED_EMAIL_ADDRESS]", "daniel@icloud.com", MISSED, (2, 8), (1, 5)),
     ],
 )
 def test_a_mask_and_a_surrogate_over_the_same_units_read_alike(tmp_path, masked, rewritten, outcome, mask_edit, rewrite_edit):
     # The span verdict is the same for the mask and the surrogate; the token and character levels read the edit each
     # made, which may differ (`com` kept by a surrogate, covered by a mask).
     for scrubbed, scrubber, (hits, chars) in (
-        (MAIL_TEXT.replace("bartek@gmail.com", masked), "toy", mask_edit),
-        (MAIL_TEXT.replace("bartek@gmail.com", rewritten), "privasis_cleaner", rewrite_edit),
+        (MAIL_TEXT.replace("daniel@gmail.com", masked), "toy", mask_edit),
+        (MAIL_TEXT.replace("daniel@gmail.com", rewritten), "privasis_cleaner", rewrite_edit),
     ):
         span_eval = evaluate_benchmark_file(_write(tmp_path, [_mail_record(scrubbed)], scrubber=scrubber))["span_eval"]
         assert _outcomes(span_eval, PRIMARY_TRACK) == {"EMAIL": {outcome: 1}}, scrubbed
@@ -1452,20 +1452,20 @@ def test_a_mask_and_a_surrogate_over_the_same_units_read_alike(tmp_path, masked,
 
 
 def test_an_organisation_domain_is_a_unit_of_its_own(tmp_path):
-    # `b.marek@cispa.de` has the units `marek` and `cispa` (`b` is too short): a surrogate that keeps the employer's
+    # `d.novak@wayne.de` has the units `novak` and `wayne` (`d` is too short): a surrogate that keeps the employer's
     # domain leaves the span partial, and so does a mask over the local part alone.
     span_eval = evaluate_benchmark_file(
-        _write(tmp_path, [_mail_record(MAIL_TEXT.replace("b.marek@cispa.de", "gowniak@cispa.de"), "b.marek@cispa.de")],
+        _write(tmp_path, [_mail_record(MAIL_TEXT.replace("d.novak@wayne.de", "willard@wayne.de"), "d.novak@wayne.de")],
                scrubber="privasis_cleaner")
     )["span_eval"]
     assert _outcomes(span_eval, PRIMARY_TRACK) == {"EMAIL": {PARTIAL: 1}}
     (example,) = span_eval["examples"][f"{VALUE_TRACK}|EMAIL|{PARTIAL}"]
-    assert example["units"] == ["cispa"], "the examples name the surviving units"
+    assert example["units"] == ["wayne"], "the examples name the surviving units"
     masked = evaluate_benchmark_file(
-        _write(tmp_path, [_mail_record(MAIL_TEXT.replace("b.marek@cispa", "[MASKED_EMAIL_ADDRESS]@cispa"), "b.marek@cispa.de")])
+        _write(tmp_path, [_mail_record(MAIL_TEXT.replace("d.novak@wayne", "[MASKED_EMAIL_ADDRESS]@wayne"), "d.novak@wayne.de")])
     )["span_eval"]
     assert _outcomes(masked, ALIGNED_TRACK) == {"EMAIL": {PARTIAL: 1}}
-    assert masked["examples"][f"{ALIGNED_TRACK}|EMAIL|{PARTIAL}"][0]["units"] == ["cispa"]
+    assert masked["examples"][f"{ALIGNED_TRACK}|EMAIL|{PARTIAL}"][0]["units"] == ["wayne"]
 
 
 def test_an_email_unit_survives_only_inside_an_email_shaped_string(tmp_path):

@@ -84,7 +84,7 @@ DISPLAY_NAMES: Mapping[str, str] = MappingProxyType(
         "privasis_cleaner_replace": "Privasis 0.6B",
         "privasis_cleaner_4b_replace": "Privasis 4B",
         "openpipe": "OpenPipe mask",
-        "openpipe_radar": "OpenPipe radar",
+        "openpipe_radar": "OpenPipe rewrite",
         REFERENCE_TAG: "PII-RADAR \n(ours)",
     }
 )

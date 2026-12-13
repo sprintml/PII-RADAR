@@ -49,15 +49,10 @@ def test_escape(text: str, expected: str) -> None:
     assert escape(text) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects `\\begin{table}` on the second line after a `% \\usepackage` line, "
-    "but latex_table emits no `% \\usepackage` line, so the float opens on the first",
-)
 def test_plain_table_structure(pivot: pd.DataFrame) -> None:
     table = latex_table(format_cells(pivot), caption="cap", label="tab:x", escape_cells=False, style=PLAIN_STYLE)
     lines = table.splitlines()
-    assert lines[1] == r"\begin{table}[t]"
+    assert lines[0] == r"\begin{table}[t]"
     assert r"\caption{cap}" in lines and r"\label{tab:x}" in lines
     assert r"\begin{tabular}{lcc}" in lines
     assert lines[lines.index(r"\toprule") + 1] == r"Dataset & Presidio & OpenPipe \\"
@@ -66,7 +61,8 @@ def test_plain_table_structure(pivot: pd.DataFrame) -> None:
         r"SPY (legal) & 0.250 & 0.250 \\",
         rf"FiNER-139 & {NA_REP} & 0.100 \\",
     ]
-    assert lines[-2:] == [r"\end{tabular}", r"\end{table}"]
+    # PLAIN_STYLE keeps the default `fit_width`, so the tabular closes the `\resizebox` group too.
+    assert lines[-2:] == [r"\end{tabular}}", r"\end{table}"]
 
 
 def test_paper_style_adds_size_padding_and_bold_headers(pivot: pd.DataFrame) -> None:
@@ -77,15 +73,11 @@ def test_paper_style_adds_size_padding_and_bold_headers(pivot: pd.DataFrame) -> 
     assert not any(line.startswith((r"\caption", r"\label")) for line in lines)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects a first line `% \\usepackage{booktabs,diagbox}`, "
-    "but latex_table emits no `% \\usepackage` line",
-)
 def test_corner_becomes_diagbox_and_declares_the_package(pivot: pd.DataFrame) -> None:
     table = pivot_table_latex(pivot, corner=("Dataset", "Scrubber"))
     lines = table.splitlines()
-    assert lines[0] == r"% \usepackage{booktabs,diagbox}"
+    # The table carries no `% \usepackage` line; the style's `packages()` is where the need for `diagbox` is declared.
+    assert "diagbox" in replace(PAPER_STYLE, corner=("Dataset", "Scrubber")).packages()
     header = lines[lines.index(r"\toprule") + 1]
     assert header.startswith(r"\diagbox{\textbf{Dataset}}{\textbf{Scrubber}} & \textbf{Presidio}")
 
@@ -120,18 +112,13 @@ def test_multiindex_groups_print_head_once_with_rules() -> None:
     assert r"\midrule" not in body_rows(no_rules)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects a first line `% \\usepackage{booktabs,multirow,graphicx}`, "
-    "but latex_table emits no `% \\usepackage` line",
-)
 def test_repeated_single_level_index_forms_multirow_groups() -> None:
     frame = pd.DataFrame({"gen": ["a", "b", "c"]}, index=pd.Index(["PERSON_NAME", "PERSON_NAME", "EMAIL"], name="Kind"))
     style = TableStyle(wide=True, fit_width=True, multirow_groups=True, size=None, tabcolsep=None)
     table = latex_table(frame, column_format="@{}ll@{}", style=style)
     lines = table.splitlines()
-    assert lines[0] == r"% \usepackage{booktabs,multirow,graphicx}"
-    assert lines[1] == r"\begin{table*}[t]"
+    assert style.packages() == ("booktabs", "multirow", "graphicx")
+    assert lines[0] == r"\begin{table*}[t]"
     assert r"\resizebox{\textwidth}{!}{%" in lines
     assert r"\begin{tabular}{@{}ll@{}}" in lines
     assert body_rows(table) == [
@@ -152,15 +139,11 @@ def test_index_names_override_and_cell_escaping() -> None:
     assert body_rows(raw) == [r"privacy\_filter & 50% \\"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects PAPER_STYLE with a corner to need ('booktabs', 'diagbox'), "
-    "but PAPER_STYLE has fit_width=True, so packages() also lists 'graphicx'",
-)
 def test_style_is_frozen_and_replaceable() -> None:
     with pytest.raises(AttributeError):
         PAPER_STYLE.size = None  # type: ignore[misc]
-    assert replace(PAPER_STYLE, corner=("a", "b")).packages() == ("booktabs", "diagbox")
+    # PAPER_STYLE fits the table to the text width, so `graphicx` (for `\resizebox`) is always needed.
+    assert replace(PAPER_STYLE, corner=("a", "b")).packages() == ("booktabs", "diagbox", "graphicx")
 
 
 def test_footer_rows_are_set_off_by_a_rule() -> None:

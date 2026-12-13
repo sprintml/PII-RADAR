@@ -183,8 +183,7 @@ def test_build_notebook_and_missing_runs(tmp_path):
 
 
 @pytest.mark.parametrize('system,column', [
-    pytest.param('radar', 'radar_replacements', marks=pytest.mark.xfail(
-        strict=True, reason="stale in the source: the bare 'radar' tag is not an included system, there as here")),
+    ('pii_radar', 'radar_replacements'),
     ('radar_lora_2x', 'radar_replacements'),
     ('openpipe_radar', 'openpipe_replacements'),
     ('gemma4_e4b_replace', 'llm_replacements'),

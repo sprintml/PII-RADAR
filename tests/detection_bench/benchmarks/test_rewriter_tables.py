@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from src.detection_bench.benchmarks import rewriter_tables as t
+from src.detection_bench.benchmarks.mask_coverage import POOLED_HEAD
 from src.detection_bench.benchmarks.rewriter_eval import rates
 
 
@@ -16,13 +17,12 @@ def fixture():
     return pd.DataFrame(rows)
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects a 'Micro avg (complete gold)' head, "
-                                        "but mask_coverage.POOLED_HEAD is 'Micro avg'")
 def test_layout_ranking_incomplete_gold_and_missing_pool():
     tables = t.tables(fixture(), ['anonymizer_4b', 'privasis_cleaner', 'missing'])
     token = tables['token']
     assert 'System' in token and 'Precision & Recall & F1' in token
-    assert 'Micro avg (complete gold)' in token
+    # The pooled column group is headed by `mask_coverage.POOLED_HEAD`, as a header cell (not only in the caption).
+    assert rf'\multicolumn{{3}}{{c}}{{{POOLED_HEAD}}}' in token
     assert '0.800' in token
     assert all(r'\textbf' not in table and r'\underline' not in table for table in tables.values())
     assert r'\textcolor{gray}{0.600}' not in token

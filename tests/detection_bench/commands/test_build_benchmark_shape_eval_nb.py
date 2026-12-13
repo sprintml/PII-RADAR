@@ -4,8 +4,6 @@ kind scope, calling functions that exist."""
 import ast
 import dataclasses
 
-import pytest
-
 from src.detection_bench.commands._build_benchmark_shape_eval_nb import MAGIC, build
 from src.detection_bench.benchmarks import (
     kind_scope,
@@ -62,8 +60,6 @@ def test_sections_follow_the_three_questions_over_the_verifiable_kinds():
     assert "mask_coverage" not in source and "cross_benchmark" not in source
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects OUT_TAG 4 times in the code cells, the builder "
-                   "has 7 (the definition, four export stems, and the top-values .csv and .tex paths)")
 def test_the_kind_scope_is_the_masking_notebook_s():
     """`KIND_SCOPE` picks the same population `notebooks/benchmark_eval.ipynb` scores, span rows and eval caches
     alike, and the exports of the two non-default scopes are tagged apart."""
@@ -74,7 +70,9 @@ def test_the_kind_scope_is_the_masking_notebook_s():
     assert "kind_scope.restrict_results(span_results, SCOPE_KINDS)" in source
     # The scoped frame, not the loaded one, is what every section reads.
     assert "surrogate_outcomes.build(spans," in source and "replaced_spans.agreement(spans," in source
-    assert source.count("OUT_TAG") == 4  # the definition and one stem per section
+    # The definition, the stems of the outcomes, conditioning, provenance and value-rank exports, and the top-values
+    # .csv and .tex paths.
+    assert source.count("OUT_TAG") == 7
 
 
 def test_code_cells_parse_and_read_existing_names():

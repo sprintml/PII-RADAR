@@ -14,7 +14,7 @@ def radar(text, output, spans, **kw):
         radar_copy_probabilities=[[a, b, .1] for a, b in spans], **kw), 'radar', mode='replacement')
 
 
-@pytest.mark.parametrize('original,replacement', [('antoni@gmail.com', 'bartek@gmail.com'),
+@pytest.mark.parametrize('original,replacement', [('amelia@gmail.com', 'daniel@gmail.com'),
     ('Mary Jones', 'Mark Jones'), ('😀é', '😀ü'), ('Mary', ''), ('Mary', 'Mary'), ('Mary', ' Mary ')])
 def test_changed_operations(original, replacement):
     text, output = f'Hi {original}!', f'Hi {replacement}!'

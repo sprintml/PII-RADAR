@@ -114,6 +114,21 @@ def test_copy_gate_covers_every_radar_variant(scrubber, expected):
     assert s.uses_copy_gate(scrubber) is expected
 
 
+def test_policy_info_hash_is_stable_within_a_generic_word_policy_and_differs_between_them(monkeypatch):
+    from src.detection_bench.benchmarks.generic_tokens import (
+        COUNT_GENERIC_WORDS, GENERIC_WORDS_ENV, IGNORE_GENERIC_WORDS)
+    hashes = {}
+    for policy in (COUNT_GENERIC_WORDS, IGNORE_GENERIC_WORDS):
+        monkeypatch.setenv(GENERIC_WORDS_ENV, policy)
+        first = s.policy_info()["code_sha256"]
+        s.policy_info.cache_clear()
+        assert s.policy_info()["code_sha256"] == first
+        hashes[policy] = first
+    assert hashes[COUNT_GENERIC_WORDS] != hashes[IGNORE_GENERIC_WORDS]
+    monkeypatch.delenv(GENERIC_WORDS_ENV)
+    assert s.policy_info()["code_sha256"] == hashes[COUNT_GENERIC_WORDS]
+
+
 def test_identity_operation_logged_by_radar_is_selected_but_anonymizer_skips_it():
     r = record(output=record()["text"], radar_replacements=[entry(replacement="Mary Jones")])
     result = s.reconstruct(r, "radar")

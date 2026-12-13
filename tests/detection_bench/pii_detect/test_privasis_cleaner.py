@@ -20,16 +20,12 @@ def test_registry_lists_the_modes_with_remove_first():
     assert not get_spec("privasis_cleaner").locale and get_spec("openpipe").locale
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='stale in the source: expects "Do not remove, mask, or generalize" in the replace instruction, '
-    "which the module's instruction text does not contain",
-)
 def test_instructions_ask_for_the_action_of_their_mode():
     remove, replace = INSTRUCTION_BY_MODE[REMOVE_MODE], INSTRUCTION_BY_MODE[REPLACE_MODE]
     assert remove.startswith("Remove all personally identifiable information")
     assert replace.startswith("Replace every piece of personally identifiable information")
-    assert "Do not remove, mask, or generalize" in replace
+    assert "with a different, realistic, fictitious value" in replace
+    assert "fictitious" not in remove
 
 
 def test_user_content_keeps_the_model_card_markers():

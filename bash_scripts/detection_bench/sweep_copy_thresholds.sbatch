@@ -6,7 +6,9 @@
 # would otherwise recompute them inside its kernel. `SCRUBBERS="radar_text" sbatch ...` limits the run to those
 # tags; the default is every tag that carries the gate column. Chain the notebook behind it with
 # `sbatch --dependency=afterok:<jobid> bash_scripts/detection_bench/run_benchmark_eval_nb.sbatch`.
-# PYTHON_BIN overrides the interpreter.
+# The scorer's generic-word policy comes from BENCHMARK_EVAL_GENERIC_WORDS (default `count`, the paper's threshold
+# sweep); sweep radar_abl_* / radar_ckpts_* tags for their tables with BENCHMARK_EVAL_GENERIC_WORDS=ignore in the
+# submitting environment. PYTHON_BIN overrides the interpreter.
 #SBATCH --job-name=sweep_copy_thr
 #SBATCH --gres=gpu:0
 #SBATCH --mem=96G

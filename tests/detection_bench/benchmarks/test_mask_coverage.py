@@ -5,6 +5,14 @@ import math
 import pytest
 
 from src.detection_bench.benchmarks import mask_coverage as m, selection as s, replacement as r
+from src.detection_bench.benchmarks.generic_tokens import (
+    COUNT_GENERIC_WORDS, GENERIC_WORDS_ENV, IGNORE_GENERIC_WORDS)
+
+
+@pytest.fixture
+def ignore_generic_words(monkeypatch):
+    """Score under the `ignore` generic-word policy (the ablation and checkpoint tables' rule)."""
+    monkeypatch.setenv(GENERIC_WORDS_ENV, IGNORE_GENERIC_WORDS)
 
 
 def doc(text='John Smith', spans=None, **extra):
@@ -34,6 +42,7 @@ def test_partial_token_precision_is_separate():
     assert rates['token_relaxed_recall'] == .5
 
 
+@pytest.mark.usefixtures('ignore_generic_words')
 @pytest.mark.parametrize('components', [False, True])
 def test_address_and_copied_london(components):
     text = '208-864 Baker Street London NW1 6XE'
@@ -53,6 +62,7 @@ def nemotron(record, intervals):
     return m.record_counts(record, 'nemotron_test', None, s.Selection(tuple(intervals), 'gate', True))
 
 
+@pytest.mark.usefixtures('ignore_generic_words')
 @pytest.mark.parametrize('intervals,expected', [
     # Masking the street name alone covers the address: the copied `avenue` is no gold.
     ([(11, 16)], dict(span_tp=1, span_fp=0, span_full=1, token_tp=1, token_fp=0, gold_token=1, token_full=1)),
@@ -65,6 +75,7 @@ def test_street_type_words_inside_an_address_are_not_scored(intervals, expected)
     assert {k: counts[k] for k in expected} == expected
 
 
+@pytest.mark.usefixtures('ignore_generic_words')
 def test_function_words_inside_gold_are_not_scored_but_stay_false_positives_outside():
     text = 'Ask the clerk in The Hague about Rue de la Paix.'
     city, street = text.index('The Hague'), text.index('Rue de la Paix')
@@ -78,6 +89,7 @@ def test_function_words_inside_gold_are_not_scored_but_stay_false_positives_outs
     assert (counts['span_fp'], counts['token_fp'], counts['span_tp']) == (1, 1, 0)
 
 
+@pytest.mark.usefixtures('ignore_generic_words')
 def test_name_particles_are_generic_only_in_lower_case():
     text = 'Maria de la Cruz met Nguyen Van An and Picabo Street.'
     spans = [(0, 16, 'PERSON_NAME'), (21, 34, 'PERSON_NAME'), (39, 52, 'PERSON_NAME')]
@@ -87,10 +99,34 @@ def test_name_particles_are_generic_only_in_lower_case():
     assert (counts['span_full'], counts['token_full']) == (1, 4)
 
 
+@pytest.mark.usefixtures('ignore_generic_words')
 def test_gold_span_of_generic_words_only_is_dropped():
     counts = nemotron(doc('Turn into the Street now', [(10, 20, 'ADDRESS')]), [(10, 20)])
     assert (counts['gold_span'], counts['gold_token'], counts['span_tp'], counts['span_fp'], counts['token_fp']) == \
         (0, 0, 0, 0, 0)
+
+
+@pytest.mark.parametrize('policy,expected', [
+    # Every gold word is gold: the unselected `avenue` is a missed token, so the address is only overlapped.
+    (COUNT_GENERIC_WORDS, dict(gold_span=1, gold_token=2, span_full=0, span_overlap=1, token_full=1, token_fn=1,
+                               token_tp=1, token_fp=0, span_tp=1, span_fp=0)),
+    # `avenue` is a street-type word scored like an ignored region: masking `Franc` covers the address.
+    (IGNORE_GENERIC_WORDS, dict(gold_span=1, gold_token=1, span_full=1, span_overlap=1, token_full=1, token_fn=0,
+                                token_tp=1, token_fp=0, span_tp=1, span_fp=0)),
+])
+def test_generic_word_policy_decides_whether_an_unselected_street_type_word_is_a_strict_miss(
+        monkeypatch, policy, expected):
+    monkeypatch.setenv(GENERIC_WORDS_ENV, policy)
+    counts = nemotron(doc(FRANC, [(11, 23, 'ADDRESS')]), [(11, 16)])
+    assert {k: counts[k] for k in expected} == expected
+
+
+def test_count_is_the_default_generic_word_policy(monkeypatch):
+    monkeypatch.delenv(GENERIC_WORDS_ENV, raising=False)
+    default = nemotron(doc(FRANC, [(11, 23, 'ADDRESS')]), [(11, 16)])
+    monkeypatch.setenv(GENERIC_WORDS_ENV, COUNT_GENERIC_WORDS)
+    assert default == nemotron(doc(FRANC, [(11, 23, 'ADDRESS')]), [(11, 16)])
+    assert default['span_full'] == 0
 
 
 def test_punctuation_marks_ignored_and_outside_gold():
@@ -222,8 +258,6 @@ def test_population_mismatch_and_cli_summary(tmp_path):
     assert m.included_system('radar')
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects 'Span level'/'Token level' column heads in the "
-                   "per-metric tables, the code writes 'Span'/'Token'")
 def test_micro_table_mode_and_f1():
     import pandas as pd
     counts = score(doc(), [(0, 2)])
@@ -238,7 +272,7 @@ def test_micro_table_mode_and_f1():
     assert r'\textbf{Precision} & \textbf{Recall} & \textbf{F1}' in strict['token']
     for metric in ('precision', 'recall', 'f1'):
         assert r'\multicolumn{2}{c}{\textbf{test}}' in strict[metric]
-        assert r'\textbf{Span level} & \textbf{Token level}' in strict[metric]
+        assert r'\textbf{Span} & \textbf{Token}' in strict[metric]
     assert strict['token'].rstrip().splitlines()[-4].startswith('radar & ')
     assert 'strict mode' in strict['token'] and 'overlap mode' in overlap['token']
     assert '0.667' in overlap['token']  # precision=1, overlap recall=1/2
@@ -303,15 +337,13 @@ def test_span_precision_never_bridges_gold_into_clean_text():
     assert score(doc('John Smith met Alice Brown', [(0, 10, 'PERSON_NAME')]), [(0, 26)])['span_fp'] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects POOLED_HEAD 'Micro avg (complete gold)', "
-                   "the code has 'Micro avg'")
 def test_micro_average_column_pools_complete_gold_benchmarks():
     import pandas as pd
     partial, full = [score(doc(), [(0, 4)])], [score(doc(), [(0, 4), (5, 10)])]
     frame = pd.DataFrame([_run('a', 'x', partial), _run('b', 'x', full), _run('a', 'y', partial),
                           _run('privasis_zero_hard', 'x', partial), _run('privasis_zero_hard', 'y', partial)])
     table = m.tables(frame, ['x', 'y'])['token']
-    assert m.POOLED_HEAD == 'Micro avg (complete gold)'
+    assert m.POOLED_HEAD == 'Micro avg'
     assert rf'\multicolumn{{3}}{{c}}{{\textbf{{{m.POOLED_HEAD}}}}}' in table
     rows = {line.split(' & ')[0]: line.split(' & ') for line in table.splitlines() if line[:3] in ('x &', 'y &')}
     # 3 of 4 gold tokens over a and b, precision 1; the incomplete-gold Privasis run is left out.

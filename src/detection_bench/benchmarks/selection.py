@@ -23,6 +23,7 @@ import pandas as pd
 
 from ..common.paths import BENCHMARK_EVAL_DIR, split_scrubbed_stem
 from ..common.scrubber_names import is_anonymizer, is_rewrite_scrubber
+from .generic_tokens import generic_words_policy
 from .gold_anchor import anchor_record
 from .gold_label import relabel_record
 from .kind_scope import claimed_scope
@@ -375,17 +376,28 @@ def record_fingerprint(record: Mapping, benchmark: str, *, normalize: bool = Tru
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-@lru_cache(maxsize=1)
-def policy_info() -> dict:
+@lru_cache(maxsize=2)
+def _policy_info(generic_words: str) -> dict:
     # Include the gold policy code, so changes to exclusions cannot reuse old caches.
     root = Path(__file__).parent
     files = [Path(__file__), root / "selection_tokens.py", root / "edit_masks.py", root / "rewriter_eval.py", root / "gold_anchor.py", root / "gold_label.py",
              root / "gold_prefix.py", root / "gold_sensitivity.py", root / "labels.py", root / "scope.py",
              root / "copy_thresholds.py", root / "replacement.py", root / "entity_replacement.py", root / "mask_coverage.py", root / "registry.py",
              root / "generic_tokens.py", root / "units.py", root.parent / "pii_quality" / "taxonomy.py"]
-    digest = hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()
+    # The generic-word policy changes what is gold, so results of the two policies never share a cache.
+    digest = hashlib.sha256(b"".join(p.read_bytes() for p in files)
+                            + f"generic_words={generic_words}".encode()).hexdigest()
     return {"version": SELECTION_VERSION, "fingerprint_policy": FINGERPRINT_POLICY,
             "code_sha256": digest, "tokenizer": tokenizer_info()}
+
+
+def policy_info() -> dict:
+    """The selection policy of the generic-word policy in force (`generic_tokens.generic_words_policy`)."""
+    return _policy_info(generic_words_policy())
+
+
+# Callers that re-read the scoring code (tests that patch file bytes) clear the per-policy cache through here.
+policy_info.cache_clear = _policy_info.cache_clear
 
 
 def evaluate_file(path: Path, *, cache_dir: Path = CACHE_DIR, limit: int | None = None,

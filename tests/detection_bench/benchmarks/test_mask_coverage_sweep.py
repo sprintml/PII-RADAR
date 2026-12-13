@@ -88,11 +88,9 @@ def cell(frame, benchmark, threshold, level):
     return rows.iloc[0]
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects COPY_THRESHOLD_GRID to end at 0.99, "
-                   "the code's grid ends at 0.95")
 def test_grid_is_ascending_valid_and_holds_the_tables_threshold():
     grid = sweep.COPY_THRESHOLD_GRID
-    assert list(grid) == sorted(set(grid)) and grid[-1] == 0.99
+    assert list(grid) == sorted(set(grid)) and grid[-1] == 0.95
     assert all(check_threshold(threshold) == threshold for threshold in grid)
     # The notebook checks the sweep against the tables at their threshold, whose cache the sweep shares.
     assert s.MASK_COVERAGE_COPY_THRESHOLD in grid
@@ -287,8 +285,6 @@ def test_y_limits_zoom_on_the_scores(scores, limits):
     assert sweep.y_limits(pd.Series(scores)) == pytest.approx(limits)
 
 
-@pytest.mark.xfail(strict=True, reason="stale in the source: expects the threshold rule labelled "
-                   "'Masking tables (0.6)', the code labels it 'Our threshold: (0.6)'")
 def test_figures(frame, tmp_path):
     figures = sweep.figures(frame, marked_threshold=0.6)
     assert list(figures) == [*BENCHMARKS, sweep.POOLED_BENCHMARK]
@@ -298,10 +294,10 @@ def test_figures(frame, tmp_path):
     token_f1 = next(line for line in token_axis.get_lines() if line.get_label() == "F1")
     assert list(token_f1.get_ydata()) == pytest.approx([0, 2 / 3, 0.5, 0.8, 2 / 3])
     lines = {line.get_label(): line for line in span_axis.get_lines()}
-    assert list(lines) == ["Precision", "Recall", "F1", "Masking tables (0.6)"]
+    assert list(lines) == ["Precision", "Recall", "F1", "Our threshold: (0.6)"]
     assert list(lines["F1"].get_xdata()) == list(GRID)
     assert list(lines["F1"].get_ydata()) == pytest.approx([0, 0, 0, 2 / 3, 2 / 3])
-    assert list(lines["Masking tables (0.6)"].get_xdata()) == [0.6, 0.6]
+    assert list(lines["Our threshold: (0.6)"].get_xdata()) == [0.6, 0.6]
     # The toy scores reach 0, so the y axis is the full range plus headroom; both panels share it.
     assert (
         token_axis.get_ylim()

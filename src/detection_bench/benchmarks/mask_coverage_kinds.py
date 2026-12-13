@@ -1,8 +1,8 @@
 """Per-kind gold coverage of a source selection: the masking tables' recall split by gold kind.
 
 `mask_coverage.record_counts` scores a record's selection against all of its gold at once: the gold spans and the
-lexical gold tokens it covers, strictly (every substantive character selected) or relaxed (any), once the generic
-words inside gold and the ignored regions are set aside. `record_kind_counts` repeats that scoring with each gold
+lexical gold tokens it covers, strictly (every substantive character selected) or relaxed (any), once the ignored
+regions and, under the `ignore` generic-word policy only, the generic words inside gold are set aside. `record_kind_counts` repeats that scoring with each gold
 span's label kept, so the same recall can be read per kind. It replays the gold, ignored regions, generic words,
 lexical tokens and selected positions of `record_counts` step for step and must stay in step with it: the tests check
 that the per-kind counts sum to the pooled ones when no interval carries two labels.
@@ -32,7 +32,7 @@ import pandas as pd
 from ..common.latex import BEST_MAX, BY_ROW, PAPER_STYLE, format_cells, latex_table
 from ..common.paths import split_scrubbed_stem
 from .entity_replacement import lexical_tokens, substantive
-from .generic_tokens import generic_positions
+from .generic_tokens import scored_generic_positions
 from .gold_anchor import anchor_record
 from .selection import CACHE_DIR as SELECTION_CACHE_DIR
 from .selection import (
@@ -102,7 +102,8 @@ def record_kind_counts(
             ignored.append(interval)
     ignored.extend((int(s["start"]), int(s["end"])) for s in anchored.get("ignore_spans", []))  # type: ignore[union-attr]
     tokens = lexical_tokens(text, record.get("language"))
-    generic = generic_positions(text, labelled, tokens)
+    # As in `record_counts`: generic words inside gold are left out only under the `ignore` policy; empty under `count`.
+    generic = scored_generic_positions(text, labelled, tokens)
     gold_positions = _positions(sorted(gold), len(text)) - generic
     ignore = (_positions(ignored, len(text)) | generic) - gold_positions
     content = {index for index, char in enumerate(text) if substantive(char)}

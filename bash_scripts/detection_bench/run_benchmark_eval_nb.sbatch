@@ -6,7 +6,8 @@
 #     sbatch bash_scripts/detection_bench/run_benchmark_eval_nb.sbatch
 # The built notebook reads PII-RADAR at copy threshold 0.95, scores each system on its own evidence and on the
 # categories it claims (`KIND_SCOPE = 'claimed'`), and includes rewriters as maskers. Other generated notebooks run
-# through NOTEBOOK=, e.g. NOTEBOOK=notebooks/benchmark_eval_ablations_0.95.ipynb.
+# through NOTEBOOK=, e.g. NOTEBOOK=notebooks/benchmark_eval_ablations.ipynb. Each notebook sets its own
+# generic-word policy (BENCHMARK_EVAL_GENERIC_WORDS) in its config cell, so this job sets none.
 #SBATCH --job-name=bench_eval_nb
 #SBATCH --gres=gpu:0
 #SBATCH --mem=96G

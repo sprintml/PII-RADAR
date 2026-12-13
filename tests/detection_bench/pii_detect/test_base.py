@@ -75,18 +75,13 @@ def test_require_same_length_and_replacements_column():
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stale in the source: expects privacy_filter among the batch_size=True detectors, "
-    "but its registry spec has only gpu=True",
-)
 def test_registry_flags_pin_which_detectors_take_a_device():
     assert names_where(gpu=True) == {
         "privacy_filter", "privasis_cleaner", "privasis_cleaner_4b", "openpipe", "piiranha", "pplx",
         "anonymizer_0_6b", "anonymizer_1_7b", "anonymizer_4b", "radar", "gemma4_e4b", "gemma4_e4b_generic",
     }
     assert names_where(score_threshold=True) == {"presidio", "radar"}
-    assert names_where(batch_size=True) == {"privacy_filter", "piiranha", "pplx"}
+    assert names_where(batch_size=True) == {"piiranha", "pplx"}
     assert names_where(model_dir=True) == {"radar"}
     assert names_where(checkpoint=True) == {"radar"}
     assert get_spec("radar").modes == ("radar", "redact")

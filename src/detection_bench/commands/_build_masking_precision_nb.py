@@ -49,7 +49,11 @@ Rerun: `sbatch bash_scripts/detection_bench/diagnose_masking_precision.sbatch` (
 `NOTEBOOK=notebooks/masking_precision_diagnosis.ipynb sbatch bash_scripts/detection_bench/run_benchmark_eval_nb.sbatch`; rebuild this notebook
 with `uv run --with nbformat python -m src.detection_bench.commands._build_masking_precision_nb`."""
 
-CONFIG = """from pathlib import Path
+CONFIG = """import os
+from pathlib import Path
+
+# The diagnosis explains the paper's detection tables, which count every gold word.
+os.environ['BENCHMARK_EVAL_GENERIC_WORDS'] = 'count'
 
 import matplotlib.pyplot as plt
 import numpy as np

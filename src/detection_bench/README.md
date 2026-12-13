@@ -109,6 +109,14 @@ before the first direct `sbatch`.
 
 ## Running the benchmark
 
+**Reproducing the paper's tables.** The detection tables (Tables 2, 7 and 8: recall, precision, F1 per benchmark
+and the Average columns) are `notebooks/benchmark_eval.ipynb` as its builder writes it: PII-RADAR at copy threshold
+0.95, each system on its own evidence, on the categories it claims, generic words counted (`count`). It exports them
+to `outputs/detection_bench/benchmark_masking_metrics_own_evidence_0.95.csv`. The ablation table is
+`notebooks/benchmark_eval_ablations.ipynb` as built (copy threshold 0.9, generic words ignored), exported to
+`outputs/detection_bench/benchmark_masking_metrics_radar_abl_own_evidence_0.9.csv`. The steps below produce their
+inputs.
+
 ### 1. Export the benchmarks
 
 ```bash
@@ -169,14 +177,17 @@ tags the scorer, the notebooks and the figures expect, so the command above writ
 `PROFILE_POOL` or `QUANTIZATION` needs a tag of its own. The ablation and checkpoint studies run the same way:
 
 ```bash
-python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb   # notebooks/benchmark_eval_ablations_0.95.ipynb
+python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb   # notebooks/benchmark_eval_ablations.ipynb
 bash bash_scripts/detection_bench/submit_radar_ablations.sh          # radar_abl_<variant>, then warm + that notebook
 sbatch bash_scripts/detection_bench/run_radar_checkpoints.sbatch     # radar_ckpts_<step>, revision radar_ckpts
 ```
 
-The ablation builder reads its tables at the paper's copy threshold 0.95 by default and writes
-`notebooks/benchmark_eval_ablations_0.95.ipynb`; `--copy-threshold 0.9` writes the unsuffixed
-`notebooks/benchmark_eval_ablations.ipynb`, and an executed notebook is replaced only with `--force`.
+The ablation builder reads its tables at copy threshold 0.9 by default, as the paper's ablation table does, and
+writes `notebooks/benchmark_eval_ablations.ipynb`; another threshold gets its own file (`--copy-threshold 0.95`
+writes `notebooks/benchmark_eval_ablations_0.95.ipynb`), and an executed notebook is replaced only with `--force`.
+`submit_radar_ablations.sh` warms the ablation tags' caches with `BENCHMARK_EVAL_GENERIC_WORDS=ignore`, and the
+checkpoint caches are warmed and read the same way (see `run_radar_checkpoints.sbatch` and
+`radar_checkpoint_curve`).
 
 ### 4. Merge and post-process
 
@@ -214,8 +225,18 @@ source selections at character, token and span level with precision, recall and 
 at threshold 0.95 (`RADAR_COPY_THRESHOLD`), scores each system on its own evidence (`SHARED_POPULATION`, exports
 suffixed `_own_evidence_0.95`) and on the categories the system claims (`KIND_SCOPE = 'claimed'`). Gold comes only
 from the benchmarks' own annotations. The notebook runner takes `NOTEBOOK=` for the other generated notebooks
-(`notebooks/benchmark_eval_ablations_0.95.ipynb`, `notebooks/masking_precision_diagnosis.ipynb` from
+(`notebooks/benchmark_eval_ablations.ipynb`, `notebooks/masking_precision_diagnosis.ipynb` from
 `_build_masking_precision_nb`) and `CELLS=<id prefix>` to re-execute one section.
+
+Generic words inside gold (the `Street` of an address, the `de la` of a name) are scored under one of two
+policies, set by `BENCHMARK_EVAL_GENERIC_WORDS` (`benchmarks/generic_tokens.py`). With `count`, the default, every gold
+word is a gold unit: this reproduces the paper's detection tables (Tables 2, 7 and 8), the copy-threshold sweep and
+the cost frontier. With `ignore`, generic words inside gold are scored like an ignored region: this is the rule of the
+ablation and checkpoint tables. The policy is part of the cache identity, so the two never share a cache. Each
+notebook sets its own policy in its config cell (`benchmark_eval.ipynb` and `masking_precision_diagnosis.ipynb`:
+`count`; `benchmark_eval_ablations.ipynb`: `ignore`). The headless commands (`eval_selection`,
+`sweep_copy_thresholds`, `warm_benchmark_eval`, `radar_checkpoint_curve`, ...) and the launchers that run them follow
+the environment variable and default to `count`.
 
 Replacement shape and the rewriter tables:
 

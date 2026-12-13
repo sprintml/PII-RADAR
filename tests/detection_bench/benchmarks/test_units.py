@@ -29,16 +29,16 @@ def _texts(label, value):
 
 
 def test_email_units_are_the_local_part_and_the_organisation_domain():
-    assert _texts("EMAIL", "bartek@gmail.com") == ["bartek"], "a public mail provider is no unit"
-    assert _texts("EMAIL", "bartek@cispa.de") == ["bartek", "cispa"]
-    assert _texts("EMAIL", "bart.marek+tag@mail.example.co.uk") == ["bart", "marek", "tag"], (
+    assert _texts("EMAIL", "daniel@gmail.com") == ["daniel"], "a public mail provider is no unit"
+    assert _texts("EMAIL", "daniel@wayne.de") == ["daniel", "wayne"]
+    assert _texts("EMAIL", "dana.novak+tag@mail.example.co.uk") == ["dana", "novak", "tag"], (
         "the local part splits on its separators; provider and public-suffix labels are no unit"
     )
     assert _texts("EMAIL", "info@election.gov") == ["election"], "a role account names nobody"
     assert _texts("EMAIL", "john.doe.1985@outlook.com") == ["john", "doe"], "a short number in the local part is no unit"
     assert _texts("EMAIL", "bjackson1948@yahoo.co.uk") == ["bjackson1948"]
     assert _texts("EMAIL", "ab@x.io") == [] and _texts("EMAIL", "not an address") == [], "judged whole"
-    assert all(unit.kind == EMAIL_UNIT and unit.ignore_case for unit in identifying_units("EMAIL", "bartek@cispa.de"))
+    assert all(unit.kind == EMAIL_UNIT and unit.ignore_case for unit in identifying_units("EMAIL", "daniel@wayne.de"))
 
 
 def test_name_units_are_the_capitalised_or_caseless_tokens_minus_titles():
@@ -83,7 +83,7 @@ def test_other_kinds_are_judged_on_the_whole_value():
 
 
 def test_word_tokens_keep_combining_marks():
-    assert word_tokens("bart.marek@gmail.com") == ["bart", "marek", "gmail", "com"]
+    assert word_tokens("dana.novak@gmail.com") == ["dana", "novak", "gmail", "com"]
     assert word_tokens("राहुल शर्मा") == ["राहुल", "शर्मा"] and word_tokens("Zoë Müller") == ["Zoë", "Müller"]
     assert word_tokens("O'Brien, 12") == ["O", "Brien", "12"]
 
@@ -126,7 +126,7 @@ def test_units_verdict_rules():
     assert units_verdict(False, digit, [True]) == (PARTIAL, ("5551234567",)), "a surviving gram is partial, not missed"
 
 
-TEXT = "Dear Mary Jones, mail bartek@gmail.com or +49 170 1234567."
+TEXT = "Dear Mary Jones, mail daniel@gmail.com or +49 170 1234567."
 
 
 def _covered(label, value, masks):
@@ -136,12 +136,12 @@ def _covered(label, value, masks):
 
 
 def test_covered_verdict_reads_the_units_under_the_masks():
-    at = TEXT.index("bartek@gmail.com")
-    assert _covered("EMAIL", "bartek@gmail.com", [("E", at, at + 6)]) == (FULL, ()), "the local part is the unit"
-    assert _covered("EMAIL", "bartek@gmail.com", [("E", at, at + 16)]) == (FULL, ())
-    assert _covered("EMAIL", "bartek@gmail.com", [("E", at + 7, at + 16)]) == (MISSED, ("bartek",)), "domain only"
-    assert _covered("EMAIL", "bartek@gmail.com", [("E", at, at + 4)]) == (PARTIAL, ("bartek",)), "half the local part"
-    assert _covered("EMAIL", "bartek@gmail.com", [("E", at + 6, at + 7)]) == (MISSED, ("bartek",)), "the `@` alone"
+    at = TEXT.index("daniel@gmail.com")
+    assert _covered("EMAIL", "daniel@gmail.com", [("E", at, at + 6)]) == (FULL, ()), "the local part is the unit"
+    assert _covered("EMAIL", "daniel@gmail.com", [("E", at, at + 16)]) == (FULL, ())
+    assert _covered("EMAIL", "daniel@gmail.com", [("E", at + 7, at + 16)]) == (MISSED, ("daniel",)), "domain only"
+    assert _covered("EMAIL", "daniel@gmail.com", [("E", at, at + 4)]) == (PARTIAL, ("daniel",)), "half the local part"
+    assert _covered("EMAIL", "daniel@gmail.com", [("E", at + 6, at + 7)]) == (MISSED, ("daniel",)), "the `@` alone"
     name = TEXT.index("Mary Jones")
     assert _covered("PERSON_NAME", "Mary Jones", [("P", name, name + 4), ("P", name + 5, name + 10)]) == (FULL, ()), (
         "the space between two masks is no unit"
@@ -163,16 +163,16 @@ def test_covered_verdict_reads_the_units_under_the_masks():
 
 
 def test_unit_spans_locate_each_unit_inside_the_span():
-    text = "mail bart.marek@gmail.com or 555-123-4567"
-    at = text.index("bart.marek@gmail.com")
-    assert unit_spans(text, at, at + 20, Unit("marek", kind=EMAIL_UNIT)) == [(at + 5, at + 10)]
+    text = "mail dana.novak@gmail.com or 555-123-4567"
+    at = text.index("dana.novak@gmail.com")
+    assert unit_spans(text, at, at + 20, Unit("novak", kind=EMAIL_UNIT)) == [(at + 5, at + 10)]
     phone = text.index("555-123-4567")
     digit = Unit("5551234567", kind=DIGIT_UNIT, partial_only=True)
     assert unit_spans(text, phone, phone + 12, digit) == [(phone, phone + 3), (phone + 4, phone + 7), (phone + 8, phone + 12)]
     assert unit_spans(text, at, at + 20, Unit("nobody", kind=TEXT_UNIT)) == []
 
 
-@pytest.mark.parametrize("value", ["bartek@gmail.com", "Mary Jones", "555-123-4567"])
+@pytest.mark.parametrize("value", ["daniel@gmail.com", "Mary Jones", "555-123-4567"])
 def test_identifying_units_are_cached_per_value(value):
-    label = {"bartek@gmail.com": "EMAIL", "Mary Jones": "PERSON_NAME", "555-123-4567": "PHONE"}[value]
+    label = {"daniel@gmail.com": "EMAIL", "Mary Jones": "PERSON_NAME", "555-123-4567": "PHONE"}[value]
     assert identifying_units(label, value) is identifying_units(label, value)

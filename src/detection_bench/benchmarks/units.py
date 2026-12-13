@@ -5,8 +5,8 @@ units* -- the local part of an e-mail, the tokens of a name, the digits of a pho
 mask and for a surrogate: a unit is *removed* when it no longer appears in the output (a mask fully covers it, or
 the rewrite no longer contains it), and the span is `full` when every unit is removed, `missed` when none is (or the
 whole value survives), `partial` in between. What is *not* a unit carries no information about the person: the
-`gmail.com` of a private address, the `Street` of an address, the `Dr` of a name. So `bartek@gmail.com ->
-gowniak@gmail.com` and `[EMAIL]@gmail.com` both remove the one unit and are `full`, while `bartek@icloud.com` keeps
+`gmail.com` of a private address, the `Street` of an address, the `Dr` of a name. So `daniel@gmail.com ->
+willard@gmail.com` and `[EMAIL]@gmail.com` both remove the one unit and are `full`, while `daniel@icloud.com` keeps
 it and is `missed`. This is the deterministic stand-in for TAB's information-content weighting (Pilán et al. 2022):
 given the `@` and the `.`, `gmail` and `com` are predictable, the local part is not.
 
@@ -20,7 +20,7 @@ Per kind (`identifying_units`):
 - `USERNAME`: every word token of three characters or more, case-insensitive (handles are).
 - `EMAIL`: the tokens of the local part split on `.`, `_`, `-`, `+` (three characters or more, no role accounts like
   `info`, no short number), plus the domain labels other than the public suffix and the public mail providers
-  (`PUBLIC_MAIL_PROVIDERS`): `bartek@cispa.de` has the units `bartek` and `cispa`, `bartek@gmail.com` only `bartek`.
+  (`PUBLIC_MAIL_PROVIDERS`): `daniel@wayne.de` has the units `daniel` and `wayne`, `daniel@gmail.com` only `daniel`.
   In a rewrite an e-mail unit survives only inside an e-mail-shaped string (`EMAIL_LIKE_RE`, `[at]` and `dot`
   spellings included): the first name in `Dear Mary` is the name span's leak, not the address's.
 - addresses (`ADDRESS`, `STREET`): the street name. The address is cut into segments at commas and the like; the
@@ -452,7 +452,7 @@ def unit_spans(text: str, start: int, end: int, unit: Unit) -> list[tuple[int, i
     found = [(start + match.start(), start + match.end()) for match in pattern.finditer(span)]
     if found:
         return found
-    # A unit split off a token by the local-part separators (`bart.marek@`) has no word boundary of its own.
+    # A unit split off a token by the local-part separators (`dana.novak@`) has no word boundary of its own.
     index = span.find(unit.text) if not unit.ignore_case else span.casefold().find(unit.text.casefold())
     return [(start + index, start + index + len(unit.text))] if index >= 0 else []
 

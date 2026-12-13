@@ -15,6 +15,8 @@ Score source COPY/EDIT decisions independently of replacement text. PII-RADAR is
 Input texts, annotations, ignored regions, languages and duplicate counts must match across systems. Documents without surviving in-scope gold remain in scores: selections outside all gold spans and ignored regions contribute false positives. Macro precision includes all scored documents; macro recall and F1 include only documents with in-scope gold. Micro scores pool counts. Unavailable evidence is excluded from scores and its document and gold coverage is reported explicitly. SPY and Privasis precision uses incomplete gold. Anonymizer and Privasis-cleaner systems are included as maskers; Privasis benchmark datasets remain included. Replacement/disclosure scoring remains a separate policy."""),
 ('code', """from pathlib import Path
 import os
+# The paper's detection tables count every gold word.
+os.environ['BENCHMARK_EVAL_GENERIC_WORDS'] = 'count'
 import pandas as pd
 from IPython.display import display
 from src.detection_bench.benchmarks import selection, replacement, mask_coverage, population_cache

@@ -1,8 +1,8 @@
 """Build `notebooks/benchmark_eval_ablations.ipynb`: the masking-coverage evaluation over the 17 PII-RADAR ablations.
 
-    uv run python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb   # tables at threshold 0.95 (the paper's)
+    uv run python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb
     uv run python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb --force   # replace an executed notebook
-    uv run python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb --copy-threshold 0.9   # tables at threshold 0.9
+    uv run python -m src.detection_bench.commands._build_benchmark_eval_ablations_nb --copy-threshold 0.95   # tables at threshold 0.95
 
 The cells follow the working copy of `notebooks/benchmark_eval.ipynb` as its checkpoint twin
 `notebooks/benchmark_eval_radar.ipynb` adapted it (explicit system list, `OUT_TAG` prefix, a copy-threshold sweep of
@@ -32,9 +32,6 @@ TARGET: Final = Path("notebooks/benchmark_eval_ablations.ipynb")
 # Any other copy threshold is written to its own notebook (`target_for`), so a run at one threshold never overwrites
 # the executed notebook of another.
 DEFAULT_COPY_THRESHOLD: Final = 0.9
-# The paper's ablation tables are read at the main masking notebook's threshold, so a plain run builds
-# `benchmark_eval_ablations_0.95.ipynb`; `--copy-threshold 0.9` builds the unsuffixed notebook.
-PAPER_COPY_THRESHOLD: Final = 0.95
 # The one cell `build` fills in, with the copy threshold.
 THRESHOLD_CELL: Final = "abl-03"
 CODE: Final = "code"
@@ -103,6 +100,8 @@ Input texts, annotations, ignored regions, languages and duplicate counts must m
 
 CONFIG: Final = """from pathlib import Path
 import os
+# The ablation tables leave the generic words inside gold out of the gold.
+os.environ['BENCHMARK_EVAL_GENERIC_WORDS'] = 'ignore'
 import pandas as pd
 from IPython.display import display
 from src.detection_bench.benchmarks import selection, replacement, mask_coverage, radar_ablations, radar_checkpoints
@@ -450,7 +449,7 @@ def target_for(copy_threshold: float) -> Path:
 def main(
     force: bool = typer.Option(False, help="Replace a notebook that already holds outputs."),
     copy_threshold: float = typer.Option(
-        PAPER_COPY_THRESHOLD,
+        DEFAULT_COPY_THRESHOLD,
         min=0.0,
         max=1.0,
         help="Copy threshold of the tables. Each value other than 0.9 gets its own notebook.",

@@ -6,6 +6,7 @@ import pytest
 from src.detection_bench.benchmarks import mask_coverage as m
 from src.detection_bench.benchmarks import precision_diagnosis as d
 from src.detection_bench.benchmarks import selection as s
+from src.detection_bench.benchmarks.generic_tokens import GENERIC_WORDS_ENV, IGNORE_GENERIC_WORDS
 from src.detection_bench.benchmarks.kind_scope import claimed_scope
 from src.detection_bench.benchmarks.labels import PII_KINDS
 
@@ -41,14 +42,26 @@ CASES = [
     ("Smith's car", [(0, 5, 'PERSON_NAME')], (), [(0, 7)]),
     ('208-864 Baker Street London NW1 6XE',
      [(0, 7, 'ADDRESS'), (8, 20, 'ADDRESS'), (21, 27, 'ADDRESS'), (28, 35, 'ADDRESS')], (), [(0, 20), (28, 35)]),
-    # Generic words inside gold: the street-type word and the particles are neither gold nor false positives.
+    # Generic words inside gold: under the `ignore` policy the street-type word and the particles are neither gold
+    # nor false positives; under the default `count` policy they are gold like every other word.
     ('Go to Rue de la Paix 12 or the Hague', [(6, 23, 'ADDRESS'), (31, 36, 'CITY')], (), [(6, 9), (27, 30)]),
     ('Maria de la Cruz met Nguyen Van An', [(0, 16, 'PERSON_NAME'), (21, 34, 'PERSON_NAME')], (), [(6, 11), (21, 27)]),
 ]
 
 
 @pytest.mark.parametrize('text,spans,ignore,intervals', CASES)
-def test_score_document_matches_record_counts(text, spans, ignore, intervals):
+def test_score_document_matches_record_counts(text, spans, ignore, intervals, monkeypatch):
+    monkeypatch.setenv(GENERIC_WORDS_ENV, IGNORE_GENERIC_WORDS)
+    record = doc(text, spans, ignore)
+    _, _, score = diagnose(record, intervals)
+    expected = m.record_counts(record, BENCHMARK, None, s.Selection(tuple(intervals), 'gate', True))
+    assert score.counts() == {k: expected[k] for k in d.RECONCILED_COUNTS}
+
+
+@pytest.mark.parametrize('text,spans,ignore,intervals', CASES)
+def test_score_document_matches_record_counts_under_the_default_count_policy(text, spans, ignore, intervals,
+                                                                             monkeypatch):
+    monkeypatch.delenv(GENERIC_WORDS_ENV, raising=False)
     record = doc(text, spans, ignore)
     _, _, score = diagnose(record, intervals)
     expected = m.record_counts(record, BENCHMARK, None, s.Selection(tuple(intervals), 'gate', True))

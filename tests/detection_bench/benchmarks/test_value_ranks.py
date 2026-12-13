@@ -1,12 +1,5 @@
 """Rank-frequency curves of the surrogate pools: the ranking, the pooling over benchmarks and the panels drawn."""
 
-import pytest
-
-pytest.skip(
-    "stale in the source: imports LIFT / UNIFORM_LIFT and calls lift / pooled_lift, which value_ranks.py does not define",
-    allow_module_level=True,
-)
-
 import matplotlib
 
 matplotlib.use("Agg")
@@ -20,13 +13,11 @@ from src.detection_bench.benchmarks.value_ranks import (
     DISTINCT,
     GOLD,
     LABEL,
-    LIFT,
     RANK,
     SCRUBBER,
     SHARE,
     SPANS,
     TOTAL,
-    UNIFORM_LIFT,
     VALUE,
     all_kinds_rank_frame,
     build,
@@ -47,11 +38,6 @@ from src.detection_bench.scrub_cost.pooling import REFERENCE_TAG
 KINDS = ("PERSON_NAME", "EMAIL", "PHONE")
 NAMES = {"anonymizer_4b": "Anonymizer 4B", "radar_lora_2x": "PII-RADAR"}
 ORDER = tuple(NAMES)
-
-
-def _curves(axis) -> list:
-    """The system curves of a panel, without the unlabelled line marking an even pool."""
-    return [line for line in axis.lines if not line.get_label().startswith("_")]
 
 
 def _result(scrubber: str, benchmark: str, surrogates: dict[str, int]) -> dict:
@@ -82,9 +68,7 @@ def test_rank_rows_ranks_by_spans_and_shares_the_whole_cell():
     assert [row[VALUE] for row in rows] == ["c", "a", "b"]
     assert [row[RANK] for row in rows] == [1, 2, 3]
     assert [row[SHARE] for row in rows] == [0.6, 0.3, 0.1]
-    # A third of the pool's 100 spans is what an even pool would give each of its three values.
-    assert [row[LIFT] for row in rows] == pytest.approx([1.8, 0.9, 0.3])
-    assert rows[-1][CUMULATIVE] == pytest.approx(1.0)
+    assert [row[CUMULATIVE] for row in rows] == pytest.approx([0.6, 0.9, 1.0])
     assert {row[TOTAL] for row in rows} == {100}
     assert {row[DISTINCT] for row in rows} == {3}
 
@@ -93,9 +77,9 @@ def test_rank_rows_keeps_the_shares_of_the_whole_cell_when_truncated():
     rows = rank_rows({value: 1 for value in "abcde"}, top=2)
     assert len(rows) == 2
     assert rows[0][SHARE] == pytest.approx(0.2)
-    # Five values, one span each: nothing stands above the even pool, whatever the truncation.
-    assert rows[0][LIFT] == pytest.approx(1.0)
     assert rows[-1][CUMULATIVE] == pytest.approx(0.4)
+    # The cell's size and distinct count are the whole pool's, not the truncated ranks'.
+    assert rows[0][TOTAL] == 5
     assert rows[0][DISTINCT] == 5
 
 
@@ -208,8 +192,8 @@ def test_pooled_curves_draw_ground_truth_in_black(results):
     assert row[TOTAL] == 100
     assert row[DISTINCT] == 3
     assert row["top1_share"] == pytest.approx(0.8)
-    assert row["top1_lift"] == pytest.approx(2.4)
     assert row["top100_share"] == pytest.approx(1.0)
+    assert list(cells.reset_index().columns) == [SCRUBBER, LABEL, TOTAL, DISTINCT, "top1_share", "top100_share"]
 
 
 def test_build_adds_the_pooled_panel_and_its_rows(results):
@@ -219,11 +203,20 @@ def test_build_adds_the_pooled_panel_and_its_rows(results):
     assert set(pooled_rows[SCRUBBER]) == {"anonymizer_4b", "radar_lora_2x", GOLD}
     # Anonymizer's pooled cell is its 100 name spans; PII-RADAR's is its 60 e-mail spans.
     assert pooled_rows[pooled_rows[SCRUBBER] == "anonymizer_4b"][TOTAL].iloc[0] == 100
-    panel = ranks.pooled_lift.axes[0]
-    assert [line.get_label() for line in _curves(panel)] == ["Anonymizer 4B", "PII-RADAR", "Ground Truth"]
-    assert panel.get_xscale() == "log" and panel.get_yscale() == "log"
+    for figure in (ranks.pooled, ranks.pooled_cumulative):
+        panel = figure.axes[0]
+        assert [line.get_label() for line in panel.lines] == ["Anonymizer 4B", "PII-RADAR", "Ground Truth"]
+        assert panel.get_xscale() == "log" and panel.get_yscale() == "log"
+    # The pooled figure draws the share at each rank, its cumulative twin the running share.
+    radar_share = next(line for line in ranks.pooled.axes[0].lines if line.get_label() == "PII-RADAR")
+    radar_cumulative = next(line for line in ranks.pooled_cumulative.axes[0].lines if line.get_label() == "PII-RADAR")
+    assert list(radar_share.get_ydata()) == [1.0] and list(radar_cumulative.get_ydata()) == [1.0]
+    anonymizer_cumulative = next(
+        line for line in ranks.pooled_cumulative.axes[0].lines if line.get_label() == "Anonymizer 4B"
+    )
+    assert list(anonymizer_cumulative.get_ydata()) == pytest.approx([0.8, 0.9, 1.0])
     # The pooled rows never become a panel of the per-kind grid.
-    assert ALL_KINDS not in [axis.get_title() for axis in ranks.lift.axes]
+    assert ALL_KINDS not in [axis.get_title() for axis in ranks.density.axes]
 
 
 def test_build_draws_one_panel_per_kind_with_a_curve(results):
@@ -236,34 +229,31 @@ def test_build_draws_one_panel_per_kind_with_a_curve(results):
         names=NAMES,
     )
     assert set(ranks.frame[SCRUBBER]) == {"anonymizer_4b", "radar_lora_2x", GOLD}
-    # Both figures share the panel set: the kinds a system draws, the gold curve added where it exists.
-    assert [axis.get_title() for axis in ranks.lift.axes if axis.get_visible()] == ["PERSON_NAME", "EMAIL"]
-    assert [axis.get_title() for axis in ranks.cumulative.axes if axis.get_visible()] == ["PERSON_NAME", "EMAIL"]
-    name_panel = next(axis for axis in ranks.lift.axes if axis.get_title() == "PERSON_NAME")
-    assert [line.get_label() for line in _curves(name_panel)] == ["Anonymizer 4B", "Ground Truth"]
+    # Both figures share the panel set: the kinds a system draws, the gold curve added where it exists. A panel is
+    # titled with the kind's display name (`surrogate_outcomes.KIND_NAMES`), else with the kind itself.
+    assert [axis.get_title() for axis in ranks.density.axes if axis.get_visible()] == ["PERSON_NAME", "E-mail"]
+    assert [axis.get_title() for axis in ranks.cumulative.axes if axis.get_visible()] == ["PERSON_NAME", "E-mail"]
+    name_panel = next(axis for axis in ranks.density.axes if axis.get_title() == "PERSON_NAME")
+    assert [line.get_label() for line in name_panel.lines] == ["Anonymizer 4B", "Ground Truth"]
     assert name_panel.get_xscale() == "log" and name_panel.get_yscale() == "log"
 
 
-def test_lift_panels_mark_the_even_pool_and_the_cumulative_ones_do_not(results):
-    ranks = build(results, {}, kinds=KINDS, order=ORDER, names=NAMES)
-    heights = {line.get_ydata()[0] for line in ranks.pooled_lift.axes[0].lines if line.get_label().startswith("_")}
-    assert heights == {UNIFORM_LIFT}
-    assert not [line for line in ranks.pooled_cumulative.axes[0].lines if line.get_label().startswith("_")]
-
-
-def test_write_puts_the_frames_and_both_figures_in_the_directory(results, tmp_path):
+def test_write_puts_the_frames_and_every_figure_in_the_directory(results, tmp_path):
     ranks = build(results, {}, kinds=KINDS, order=ORDER, names=NAMES)
     paths = write(ranks, tmp_path)
     assert [path.name for path in paths] == [
         "value_ranks.csv",
         "value_ranks_cells.csv",
-        "value_ranks_lift.pdf",
-        "value_ranks_lift.png",
+        "value_ranks_density.pdf",
+        "value_ranks_density.png",
         "value_ranks_cumulative.pdf",
         "value_ranks_cumulative.png",
-        "value_ranks_all_lift.pdf",
-        "value_ranks_all_lift.png",
+        "value_ranks_all_density.pdf",
+        "value_ranks_all_density.png",
         "value_ranks_all_cumulative.pdf",
         "value_ranks_all_cumulative.png",
     ]
     assert all(path.exists() for path in paths)
+    written = pd.read_csv(tmp_path / "value_ranks.csv")
+    assert list(written.columns) == [SCRUBBER, LABEL, RANK, VALUE, SPANS, SHARE, CUMULATIVE, TOTAL, DISTINCT]
+    assert set(written[LABEL]) == {"PERSON_NAME", "EMAIL", ALL_KINDS}

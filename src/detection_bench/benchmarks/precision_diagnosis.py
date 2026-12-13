@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 from .entity_replacement import lexical_tokens, substantive
-from .generic_tokens import generic_positions
+from .generic_tokens import scored_generic_positions
 from .gold_anchor import IGNORE_SPANS_KEY, anchor_record, anchor_span, annotates_partial_disclosure
 from .gold_label import LABEL_KEY, relabel_record
 from .gold_prefix import END_KEY, SPANS_KEY, START_KEY, VALUE_KEY, strip_record_prefixes
@@ -253,8 +253,9 @@ def layout(text: str, language: object, gold: Sequence[Span], ignored: Sequence[
            tokens: Sequence[Span] | None = None, generic: Collection[int] = frozenset()) -> Layout:
     """Everything `record_counts` derives before it looks at the selection. `tokens` may be passed in once per text.
 
-    ``generic`` are the characters of the generic words inside gold (`generic_tokens.generic_positions`), which
-    `record_counts` moves from the gold to the ignored region; `document_layout` passes them.
+    ``generic`` are the characters of the generic words inside gold (`generic_tokens.scored_generic_positions`),
+    which `record_counts` moves from the gold to the ignored region under the `ignore` policy (none under the default
+    `count` policy); `document_layout` passes them.
     """
     length = len(text)
     generic = frozenset(generic)
@@ -282,9 +283,10 @@ def layout(text: str, language: object, gold: Sequence[Span], ignored: Sequence[
 
 
 def document_layout(doc: DocumentGold, tokens: Sequence[Span] | None = None, *, raw: bool = False) -> Layout:
-    """`layout` of one document at its scored (or raw) borders, with the generic words inside gold left out."""
+    """`layout` of one document at its scored (or raw) borders, with the generic words inside gold left out under
+    the `ignore` policy (`generic_tokens.generic_words_policy`)."""
     tokens = tuple(lexical_tokens(doc.text, doc.language) if tokens is None else tokens)
-    generic = generic_positions(doc.text, doc.labelled(raw=raw), tokens)
+    generic = scored_generic_positions(doc.text, doc.labelled(raw=raw), tokens)
     return layout(doc.text, doc.language, doc.gold(raw=raw), doc.ignored(raw=raw), tokens, generic)
 
 
@@ -678,7 +680,8 @@ def gold_span_rows(doc: DocumentGold, lay: Layout, score: Score, probabilities: 
             abut_right.add(lay.content_order[k - 1])
     rows = []
     for a, b in lay.gold_intervals:
-        # The span's scored characters: its generic words are out of gold, as in `record_counts`.
+        # The span's scored characters: under the `ignore` policy its generic words are out of gold, as in
+        # `record_counts`.
         positions = frozenset(range(a, b)) & lay.content & lay.gold
         if not positions:
             continue

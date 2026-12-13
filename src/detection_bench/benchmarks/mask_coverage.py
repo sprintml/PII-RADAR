@@ -7,7 +7,7 @@ import math
 import pandas as pd
 
 from .entity_replacement import lexical_tokens, substantive
-from .generic_tokens import generic_positions
+from .generic_tokens import scored_generic_positions
 from .gold_anchor import anchor_record
 
 POLICY = "mask_coverage_v1"
@@ -64,9 +64,10 @@ def record_counts(record, benchmark, kinds, evidence):
         (int(s["start"]), int(s["end"])) for s in anchored.get("ignore_spans", [])
     )
     tokens = lexical_tokens(text, record.get("language"))
-    # Generic words inside gold (the `Street` of an address, the `de la` of `Rue de la Paix`, the `The` of `The
-    # Hague`) are scored like an ignored region: no gold unit needs them and selecting them earns nothing.
-    generic = generic_positions(text, labelled, tokens)
+    # Under the `ignore` generic-word policy only, generic words inside gold (the `Street` of an address, the `de la`
+    # of `Rue de la Paix`, the `The` of `The Hague`) are scored like an ignored region: no gold unit needs them and
+    # selecting them earns nothing. Under `count` (the default) `generic` is empty and every gold word is gold.
+    generic = scored_generic_positions(text, labelled, tokens)
     g = _positions(sorted(gold), len(text)) - generic
     ignore = (_positions(ignored, len(text)) | generic) - g
     selected = _positions(evidence.intervals, len(text)) - ignore

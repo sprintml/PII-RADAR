@@ -8,6 +8,11 @@ import pytest
 from src.detection_bench.benchmarks import mask_coverage as mc
 from src.detection_bench.benchmarks import mask_coverage_kinds as mk
 from src.detection_bench.benchmarks import selection as s
+from src.detection_bench.benchmarks.generic_tokens import (
+    COUNT_GENERIC_WORDS,
+    GENERIC_WORDS_ENV,
+    IGNORE_GENERIC_WORDS,
+)
 
 TEXT = "Mail John Smith at john@ex.org now"
 NAME = (5, 15, "PERSON_NAME")
@@ -28,14 +33,37 @@ def stat(counts, label, level, name):
     return counts[mk.join_key(label, level, name)]
 
 
+@pytest.mark.parametrize("policy", [COUNT_GENERIC_WORDS, IGNORE_GENERIC_WORDS])
 @pytest.mark.parametrize("intervals", [(), ((5, 9),), ((5, 15),), ((5, 15), (19, 23)), ((0, len(TEXT)),)])
-def test_kind_counts_sum_to_the_pooled_counts(intervals):
+def test_kind_counts_sum_to_the_pooled_counts(monkeypatch, intervals, policy):
+    monkeypatch.setenv(GENERIC_WORDS_ENV, policy)
     record = doc()
     kinds = mk.record_kind_counts(record, BENCHMARK, None, gate(*intervals))
     pooled = mc.record_counts(record, BENCHMARK, None, gate(*intervals))
     for level in mk.LEVELS:
         for name, key in ((mk.GOLD, f"gold_{level}"), (mk.FULL, f"{level}_full"), (mk.OVERLAP, f"{level}_overlap")):
             total = sum(stat(kinds, label, level, name) for label in ("PERSON_NAME", "EMAIL"))
+            assert total == pooled[key], (level, name)
+
+
+# A street-type word inside a gold address: gold under `count`, left out under `ignore`.
+ADDRESS_TEXT = "Mail John Smith at 12 Oak Street now"
+ADDRESS = (19, 32, "ADDRESS")
+
+
+@pytest.mark.parametrize("policy,gold_tokens", [(COUNT_GENERIC_WORDS, 2 + 3), (IGNORE_GENERIC_WORDS, 2 + 2)])
+@pytest.mark.parametrize("intervals", [(), ((5, 15), (19, 21), (22, 25)), ((0, len(ADDRESS_TEXT)),)])
+def test_kind_counts_follow_the_pooled_counts_under_each_generic_word_policy(monkeypatch, intervals, policy,
+                                                                            gold_tokens):
+    monkeypatch.setenv(GENERIC_WORDS_ENV, policy)
+    record = doc(ADDRESS_TEXT, (NAME, ADDRESS))
+    # Nemotron keeps ADDRESS gold (Privasis retires it).
+    kinds = mk.record_kind_counts(record, "nemotron_test", None, gate(*intervals))
+    pooled = mc.record_counts(record, "nemotron_test", None, gate(*intervals))
+    assert pooled["gold_token"] == gold_tokens
+    for level in mk.LEVELS:
+        for name, key in ((mk.GOLD, f"gold_{level}"), (mk.FULL, f"{level}_full"), (mk.OVERLAP, f"{level}_overlap")):
+            total = sum(stat(kinds, label, level, name) for label in ("PERSON_NAME", "ADDRESS"))
             assert total == pooled[key], (level, name)
 
 

@@ -210,15 +210,11 @@ def test_colors_follow_the_teaser_the_reference_red_and_the_rest_grey() -> None:
     assert hues[REFERENCE_TAG] == OURS_COLOR
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='stale in the source: expects DISPLAY_NAMES[REFERENCE_TAG] == "RADAR (ours)", '
-    'the code has "PII-RADAR \\n(ours)"',
-)
 def test_display_names_separate_the_two_openpipe_rows_and_stay_short() -> None:
     """Both rows are one generation rendered two ways, so a panel plotting both must tell them apart."""
     assert DISPLAY_NAMES["openpipe"] != DISPLAY_NAMES["openpipe_radar"]
-    assert DISPLAY_NAMES[REFERENCE_TAG] == "RADAR (ours)"
+    assert DISPLAY_NAMES["openpipe_radar"] == "OpenPipe rewrite"
+    assert DISPLAY_NAMES[REFERENCE_TAG] == "PII-RADAR \n(ours)"
     assert all(len(DISPLAY_NAMES[tag]) <= 14 for tag in ("anonymizer_4b", "privasis_cleaner_replace", "openpipe"))
 
 
