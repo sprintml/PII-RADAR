@@ -44,6 +44,9 @@ Span = tuple[int, int]
 MAX_ALIGNMENT_STATES = 20_000
 # PII-RADAR's P(copy) cutoff under mask coverage (0.9 until 2026-09-23); the masking notebooks read the gate here too.
 MASK_COVERAGE_COPY_THRESHOLD = 0.7
+# The `scoring_policy` a cache header records for each policy `evaluate_file` takes.
+POLICY_VERSIONS = {"exact_interval": "anchored_ignored_canonical_v1", "entity_replacement": "entity_replacement_v1",
+                   "mask_coverage": "mask_coverage_v1"}
 
 
 @dataclass(frozen=True)
@@ -324,13 +327,12 @@ def reconstruct(record: Mapping, scrubber: str, *, copy_threshold: float | None 
                 result = _anonymizer_replay(text, output, entries)
                 if result is not None:
                     return result
-            if not is_anonymizer(scrubber):
+                reason = "ledger_replay_mismatch"
+            else:
                 matches, failure = _ordered_replay(text, output, entries)
                 if len(matches) == 1:
                     return Selection(matches[0], "ordered_ledger_replay", True)
                 reason = failure or ("ambiguous_ledger" if matches else "ledger_replay_mismatch")
-            else:
-                reason = "ledger_replay_mismatch"
         elif not is_rewrite_scrubber(scrubber):
             if text == output:
                 return Selection((), "unchanged_masker", True)
@@ -380,10 +382,10 @@ def record_fingerprint(record: Mapping, benchmark: str, *, normalize: bool = Tru
 def _policy_info(generic_words: str) -> dict:
     # Include the gold policy code, so changes to exclusions cannot reuse old caches.
     root = Path(__file__).parent
-    files = [Path(__file__), root / "selection_tokens.py", root / "edit_masks.py", root / "rewriter_eval.py", root / "gold_anchor.py", root / "gold_label.py",
-             root / "gold_prefix.py", root / "gold_sensitivity.py", root / "labels.py", root / "scope.py",
-             root / "copy_thresholds.py", root / "replacement.py", root / "entity_replacement.py", root / "mask_coverage.py", root / "registry.py",
-             root / "generic_tokens.py", root / "units.py", root.parent / "pii_quality" / "taxonomy.py"]
+    names = ("selection", "selection_tokens", "edit_masks", "rewriter_eval", "gold_anchor", "gold_label", "gold_prefix",
+             "gold_sensitivity", "labels", "scope", "copy_thresholds", "replacement", "entity_replacement",
+             "mask_coverage", "registry", "generic_tokens", "units")
+    files = [root / f"{name}.py" for name in names] + [root.parent / "pii_quality" / "taxonomy.py"]
     # The generic-word policy changes what is gold, so results of the two policies never share a cache.
     digest = hashlib.sha256(b"".join(p.read_bytes() for p in files)
                             + f"generic_words={generic_words}".encode()).hexdigest()
@@ -409,7 +411,7 @@ def evaluate_file(path: Path, *, cache_dir: Path = CACHE_DIR, limit: int | None 
     from .copy_thresholds import check_threshold
     if mode not in {"selection", "replacement"}:
         raise ValueError("Unknown evaluation mode")
-    if scoring_policy not in {"exact_interval", "entity_replacement", "mask_coverage"}:
+    if scoring_policy not in POLICY_VERSIONS:
         raise ValueError("Unknown scoring policy")
     if scoring_policy == "entity_replacement" and mode != "replacement":
         raise ValueError("Entity replacement requires replacement mode")
@@ -433,7 +435,7 @@ def evaluate_file(path: Path, *, cache_dir: Path = CACHE_DIR, limit: int | None 
               "mtime_ns": stat.st_mtime_ns, "kinds": sorted(kinds) if kinds is not None else None,
               "supported_types_only": supported_types_only, "limit": limit,
               "scope_systems": sorted(set(scope_systems)), "explicit_scope": explicit_scope,
-              "scoring_policy": "mask_coverage_v1" if scoring_policy == "mask_coverage" else "entity_replacement_v1" if scoring_policy == "entity_replacement" else "anchored_ignored_canonical_v1",
+              "scoring_policy": POLICY_VERSIONS[scoring_policy],
               "copy_threshold": copy_threshold if uses_copy_gate(scrubber) else None}
     stem = f"{benchmark}.{scrubber}.{'full' if limit is None else f'sample{limit}'}"
     if not supported_types_only:
@@ -537,8 +539,8 @@ def summary_frame(results: Sequence[Mapping]) -> pd.DataFrame:
                          "verified_share": result["records"].get("verified", 0) / total if total else math.nan,
                          "unavailable_records": result["records"].get("unavailable", 0),
                          "duplicate_id_records": result["duplicate_id_records"],
-                         "evaluated_kinds": ",".join(result["header"]["kinds"]) if result["header"]["kinds"] is not None else "ALL",
-                         **counts, **rates(counts, complete_gold=result["header"].get("mode") == "replacement" or result["benchmark"] not in SINGLE_PERSON_BENCHMARKS)})
+                         "evaluated_kinds": _kinds_cell(result),
+                         **counts, **rates(counts, complete_gold=_complete_gold(result))})
     return pd.DataFrame(rows)
 
 
@@ -564,13 +566,20 @@ def paired_frame(left: Mapping, right: Mapping) -> pd.DataFrame:
                 totals[0].update(other["counts"])
                 totals[1].update(row["counts"])
                 common += 1
-    rate_fn = rates
-    if left['header'].get('scoring_policy') == 'mask_coverage_v1':
-        from .mask_coverage import rates as mask_rates
-        rate_fn = lambda counts, **kwargs: mask_rates(counts)
+    from .mask_coverage import rates as mask_rates
+    masking = left['header'].get('scoring_policy') == 'mask_coverage_v1'
     return pd.DataFrame([
         {"benchmark": result["benchmark"], "scrubber": result["scrubber"], "shared_records": common,
-         "evaluated_kinds": ",".join(result["header"]["kinds"]) if result["header"]["kinds"] is not None else "ALL", **counts,
-         **rate_fn(counts, complete_gold=result["header"].get("mode") == "replacement" or result["benchmark"] not in SINGLE_PERSON_BENCHMARKS)}
+         "evaluated_kinds": _kinds_cell(result), **counts,
+         **(mask_rates(counts) if masking else rates(counts, complete_gold=_complete_gold(result)))}
         for result, counts in zip((left, right), totals)
     ])
+
+
+def _kinds_cell(result: Mapping) -> str:
+    return ",".join(result["header"]["kinds"]) if result["header"]["kinds"] is not None else "ALL"
+
+
+def _complete_gold(result: Mapping) -> bool:
+    """Replacement scoring and every benchmark but the single-person ones have gold for every PII of a document."""
+    return result["header"].get("mode") == "replacement" or result["benchmark"] not in SINGLE_PERSON_BENCHMARKS

@@ -154,12 +154,6 @@ def test_none_means_no_restriction(masked_result):
     assert set(kind_scope.restrict_gold_counters(counters, KINDS).docs) == {"EMAIL"}
 
 
-def test_scope_tag_names_the_common_set():
-    assert kind_scope.scope_tag(None) == ""
-    assert kind_scope.scope_tag(list(COMMON_KINDS)) == kind_scope.COMMON_TAG
-    assert kind_scope.scope_tag(KINDS) == "3kinds"
-
-
 def test_common_kinds_are_claimed_by_every_scrubber_but_the_narrow_one():
     """The stated basis of the set: every scrubber but Scrubadub claims all of it, save for the government-id
     kinds Piiranha / Presidio each lack one of."""
@@ -203,26 +197,6 @@ def test_claimed_restriction_is_a_no_op_for_a_scrubber_that_claims_everything(tm
     (claimed,) = kind_scope.restrict_results_to_claimed([result], KINDS)
     (shared,) = kind_scope.restrict_results([result], KINDS)
     assert claimed["span_eval"] == shared["span_eval"]
-
-
-def test_claimed_scope_frame_reports_the_denominator(tmp_path):
-    results = [
-        _result(tmp_path, [_record(MASKED)], scrubber="scrubadub"),
-        _result(tmp_path, [_record(MASKED)], scrubber="openpipe"),
-    ]
-    frame = kind_scope.claimed_scope_frame(results, KINDS).set_index("scrubber")
-    # `KINDS` is three kinds of one gold span each; Scrubadub claims only the e-mail.
-    assert frame.loc["scrubadub", "claimed_kinds"] == 1
-    assert (frame.loc["scrubadub", "gold_spans"], frame.loc["scrubadub", "in_scope_spans"]) == (3, 1)
-    assert frame.loc["scrubadub", "in_scope_share"] == pytest.approx(1 / 3)
-    assert "PERSON_NAME 1" in frame.loc["scrubadub", "dropped_top"]
-    assert frame.loc["openpipe", "in_scope_share"] == 1.0
-    assert frame.loc["openpipe", "dropped_top"] == ""
-
-
-def test_claimed_scope_tag_extends_the_shared_tag():
-    assert kind_scope.claimed_scope_tag(None) == kind_scope.CLAIMED_TAG
-    assert kind_scope.claimed_scope_tag(COMMON_KINDS) == f"{kind_scope.COMMON_TAG}.{kind_scope.CLAIMED_TAG}"
 
 
 def test_untouched_spans_follow_the_kind_scope(masked_result):

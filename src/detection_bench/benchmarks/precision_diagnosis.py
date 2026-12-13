@@ -22,7 +22,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from types import MappingProxyType
 
 from .entity_replacement import lexical_tokens, substantive
@@ -31,6 +31,8 @@ from .gold_anchor import IGNORE_SPANS_KEY, anchor_record, anchor_span, annotates
 from .gold_label import LABEL_KEY, relabel_record
 from .gold_prefix import END_KEY, SPANS_KEY, START_KEY, VALUE_KEY, strip_record_prefixes
 from .gold_sensitivity import annotates_non_pii
+from .mask_coverage import gold_units
+from .selection import _positions
 
 Span = tuple[int, int]
 
@@ -205,16 +207,6 @@ def document_gold(record: Mapping[str, object], benchmark: str, kinds: Collectio
     return DocumentGold(str(record["text"]), record.get("language"), tuple(annotations))
 
 
-def _positions(spans: Iterable[Span], length: int) -> set[int]:
-    """`selection._positions` without its import cycle: the union of the intervals, validated."""
-    result: set[int] = set()
-    for start, end in spans:
-        if not 0 <= start < end <= length:
-            raise ValueError(f"Invalid selection/gold interval {(start, end)} for length {length}")
-        result.update(range(start, end))
-    return result
-
-
 @dataclass(frozen=True)
 class Layout:
     """The selection-independent half of `record_counts` for one document and one set of borders."""
@@ -230,7 +222,7 @@ class Layout:
     gold: frozenset[int]
     ignore: frozenset[int]
     gold_intervals: tuple[Span, ...]
-    gold_span_content: tuple[frozenset[int], ...]
+    gold_span_content: list[set[int]]
     clean: tuple[bool, ...]
     gold_token_units: int
 
@@ -269,17 +261,11 @@ def layout(text: str, language: object, gold: Sequence[Span], ignored: Sequence[
     # A token is clean (can make a run a false positive) when no character of it, substantive or not, is gold.
     clean = tuple(not any(i in g for i in range(a, b)) for a, b in tokens)
     gold_intervals = tuple(sorted(gold))
-    span_content = tuple(c for c in ((frozenset(range(a, b)) & content) - generic for a, b in gold_intervals) if c)
-    lay = Layout(text, content, content_order, {p: k for k, p in enumerate(content_order)}, tokens,
-                 tuple(a for a, _ in tokens), token_content, token_of, g, ignore, gold_intervals, span_content, clean, 0)
-    # Gold token units as `record_counts` counts them: a token cut by a component border yields one unit per piece.
-    units = {
-        (frozenset(range(max(a, tokens[t][0]), min(b, tokens[t][1]))) & content) - generic
-        for a, b in gold_intervals
-        for t in lay.overlapping(a, b)
-    }
-    units.discard(frozenset())
-    return replace(lay, gold_token_units=len(units))
+    # The gold units as `record_counts` counts them.
+    span_content, token_units = gold_units(gold_intervals, tokens, content, generic)
+    return Layout(text, content, content_order, {p: k for k, p in enumerate(content_order)}, tokens,
+                  tuple(a for a, _ in tokens), token_content, token_of, g, ignore, gold_intervals, span_content, clean,
+                  len(token_units))
 
 
 def document_layout(doc: DocumentGold, tokens: Sequence[Span] | None = None, *, raw: bool = False) -> Layout:

@@ -81,19 +81,14 @@ def mask_record(record: Mapping[str, object], scrubber: str) -> tuple[dict[str, 
     from ..common.scrubber_names import is_anonymizer
     from .selection import reconstruct as selection_reconstruct
 
-    if is_anonymizer(scrubber):
-        selection = selection_reconstruct(record, scrubber)
-        if selection.verified:
-            regions = selection.intervals
-            edits = Edits(frozenset(i for a, b in regions for i in range(a, b)),
-                          0, "verified_replay")
-        else:
-            edits = reconstruct(record, scrubber)
-            regions = mask_regions(str(record["text"]), edits.positions, record.get("language"))
+    text = str(record["text"])
+    selection = selection_reconstruct(record, scrubber) if is_anonymizer(scrubber) else None
+    if selection is not None and selection.verified:
+        regions = selection.intervals
+        edits = Edits(frozenset(i for a, b in regions for i in range(a, b)), 0, "verified_replay")
     else:
         edits = reconstruct(record, scrubber)
-        regions = mask_regions(str(record["text"]), edits.positions, record.get("language"))
-    text = str(record["text"])
+        regions = mask_regions(text, edits.positions, record.get("language"))
     masked = {**record, "scrubbed_text": apply_masks(text, regions),
               MASKED_SPANS_COLUMN: [[start, end] for start, end in regions],
               "mask_evidence": edits.evidence, "mask_reason": edits.reason,

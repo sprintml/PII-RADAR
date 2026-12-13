@@ -76,7 +76,6 @@ DISTANCE_GROUPS: Mapping[str, str] = MappingProxyType({
     "11-20": "11-50", "21-50": "11-50", diag.FAR: "51+", diag.NO_GOLD: "no gold in document",
 })
 DISTANCE_GROUP_ORDER = ("0 (adjacent)", "1", "2", "3-5", "6-10", "11-50", "51+", "no gold in document")
-EXAMPLE_COLUMNS = ["benchmark", "line", "threshold", "min_p", "run_shape", "cause", "text", "context"]
 
 
 @dataclass(frozen=True)
@@ -352,10 +351,8 @@ def border_table(spans: pd.DataFrame, threshold: float) -> pd.DataFrame:
         left, right = group[group.has_left_trim], group[group.has_right_trim]
         rows.append(dict(
             benchmark=name(benchmark), label=label, spans=len(group), selected=group.selected.mean(),
-            left_spill=chosen.left_spill.mean() if len(chosen) else np.nan,
-            right_spill=chosen.right_spill.mean() if len(chosen) else np.nan,
-            left_shift=chosen.left_shift.mean() if len(chosen) else np.nan,
-            right_shift=chosen.right_shift.mean() if len(chosen) else np.nan,
+            # The mean of an empty column is NaN: no selected span, no spill share.
+            **chosen[["left_spill", "right_spill", "left_shift", "right_shift"]].astype(float).mean().to_dict(),
             left_trimmed=len(left), left_trimmed_selected=left.trimmed_left_selected.mean() if len(left) else np.nan,
             right_trimmed=len(right),
             right_trimmed_selected=right.trimmed_right_selected.mean() if len(right) else np.nan))
