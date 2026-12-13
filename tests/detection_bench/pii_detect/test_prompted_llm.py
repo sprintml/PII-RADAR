@@ -408,7 +408,9 @@ PACK_ANSWER = (
 
 def test_pack_documents_groups_consecutive_texts_within_the_budget():
     tenth = SHINRAI_PACK_CHARS // 10
-    texts = ["a" * 3 * tenth, "b" * 3 * tenth, "c" * SHINRAI_PACK_CHARS, f"d{PACK_SEPARATOR}d", "e" * tenth, "f" * tenth]
+    texts = [
+        "a" * 3 * tenth, "b" * 3 * tenth, "c" * SHINRAI_PACK_CHARS, f"d{PACK_SEPARATOR}d", "e" * tenth, "f" * tenth
+    ]
     assert pack_documents(texts) == [(0, 1), (2,), (3,), (4, 5)]
 
 

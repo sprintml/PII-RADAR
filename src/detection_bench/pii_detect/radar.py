@@ -210,8 +210,8 @@ def piece_bounds(text: str, token_starts: Sequence[int], max_tokens: int) -> lis
 
     ``token_starts`` are the character offsets where each token begins (a fast tokenizer's offset mapping). The
     pieces tile the text exactly, so joining them reproduces it; a cut moves back to the nearest whitespace
-    within ``CUT_LOOKBACK_CHARS`` characters so no word (and no multi-byte character) is split across two pieces, and the
-    next piece is counted from the first token at or after the cut, so a piece can exceed the cap only by the
+    within ``CUT_LOOKBACK_CHARS`` characters so no word (and no multi-byte character) is split across two pieces, and
+    the next piece is counted from the first token at or after the cut, so a piece can exceed the cap only by the
     handful of tokens the snap moved it.
     """
     if max_tokens < 1:
