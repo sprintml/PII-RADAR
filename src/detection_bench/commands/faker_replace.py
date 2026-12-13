@@ -11,11 +11,13 @@ is only needed for outputs written without one.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import typer
 
+from src.detection_bench.common.jsonl import read_jsonl, write_jsonl
 from src.detection_bench.common.paths import split_scrubbed_stem
 from src.detection_bench.faker_radar.categories import build_generator
 from src.detection_bench.faker_radar.replace import (
@@ -29,13 +31,7 @@ app = typer.Typer(add_completion=False)
 
 def read_records(path: Path) -> Iterator[Mapping[str, object]]:
     """Records of a JSONL file or of a JSON list."""
-    if path.suffix == ".jsonl":
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if line.strip():
-                    yield json.loads(line)
-        return
-    yield from json.loads(path.read_text(encoding="utf-8"))
+    yield from read_jsonl(path) if path.suffix == ".jsonl" else json.loads(path.read_text(encoding="utf-8"))
 
 
 def default_output(input_path: Path) -> Path:
@@ -62,24 +58,22 @@ def main(
     if original is not None:
         texts = [str(record[text_column]) for record in read_records(original)]
         records = ({**record, text_column: text} for record, text in zip(records, texts))
-    generator = build_generator(locale=locale)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    written = tags = 0
-    temporary = destination.with_suffix(".jsonl.partial")
+    counts: Counter[str] = Counter()
+
+    def rows() -> Iterator[Mapping[str, object]]:
+        for record in replace_records(records, build_generator(locale=locale), text_column=text_column):
+            counts.update(records=1, tags=len(json.loads(str(record["faker_replacements"]))))
+            yield record
+
     try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            for record in replace_records(records, generator, text_column=text_column):
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                written += 1
-                tags += len(json.loads(str(record["faker_replacements"])))
+        write_jsonl(rows(), destination, atomic=True)
     except MaskAlignmentError as error:
-        temporary.unlink(missing_ok=True)
+        destination.with_name(destination.name + ".partial").unlink(missing_ok=True)
         raise typer.BadParameter(
-            f"record {written} of {input_path} is not a masking of its original text ({error}); "
+            f"record {counts['records']} of {input_path} is not a masking of its original text ({error}); "
             "surrogates only apply to maskers, not to the rewriting scrubbers"
         ) from error
-    temporary.replace(destination)
-    typer.echo(f"Wrote {written} records ({tags} surrogates) to {destination}")
+    typer.echo(f"Wrote {counts['records']} records ({counts['tags']} surrogates) to {destination}")
 
 
 if __name__ == "__main__":

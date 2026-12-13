@@ -1,1 +1,1 @@
-"""Data-quality evaluation for PII-annotated corpora: every span gets a VALID / SUSPECT / INVALID / UNCHECKED verdict."""
+"""The benchmark's PII kind taxonomy, the dataset adapters the export reads, and shared value patterns."""

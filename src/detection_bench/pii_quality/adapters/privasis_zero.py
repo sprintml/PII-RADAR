@@ -1,7 +1,6 @@
-"""Adapter for `nvidia/Privasis-Zero`: the full corpus and the `hard` / `vanilla` eval configs.
+"""Adapter for the `hard` / `vanilla` eval configs of `nvidia/Privasis-Zero`.
 
-Attribute mode reads profile and event attributes only, never the record text; span mode reads the
-eval configs' `original_record` with the character-offset spans of `other_sanitization_details`.
+Reads each row's `original_record` with the character-offset spans of `other_sanitization_details`;
 `profile.citizenship` pins the region.
 """
 
@@ -10,23 +9,14 @@ from __future__ import annotations
 import ast
 import json
 from collections.abc import Iterator, Mapping
-from pathlib import Path
 
 from ...common.countries import region_from_country_name
 from ...common.hf_data import hf_dataset_files, iter_parquet_rows
-from ...common.labels import THIRD_PARTY_LABEL_BY_SUFFIX
-
-from .base import BaseAdapter, GOLD, IGNORE, RawDocument, RawSpan, shard_filter
+from .base import BaseAdapter, RawDocument, RawSpan
 
 REPO_ID = "nvidia/Privasis-Zero"
-CORPUS_CONFIG = "corpus"
-CORPUS_FILENAME = "corpus.parquet"
 EVAL_CONFIGS = ("hard", "vanilla")
-EVAL_SPLITS = ("test", "valid")
-ATTRIBUTE_MODE = "attributes"
 SPAN_MODE = "spans"
-# Everything except the generated-prose columns.
-ATTRIBUTE_COLUMNS = ("id", "profile", "attributes", "record_tags")
 SPAN_COLUMNS = (
     "id",
     "profile",
@@ -39,11 +29,6 @@ SPAN_COLUMNS = (
 )
 PROFILE_SECTION = "profile"
 EVENT_SECTION = "event"
-
-# Profile keys that are not PII values to validate.
-PROFILE_SKIP_KEYS = frozenset(
-    {"morality_level", "income_class", "native_language", "marital_status", "citizenship"}
-)
 
 
 def _as_mapping(raw: object) -> Mapping[str, object]:
@@ -63,19 +48,6 @@ def _unwrap_profile(payload: Mapping[str, object]) -> Mapping[str, object]:
     """The `profile` column nests the real profile under a `profile` key."""
     inner = payload.get("profile")
     return inner if isinstance(inner, Mapping) else payload
-
-
-def _third_party_label(key: str) -> str | None:
-    """Event-section keys ending in `_email`, `_phone`, ... are third-party PII, not the subject's."""
-    for suffix, label in THIRD_PARTY_LABEL_BY_SUFFIX.items():
-        if key.endswith(suffix):
-            return label
-    return None
-
-
-def eval_filename(config: str, split: str) -> str:
-    """`hard_test.parquet` and friends; the hub spells the validation split `valid`."""
-    return f"{config}_{split}.parquet"
 
 
 def attr_type_key(raw: object) -> str:
@@ -139,85 +111,43 @@ def eval_spans(
                         dropped += 1
                         continue
                     key = attr_type_key(candidate.get("attr_type"))
-                    dedupe = (start, end, key)
-                    if dedupe in seen:
+                    if (start, end, key) in seen:
                         continue
-                    seen.add(dedupe)
+                    seen.add((start, end, key))
                     spans.append(
                         RawSpan(
                             label=key,
                             value=value,
                             start=start,
                             end=end,
-                            annotation_set=GOLD,
                             extra={
                                 "section": section_of(key, annotated),
                                 "sanitization_option": str(candidate.get("sanitization_option") or ""),
                             },
                         )
                     )
-    spans.sort(key=lambda span: (span.start or 0, span.end or 0, span.label))
+    spans.sort(key=lambda span: (span.start, span.end, span.label))
     return spans, dropped
 
 
 class PrivasisZeroAdapter(BaseAdapter):
-    """Streams profile/event attributes (corpus) or offset spans over `original_record` (eval configs)."""
+    """Streams the offset spans over `original_record` of one eval config and split."""
 
     name = "privasis_zero"
 
-    def __init__(
-        self,
-        *,
-        mode: str = ATTRIBUTE_MODE,
-        config: str = CORPUS_CONFIG,
-        split: str = "test",
-        corpus_path: str | Path | None = None,
-    ) -> None:
-        if mode not in (ATTRIBUTE_MODE, SPAN_MODE):
-            raise ValueError(f"mode must be {ATTRIBUTE_MODE!r} or {SPAN_MODE!r}, got {mode!r}")
-        if config != CORPUS_CONFIG and config not in EVAL_CONFIGS:
-            raise ValueError(f"config must be {CORPUS_CONFIG!r} or one of {EVAL_CONFIGS}, got {config!r}")
-        if mode == SPAN_MODE and config == CORPUS_CONFIG:
-            raise ValueError("span mode needs an eval config (hard / vanilla); the corpus ships no offsets")
-        self.mode = mode
+    def __init__(self, *, mode: str, config: str, split: str = "test") -> None:
+        if mode != SPAN_MODE:
+            raise ValueError(f"mode must be {SPAN_MODE!r}, got {mode!r}")
+        if config not in EVAL_CONFIGS:
+            raise ValueError(f"config must be one of {EVAL_CONFIGS}, got {config!r}")
         self.config = config
         self.split = split
-        self.corpus_path = Path(corpus_path) if corpus_path else None
         self.dropped_spans = 0
 
-    def _paths(self) -> list[Path]:
-        if self.corpus_path is not None:
-            return [self.corpus_path]
-        filename = CORPUS_FILENAME if self.config == CORPUS_CONFIG else eval_filename(self.config, self.split)
-        return [p for p in hf_dataset_files(REPO_ID, pattern=filename)]
-
-    def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        if self.mode == SPAN_MODE:
-            yield from self._iter_spans(num_shards=num_shards, shard_index=shard_index)
-            return
-        rows = iter_parquet_rows(self._paths(), columns=ATTRIBUTE_COLUMNS)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
-            profile = _unwrap_profile(_as_mapping(row.get("profile")))
-            attributes = _as_mapping(row.get("attributes"))
-            spans = list(_profile_spans(profile))
-            spans.extend(_attribute_spans(attributes))
-            yield RawDocument(
-                dataset=self.name,
-                record_id=str(row.get("id", index)),
-                text=None,
-                spans=tuple(spans),
-                language=None,
-                region=region_from_country_name(str(profile.get("citizenship", "")) or None),
-                extra={"citizenship": str(profile.get("citizenship", ""))},
-            )
-
-    def _iter_spans(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        rows = iter_parquet_rows(self._paths(), columns=SPAN_COLUMNS)
-        for index, row in enumerate(rows):
-            if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-                continue
+    def _iter_all(self) -> Iterator[RawDocument]:
+        # `hard_test.parquet` and friends; the hub spells the validation split `valid`.
+        paths = hf_dataset_files(REPO_ID, pattern=f"{self.config}_{self.split}.parquet")
+        for index, row in enumerate(iter_parquet_rows(paths, columns=SPAN_COLUMNS)):
             text = str(row.get("original_record") or "")
             profile = _unwrap_profile(_as_mapping(row.get("profile")))
             annotated = _as_mapping(row.get("annotated_attributes"))
@@ -238,27 +168,4 @@ class PrivasisZeroAdapter(BaseAdapter):
                     "record_tags": str(row.get("record_tags") or ""),
                     "generator_model": str(row.get("generator_model") or ""),
                 },
-            )
-
-
-def _profile_spans(profile: Mapping[str, object]) -> Iterator[RawSpan]:
-    for key, value in profile.items():
-        if key in PROFILE_SKIP_KEYS or value in (None, "", []):
-            continue
-        yield RawSpan(label=key, value=str(value), annotation_set=GOLD)
-
-
-def _attribute_spans(attributes: Mapping[str, object]) -> Iterator[RawSpan]:
-    """Walk the per-section attribute map, marking third-party values as ignore spans."""
-    for section, payload in attributes.items():
-        if not isinstance(payload, Mapping):
-            continue
-        for key, value in payload.items():
-            if value in (None, "", []) or not isinstance(value, (str, int, float)):
-                continue
-            is_third_party = section != "profile" and _third_party_label(key) is not None
-            yield RawSpan(
-                label=key,
-                value=str(value),
-                annotation_set=IGNORE if is_third_party else GOLD,
             )

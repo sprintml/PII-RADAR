@@ -2,11 +2,12 @@ import gzip
 import json
 import math
 
-import pandas as pd
 import pytest
 
 from src.detection_bench.benchmarks import selection as s, replacement as r
 from src.detection_bench.benchmarks.registry import SINGLE_PERSON_BENCHMARKS
+
+METRICS = ('precision', 'recall', 'f1')
 
 
 def radar(text, output, spans, **kw):
@@ -90,34 +91,19 @@ def run(tmp_path, system, keys, kinds=None):
 def test_shared_duplicates_scopes_missing_empty(tmp_path):
     a = run(tmp_path, 'a', [('one', 0, True), ('one', 1, True)], ['PERSON_NAME'])
     b = run(tmp_path, 'b', [('one', 0, True), ('one', 1, False)], ['EMAIL'])
-    scores, diagnostics = r.shared_population([a, b], ['a', 'b', 'missing'])
+    scores, diagnostics = r.shared_population([a, b])
     assert list(scores.shared_documents) == [1, 1]
-    assert diagnostics.iloc[-1].status == 'missing'
+    # A system without a run on a benchmark is a diagnostic, not a row.
+    elsewhere = {**run(tmp_path, 'c', [('one', 0, True)]), 'benchmark': 'other'}
+    _, diagnostics = r.shared_population([a, b, elsewhere])
+    missing = diagnostics[diagnostics.status.eq('missing')]
+    assert sorted(zip(missing.benchmark, missing.scrubber)) == [('other', 'a'), ('other', 'b'), ('toy', 'c')]
     b = run(tmp_path, 'b', [('two', 0, True)])
     scores, _ = r.shared_population([a, b])
     assert scores.char_f1_micro.isna().all()
     a['header']['limit'] = 1
     with pytest.raises(ValueError):
         r.shared_population([a])
-
-
-def test_level_tables_ties_grey_missing():
-    benchmark = sorted(SINGLE_PERSON_BENCHMARKS)[0]
-    rows = [dict(benchmark=benchmark, scrubber=system,
-                 **{f'{level}_{metric}_{avg}': value for level in s.LEVELS
-                    for metric in r.LEVEL_METRICS for avg in ('micro', 'macro')})
-            for system, value in [('a', .90001), ('b', .90002), ('c', .8)]]
-    tables = r.level_tables(pd.DataFrame(rows), ['a', 'b', 'c', 'missing'])
-    assert sorted(tables) == sorted((level, avg) for level in s.LEVELS for avg in ('micro', 'macro'))
-    for (level, averaging), table in tables.items():
-        assert table.count(r'\begin{table}') == 1
-        assert rf'\label{{tab:benchmark-replacements-{level}-{averaging}}}' in table
-        # Precision, recall and F1, one row each: two systems tie at the top, one trails, one is missing.
-        assert table.count(r'\textbf{0.900}') == 6
-        assert table.count(r'\underline{0.800}') == 3
-        # Only precision and F1 are dimmed on an incomplete-gold benchmark.
-        assert table.count(r'\textcolor{gray}{\textbf{0.900}}') == 4
-        assert table.count('--') == 3
 
 
 def test_unchanged_ledger_ambiguity_and_confirmed_insertions():
@@ -204,7 +190,7 @@ def test_replacement_reconstruction_never_reads_gold():
 def test_macro_predicted_only_document():
     result = r.aggregate([s.score_intervals('Mary', [], [(0, 4)])])
     for level in s.LEVELS:
-        for metric in r.LEVEL_METRICS:
+        for metric in METRICS:
             for averaging in ('micro', 'macro'):
                 assert math.isnan(result[f'{level}_{metric}_{averaging}'])
         assert result[f'{level}_macro_documents'] == 0
@@ -295,8 +281,7 @@ def test_explicit_scope_uniform_ignored_and_cache_identity(tmp_path):
     result = s.evaluate_file(source, **kw)
     assert s.evaluate_file(source, **kw) == result
     scores, _ = r.full_population([result])
-    uniform, _ = r.full_population([result], counts_key='uniform_counts')
-    assert scores.documents.iloc[0] == uniform.documents.iloc[0] == 2
+    assert scores.documents.iloc[0] == 2
     with gzip.open(result['records_path'], 'rt') as stream:
         docs = [json.loads(line) for line in stream]
     assert docs[0]['counts']['char_fp'] == 0
@@ -314,23 +299,6 @@ def test_explicit_scope_uniform_ignored_and_cache_identity(tmp_path):
     assert s.evaluate_file(source, **kw)['header']['version'] == s.SELECTION_VERSION
 
 
-def test_sensitivity_display_ties_and_undefined():
-    def frame(values):
-        return pd.DataFrame([dict(benchmark='toy', scrubber=system,
-            **{f'{m}_{avg}': value for m in r.METRICS for avg in ('micro', 'macro')})
-            for system, value in zip('abcd', values)])
-    main = frame([.90001, .90002, .8, math.nan])
-    uniform = frame([.8, .9, .9, math.nan])
-    result = r.sensitivity_frame(main, uniform)
-    subset = result.query("metric == 'char_f1' and averaging == 'micro'").set_index('scrubber')
-    assert subset.loc['a', 'rank_change'] == 1
-    assert subset.loc['b', 'rank_change'] == 0
-    assert subset.loc['c', 'rank_change'] == -1
-    assert subset.loc['a', 'difference'] == pytest.approx(.8 - .90001)
-    assert math.isnan(subset.loc['d', 'main_rank'])
-    assert not subset.loc['d', 'ranking_changed']
-
-
 @pytest.mark.parametrize('spans,kinds', [
     ([], {'PERSON_NAME'}),
     ([dict(start=0, end=4, label='PERSON_NAME', value='Mary')], {'EMAIL'}),
@@ -346,7 +314,7 @@ def test_empty_scoped_gold_excluded_regardless_of_predictions(spans, kinds):
         result = r.aggregate([positive, counts])
         assert result['scored_documents'] == result['excluded_no_gold_documents'] == 1
         for level in s.LEVELS:
-            for metric in r.LEVEL_METRICS:
+            for metric in METRICS:
                 for average in ('micro', 'macro'):
                     assert result[f'{level}_{metric}_{average}'] == 1
 

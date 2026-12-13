@@ -16,8 +16,7 @@ from dataclasses import dataclass
 
 from rapidfuzz.distance import Levenshtein
 
-from ..blind_mia.generated_profiles import is_runaway_capture
-from ..blind_mia.radar_slots import Slot, normalize_value, trim_candidate
+from ..blind_mia.radar_slots import Slot, is_runaway_capture, normalize_value, trim_candidate
 from ..common.text import match_view
 from ..faker_radar.replace import REPLACEMENTS_COLUMN as FAKER_REPLACEMENTS_COLUMN
 from ..openpii_corpus.profile_values import NUMERIC_TYPES
@@ -32,7 +31,6 @@ REMOVED = "removed"
 REGENERATED = "regenerated"
 PLACEHOLDER = "placeholder"
 AMBIGUOUS = "ambiguous"
-RADAR_OUTCOMES = (KEPT, REMOVED, REGENERATED, PLACEHOLDER, AMBIGUOUS)
 
 # Where the surrogate came from. `ledger_super` pairs cover more than the span (a whole address for a city
 # span), so their shape verdict is unreliable and tables can exclude them.
@@ -40,7 +38,6 @@ SOURCE_LEDGER = "ledger"
 SOURCE_ANCHOR = "anchor"
 SOURCE_LEDGER_SUPER = "ledger_super"
 SOURCE_NONE = "none"
-RADAR_SOURCES = (SOURCE_LEDGER, SOURCE_ANCHOR, SOURCE_LEDGER_SUPER, SOURCE_NONE)
 
 AGREE = "agree"
 DISAGREE = "disagree"
@@ -53,7 +50,7 @@ SHORT_ANCHOR = "short_anchor"
 MISSING_ANCHOR = "missing_anchor"
 NONUNIQUE_ANCHOR = "nonunique_anchor"
 # The anchors closed over a prose chunk (a deletion took the adjacent comma with it, so the right anchor matched
-# hundreds of characters downstream); judged with `generated_profiles.is_runaway_capture`.
+# hundreds of characters downstream); judged with `radar_slots.is_runaway_capture`.
 RUNAWAY_CAPTURE = "runaway_capture"
 
 # Same value as `pii_detect.openpipe_detector.REPLACEMENTS_COLUMN`; importing that module loads torch, which
@@ -63,7 +60,6 @@ OPENPIPE_REPLACEMENTS_COLUMN = "openpipe_replacements"
 RADAR_REPLACEMENTS_COLUMN = "radar_replacements"
 # Likewise `pii_detect.prompted_llm.REPLACEMENTS_COLUMN`: the prompted LLMs' `_replace` twins and ShinrAI.
 LLM_REPLACEMENTS_COLUMN = "llm_replacements"
-NO_STATUS = "none"
 # Surrogate-vs-value relations over regenerated spans: the surrogate keeps the value's coarse format (runs of
 # letters -> A, runs of digits -> D, so `Mary Jones` / `Alex Carter` and `555-123-4567` / `555-987-6543` agree while
 # `2024-01-02` / `January 2, 2024` do not) or shares a word of four or more letters with it (the surname kept, the
@@ -74,7 +70,6 @@ SHARED_TOKEN = "shared_token"
 # The surrogate is another gold span's value of the same document: a capture that landed on an unremoved
 # neighbour, or the model swapping two people's values. Cross-document reuse tables read net of it.
 SAME_DOC_VALUE = "same_doc_value"
-RELATIONS = (SAME_SHAPE, SHARED_TOKEN, SAME_DOC_VALUE)
 # Outcomes that put a surrogate in the text, i.e. the ones the variety tables count.
 SURROGATE_OUTCOMES = (REGENERATED, PLACEHOLDER)
 # A span counts as regenerated when the normalized Levenshtein distance between its value and what stands in its
@@ -121,8 +116,8 @@ def distance_bin(distance: float) -> str:
     return f"{distance:.{DISTANCE_DECIMALS}f}"
 
 
-def edge_anchor(literal: str, side: str, n: int = ANCHOR_TOKENS) -> str:
-    """Up to `n` whitespace tokens of `literal` nearest the slot; '' only when it has none.
+def edge_anchor(literal: str, side: str) -> str:
+    """Up to `ANCHOR_TOKENS` whitespace tokens of `literal` nearest the slot; '' only when it has none.
 
     Unlike `radar_slots.edge_anchor`, fewer tokens are accepted: benchmark spans often sit one token apart.
     """
@@ -130,8 +125,8 @@ def edge_anchor(literal: str, side: str, n: int = ANCHOR_TOKENS) -> str:
     if not tokens:
         return ""
     if side == "left":
-        return literal[tokens[max(0, len(tokens) - n)].start() :].strip()
-    return literal[: tokens[min(n, len(tokens)) - 1].end()].strip()
+        return literal[tokens[max(0, len(tokens) - ANCHOR_TOKENS)].start() :].strip()
+    return literal[: tokens[min(ANCHOR_TOKENS, len(tokens)) - 1].end()].strip()
 
 
 def neighbour_bounds(gold: Sequence[GoldSpan], text_len: int) -> list[tuple[int, int]]:
@@ -169,7 +164,7 @@ def span_slot(text: str, start: int, end: int, prev_end: int, next_start: int) -
 
 
 def capture_span(text: str, slot: Slot) -> tuple[tuple[int, int] | None, str]:
-    """`radar_slots.capture_slot` with the captured offsets instead of the text; same statuses."""
+    """The offsets between the slot's anchors and a status: ok, short_anchor, missing_anchor, nonunique_anchor."""
     if (not slot.left and not slot.at_start) or (not slot.right and not slot.at_end):
         return None, SHORT_ANCHOR
     if slot.at_start:
@@ -327,7 +322,7 @@ def coarse_shape(value: str) -> str:
 
 
 def surrogate_relations(value: str, surrogate: str) -> tuple[str, ...]:
-    """Which of `RELATIONS` hold between a gold value and the surrogate that replaced it."""
+    """Which of `SAME_SHAPE` and `SHARED_TOKEN` hold between a gold value and the surrogate that replaced it."""
     value, surrogate = trim_candidate(value), trim_candidate(surrogate)
     relations = []
     if coarse_shape(value) == coarse_shape(surrogate):

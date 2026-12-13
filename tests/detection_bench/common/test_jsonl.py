@@ -13,13 +13,13 @@ def test_round_trip_skips_blank_lines_and_keeps_line_separators(tmp_path: Path):
     assert list(read_jsonl(path)) == rows
 
 
-def test_gzip_and_atomic_and_sort_keys(tmp_path: Path):
+def test_gzip_and_atomic(tmp_path: Path):
     path = tmp_path / "rows.jsonl.gz"
-    write_jsonl([{"b": 1, "a": 2}], path, atomic=True, sort_keys=True)
+    write_jsonl([{"b": 1, "a": 2}], path, atomic=True)
     assert not list(tmp_path.glob("*.partial"))
     with gzip.open(path, "rt", encoding="utf-8") as handle:
-        assert handle.read() == '{"a": 2, "b": 1}\n'
-    assert list(read_jsonl(path)) == [{"a": 2, "b": 1}]
+        assert handle.read() == '{"b": 1, "a": 2}\n'
+    assert list(read_jsonl(path)) == [{"b": 1, "a": 2}]
 
 
 def test_iter_deduplicated_keeps_first_record_per_template(tmp_path: Path):
@@ -33,4 +33,3 @@ def test_iter_deduplicated_keeps_first_record_per_template(tmp_path: Path):
     ]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     assert [r["user_id"] for r in iter_deduplicated(path)] == ["u1", "u3", "u4", "u5"]
-    assert [r["user_id"] for r in iter_deduplicated(path, limit=2)] == ["u1", "u3"]

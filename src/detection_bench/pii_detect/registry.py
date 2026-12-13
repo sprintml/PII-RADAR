@@ -52,9 +52,7 @@ SPECS: Mapping[str, DetectorSpec] = MappingProxyType(
             locale=True,
         ),
         "privacy_filter": DetectorSpec(
-            "privacy_filter_detector",
-            "PrivacyFilterDetector",
-            "opf @ git+https://github.com/openai/privacy-filter",
+            "privacy_filter_detector", "PrivacyFilterDetector", "opf @ git+https://github.com/openai/privacy-filter",
             gpu=True,
         ),
         # `remove` is the delete-everything instruction (`privasis_cleaner` outputs); `replace` asks for surrogate
@@ -79,9 +77,7 @@ SPECS: Mapping[str, DetectorSpec] = MappingProxyType(
         # The prompt ablation: Gemma on the generic PII prompt (no type list, definitions or exclusions). Its outputs
         # go under `data/detection_bench/ablations/` rather than `data/detection_bench/scrubbed/`, so the benchmark
         # evals never list it as a system.
-        "gemma4_e4b_generic": DetectorSpec(
-            "prompted_llm_vllm", "GemmaGenericPromptedScrubber", VLLM_HINT, gpu=True
-        ),
+        "gemma4_e4b_generic": DetectorSpec("prompted_llm_vllm", "GemmaGenericPromptedScrubber", VLLM_HINT, gpu=True),
         "qwen38_27b": DetectorSpec("blablador", "QwenBlabladorScrubber", BLABLADOR_HINT),
         # The prompt ablation on Qwen: the generic PII prompt, answers cached apart from the guided run's.
         "qwen38_27b_generic": DetectorSpec("blablador", "QwenGenericBlabladorScrubber", BLABLADOR_HINT),
@@ -115,10 +111,7 @@ def names_where(**flags: bool) -> frozenset[str]:
 
 
 def get_detector(name: str, **kwargs: Any) -> BaseScrubber:
-    """Instantiate a detector by name, importing its module lazily.
-
-    Raises KeyError for an unknown name and ImportError when its optional dependencies are missing.
-    """
+    """Instantiate a detector by name, importing its module lazily (ImportError names its optional dependencies)."""
     spec = get_spec(name)
     try:
         module = importlib.import_module(f".{spec.module}", package=__package__)
@@ -131,9 +124,4 @@ def get_detector(name: str, **kwargs: Any) -> BaseScrubber:
 
 
 def list_detectors() -> list[str]:
-    """Return all registered detector names, sorted."""
     return sorted(SPECS)
-
-
-def is_registered(name: str) -> bool:
-    return name in SPECS

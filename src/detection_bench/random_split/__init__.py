@@ -1,1 +1,1 @@
-"""Random-masking control corpora: same per-type removal rate as a scrubber, random choice."""
+"""Leak and mask-precision metrics of scrubbed files, shared by the benchmark evaluators."""

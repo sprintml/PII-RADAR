@@ -9,16 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from transformers.pipelines import pipeline
-from transformers.pipelines.base import Pipeline
 
-from .base import (
-    LabelMappedDetector,
-    PIIDetection,
-    coerce_token_classification_batches,
-    merge_overlapping_detections,
-    pipeline_device_index,
-    resolve_device,
-)
+from .base import LabelMappedDetector, PIIDetection, merge_overlapping_detections, split_device
 
 DEFAULT_PIIRANHA_MODEL = "iiiorg/piiranha-v1-detect-personal-information"
 # Model card context length, including special tokens.
@@ -58,6 +50,16 @@ def strip_piiranha_label(raw_label: str) -> str:
     return upper
 
 
+def _spans_per_text(raw_output: object, n_texts: int) -> list[list[Mapping[str, object]]]:
+    """One span list per text; a single-text pipeline call returns a flat list, a batch call a list of lists."""
+    batches = list(raw_output)  # type: ignore[call-overload]
+    if n_texts == 1:
+        if batches and isinstance(batches[0], dict):
+            return [batches]
+        return [list(batches[0]) if batches and isinstance(batches[0], list) else []]
+    return [list(batch) if isinstance(batch, list) else [] for batch in batches]
+
+
 class PiiranhaDetector(LabelMappedDetector):
     """Detect PII spans with the Piiranha-v1 token classifier."""
 
@@ -73,21 +75,19 @@ class PiiranhaDetector(LabelMappedDetector):
         stride_tokens: int = PIIRANHA_STRIDE_TOKENS,
     ) -> None:
         """Load Piiranha; `window_tokens` is the sequence length per window and `stride_tokens` the window overlap."""
-        self._device = resolve_device(device)
+        kind, index = split_device(device)
         self._batch_size = batch_size
         self._model_name = model_name
         self._window_tokens = window_tokens
         self._stride_tokens = stride_tokens
-        self._pipeline: Pipeline = pipeline(
+        # `transformers.pipeline` takes -1 for the CPU, otherwise a CUDA index.
+        self._pipeline = pipeline(
             "token-classification",
             model=model_name,
             aggregation_strategy="simple",
-            device=pipeline_device_index(self._device),
+            device=-1 if kind == "cpu" else index or 0,
         )
-        tokenizer = self._pipeline.tokenizer
-        if tokenizer is None:
-            raise RuntimeError(f"Piiranha tokenizer failed to load for {model_name}")
-        tokenizer.model_max_length = window_tokens
+        self._pipeline.tokenizer.model_max_length = window_tokens
         self._init_labels(label_mapping)
 
     @property
@@ -98,29 +98,19 @@ class PiiranhaDetector(LabelMappedDetector):
     def cache_key(self) -> str:
         return f"{self.name}:{self._model_name}:w{self._window_tokens}:s{self._stride_tokens}"
 
-    def _detections_from_pipeline_spans(
-        self,
-        text: str,
-        raw_results: Sequence[Mapping[str, object]],
-    ) -> list[PIIDetection]:
-        """Convert aggregated pipeline spans into detections."""
+    def _detections(self, text: str, raw_results: Sequence[Mapping[str, object]]) -> list[PIIDetection]:
         dets: list[PIIDetection] = []
         for res in raw_results:
             entity_group = res.get("entity_group")
-            entity = res.get("entity")
-            type_name = strip_piiranha_label(str(entity_group if entity_group is not None else entity or ""))
+            type_name = strip_piiranha_label(str(entity_group if entity_group is not None else res.get("entity") or ""))
             if not type_name or type_name == "O":
                 continue
             detection = self._span(text, res.get("start", -1), res.get("end", -1), type_name, res.get("score", 0.0))
             if detection is not None:
                 dets.append(detection)
-        return dets
+        return merge_overlapping_detections(text, dets)
 
     def _detect_nonblank(self, texts: Sequence[str]) -> list[list[PIIDetection]]:
-        raw_batches = coerce_token_classification_batches(
-            self._pipeline(list(texts), batch_size=self._batch_size, stride=self._stride_tokens), len(texts)
-        )
-        return [
-            merge_overlapping_detections(text, self._detections_from_pipeline_spans(text, raw_results))
-            for text, raw_results in zip(texts, raw_batches)
-        ]
+        raw_output = self._pipeline(list(texts), batch_size=self._batch_size, stride=self._stride_tokens)
+        spans_per_text = _spans_per_text(raw_output, len(texts))
+        return [self._detections(text, raw_results) for text, raw_results in zip(texts, spans_per_text)]

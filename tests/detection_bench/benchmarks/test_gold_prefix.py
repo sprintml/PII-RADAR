@@ -10,7 +10,6 @@ from src.detection_bench.benchmarks.gold_prefix import (
     label_prefix_length,
     strip_record_prefixes,
     strip_span_prefix,
-    strips_label_prefix,
 )
 
 
@@ -41,13 +40,13 @@ def test_strip_span_prefix_moves_the_start_and_keeps_the_end():
 
 
 def test_only_the_privasis_benchmarks_strip():
-    assert strips_label_prefix("privasis_zero_hard") and strips_label_prefix("privasis_zero_vanilla")
-    assert not strips_label_prefix("nemotron_test") and not strips_label_prefix("no_such_benchmark")
     record = {"spans": [{"start": 0, "end": 7, "label": "AGE", "value": "Age: 64"}]}
     assert strip_record_prefixes(record, "nemotron_test") is record
-    assert strip_record_prefixes(record, "privasis_zero_hard")["spans"] == [
-        {"start": 5, "end": 7, "label": "AGE", "value": "64"}
-    ]
+    assert strip_record_prefixes(record, "no_such_benchmark") is record
+    for benchmark in ("privasis_zero_hard", "privasis_zero_vanilla"):
+        assert strip_record_prefixes(record, benchmark)["spans"] == [
+            {"start": 5, "end": 7, "label": "AGE", "value": "64"}
+        ]
     assert strip_record_prefixes({"spans": []}, "privasis_zero_hard") == {"spans": []}
 
 

@@ -8,7 +8,6 @@ from src.detection_bench.benchmarks import eval as bench_eval
 from src.detection_bench.benchmarks.eval import EVAL_VERSION, PRIMARY_TRACK, VALUE_TRACK
 from src.detection_bench.benchmarks.gold_anchor import (
     MOVED,
-    RELABELLED,
     RETIRED,
     UNCHANGED,
     UNEXTRACTED,
@@ -18,6 +17,7 @@ from src.detection_bench.benchmarks.gold_anchor import (
     annotates_partial_disclosure,
     extract_value,
 )
+from src.detection_bench.benchmarks.gold_label import RELABELLED
 from src.detection_bench.pii_quality.taxonomy import Kind, kind_for
 
 
@@ -251,17 +251,6 @@ def test_a_surviving_value_behind_an_edited_lead_word_is_a_miss(tmp_path):
     assert bench_eval.outcome_counts(span_eval, VALUE_TRACK) == {"PERSON_NAME": {"missed": 1}, "AGE": {"missed": 1}}
 
 
-def test_gold_anchor_frame_reads_one_result_per_benchmark():
-    results = [
-        {"benchmark": "b", "span_eval": {"gold_anchor": {"AGE|moved": 3, "AGE|unchanged": 1, "DOB|unextracted": 2, "DOB|unchanged": 2}}},
-        {"benchmark": "b", "span_eval": {"gold_anchor": {"AGE|moved": 3, "AGE|unchanged": 1}}},
-    ]
-    frame = bench_eval.gold_anchor_frame(results).set_index("label")
-    assert frame.loc["AGE", ["n", "moved", "unextracted"]].tolist() == [4, 3, 0]
-    assert frame.loc["AGE", "moved_share"] == pytest.approx(0.75)
-    assert frame.loc["DOB", ["n", "moved", "unextracted"]].tolist() == [2, 0, 2]
-
-
 @pytest.mark.parametrize(
     ("value", "partial"),
     [
@@ -321,20 +310,6 @@ def test_a_retired_span_leaves_the_denominator_without_costing_precision(tmp_pat
     assert span_eval["gold_anchor"] == {"CREDIT_CARD|unchanged": 1, "CREDIT_CARD|retired": 1}
     # The mask over the retired span is ignored, not charged: one detection, one true positive, no false positive.
     assert bench_eval.detection_prf(span_eval)["fp"] == 0
-
-
-def test_gold_anchor_frame_reports_the_retired_spans_outside_n():
-    results = [{"benchmark": "b", "span_eval": {"gold_anchor": {"CREDIT_CARD|unchanged": 1, "CREDIT_CARD|retired": 3}}}]
-    row = bench_eval.gold_anchor_frame(results).set_index("label").loc["CREDIT_CARD"]
-    assert row[["n", "retired", "non_pii"]].tolist() == [1, 3, 0]
-    assert row["retired_share"] == pytest.approx(0.75)
-
-
-def test_gold_anchor_frame_reports_the_non_pii_spans_outside_n():
-    results = [{"benchmark": "b", "span_eval": {"gold_anchor": {"CITY|unchanged": 3, "CITY|non_pii": 1}}}]
-    row = bench_eval.gold_anchor_frame(results).set_index("label").loc["CITY"]
-    assert row[["n", "retired", "non_pii"]].tolist() == [3, 0, 1]
-    assert row["non_pii_share"] == pytest.approx(0.25)
 
 
 def test_eval_version_moved_past_the_prefix_only_rule():

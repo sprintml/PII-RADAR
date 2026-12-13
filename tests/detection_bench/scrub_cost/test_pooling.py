@@ -132,17 +132,30 @@ def test_a_sampled_tree_never_reaches_a_published_rate(tmp_path):
         ('data/detection_bench/scrubbed/_cost_timing_transformers/nemotron_test/documents.piiranha.jsonl', 900.0, 100, '2', '0'),
     ]
     runs = write_runs(tmp_path, rows)
-    assert c.pool_runs(runs, CHARS, tags={'piiranha'})['piiranha'].seconds_per_document == 0.1
-    sampled = c.pool_runs(runs, CHARS, tags={'piiranha'}, protocols=c.SAMPLE_PROTOCOLS)['piiranha']
-    assert sampled.seconds_per_document == 9.0
-    assert sampled.sampled is True
+    assert c.pool_runs(runs, CHARS)['piiranha'].seconds_per_document == 0.1
 
 
-def test_the_matched_trees_are_one_protocol_across_both_engines():
+def test_the_matched_trees_are_one_protocol_across_both_engines(tmp_path):
     """Both engines' matched trees must pool together, or a speed-up would compare two populations."""
-    transformers = 'data/detection_bench/scrubbed/_cost_timing_matched_transformers/spy_legal/documents.anonymizer_4b.jsonl'
-    vllm = 'data/detection_bench/scrubbed/_cost_timing_matched_vllm/spy_legal/documents.anonymizer_4b.jsonl'
-    assert c.protocol_of(transformers) == c.protocol_of(vllm) == c.MATCHED
-    assert c.protocol_of('data/detection_bench/scrubbed/spy_legal/documents.anonymizer_4b.jsonl') == c.PRODUCTION
-    assert c.protocol_of('data/detection_bench/scrubbed/_cost_timing/spy_legal/documents.anonymizer_4b.jsonl') == c.RETIMED
-    assert c.protocol_of('outputs/logs/detection_bench/scrub/nope.log') is None
+    root = 'data/detection_bench/scrubbed'
+    path = tmp_path / 'runs.csv'
+    with path.open('w', encoding='utf-8', newline='') as handle:
+        writer = csv.writer(handle)
+        writer.writerow((*COLUMNS, 'cache_key'))
+        for tree, seconds, key in (
+            ('_cost_timing_matched_transformers/', 90.0, 'a:transformers'),
+            ('_cost_timing_matched_vllm/', 10.0, 'a:vllm'),
+            ('', 50.0, 'a:vllm'),
+            ('_cost_timing/', 30.0, 'a:transformers'),
+        ):
+            writer.writerow((f'{root}/{tree}spy_legal/documents.anonymizer_4b.jsonl', seconds, 10, '1', '0', key))
+    matched = c.pool_by_benchmark(path, CHARS, tags={'anonymizer_4b'}, protocols=frozenset({c.MATCHED}))
+    assert {key: entry.gpu_seconds for key, entry in matched.items()} == {
+        ('anonymizer_4b', c.TRANSFORMERS, 'spy_legal'): 90.0,
+        ('anonymizer_4b', c.VLLM, 'spy_legal'): 10.0,
+    }
+    full = c.pool_by_benchmark(path, CHARS, tags={'anonymizer_4b'})
+    assert {key: entry.protocol for key, entry in full.items()} == {
+        ('anonymizer_4b', c.VLLM, 'spy_legal'): c.PRODUCTION,
+        ('anonymizer_4b', c.TRANSFORMERS, 'spy_legal'): c.RETIMED,
+    }

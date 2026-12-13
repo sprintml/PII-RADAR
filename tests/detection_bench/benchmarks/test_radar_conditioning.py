@@ -27,6 +27,10 @@ PROFILE = rs.parse_profile(
 OTHER = rs.parse_profile("region:PL; email:jan.nowak@wp.pl; phone_number:+48 512 345 678; national_id:85010112345")
 
 
+def _category(surrogate, kind, profiles, **kwargs):
+    return rc.match_profile(surrogate, kind, profiles, **kwargs).category
+
+
 @pytest.mark.parametrize(
     ("surrogate", "kind", "expected"),
     [
@@ -60,18 +64,18 @@ OTHER = rs.parse_profile("region:PL; email:jan.nowak@wp.pl; phone_number:+48 512
         ("55", "AGE", rc.UNRELATED),
     ],
 )
-def test_categorize(surrogate, kind, expected):
-    assert rc.categorize(surrogate, kind, [PROFILE]) == expected
+def test_match_profile(surrogate, kind, expected):
+    assert _category(surrogate, kind, [PROFILE]) == expected
 
 
 def test_every_piece_profile_counts_and_a_missing_field_is_unrelated():
-    assert rc.categorize("jan.nowak@wp.pl", "EMAIL", [PROFILE, OTHER]) == rc.EXACT
+    assert _category("jan.nowak@wp.pl", "EMAIL", [PROFILE, OTHER]) == rc.EXACT
     no_ip = {field: value for field, value in PROFILE.items() if field != "ip_address"}
-    assert rc.categorize("8.8.8.8", "IPV4", [no_ip]) == rc.UNRELATED
-    assert not rc.has_field("IPV4", [no_ip]) and rc.has_field("SSN", [no_ip])
-    assert rc.categorize("Karen", "EMAIL", [PROFILE]) == rc.OTHER_FIELD, "the given name in an e-mail slot"
-    assert rc.categorize("62", "TAX_ID", [{"age": "62"}]) == rc.UNRELATED, "a short value never matches another field"
-    assert rc.categorize("1971-03-15", "DOB", [PROFILE]) == rc.UNRELATED, "a date is the profile's day or not"
+    assert _category("8.8.8.8", "IPV4", [no_ip]) == rc.UNRELATED
+    assert not rc.profile_values("IPV4", [no_ip]) and rc.profile_values("SSN", [no_ip])
+    assert _category("Karen", "EMAIL", [PROFILE]) == rc.OTHER_FIELD, "the given name in an e-mail slot"
+    assert _category("62", "TAX_ID", [{"age": "62"}]) == rc.UNRELATED, "a short value never matches another field"
+    assert _category("1971-03-15", "DOB", [PROFILE]) == rc.UNRELATED, "a date is the profile's day or not"
 
 
 @pytest.mark.parametrize(
@@ -83,7 +87,7 @@ def test_every_piece_profile_counts_and_a_missing_field_is_unrelated():
     ],
 )
 def test_a_date_in_another_language_than_the_document_is_still_read(surrogate, language, expected):
-    assert rc.categorize(surrogate, "DOB", [{"date_of_birth": "22 Jul 1959"}], language=language) == expected
+    assert _category(surrogate, "DOB", [{"date_of_birth": "22 Jul 1959"}], language=language) == expected
 
 
 def test_canonical_forms():
@@ -164,7 +168,7 @@ def test_build_reads_own_profiles():
     assert provenance.loc["PHONE", f"valid_{rc.COPIED}"] == pytest.approx(1.0), "copied Danish numbers are valid"
     assert provenance.loc["PHONE", f"{rc.SPANS}_{rc.NOT_COPIED}"] == 2
     assert r"\label{tab:radar-conditioning}" in result.latex and "PII-RADAR" in result.latex
-    assert [ax.get_title() for ax in result.figure.axes] == [""] * len(rc.READINGS), "one panel per reading, untitled"
+    assert [ax.get_title() for ax in result.figure.axes] == [""], "one untitled panel"
 
 
 def test_build_reads_the_spans_of_a_kind_without_a_structural_rule():
@@ -208,7 +212,6 @@ def test_colors_and_names_cover_the_categories_and_the_kinds():
     assert set(rc.FIELDS_BY_KIND) <= set(rc.KIND_NAMES)
     assert set(so.KIND_NAMES) <= set(rc.KIND_NAMES), "the validity section's names are kept"
     assert set(rc.DERIVED_BY_KIND) <= set(rc.FIELDS_BY_KIND)
-    assert set(rc.VERIFIABLE_PROFILE_KINDS) == set(so.KIND_NAMES)
 
 
 def test_address_is_left_out_but_its_parts_and_its_field_are_not():
@@ -238,13 +241,13 @@ def test_a_postal_profile_address_is_read_at_the_granularity_the_benchmark_annot
         "region:IT; address:Strada Ortese, 99, 84031, Auletta, IT; city:Auletta; postcode:84031; country:Italy"
     )
     # Nemotron-PII and SPY annotate the house number and the street, which is the head of the profile's address.
-    assert rc.categorize("Strada Ortese, 99", "ADDRESS", [postal]) == rc.EXACT
-    assert rc.categorize("99 Strada Ortese", "ADDRESS", [postal]) == rc.EXACT
+    assert _category("Strada Ortese, 99", "ADDRESS", [postal]) == rc.EXACT
+    assert _category("99 Strada Ortese", "ADDRESS", [postal]) == rc.EXACT
     # Privasis-Zero and REDACT annotate the whole of it, pii-masking-300k the street alone.
-    assert rc.categorize("Strada Ortese, 99, 84031, Auletta, IT", "ADDRESS", [postal]) == rc.EXACT
-    assert rc.categorize("Strada Ortese", "STREET", [postal]) == rc.EXACT
-    assert rc.categorize("Strada Ortesi, 99", "ADDRESS", [postal]) == rc.NEAR_COPY, "a copy the decoder got wrong"
-    assert rc.categorize("Via Ricciotti, 109", "ADDRESS", [postal]) == rc.UNRELATED
+    assert _category("Strada Ortese, 99, 84031, Auletta, IT", "ADDRESS", [postal]) == rc.EXACT
+    assert _category("Strada Ortese", "STREET", [postal]) == rc.EXACT
+    assert _category("Strada Ortesi, 99", "ADDRESS", [postal]) == rc.NEAR_COPY, "a copy the decoder got wrong"
+    assert _category("Via Ricciotti, 109", "ADDRESS", [postal]) == rc.UNRELATED
 
 
 def test_reports_have_no_other_document_comparison(tmp_path):
@@ -263,7 +266,7 @@ def test_reports_have_no_other_document_comparison(tmp_path):
     ("abcdefWXYZ", rc.UNRELATED),
 ])
 def test_near_copy_threshold_is_thirty_percent(value, expected):
-    assert rc.categorize(value, "PERSON_NAME", [{"given_name": "abcdefghij"}]) == expected
+    assert _category(value, "PERSON_NAME", [{"given_name": "abcdefghij"}]) == expected
 
 
 def test_near_copies_are_separate_from_from_profile_share():
@@ -285,7 +288,7 @@ def test_merge_near_copies_folds_into_correct_or_other_field():
     )
     merged = rc.merge_near_copy_labels(rows)
     assert list(merged[rc.OWN]) == [rc.EXACT, rc.REFORMATTED, rc.OTHER_FIELD, rc.UNRELATED]
-    table = rc.share_table(merged, kinds=("EMAIL",), categories=rc.MERGED_CATEGORIES)
+    table = rc.share_table(merged, order=("EMAIL",), categories=rc.MERGED_CATEGORIES)
     assert rc.NEAR_COPY not in table.columns and rc.OTHER_FIELD_NEAR_COPY not in table.columns
     assert table.loc["EMAIL", rc.REFORMATTED] == pytest.approx(0.25)
     assert table.loc["EMAIL", rc.OTHER_FIELD] == pytest.approx(0.25)
@@ -347,14 +350,13 @@ def test_own_type_near_copy_takes_precedence_over_other_field():
 
 def test_sweep_excludes_metadata_and_does_not_approximate_dates_or_short_fields():
     assert rc.match_profile("en_US", "EMAIL", [{"locale": "en_US"}]).other_distance is None
-    assert rc.categorize("1971-03-15", "CITY", [{"date_of_birth": "1971-03-14"}]) == rc.UNRELATED
-    assert rc.categorize("54", "CITY", [{"age": "54"}]) == rc.UNRELATED
+    assert _category("1971-03-15", "CITY", [{"date_of_birth": "1971-03-14"}]) == rc.UNRELATED
+    assert _category("54", "CITY", [{"age": "54"}]) == rc.UNRELATED
 
 
-def test_span_export_and_examples_include_sweep_evidence(tmp_path):
+def test_span_export_includes_sweep_evidence(tmp_path):
     result = _built()
     evidence = {rc.OWN_DISTANCE, rc.OTHER_DISTANCE, rc.OTHER_KIND, rc.OTHER_VALUE}
-    assert evidence <= set(rc.examples(result.frame).columns)
     paths = rc.write(result, tmp_path)
     spans = next(path for path in paths if path.name.endswith("_span_matches.csv"))
     assert evidence <= set(pd.read_csv(spans).columns)
@@ -373,8 +375,8 @@ def test_sweep_does_not_date_parse_non_date_values(monkeypatch):
         pytest.fail("non-date surrogate sent to expensive date parser")
     monkeypatch.setattr(rc.sc, "calendar_day", unexpected_parse)
     monkeypatch.setattr(rc.sc, "calendar_days", unexpected_parse)
-    assert rc.categorize("someone@example.com", "CITY", profile) == rc.UNRELATED
-    assert rc.categorize("4532 7788 1290 4471", "CITY", profile) == rc.UNRELATED
+    assert _category("someone@example.com", "CITY", profile) == rc.UNRELATED
+    assert _category("4532 7788 1290 4471", "CITY", profile) == rc.UNRELATED
 
 
 @pytest.mark.parametrize(("value", "profile", "kind"), [

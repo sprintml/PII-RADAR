@@ -9,18 +9,13 @@ from __future__ import annotations
 
 import json
 
-import pandas as pd
 import pytest
 
 from src.detection_bench.benchmarks import copy_thresholds as sweep
 from src.detection_bench.benchmarks import eval as bench_eval
 from src.detection_bench.benchmarks.copy_thresholds import CALIBRATION_SPLIT, EVAL_SPLIT
-from src.detection_bench.benchmarks.eval import (
-    ALIGNED_TRACK,
-    FULL,
-    MISSED,
-    PRECISION_FROM_MASKS,
-)
+from src.detection_bench.benchmarks.eval import ALIGNED_TRACK, PRECISION_FROM_MASKS
+from src.detection_bench.benchmarks.units import FULL, MISSED
 from src.detection_bench.pii_detect.base import PIIDetection
 from src.detection_bench.pii_detect.radar import (
     COPY_PROBABILITIES_COLUMN,
@@ -126,7 +121,12 @@ CALIBRATION_ID = "n:7"
 
 def _half(results: dict, key: str, split: str = EVAL_SPLIT) -> dict:
     """One threshold's result projected onto a split, the way the frames read it."""
-    return sweep.split_result(results[key], split)
+    return sweep.split_results([results[key]], (split,))[0]
+
+
+def _sweep(path, thresholds=sweep.COPY_THRESHOLDS, *, cache_dir) -> list[dict]:
+    """The cached sweep of one file, in process order."""
+    return sweep.sweep_or_load_many([path], workers=1, thresholds=thresholds, cache_dir=cache_dir)[0]
 
 
 def _outcomes(span_eval: dict, track: str = ALIGNED_TRACK) -> dict[str, str]:
@@ -167,19 +167,10 @@ def test_parse_gate_accepts_json_strings_lists_and_nothing() -> None:
 
 def test_gated_record_masks_the_text_and_drops_the_run_rendering() -> None:
     record = _record(**{REPLACEMENTS_COLUMN: "[]", "radar_profiles": "[]"})
-    gated = sweep.gated_record(record, 0.5)
+    gated = sweep.gated_record(record, 0.5, sweep.parse_gate(record[COPY_PROBABILITIES_COLUMN]))
     assert gated["scrubbed_text"] == MASKED_AT_HALF
     assert not {REPLACEMENTS_COLUMN, "radar_profiles", COPY_PROBABILITIES_COLUMN} & set(gated)
     assert gated["spans"] == SPANS and gated["text"] == TEXT
-
-
-def test_run_agreement_checks_the_gate_against_what_the_run_wrote() -> None:
-    redact_record = _record(scrubbed_text=MASKED_AT_HALF)
-    assert sweep.run_agreement(redact_record) == {"masks": True, "ledger": None}
-    ledger = json.dumps([{"original": "Ann Lee", "replacement": "Bo Ek"}, {"original": "ann@", "replacement": "x"}])
-    radar_record = _record(**{REPLACEMENTS_COLUMN: ledger})
-    assert sweep.run_agreement(radar_record) == {"masks": None, "ledger": True}
-    assert sweep.run_agreement(radar_record, 0.7)["ledger"] is False
 
 
 # --- sweep ---------------------------------------------------------------------------------------------------
@@ -208,8 +199,6 @@ def test_sweep_scores_every_threshold_from_one_pass_and_recall_is_monotone(tmp_p
     assert prf["precision_source"] == PRECISION_FROM_MASKS and prf["tp"] == 2 and prf["fp"] == 0
     # The record went to one half, so the other saw nothing at all.
     assert _half(results, "0.5", CALIBRATION_SPLIT)["span_eval"]["records"] == 0
-    with pytest.raises(ValueError, match="distinct"):
-        sweep.sweep_file(path, (0.5, 0.5))
     with pytest.raises(ValueError, match="neither a benchmark directory"):
         sweep.sweep_file(_write(tmp_path, [_record()], benchmark="some_corpus"))
 
@@ -227,10 +216,6 @@ def test_records_are_split_by_their_own_id_not_their_position(tmp_path) -> None:
     assert sweep.record_split({"user_id": EVAL_ID}, 0) == EVAL_SPLIT, "user_id is the fallback id"
     # A record with no id at all falls back to its position, which is at least stable within the file.
     assert sweep.record_key({}, 7) == "7" and sweep.record_key({"sample_id": "a", "user_id": "b"}, 0) == "a"
-    with pytest.raises(ValueError, match="held-out fraction"):
-        sweep.record_split({"sample_id": EVAL_ID}, 0, fraction=0.0)
-    # Every record is held out at fraction 1 - epsilon, none at epsilon: the rule is a hash bucket, not a counter.
-    assert sweep.record_split({"sample_id": EVAL_ID}, 0, fraction=0.999) == CALIBRATION_SPLIT
 
     path = _write(tmp_path, [_record(CALIBRATION_ID), _record(EVAL_ID)])
     results = sweep.sweep_file(path, (0.5,))
@@ -253,7 +238,7 @@ def test_cache_round_trip_and_invalidation(tmp_path) -> None:
     path = _write(tmp_path, [_record(EVAL_ID)])
     cache_dir = tmp_path / "cache"
     assert sweep.has_gate(path) and not sweep.is_cached(path, cache_dir=cache_dir)
-    first = sweep.sweep_or_load(path, (0.5, 0.7), cache_dir=cache_dir)
+    first = _sweep(path, (0.5, 0.7), cache_dir=cache_dir)
     assert [r[sweep.THRESHOLD_KEY] for r in first] == [0.5, 0.7]
     cache_path = sweep.cache_path_for(path, cache_dir)
     assert cache_path.name == "nemotron_test.radar_text.copy_thresholds.json"
@@ -261,19 +246,19 @@ def test_cache_round_trip_and_invalidation(tmp_path) -> None:
     assert sweep.is_cached(path, sweep.COPY_THRESHOLDS, cache_dir=cache_dir)
     assert sweep.load_cached(path, (0.99,), cache_dir=cache_dir)[0][sweep.THRESHOLD_KEY] == 0.99
     assert not sweep.is_cached(path, (0.123,), cache_dir=cache_dir)
-    extra = sweep.sweep_or_load(path, (0.123,), cache_dir=cache_dir)
+    extra = _sweep(path, (0.123,), cache_dir=cache_dir)
     assert extra[0][sweep.THRESHOLD_KEY] == 0.123 and sweep.is_cached(path, (0.123, 0.5), cache_dir=cache_dir)
     # A rewritten source invalidates the cache through its stamp.
     path.write_text(path.read_text() + json.dumps(_record("n:2")) + "\n")
     assert not sweep.is_cached(path, cache_dir=cache_dir)
-    assert sweep.split_result(sweep.sweep_or_load(path, (0.5,), cache_dir=cache_dir)[0], EVAL_SPLIT)["span_eval"][
+    assert sweep.split_results(_sweep(path, (0.5,), cache_dir=cache_dir), (EVAL_SPLIT,))[0]["span_eval"][
         "records"
     ] == 2
 
 
 def test_sweep_or_load_many_matches_the_single_sweep_and_fills_the_cache(tmp_path) -> None:
     path = _write(tmp_path, [_record(CALIBRATION_ID), _record(EVAL_ID)])
-    single = sweep.sweep_or_load(path, cache_dir=tmp_path / "single")
+    single = _sweep(path, cache_dir=tmp_path / "single")
     cache_dir = tmp_path / "many"
     # Three workers for one file: the grid is dealt into three chunks scored apart and merged into one cache.
     many = sweep.sweep_or_load_many([path], workers=3, cache_dir=cache_dir)
@@ -332,13 +317,11 @@ def test_sweep_results_carry_the_spill_and_char_counters(tmp_path) -> None:
     assert list(frame.char_precision) == pytest.approx([9 / 15, 19 / 25])
     assert list(frame.char_recall) == pytest.approx([9 / 25, 19 / 25])
     assert list(frame[bench_eval.CHAR_RELAXED]) == pytest.approx([9 / 25, 19 / 25])
-    relaxed_frame = sweep.sweep_frame(results.values(), (EVAL_SPLIT,), mode=bench_eval.RELAXED)
-    assert list(relaxed_frame.precision) == pytest.approx([2 / 3, 1.0])
 
 
-def test_frames_carry_the_threshold_and_pick_the_best_one(tmp_path) -> None:
+def test_frames_carry_the_threshold(tmp_path) -> None:
     path = _write(tmp_path, [_record(EVAL_ID)])
-    results = sweep.sweep_or_load(path, (0.1, 0.5, 0.99), cache_dir=tmp_path / "cache")
+    results = _sweep(path, (0.1, 0.5, 0.99), cache_dir=tmp_path / "cache")
     frame = sweep.sweep_frame(results, (EVAL_SPLIT,))
     assert list(frame[sweep.THRESHOLD_KEY]) == [0.1, 0.5, 0.99]
     assert list(frame[sweep.SCORE_THRESHOLD_KEY]) == pytest.approx([0.9, 0.5, 0.01])
@@ -347,20 +330,13 @@ def test_frames_carry_the_threshold_and_pick_the_best_one(tmp_path) -> None:
     # At 0.1 the gate covers the e-mail's local part, its one identifying unit (EVAL_VERSION 17); at 0.5 the name too.
     assert list(frame.recall) == pytest.approx([1 / 3, 2 / 3, 1.0])
     assert frame.recall.is_monotonic_increasing
-    best = sweep.best_threshold_frame(frame).iloc[0]
-    assert best.best_copy_threshold == 0.99 and best.best_f1 == pytest.approx(1.0)
-    assert best.f1_at_default == pytest.approx(2 * (1.0 * (2 / 3)) / (1.0 + 2 / 3))
-    labels = sweep.label_recall_sweep_frame(results)
-    assert set(labels[sweep.THRESHOLD_KEY]) == {0.1, 0.5, 0.99} and set(labels[sweep.SPLIT_KEY]) == {EVAL_SPLIT}
-    at_half = labels.loc[labels[sweep.THRESHOLD_KEY] == 0.5].set_index("label")
-    assert at_half.loc["PERSON_NAME", "recall_strict"] == 1.0 and at_half.loc["EMAIL", "recall_lenient"] == 1.0
 
 
 def test_the_threshold_is_calibrated_on_one_split_and_reported_on_the_other(tmp_path) -> None:
     # Both records have the same shape, so the threshold the calibration tenth picks is the one the other half
     # would have picked too: the date is gated at 0.99 and nowhere below it.
     path = _write(tmp_path, [_record(CALIBRATION_ID), _record(EVAL_ID)])
-    results = sweep.sweep_or_load(path, cache_dir=tmp_path / "cache")
+    results = _sweep(path, cache_dir=tmp_path / "cache")
     frame = sweep.sweep_frame(results)
     assert set(frame[sweep.SPLIT_KEY]) == {CALIBRATION_SPLIT, EVAL_SPLIT}
     calibrated = sweep.calibrated_frame(frame)
@@ -441,12 +417,6 @@ def test_story_rows_carry_the_corpus_metrics_and_plot_like_benchmark_rows(story_
     # Masks land only on the profile's own values here, so the gate's precision stays 1.
     assert list(frame.precision[1:]) == pytest.approx([1.0, 1.0]) and frame.f1.max() == pytest.approx(1.0)
     assert set(frame.columns) >= {"gt_values", "full_leaks", "interior_fp_rate", "pct_records_fully_clean", "n_masks"}
-    types = sweep.type_sweep_frame(results)
-    assert set(types.label) == {"NAME", "EMAIL", "PHONE"}
-    at_name_only = types.loc[types[sweep.THRESHOLD_KEY] == 0.2].set_index("label")
-    assert at_name_only.loc["NAME", "recall"] == 1.0 and at_name_only.loc["EMAIL", "recall"] == 0.0
-    # Gold spans are a benchmark thing; the per-label recall frame stays empty for stories.
-    assert sweep.label_recall_sweep_frame(results).empty
 
 
 def test_story_templates_are_deduplicated_like_the_leak_metrics(story_file) -> None:
@@ -454,15 +424,13 @@ def test_story_templates_are_deduplicated_like_the_leak_metrics(story_file) -> N
     path = story_file([_story_record(), twin, _story_record(template="[NAME] wrote again")])
     results = _half(sweep.sweep_file(path, (0.5,)), "0.5")
     assert results["record_eval"]["records"] == 2 and results["record_eval"]["duplicate_records"] == 1
-    kept = _half(sweep.sweep_file(path, (0.5,), dedup_templates=False), "0.5")
-    assert kept["record_eval"]["records"] == 3 and kept["record_eval"]["duplicate_records"] == 0
 
 
 def test_story_sweep_caches_under_the_story_directory(story_file, tmp_path) -> None:
     path = story_file([_story_record()])
     cache_dir = tmp_path / "story_cache"
     assert sweep.has_gate(path)
-    first = sweep.sweep_or_load(path, (0.5,), cache_dir=cache_dir)
+    first = _sweep(path, (0.5,), cache_dir=cache_dir)
     assert sweep.is_cached(path, (0.5,), cache_dir=cache_dir)
     assert (cache_dir / "external.stories.radar_text.copy_thresholds.json").exists()
     assert sweep.load_cached(path, (0.5,), cache_dir=cache_dir)[0][sweep.SPLITS_KEY] == first[0][sweep.SPLITS_KEY]
@@ -477,61 +445,3 @@ def test_sweepable_files_lists_both_families_and_skips_ungated(story_file, tmp_p
     found = sweep.sweepable_files(families=(sweep.CORPUS_FAMILY,), scrubbed_dir=tmp_path)
     assert found == [gated]
     assert sweep.sweepable_files({"nothing"}, families=(sweep.CORPUS_FAMILY,), scrubbed_dir=tmp_path) == []
-
-
-def test_calibrated_results_replace_the_detections_but_keep_the_rewrite(tmp_path) -> None:
-    """The substitution a downstream table uses: PII-RADAR scored at the calibrated threshold, rewrite left alone."""
-    path = _write(tmp_path, [_record(CALIBRATION_ID), _record(EVAL_ID)])
-    results = sweep.sweep_or_load(path, cache_dir=tmp_path / "cache")
-    calibrated = sweep.calibrated_frame(sweep.sweep_frame(results))
-    thresholds = sweep.calibrated_thresholds(calibrated)
-    assert thresholds == {("nemotron_test", "radar_text"): 0.99}
-
-    # Stand in for the run's own evaluation: a rewriter result carrying the surrogate sub-result and a ledger.
-    original = {
-        "benchmark": "nemotron_test",
-        "dataset": "nemotron",
-        "data_type": "test",
-        "scrubber": "radar_text",
-        "file": str(path),
-        "record_eval": {"records": 2},
-        "span_eval": {"radar": {"spans": 7}, "ledger_confusion": {"REPLACEMENT|PERSON_NAME": 3}},
-    }
-    other = {**original, "scrubber": "presidio", "span_eval": {"radar": None}}
-    swapped, untouched = sweep.substitute_calibrated([original, other], results, thresholds)
-    assert untouched is other, "a scrubber without a calibrated threshold is handed back as it was"
-    assert swapped[sweep.THRESHOLD_KEY] == 0.99 and swapped[sweep.SPLIT_KEY] == EVAL_SPLIT
-    assert swapped[sweep.CALIBRATED_THRESHOLD_KEY] == 0.99
-    # Detections now come from the gate at 0.99; the surrogate sub-result is carried over as it was.
-    assert swapped["span_eval"]["radar"] == {"spans": 7}
-    # The ledger belongs to the run's own threshold and is not carried, so precision falls to the gate's masks.
-    assert not swapped["span_eval"]["ledger_confusion"]
-    assert bench_eval.detection_confusion(swapped["span_eval"])[1] == PRECISION_FROM_MASKS
-    assert swapped["span_eval"]["track_records"] == {ALIGNED_TRACK: 1}
-    assert swapped["record_eval"]["records"] == 1, "the evaluation split, not the whole file"
-    # An empty threshold map changes nothing.
-    assert sweep.substitute_calibrated([original], results, {})[0] is original
-
-
-def test_sota_frame_is_the_best_of_the_other_scrubbers_per_metric() -> None:
-    """The rule a sweep curve is read against: best value per (group, metric), and who holds it."""
-    frame = pd.DataFrame(
-        [
-            {"benchmark": "nemotron_test", "scrubber": "presidio", "recall": 0.8, "precision": 0.5, "f1": 0.62},
-            {"benchmark": "nemotron_test", "scrubber": "scrubadub", "recall": 0.6, "precision": 0.9, "f1": 0.72},
-            {"benchmark": "nemotron_test", "scrubber": "radar_text", "recall": 0.99, "precision": 0.99, "f1": 0.99},
-            # A single-person benchmark after `blank_precision`: recall only, so no precision or F1 rule.
-            {"benchmark": "spy_legal", "scrubber": "presidio", "recall": 0.4, "precision": float("nan"),
-             "f1": float("nan")},
-        ]
-    )
-    sota = sweep.sota_frame(frame, exclude=("radar_text",))
-    assert {(row.benchmark, row.metric): (row.value, row.scrubber) for row in sota.itertuples()} == {
-        ("nemotron_test", "recall"): (0.8, "presidio"),
-        ("nemotron_test", "precision"): (0.9, "scrubadub"),
-        ("nemotron_test", "f1"): (0.72, "scrubadub"),
-        ("spy_legal", "recall"): (0.4, "presidio"),
-    }
-    # Nothing left after the exclusion, and a metric the frame does not carry, are both empty rather than an error.
-    assert sweep.sota_frame(frame, exclude=set(frame.scrubber)).empty
-    assert sweep.sota_frame(frame, metrics=("nonesuch",)).empty

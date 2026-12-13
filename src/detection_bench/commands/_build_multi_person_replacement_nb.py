@@ -2,21 +2,16 @@
 
     uv run python -m src.detection_bench.commands._build_multi_person_replacement_nb
 
-Every cell is generated here, so a change to the notebook is a change to this file followed by a rebuild
-(`sync_cells` rewrites the cells of one prefix and keeps the rest, like `_build_benchmark_eval_nb.py`).
+Every cell is generated here, so a change to the notebook is a change to this file followed by a rebuild.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-TARGET = Path("notebooks/multi_person_replacement_eval.ipynb")
+from src.detection_bench.commands._notebook import MAGIC, notebook, numbered, write
 
-MAGIC = """%cd ..
-%load_ext autoreload
-%autoreload 2
-"""
+TARGET = Path("notebooks/multi_person_replacement_eval.ipynb")
 
 CELLS = [
 ('markdown', """# Rewriting documents that name several people
@@ -211,19 +206,11 @@ for row in examples.itertuples(index=False):
 
 
 def build():
-    cells = []
-    for index, (kind, source) in enumerate([('code', MAGIC), *CELLS]):
-        cell = dict(cell_type=kind, id=f'multi-{index:02d}', metadata={}, source=source.splitlines(keepends=True))
-        if kind == 'code':
-            cell.update(execution_count=None, outputs=[])
-        cells.append(cell)
-    return dict(cells=cells, metadata={'kernelspec': {'display_name': 'Python 3', 'language': 'python', 'name': 'python3'},
-                                     'language_info': {'name': 'python'}}, nbformat=4, nbformat_minor=5)
+    return notebook(numbered('multi', [('code', MAGIC), *CELLS]))
 
 
 def main():
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(json.dumps(build(), indent=1, ensure_ascii=False) + '\n')
+    write(build(), TARGET)
     print(f'wrote {TARGET}')
 
 

@@ -10,8 +10,6 @@ import unicodedata
 from .gold_anchor import anchor_record
 from .selection_tokens import source_tokens
 
-POLICY = 'entity_replacement_v1'
-
 
 def substantive(char):
     return unicodedata.category(char)[0] in 'LNM'
@@ -65,10 +63,10 @@ def changed_positions(source, target, offset=0):
     return changed
 
 
-def edit_positions(record, evidence, *, uniform=False):
+def edit_positions(record, evidence):
     text, output = record['text'], record['scrubbed_text']
     changed = set()
-    if evidence.verified and evidence.operations and not uniform:
+    if evidence.verified and evidence.operations:
         from .selection import MASK_RE
         for a, b, value in evidence.operations:
             if MASK_RE.fullmatch(value):
@@ -91,11 +89,11 @@ def edit_positions(record, evidence, *, uniform=False):
     return changed
 
 
-def record_counts(record, benchmark, kinds, evidence, *, uniform=False):
+def record_counts(record, benchmark, kinds, evidence):
     anchored, _ = anchor_record(record, benchmark)
     text = record['text']
     tokens = lexical_tokens(text, record.get('language'))
-    changed = edit_positions(record, evidence, uniform=uniform)
+    changed = edit_positions(record, evidence)
     gold, ignored = set(), set()
     for span in anchored.get('spans', []):
         a, b = int(span['start']), int(span['end'])

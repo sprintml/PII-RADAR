@@ -24,10 +24,6 @@ this precedence:
 - a piece, code or initials of another field: the state code `CL` in a slot a benchmark labels as a state;
 - otherwise not traceable (single letters, broken bytes, heavy garbling).
 
-The two classes of the original keep part of it, not the original value: a surrogate holds the whole original as
-written only when PII-RADAR added characters around an untouched value (`35234 7890 1234 5678`), which
-`holds_whole_original` finds.
-
 **How PII-RADAR's own edit lined up with the gold span**, read off its `radar_replacements` ledger in the scrubbed file:
 the edit was the span, it was wider than the span (the replacement then covers neighbouring text), it lay inside the
 span (part of the original was never edited), or no edit overlaps the span. This follows the precedence of
@@ -55,7 +51,7 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, TypeVar
+from typing import Final
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -94,15 +90,8 @@ UNTRACED: Final = "untraced"
 # Table order: the profile value damaged, the profile value beside other text, another field, part of the original,
 # nothing.
 CLASSES: Final = (
-    PIECE_OF_VALUE,
-    REPEATED,
-    GARBLED,
-    WITH_OTHER_FIELDS,
-    OTHER_FIELD_PIECE,
-    WITH_ORIGINAL,
-    ORIGINAL_EDITED,
-    NO_SUCH_FIELD,
-    UNTRACED,
+    PIECE_OF_VALUE, REPEATED, GARBLED, WITH_OTHER_FIELDS, OTHER_FIELD_PIECE, WITH_ORIGINAL, ORIGINAL_EDITED,
+    NO_SUCH_FIELD, UNTRACED,
 )
 CLASS_NAMES: Mapping[str, str] = MappingProxyType(
     {
@@ -200,18 +189,6 @@ SOURCE_OTHER: Final = "other"
 SOURCE_ORIGINAL: Final = "original"
 # The rest of a surrogate that holds the whole profile value, read against that value alone first.
 SOURCE_SAME: Final = "same"
-# The field an own value stands for when the profile states it in parts (`radar_conditioning.DERIVED_BY_KIND`).
-DERIVED_FIELD_NAMES: Mapping[str, str] = MappingProxyType(
-    {
-        "PERSON_NAME": "full name",
-        "USERNAME": "e-mail local part",
-        "ADDRESS": "address form",
-        "STREET": "street of the address",
-    }
-)
-DERIVED_FIELD: Final = "derived"
-
-Name = TypeVar("Name")
 
 # Fields any two profiles share by chance, left out of the other-document check, and the shortest surrogate it reads.
 # Sex and gender are left out of the provenance: a value of a few letters (`F`, `Male`, `Femme`) shares most of its
@@ -231,10 +208,6 @@ FAMILY: Final = "family"
 OWN_SHARE: Final = "own_share"
 OTHER_SHARE: Final = "other_share"
 ORIGINAL_SHARE: Final = "original_share"
-WHOLE_ORIGINAL: Final = "whole_original"
-WHOLE_ORIGINAL_FOLDED: Final = "whole_original_folded"
-SHARE_SUFFIX: Final = "_share"
-ALL_CLASSES_NAME: Final = "All classes"
 LEDGER: Final = "ledger"
 GOLD_SPANS: Final = "gold_spans"
 DOCUMENT_COLUMNS: Final = (rs.BENCHMARK, rs.SCRUBBER, rs.RECORD_ID, LEDGER, GOLD_SPANS)
@@ -266,7 +239,8 @@ Y_TICK_STEP: Final = 5.0
 
 
 def normalized(value: object) -> str:
-    """Letters and digits only, case and Latin diacritics folded (`Källqvist` reads `kallqvist`); '' for a non-string."""
+    """Letters and digits only, case and Latin diacritics folded (`Källqvist` reads `kallqvist`); '' for a
+    non-string."""
     if not isinstance(value, str):
         return ""
     return "".join(_ALNUM_RE.findall(strip_diacritics(value))).casefold()
@@ -286,12 +260,10 @@ def _uncovered_runs(covered: Sequence[bool]) -> list[tuple[int, int]]:
     return runs
 
 
-def tiling(
-    text: str, sources: Sequence[tuple[Name, str]], *, min_piece: int = MIN_PIECE
-) -> list[tuple[int, int, Name]]:
+def tiling(text: str, sources: Sequence[tuple[str, str]]) -> list[tuple[int, int, str]]:
     """`(start, end, name)` of the pieces a greedy tiling of `text` takes from the sources, in text order: the longest
     piece any source shares with a still uncovered run first, ties to the earlier source. Characters no piece of
-    `min_piece` or more covers stay out.
+    `MIN_PIECE` or more covers stay out.
 
     `sources` are `(name, text)` pairs; several may share a name, and a source may explain several pieces (a value
     written twice).
@@ -299,19 +271,19 @@ def tiling(
     matchers = [
         (rank, name, difflib.SequenceMatcher(None, "", source, autojunk=False))
         for rank, (name, source) in enumerate(sources)
-        if len(source) >= min_piece
+        if len(source) >= MIN_PIECE
     ]
     covered = [False] * len(text)
-    pieces: list[tuple[int, int, Name]] = []
+    pieces: list[tuple[int, int, str]] = []
     while True:
-        best: tuple[int, int, int, Name] | None = None  # (size, -rank, start, name)
+        best: tuple[int, int, int, str] | None = None  # (size, -rank, start, name)
         for start, end in _uncovered_runs(covered):
-            if end - start < min_piece:
+            if end - start < MIN_PIECE:
                 continue
             for rank, name, matcher in matchers:
                 matcher.set_seq1(text[start:end])
                 match = matcher.find_longest_match(0, end - start, 0, len(matcher.b))
-                if match.size >= min_piece and (best is None or (match.size, -rank) > best[:2]):
+                if match.size >= MIN_PIECE and (best is None or (match.size, -rank) > best[:2]):
                     best = (match.size, -rank, start + match.a, name)
         if best is None:
             break
@@ -321,10 +293,10 @@ def tiling(
     return sorted(pieces, key=lambda piece: piece[0])
 
 
-def attribute(text: str, sources: Sequence[tuple[str, str]], *, min_piece: int = MIN_PIECE) -> Counter[str]:
+def attribute(text: str, sources: Sequence[tuple[str, str]]) -> Counter[str]:
     """The characters of `text` each source explains, by the pieces of its `tiling`."""
     counts: Counter[str] = Counter()
-    for start, end, name in tiling(text, sources, min_piece=min_piece):
+    for start, end, name in tiling(text, sources):
         counts[name] += end - start
     return counts
 
@@ -355,7 +327,8 @@ def _years(texts: Sequence[str]) -> set[str]:
 
 @dataclass(frozen=True)
 class Reading:
-    """One surrogate's class and the shares of its characters the profile value, other fields and the original explain."""
+    """One surrogate's class and the shares of its characters the profile value, other fields and the original
+    explain."""
 
     provenance: str
     own: float
@@ -394,41 +367,17 @@ def _rest_class(text: str, value: str, owns: Sequence[str], others: Sequence[str
     return GARBLED
 
 
-def own_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> dict[str, str]:
-    """The kind's profile values normalized, each once in `expected_values` order, with the field each one is (a
-    derived form by `DERIVED_FIELD_NAMES`)."""
-    fields = rc.SWEEP_FIELDS_BY_KIND[kind]
-    values: dict[str, str] = {}
-    for value, _ in rc.expected_values(kind, profiles):
-        text = normalized(value)
-        if text and text not in values:
-            values[text] = next(
-                (field for profile in profiles for field in fields if normalized(profile.get(field)) == text),
-                DERIVED_FIELD_NAMES.get(kind, DERIVED_FIELD),
-            )
-    return values
-
-
-def other_values(kind: str, profiles: Sequence[Mapping[str, str]]) -> dict[str, str]:
-    """The profiles' other fields normalized, each value once in profile order, with the first field that holds it."""
-    own_fields = set(rc.FIELDS_BY_KIND.get(kind, ()))
-    values: dict[str, str] = {}
-    for profile in profiles:
-        for field, value in profile.items():
-            if field not in own_fields and (text := normalized(value)) and text not in values:
-                values[text] = field
-    return values
-
-
 def read_surrogate(
-    surrogate: object, gold: object, kind: str, profiles: Sequence[Mapping[str, str]], *, no_field: bool
+    surrogate: object, gold: object, kind: str, profiles: Sequence[Mapping[str, str]], *, no_field: bool = False
 ) -> Reading:
     """The class of a surrogate that is not from the profile (see the module docstring for the precedence)."""
     text = normalized(surrogate)
     original = normalized(gold)
-    owns = list(own_values(kind, profiles))
     own_fields = set(rc.FIELDS_BY_KIND.get(kind, ()))
-    others = list(other_values(kind, profiles))
+    # The kind's profile values in `expected_values` order, and the profiles' other fields, each normalized and once.
+    owns = list(dict.fromkeys(filter(None, (normalized(value) for value, _ in rc.expected_values(kind, profiles)))))
+    other_fields = (value for profile in profiles for field, value in profile.items() if field not in own_fields)
+    others = list(dict.fromkeys(filter(None, map(normalized, other_fields))))
     shares = attribute(
         text,
         [
@@ -482,56 +431,6 @@ def read_surrogate(
     ):
         return reading(OTHER_FIELD_PIECE)
     return reading(UNTRACED)
-
-
-def classify(
-    surrogate: object, gold: object, kind: str, profiles: Sequence[Mapping[str, str]], *, no_field: bool = False
-) -> str:
-    """`read_surrogate`'s class alone."""
-    return read_surrogate(surrogate, gold, kind, profiles, no_field=no_field).provenance
-
-
-def holds_whole_original(gold: object, surrogate: object, *, folded: bool = False) -> bool:
-    """Whether the surrogate holds the whole original value: as written, letter for letter (`35234 7890 1234 5678`
-    for `5234 7890 1234 5678`), or with `folded` in its letters and digits alone, case and Latin diacritics folded
-    (`+3358 50 123 4567` for `+358 50 123 4567`). An original of fewer than `MIN_PIECE` letters and digits is left
-    out: `CA` inside `CAL` is chance, not a copy."""
-    if not isinstance(gold, str) or not isinstance(surrogate, str):
-        return False
-    original = normalized(gold)
-    if len(original) < MIN_PIECE:
-        return False
-    return original in normalized(surrogate) if folded else gold in surrogate
-
-
-@dataclass(frozen=True)
-class Piece:
-    """A run of a surrogate's normalized characters, the source it comes from (`SOURCE_OWN`, `SOURCE_OTHER`,
-    `SOURCE_ORIGINAL`; None for a run no source explains) and the profile field it is (None for the original)."""
-
-    text: str
-    source: str | None
-    field: str | None
-
-
-def explain(surrogate: object, gold: object, kind: str, profiles: Sequence[Mapping[str, str]]) -> list[Piece]:
-    """The surrogate's normalized characters as the runs `read_surrogate`'s tiling cuts them into, in text order."""
-    text = normalized(surrogate)
-    sources = [
-        *[((SOURCE_OWN, field), value) for value, field in own_values(kind, profiles).items()],
-        *[((SOURCE_OTHER, field), value) for value, field in other_values(kind, profiles).items()],
-        ((SOURCE_ORIGINAL, None), normalized(gold)),
-    ]
-    pieces: list[Piece] = []
-    at = 0
-    for start, end, (source, field) in tiling(text, sources):
-        if start > at:
-            pieces.append(Piece(text[at:start], None, None))
-        pieces.append(Piece(text[start:end], source, field))
-        at = end
-    if at < len(text):
-        pieces.append(Piece(text[at:], None, None))
-    return pieces
 
 
 def _ledger_key(text: str) -> str:
@@ -625,12 +524,10 @@ def collect_and_write(scrubbed_path: Path, *, cache_dir: Path = DOCUMENTS_DIR) -
     os.replace(partial_path, target)
 
 
-def load_documents(
-    scrubbed_paths: Sequence[Path], *, workers: int, cache_dir: Path = DOCUMENTS_DIR, force: bool = False
-) -> pd.DataFrame:
+def load_documents(scrubbed_paths: Sequence[Path], *, workers: int, cache_dir: Path = DOCUMENTS_DIR) -> pd.DataFrame:
     """The document tables of every file, concatenated; stale or missing ones are built first on a process pool."""
     paths = [Path(path) for path in scrubbed_paths]
-    stale = [path for path in paths if force or _cached_header(documents_path(path, cache_dir)) != _header(path)]
+    stale = [path for path in paths if _cached_header(documents_path(path, cache_dir)) != _header(path)]
     if stale:
         # Forkserver, as in `radar_conditioning`: the notebook kernel is multithreaded by the time this runs.
         with ProcessPoolExecutor(
@@ -724,16 +621,12 @@ def _not_from_profile(frame: pd.DataFrame) -> pd.Series:
 
 
 def class_table(
-    frame: pd.DataFrame,
-    *,
-    by: str,
-    order: Sequence[str],
-    pooled: str,
-    column: str = PROVENANCE,
-    classes: Sequence[str] = CLASSES,
+    frame: pd.DataFrame, *, by: str, order: Sequence[str], column: str = PROVENANCE, classes: Sequence[str] = CLASSES
 ) -> pd.DataFrame:
-    """Per `by` key (and the pooled key last): the share of its spans not from the profile in each class (a row sums
-    to one), those spans (`RED_SPANS`), their share of every replaced span (`RED_SHARE`) and every replaced span."""
+    """Per `by` key -- kind or benchmark -- and the pooled key last (`radar_conditioning.POOLED_BY`): the share of its
+    spans not from the profile in each class of `column` (a row sums to one), those spans (`RED_SPANS`), their share
+    of every replaced span (`RED_SHARE`) and every replaced span."""
+    pooled = rc.POOLED_BY[by]
     red = frame.loc[_not_from_profile(frame), [by, column]]
     counts = (
         pd.concat([red, red.assign(**{by: pooled})])
@@ -774,42 +667,7 @@ def edit_table(frame: pd.DataFrame) -> pd.DataFrame:
     return table
 
 
-def whole_original(frame: pd.DataFrame, *, folded: bool = False) -> pd.Series:
-    """Per span, whether its surrogate holds the whole original value (`holds_whole_original`)."""
-    return pd.Series(
-        [
-            holds_whole_original(gold, surrogate, folded=folded)
-            for gold, surrogate in zip(frame[rs.GOLD], frame[rs.SURROGATE])
-        ],
-        index=frame.index,
-        dtype=bool,
-    )
-
-
-def whole_original_table(frame: pd.DataFrame) -> pd.DataFrame:
-    """Per class, then pooled: the spans not from the profile and those whose surrogate holds the whole original
-    value, as written (`WHOLE_ORIGINAL`) and in its letters and digits alone (`WHOLE_ORIGINAL_FOLDED`), each with
-    its share of the class."""
-    red = frame[_not_from_profile(frame)]
-    counts = pd.DataFrame(
-        {
-            SPANS: red.groupby(PROVENANCE).size(),
-            **{
-                column: whole_original(red, folded=folded).groupby(red[PROVENANCE]).sum()
-                for column, folded in ((WHOLE_ORIGINAL, False), (WHOLE_ORIGINAL_FOLDED, True))
-            },
-        }
-    ).reindex(list(CLASSES), fill_value=0)
-    counts.loc[ALL_CLASSES_NAME] = counts.sum()
-    table = pd.DataFrame({SPANS: counts[SPANS]}, index=counts.index)
-    for column in (WHOLE_ORIGINAL, WHOLE_ORIGINAL_FOLDED):
-        table[column] = counts[column]
-        table[f"{column}{SHARE_SUFFIX}"] = counts[column] / counts[SPANS].where(counts[SPANS] > 0)
-    table.index = pd.Index([CLASS_NAMES.get(key, key) for key in table.index], name=PROVENANCE)
-    return table
-
-
-def source_label_table(frame: pd.DataFrame, *, top: int = TOP_SOURCE_LABELS) -> pd.DataFrame:
+def source_label_table(frame: pd.DataFrame) -> pd.DataFrame:
     """The (benchmark, kind, source label) cells with the most spans not from the profile: those spans, every
     replaced span of the cell and the share."""
     data = frame.assign(_red=_not_from_profile(frame), **{SOURCE_LABEL: frame[SOURCE_LABEL].fillna("?")})
@@ -817,7 +675,7 @@ def source_label_table(frame: pd.DataFrame, *, top: int = TOP_SOURCE_LABELS) -> 
         **{RED_SPANS: ("_red", "sum"), SPANS: ("_red", "size")}
     )
     table[RED_SHARE] = table[RED_SPANS] / table[SPANS]
-    return table.sort_values(RED_SPANS, ascending=False).head(top)
+    return table.sort_values(RED_SPANS, ascending=False).head(TOP_SOURCE_LABELS)
 
 
 def distance_table(frame: pd.DataFrame, *, kinds: Sequence[str]) -> pd.DataFrame:
@@ -890,10 +748,10 @@ def examples(frame: pd.DataFrame, *, per_cell: int = EXAMPLES_PER_CELL, seed: in
     return sample.assign(**{PROVENANCE: sample[PROVENANCE].map(CLASS_NAMES)})
 
 
-def cells(table: pd.DataFrame, *, name: Callable[[str], str], names: Mapping[str, str] = CLASS_NAMES) -> pd.DataFrame:
+def cells(table: pd.DataFrame, *, name: Callable[[str], str]) -> pd.DataFrame:
     """String cells of a `class_table`: the class shares and the share not from the profile in %, the counts."""
     shown = pd.DataFrame(index=table.index)
-    for key, label in names.items():
+    for key, label in CLASS_NAMES.items():
         if key in table:
             shown[label] = table[key].map(lambda share: "" if pd.isna(share) else f"{100.0 * share:.1f}")
     shown["Not from the profile (% of replaced)"] = table[RED_SHARE].map(lambda share: f"{100.0 * share:.1f}")
@@ -913,15 +771,8 @@ def plot_family_bars(shares: pd.DataFrame, *, name: Callable[[str], str], pooled
     bottom = pd.Series(0.0, index=shares.index)
     for family in FAMILIES:
         share = so.PERCENT * shares[family].fillna(0.0)
-        ax.bar(
-            positions,
-            share,
-            width=rc.BAR_WIDTH,
-            bottom=bottom,
-            color=FAMILY_COLORS[family],
-            label=FAMILY_NAMES[family],
-            **so.BAR_EDGE,
-        )
+        ax.bar(positions, share, width=rc.BAR_WIDTH, bottom=bottom, color=FAMILY_COLORS[family],
+               label=FAMILY_NAMES[family], **so.BAR_EDGE)
         bottom = bottom + share
     if pooled in shares.index:
         ax.axvline(list(shares.index).index(pooled) - 0.5, **so.GOLD_RULE_STYLE)
@@ -986,21 +837,11 @@ def build(
     documents = documents[documents[rs.SCRUBBER].isin(scrubbers)]
     kept = conditioning.frame[~conditioning.frame[rs.LABEL].isin(excluded_kinds)]
     frame = provenance_frame(kept, profiles, documents)
-    by_kind = class_table(frame, by=rs.LABEL, order=kinds, pooled=rc.ALL_KINDS)
-    by_benchmark = class_table(frame, by=rs.BENCHMARK, order=benchmarks, pooled=rc.ALL_BENCHMARKS)
-    kind_families = family_shares(
-        class_table(
-            frame.assign(**{PROVENANCE: frame[FAMILY]}), by=rs.LABEL, order=kinds, pooled=rc.ALL_KINDS, classes=FAMILIES
-        )
-    )
+    by_kind = class_table(frame, by=rs.LABEL, order=kinds)
+    by_benchmark = class_table(frame, by=rs.BENCHMARK, order=benchmarks)
+    kind_families = family_shares(class_table(frame, by=rs.LABEL, order=kinds, column=FAMILY, classes=FAMILIES))
     benchmark_families = family_shares(
-        class_table(
-            frame.assign(**{PROVENANCE: frame[FAMILY]}),
-            by=rs.BENCHMARK,
-            order=benchmarks,
-            pooled=rc.ALL_BENCHMARKS,
-            classes=FAMILIES,
-        )
+        class_table(frame, by=rs.BENCHMARK, order=benchmarks, column=FAMILY, classes=FAMILIES)
     )
     # Each kind's column of the family figure stands for its red segment in the conditioning figure, so the two must
     # agree. The pooled column cannot be compared once kinds are left out.

@@ -208,6 +208,7 @@ def test_averaging_retains_no_gold_false_positives():
     assert result['token_strict_f1_macro'] == pytest.approx(1 / 3)
     assert result['token_strict_recall_micro'] == .25
     assert math.isnan(m.aggregate([])['token_precision_micro'])
+    assert math.isnan(m.aggregate([])['token_precision_macro'])
 
 
 def test_prefix_cleanup_is_preserved():
@@ -254,8 +255,6 @@ def test_population_mismatch_and_cli_summary(tmp_path):
     frame = s.summary_frame(results)
     assert frame.token_strict_recall_micro.eq(.5).all()
     assert frame.total_gold_token.tolist() == [2, 4]
-    assert all(m.included_system(s) for s in ['anonymizer_4b', 'privasis_cleaner_4b_replace'])
-    assert m.included_system('radar')
 
 
 def test_micro_table_mode_and_f1():
@@ -295,7 +294,6 @@ def test_shape_notebook_is_independent():
     assert 'surrogate_outcomes.build' not in masking
     assert 'surrogate_outcomes.build' in shape
     assert 'rewriter_paths =' in shape
-    assert 'mask_coverage.included_system' not in shape
 
 
 def test_span_precision_runs_ignore_and_false_positives():
@@ -350,8 +348,6 @@ def test_micro_average_column_pools_complete_gold_benchmarks():
     assert rows['x'][-2:] == [r'\textbf{0.750}', r'\textbf{0.857} \\']
     assert rows['y'][-2:] == ['--', r'-- \\']  # benchmark b missing: no comparable total
     assert 'gray' in table and 'gray' not in ' & '.join(rows['x'][-2:])  # the pooled column is never greyed
-    pooled = m.cross_benchmark(frame[frame.scrubber.eq('x')], ['x'], benchmarks=['a', 'b']).set_index('averaging')
-    assert round(pooled.at['micro', 'token_recall'], 3) == .75
 
 
 def _shared_runs(tmp_path, benchmark='nemotron_test'):
@@ -430,8 +426,6 @@ def test_pooled_rates_leave_unavailable_documents_out(tmp_path):
     assert frame.token_strict_recall_micro.tolist() == [.5, .5]
     row = next(line for line in m.tables(frame, ['radar'])['token'].splitlines() if line.startswith('radar & '))
     assert row.split(' & ')[-2] == r'\textbf{0.500}'  # pooled recall 2 / 4, not 2 / 8
-    pooled = m.cross_benchmark(frame, ['radar']).set_index('averaging')
-    assert pooled.at['micro', 'token_recall'] == .5 and pooled.at['micro', 'gold_token'] == 4
 
 
 def test_span_f1_table():
@@ -457,65 +451,6 @@ def test_document_macro_f1_is_mean_of_document_f1():
     assert result['token_strict_f1_macro'] == .5
     assert result['token_relaxed_f1_macro'] == (2 * .5 / 1.5 + 1) / 2
     assert result['span_strict_f1_macro'] == .5
-
-
-def test_cross_benchmark_averagings():
-    import pandas as pd
-    # Benchmark a: one document, half the gold tokens selected, no false positives.
-    # Benchmark b: two documents, every gold token selected plus one false positive each.
-    a = [score(doc(), [(0, 4)])]
-    b = [score(doc('John Smith met Alice', spans=[(0, 10, 'PERSON_NAME')]), [(0, 10), (15, 20)])] * 2
-    frame = pd.DataFrame([_run('a', 'x', a), _run('b', 'x', b)])
-    summary = m.cross_benchmark(frame, ['x'])
-    assert list(summary.averaging) == list(m.AVERAGINGS)
-    by = summary.set_index('averaging')
-    assert by.at['micro', 'documents'] == 3 and by.at['micro', 'gold_token'] == 6
-    # Pooled: 5 hits / 5 selected gold tokens + 2 false positives; 5 of 6 gold tokens fully covered.
-    assert by.at['micro', 'token_precision'] == pytest.approx(5 / 7)
-    assert by.at['micro', 'token_recall'] == pytest.approx(5 / 6)
-    assert by.at['micro', 'token_f1'] == pytest.approx(2 * (5 / 7) * (5 / 6) / (5 / 7 + 5 / 6))
-    # Each benchmark counts once: precision (1 + 2/3) / 2, recall (1/2 + 1) / 2.
-    assert by.at['macro_benchmark', 'token_precision'] == pytest.approx((1 + 2 / 3) / 2)
-    assert by.at['macro_benchmark', 'token_recall'] == pytest.approx(.75)
-    assert by.at['macro_benchmark', 'token_f1'] == pytest.approx((2 / 3 + .8) / 2)
-    # Each document counts once: (1 + 2/3 + 2/3) / 3 and (1/2 + 1 + 1) / 3.
-    assert by.at['macro_document', 'token_precision'] == pytest.approx((1 + 4 / 3) / 3)
-    assert by.at['macro_document', 'token_recall'] == pytest.approx(2.5 / 3)
-    assert by.at['macro_document', 'span_recall'] == pytest.approx(2 / 3)
-    # Overlap mode: the untouched `Smith` token stays a miss, but its span is overlapped.
-    overlap = m.cross_benchmark(frame, ['x'], mode='overlap').set_index('averaging')
-    assert overlap.at['micro', 'token_recall'] == pytest.approx(5 / 6)
-    assert overlap.at['micro', 'span_recall'] == 1 and overlap.at['macro_document', 'span_recall'] == 1
-    restricted = m.cross_benchmark(frame, ['x'], benchmarks=['b'])
-    assert restricted.benchmarks.iloc[0] == 1 and restricted.set_index('averaging').at['micro', 'token_recall'] == 1
-
-
-def test_cross_benchmark_requires_complete_grid_and_tables():
-    import pandas as pd
-    a = [score(doc(), [(0, 4)])]
-    frame = pd.DataFrame([_run('a', 'x', a), _run('b', 'x', a), _run('a', 'y', a)])
-    with pytest.raises(ValueError, match="Incomplete benchmark grid: {'y': \\['b'\\]}"):
-        m.cross_benchmark(frame, ['x', 'y'])
-    with pytest.raises(ValueError, match='Incomplete benchmark grid'):
-        m.cross_benchmark(frame, ['x', 'z'])
-    with pytest.raises(ValueError, match='mode'):
-        m.cross_benchmark(frame, ['x'], mode='loose')
-    with pytest.raises(ValueError, match='Masking tables'):
-        m.cross_benchmark(frame.assign(scoring_policy='entity_replacement_v1'), ['x'])
-    summary = m.cross_benchmark(frame, ['x', 'y'], benchmarks=['a'])
-    tables = m.cross_benchmark_table(summary, ['x', 'y'], label='tab:cross', caption_scope='all benchmarks',
-                                     dim_precision=True)
-    assert set(tables) == set(m.LEVELS) and r'\label{tab:cross-token}' in tables['token']
-    table = tables['token']
-    assert 'Macro over benchmarks' in table and 'Macro over documents' in table and 'Micro (pooled counts)' in table
-    assert table.count(r'\textbf{F1}') == 3 and 'across 1 benchmarks' in table
-    assert '\\textcolor{gray}{\\textbf{0.667}}' in table  # F1 greyed, ties both bold
-    assert '\\textcolor{gray}{\\textbf{0.500}}' not in table  # recall is never greyed
-    plain = m.cross_benchmark_table(summary, ['x', 'y'], label='tab:cross', caption_scope='complete-gold')['token']
-    assert 'gray' not in plain.split('\\midrule')[1]
-    with pytest.raises(ValueError, match='mixes'):
-        m.cross_benchmark_table(pd.concat([summary, summary.assign(benchmark_names='a,b')]), ['x', 'y'],
-                                label='t', caption_scope='s')
 
 
 def test_all_types_scope_scores_every_gold_label(tmp_path):
@@ -550,13 +485,6 @@ def test_all_types_scope_scores_every_gold_label(tmp_path):
     assert r'\label{tab:benchmark-masking-all-types-token}' in tables['token']
     default = m.tables(per_system, ['radar'])
     assert 'Category scopes are per system' in default['span'] and r'\label{tab:benchmark-masking-span}' in default['span']
-    summary = m.cross_benchmark(all_types, ['radar'])
-    assert summary.kind_scope.eq(m.ALL_TYPES_SCOPE_NOTE).all()
-    cross = m.cross_benchmark_table(summary, ['radar'], label='tab:cross-all-types', caption_scope='all benchmarks')
-    assert 'Every gold category counts' in cross['span'] and m.PER_SYSTEM_SCOPE_NOTE not in cross['span']
-    with pytest.raises(ValueError, match='mixes category scopes'):
-        m.cross_benchmark_table(pd.concat([summary, summary.assign(kind_scope='other')]), ['radar'],
-                                label='t', caption_scope='s')
 
 
 def test_unified_notebook_defaults_to_supported_pii_taxonomy():
@@ -651,27 +579,6 @@ def test_no_scope_gold_protects_gold_and_ignore_regions(intervals, expected_fp):
     assert result['token_precision_macro'] == 0
     assert math.isnan(result['token_strict_recall_macro'])
     assert math.isnan(result['token_strict_f1_macro'])
-
-
-def test_cross_benchmark_no_gold_macro_denominators():
-    import pandas as pd
-    positive = score(doc(), [(0, 10)])
-    negative = score(doc('Hello', []), [(0, 5)])
-    untouched = score(doc('Hello', []), [])
-    frame = pd.DataFrame([_run('a', 'x', [positive]), _run('b', 'x', [negative, untouched])])
-    summary = m.cross_benchmark(frame, ['x']).set_index('averaging')
-    assert summary.at['micro', 'token_precision'] == pytest.approx(2 / 3)
-    assert summary.at['micro', 'token_recall'] == 1
-    assert summary.at['macro_document', 'token_precision'] == pytest.approx(1 / 3)
-    for level in m.LEVELS:
-        assert summary.at['macro_document', f'{level}_recall'] == 1
-        assert summary.at['macro_document', f'{level}_f1'] == 1
-    assert summary.at['macro_document', 'scored_gold_documents'] == 1
-    assert summary.at['macro_document', 'no_gold_documents'] == 2
-    all_negative = m.cross_benchmark(frame[frame.benchmark.eq('b')], ['x']).set_index('averaging')
-    assert math.isnan(all_negative.at['macro_document', 'token_recall'])
-    assert math.isnan(all_negative.at['macro_document', 'token_f1'])
-    assert math.isnan(m.aggregate([])['token_precision_macro'])
 
 
 def test_no_gold_population_and_sweep(tmp_path):

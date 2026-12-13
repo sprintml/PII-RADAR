@@ -4,7 +4,8 @@ kind scope, calling functions that exist."""
 import ast
 import dataclasses
 
-from src.detection_bench.commands._build_benchmark_shape_eval_nb import MAGIC, build
+from src.detection_bench.commands._build_benchmark_shape_eval_nb import build
+from src.detection_bench.commands._notebook import MAGIC
 from src.detection_bench.benchmarks import (
     kind_scope,
     radar_conditioning,

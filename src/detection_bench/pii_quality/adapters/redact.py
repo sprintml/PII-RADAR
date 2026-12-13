@@ -21,13 +21,12 @@ from pathlib import Path
 from types import MappingProxyType
 
 from ...common.env import DEFAULT_HF_HOME
-from .base import GOLD, BaseAdapter, RawDocument, RawSpan, shard_filter
+from .base import BaseAdapter, RawDocument, RawSpan
 
 REPO = "guneeshvats/REDACT-PII-Benchmark"
 COMMIT = "252232ac29669beeb99cb6474eeb2736761be508"
 MEDIA_URL_TEMPLATE = "https://media.githubusercontent.com/media/{repo}/{commit}/data/{filename}"
-# The gated Hub mirror of the same two files; documented for provenance, not read.
-HF_REPO_ID = "guneeshv/REDACT-PII-Benchmark"
+DATASET = "redact"
 SPLIT = "full"
 DOWNLOAD_CHUNK = 1 << 20
 PARTIAL_SUFFIX = ".partial"
@@ -48,9 +47,6 @@ FULL_FILE = ReleaseFile(
 # The locked 1,000-record split (40 per language) the upstream detector table is scored on.
 OFFICIAL_SPLIT_FILE = ReleaseFile(
     "pii_benchmark_sample1000.json", 15_931_515, "754f562ce9c3c5b7b663f1ba6127c38a31d93f5631d38364341cb727936234c6"
-)
-RELEASE_FILE_BY_NAME: Mapping[str, ReleaseFile] = MappingProxyType(
-    {release.filename: release for release in (FULL_FILE, OFFICIAL_SPLIT_FILE)}
 )
 
 # ISO 15924 script of each upstream language code. Records are code-switched, so this is the language's own
@@ -155,23 +151,15 @@ def span_of(entity: Mapping[str, object]) -> RawSpan:
         value=str(entity.get("entity_string") or ""),
         start=int(start) if start is not None else None,
         end=int(end) if end is not None else None,
-        annotation_set=GOLD,
         extra={key: _as_text(entity[key]) for key in SPAN_EXTRA_KEYS if entity.get(key) is not None},
     )
 
 
 def documents_from_records(
-    records: Sequence[Mapping[str, object]],
-    official: frozenset[tuple[str, str]] = frozenset(),
-    *,
-    dataset: str = "redact",
-    num_shards: int = 1,
-    shard_index: int = 0,
+    records: Sequence[Mapping[str, object]], official: frozenset[tuple[str, str]] = frozenset()
 ) -> Iterator[RawDocument]:
     """The records as `RawDocument`s, positional ids, lowercased language codes and the official-split flag."""
     for index, record in enumerate(records):
-        if not shard_filter(index, num_shards=num_shards, shard_index=shard_index):
-            continue
         axes = record.get("axes") or {}
         if not isinstance(axes, Mapping):
             axes = {}
@@ -184,7 +172,7 @@ def documents_from_records(
         extra[LANGUAGE_CODE_KEY] = language_code
         extra[OFFICIAL_SPLIT_KEY] = "1" if (upstream_id, text) in official else "0"
         yield RawDocument(
-            dataset=dataset,
+            dataset=DATASET,
             record_id=str(index),
             text=text,
             split=SPLIT,
@@ -196,35 +184,15 @@ def documents_from_records(
 
 
 class RedactAdapter(BaseAdapter):
-    """Reads one release file (the full corpus by default) and flags the records of the official split."""
+    """Reads the full corpus and flags the records of the official split."""
 
-    name = "redact"
+    name = DATASET
 
-    def __init__(
-        self,
-        *,
-        filename: str = FULL_FILE.filename,
-        official_split_filename: str | None = OFFICIAL_SPLIT_FILE.filename,
-        cache_dir: str | Path | None = None,
-    ) -> None:
-        for name in (filename, official_split_filename):
-            if name is not None and name not in RELEASE_FILE_BY_NAME:
-                raise ValueError(f"unknown REDACT release file {name!r}; choose from {sorted(RELEASE_FILE_BY_NAME)}")
-        self.filename = filename
-        self.official_split_filename = official_split_filename
+    def __init__(self, *, cache_dir: str | Path | None = None) -> None:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
 
-    def _path(self, filename: str) -> Path:
+    def _iter_all(self) -> Iterator[RawDocument]:
         cache_dir = self.cache_dir if self.cache_dir is not None else default_cache_dir()
-        return fetch_release_file(RELEASE_FILE_BY_NAME[filename], cache_dir)
-
-    def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
-        records = load_records(self._path(self.filename))
-        official = (
-            official_keys(load_records(self._path(self.official_split_filename)))
-            if self.official_split_filename is not None
-            else frozenset()
-        )
-        yield from documents_from_records(
-            records, official, dataset=self.name, num_shards=num_shards, shard_index=shard_index
-        )
+        records = load_records(fetch_release_file(FULL_FILE, cache_dir))
+        official = official_keys(load_records(fetch_release_file(OFFICIAL_SPLIT_FILE, cache_dir)))
+        yield from documents_from_records(records, official)

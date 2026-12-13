@@ -25,7 +25,6 @@ from src.detection_bench.common.paths import OUTPUTS_DIR
 from src.detection_bench.scrub_cost.engines import (
     FULL,
     PROTOCOL_FAMILIES,
-    ROWS,
     Comparison,
     Rate,
     compare,
@@ -148,9 +147,7 @@ def main(
     for name, rates in rates_by_protocol.items():
         # A protocol that never measured one engine borrows it from the full-population rates, so the
         # Anonymizers -- sampled on transformers, full on vLLM -- still report the ratio they exist for.
-        comparisons = compare(
-            rates, protocol=name, rows=ROWS, fallback=None if name == FULL else rates_by_protocol.get(FULL)
-        )
+        comparisons = compare(rates, protocol=name, fallback=None if name == FULL else rates_by_protocol.get(FULL))
         if not comparisons:
             typer.echo(f"\n=== {name} === no measurement covers all seven benchmarks yet")
             continue

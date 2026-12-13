@@ -34,31 +34,18 @@ from src.detection_bench.common.scrubber_names import is_rewrite_scrubber
 DEFAULT_OUT_DIR = OUTPUTS_DIR / "surrogate_outcomes"
 
 
-def rewriter_paths() -> list[Path]:
-    """Every complete scrubbed benchmark file of a rewriter in the `FANCY_NAMES` allowlist."""
-    return [
-        path
-        for path in bench.benchmark_files()
-        if is_rewrite_scrubber(split_scrubbed_stem(path)[1])
-        and split_scrubbed_stem(path)[1] in FANCY_NAMES
-        and bench.is_complete(path)
-    ]
-
-
 def main(
     workers: Annotated[int, typer.Option(help="Processes for the tables that must be (re)built.")] = 4,
     out_dir: Annotated[Path, typer.Option(help="Where the CSVs, the LaTeX floats and the figures go.")] = DEFAULT_OUT_DIR,
 ) -> None:
     """Build and write the replacement-outcome tables and figures."""
     setup_matplotlib()
-    paths = rewriter_paths()
+    order = [tag for tag in FANCY_NAMES if is_rewrite_scrubber(tag)]
+    paths = [p for p in bench.benchmark_files() if split_scrubbed_stem(p)[1] in order and bench.is_complete(p)]
     typer.echo(f"{len(paths)} rewriter outputs; tables to build: {sum(not replaced_spans.is_cached(p) for p in paths)}")
     replaced = replaced_spans.load_many(paths, workers=workers)
     gold = replaced_spans.load_gold(EVAL_BENCHMARK_NAMES)
-    order = [tag for tag in FANCY_NAMES if is_rewrite_scrubber(tag)]
-    outcomes = surrogate_outcomes.build(
-        replaced.spans, gold, kinds=VERIFIABLE_KINDS, order=order, names=FANCY_NAMES
-    )
+    outcomes = surrogate_outcomes.build(replaced.spans, gold, kinds=VERIFIABLE_KINDS, order=order, names=FANCY_NAMES)
     written = surrogate_outcomes.write(outcomes, out_dir)
     typer.echo(outcomes.pooled.round(3).to_string())
     typer.echo(outcomes.by_kind.round(3).to_string())

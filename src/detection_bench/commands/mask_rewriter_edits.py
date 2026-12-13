@@ -15,11 +15,13 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 import typer
 
 from src.detection_bench.benchmarks.edit_masks import MASK, mask_record, masked_scrubber_name
+from src.detection_bench.common.jsonl import read_jsonl, write_jsonl
 from src.detection_bench.common.paths import split_scrubbed_stem
 from src.detection_bench.common.scrubber_names import is_rewrite_scrubber
 
@@ -47,14 +49,10 @@ def mask_file(input_path: Path, destination: Path) -> dict[str, object]:
     _, scrubber, _ = input_parts(input_path)
     counts: Counter[str] = Counter()
     evidence: Counter[str] = Counter()
-    temporary = destination.with_suffix(".jsonl.partial")
-    with input_path.open(encoding="utf-8") as source, temporary.open("w", encoding="utf-8") as sink:
-        for line in source:
-            if not line.strip():
-                continue
-            record = json.loads(line)
+
+    def rows() -> Iterator[dict]:
+        for record in read_jsonl(input_path):
             masked, edits = mask_record(record, scrubber)
-            sink.write(json.dumps(masked, ensure_ascii=False) + "\n")
             text, output = str(record["text"]), str(record["scrubbed_text"])
             regions = masked["masked_spans"]
             masked_chars = sum(end - start for start, end in regions)
@@ -76,7 +74,9 @@ def mask_file(input_path: Path, destination: Path) -> dict[str, object]:
                 # `masked_spans` stays exact either way.
                 sources_holding_mask=int(MASK in text),
             )
-    temporary.replace(destination)
+            yield masked
+
+    write_jsonl(rows(), destination, atomic=True)
     return {"input": str(input_path), "output": str(destination), **counts,
             "masked_char_share": counts["masked_chars"] / counts["source_chars"] if counts["source_chars"] else None,
             "evidence": dict(evidence)}

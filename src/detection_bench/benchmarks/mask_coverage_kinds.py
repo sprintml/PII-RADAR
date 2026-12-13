@@ -2,10 +2,10 @@
 
 `mask_coverage.record_counts` scores a record's selection against all of its gold at once: the gold spans and the
 lexical gold tokens it covers, strictly (every substantive character selected) or relaxed (any), once the ignored
-regions and, under the `ignore` generic-word policy only, the generic words inside gold are set aside. `record_kind_counts` repeats that scoring with each gold
-span's label kept, so the same recall can be read per kind. It replays the gold, ignored regions, generic words,
-lexical tokens and selected positions of `record_counts` step for step and must stay in step with it: the tests check
-that the per-kind counts sum to the pooled ones when no interval carries two labels.
+regions and, under the `ignore` generic-word policy only, the generic words inside gold are set aside.
+`record_kind_counts` repeats that scoring, on the same `mask_coverage.scored_document` and `gold_units`, with each
+gold span's label kept, so the same recall can be read per kind: the per-kind counts sum to the pooled ones when no
+interval carries two labels.
 
 An interval annotated with two labels counts once under each, so the per-kind denominators can sum to more than the
 pooled `gold_span`. Precision is not split: PII-RADAR's gate, like any untyped selection, names no kind, so a selection
@@ -29,20 +29,11 @@ from uuid import uuid4
 
 import pandas as pd
 
-from ..common.latex import BEST_MAX, BY_ROW, PAPER_STYLE, format_cells, latex_table
+from ..common.latex import BEST_MAX, PAPER_STYLE, format_cells, latex_table
 from ..common.paths import split_scrubbed_stem
-from .entity_replacement import lexical_tokens, substantive
-from .generic_tokens import scored_generic_positions
-from .gold_anchor import anchor_record
+from .mask_coverage import gold_units, scored_document
 from .selection import CACHE_DIR as SELECTION_CACHE_DIR
-from .selection import (
-    MASK_COVERAGE_COPY_THRESHOLD,
-    Selection,
-    _positions,
-    policy_info,
-    reconstruct,
-    uses_copy_gate,
-)
+from .selection import MASK_COVERAGE_COPY_THRESHOLD, Selection, policy_info, reconstruct, uses_copy_gate
 
 CACHE_DIR = SELECTION_CACHE_DIR / "mask_coverage_kinds_v1"
 KEY_SEP = "|"
@@ -56,7 +47,6 @@ OVERLAP = "overlap"
 STATS = (GOLD, FULL, OVERLAP)
 STRICT_RECALL = "strict_recall"
 RELAXED_RECALL = "relaxed_recall"
-RECALL_BY_STRICTNESS = {"strict": STRICT_RECALL, "relaxed": RELAXED_RECALL}
 VERIFIED = "verified"
 ESTIMATED = "estimated"
 UNAVAILABLE = "unavailable"
@@ -85,46 +75,20 @@ def record_kind_counts(
 ) -> Counts:
     """Gold units per kind and level, and how many of them the selection covers entirely (`full`) or at all.
 
-    Keys are `join_key(label, level, stat)`. Gold, ignored regions, generic words and the selected positions are
+    Keys are `join_key(label, level, stat)`. Gold, ignored regions, generic words, selected positions and units are
     those of `mask_coverage.record_counts`; a kind outside `kinds` is ignored there and is not reported here.
     """
-    anchored, _ = anchor_record(record, benchmark)
-    text = str(record["text"])
-    gold: set[tuple[int, int]] = set()
-    labelled: list[tuple[int, int, str]] = []
-    ignored: list[tuple[int, int]] = []
-    for span in anchored.get("spans", []):  # type: ignore[union-attr]
-        interval = (int(span["start"]), int(span["end"]))
-        if kinds is None or span["label"] in kinds:
-            gold.add(interval)
-            labelled.append((*interval, str(span["label"])))
-        else:
-            ignored.append(interval)
-    ignored.extend((int(s["start"]), int(s["end"])) for s in anchored.get("ignore_spans", []))  # type: ignore[union-attr]
-    tokens = lexical_tokens(text, record.get("language"))
-    # As in `record_counts`: generic words inside gold are left out only under the `ignore` policy; empty under `count`.
-    generic = scored_generic_positions(text, labelled, tokens)
-    gold_positions = _positions(sorted(gold), len(text)) - generic
-    ignore = (_positions(ignored, len(text)) | generic) - gold_positions
-    content = {index for index, char in enumerate(text) if substantive(char)}
-    selected = (_positions(evidence.intervals, len(text)) - ignore) & content
+    doc = scored_document(record, benchmark, kinds, evidence)
     intervals_by_label: defaultdict[str, set[tuple[int, int]]] = defaultdict(set)
-    for start, end, label in labelled:
-        intervals_by_label[label].add((start, end))
+    for start, end, label in doc.labelled:
+        intervals_by_label[str(label)].add((start, end))
     counts: Counts = Counter()
     for label, intervals in intervals_by_label.items():
-        spans = [unit for start, end in sorted(intervals) if (unit := (set(range(start, end)) & content) - generic)]
-        token_units = {
-            (frozenset(range(max(start, token_start), min(end, token_end))) & content) - generic
-            for start, end in intervals
-            for token_start, token_end in tokens
-            if start < token_end and token_start < end
-        }
-        token_units.discard(frozenset())
+        spans, token_units = gold_units(intervals, doc.tokens, doc.content, doc.generic)
         for level, units in ((SPAN, spans), (TOKEN, token_units)):
             counts[join_key(label, level, GOLD)] += len(units)
-            counts[join_key(label, level, FULL)] += sum(unit <= selected for unit in units)
-            counts[join_key(label, level, OVERLAP)] += sum(bool(unit & selected) for unit in units)
+            counts[join_key(label, level, FULL)] += sum(unit <= doc.selected for unit in units)
+            counts[join_key(label, level, OVERLAP)] += sum(bool(unit & doc.selected) for unit in units)
     return counts
 
 
@@ -227,11 +191,12 @@ def with_recall(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(**{STRICT_RECALL: frame[FULL] / gold, RELAXED_RECALL: frame[OVERLAP] / gold})
 
 
-def kind_frame(results: Iterable[Mapping[str, object]], *, tracks: Sequence[str] = SCORED_TRACKS) -> pd.DataFrame:
-    """One row per (benchmark, scrubber, label, level): gold, full and overlap counts over `tracks`, and both recalls."""
+def kind_frame(results: Iterable[Mapping[str, object]]) -> pd.DataFrame:
+    """One row per (benchmark, scrubber, label, level): gold, full and overlap counts over the scored tracks, and both
+    recalls."""
     totals: defaultdict[tuple[str, str, str, str], Counts] = defaultdict(Counter)
     for result in results:
-        for track in tracks:
+        for track in SCORED_TRACKS:
             for key, count in result["counts"].get(track, {}).items():  # type: ignore[union-attr]
                 label, level, stat = split_key(key)
                 totals[(str(result["benchmark"]), str(result["scrubber"]), label, level)][stat] += count
@@ -263,15 +228,15 @@ def recall_table(
     systems: Sequence[str],
     *,
     level: str = SPAN,
-    strictness: str = "strict",
     min_gold: int = MIN_GOLD,
 ) -> pd.DataFrame:
-    """Kinds as rows, most gold first and at least `min_gold` gold units, one recall column per system after `gold`.
+    """Kinds as rows, most gold first and at least `min_gold` gold units, one strict-recall column per system after
+    `gold`.
 
     `gold` is the largest denominator among the systems, which is every system's under one shared kind scope.
     """
     subset = pooled[pooled.level.eq(level) & pooled.scrubber.isin(systems)]
-    table = subset.pivot(index="label", columns="scrubber", values=RECALL_BY_STRICTNESS[strictness])
+    table = subset.pivot(index="label", columns="scrubber", values=STRICT_RECALL)
     table = table.reindex(columns=list(systems))
     table.insert(0, GOLD, subset.groupby("label")[GOLD].max())
     table = table[table[GOLD] >= min_gold].sort_values(GOLD, ascending=False)
@@ -308,7 +273,7 @@ def latex_recall_table(
     index = pd.Index([kind_display_name(kind, kind_names) for kind in order], name="Kind")
     gold = pd.DataFrame({("", "Gold spans"): [f"{first.at[kind, GOLD]:,.0f}" for kind in order]}, index=index)
     groups = [
-        format_cells(table.reindex(order)[list(systems)].set_axis(index), best=BEST_MAX, along=BY_ROW)
+        format_cells(table.reindex(order)[list(systems)].set_axis(index), best=BEST_MAX)
         .set_axis(pd.MultiIndex.from_product([[LEVEL_TITLES.get(level, level)], [names[s] for s in systems]]), axis=1)
         for level, table in tables.items()
     ]

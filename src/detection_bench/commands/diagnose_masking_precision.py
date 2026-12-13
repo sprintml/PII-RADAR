@@ -78,8 +78,8 @@ META_FIELDS = MappingProxyType({
 MASK_COVERAGE_POLICY = "mask_coverage_v1"
 
 
-def scrubbed_path(benchmark: str, system: str = SYSTEM) -> Path:
-    return SCRUBBED_DIR / benchmark / f"documents.{system}.jsonl"
+def scrubbed_path(benchmark: str) -> Path:
+    return SCRUBBED_DIR / benchmark / f"documents.{SYSTEM}.jsonl"
 
 
 def cache_header(path: Path, threshold: float, kinds: frozenset[str]) -> dict:

@@ -30,8 +30,7 @@ denominator and a scrubber that masks it anyway is charged no false positive. Th
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Mapping
 
 from ..pii_quality.taxonomy import Kind
 from .gold_label import LABEL_KEY, SOURCE_LABEL_KEY
@@ -73,9 +72,6 @@ INCOMPLETE_DOB_RE = re.compile(
     rf"|{_MONTH}\s+{_DAY}|{_DAY}\s+{_MONTH}"
 )
 
-# A benchmark rule reads `(label, value, source_label)` and says whether the span is retired.
-Rule = Callable[[str, str, str], bool]
-
 
 def is_postal_address(value: str, source_label: str) -> bool:
     """Whether a Privasis ADDRESS value is a postal address rather than a place name, an institution or a stray key hit."""
@@ -89,33 +85,17 @@ def is_incomplete_dob(value: str) -> bool:
     return INCOMPLETE_DOB_RE.fullmatch(value.strip()) is not None
 
 
-def _non_pii_300k(label: str, value: str, source_label: str) -> bool:
-    return source_label in NON_PII_300K_SOURCE_LABELS
-
-
-def _non_pii_privasis(label: str, value: str, source_label: str) -> bool:
-    return label == CITY_LABEL or (label == ADDRESS_LABEL and not is_postal_address(value, source_label))
-
-
-def _non_pii_redact(label: str, value: str, source_label: str) -> bool:
-    return source_label in NON_PII_REDACT_SOURCE_LABELS
-
-
-RULE_BY_BENCHMARK: Mapping[str, Rule] = MappingProxyType(
-    {
-        PII_MASKING_300K_VALIDATION: _non_pii_300k,
-        PRIVASIS_ZERO_HARD: _non_pii_privasis,
-        PRIVASIS_ZERO_VANILLA: _non_pii_privasis,
-        REDACT_FULL: _non_pii_redact,
-    }
-)
-
-
 def annotates_non_pii(span: Mapping[str, object], benchmark: str) -> bool:
     """Whether the (anchored) gold span annotates something that is not personal data under the rules above."""
     label = str(span.get(LABEL_KEY) or "")
     value = str(span.get(VALUE_KEY) or "")
+    source_label = str(span.get(SOURCE_LABEL_KEY) or "")
     if label == DOB_LABEL and is_incomplete_dob(value):
         return True
-    rule = RULE_BY_BENCHMARK.get(benchmark)
-    return rule is not None and rule(label, value, str(span.get(SOURCE_LABEL_KEY) or ""))
+    if benchmark == PII_MASKING_300K_VALIDATION:
+        return source_label in NON_PII_300K_SOURCE_LABELS
+    if benchmark in (PRIVASIS_ZERO_HARD, PRIVASIS_ZERO_VANILLA):
+        return label == CITY_LABEL or (label == ADDRESS_LABEL and not is_postal_address(value, source_label))
+    if benchmark == REDACT_FULL:
+        return source_label in NON_PII_REDACT_SOURCE_LABELS
+    return False
