@@ -29,7 +29,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from ..common.latex import BEST_MAX, BY_ROW, PAPER_STYLE, format_cells, latex_table
+from ..common.latex import BEST_MAX, PAPER_STYLE, format_cells, latex_table
 from ..common.paths import split_scrubbed_stem
 from .mask_coverage import gold_units, scored_document
 from .selection import CACHE_DIR as SELECTION_CACHE_DIR
@@ -273,7 +273,7 @@ def latex_recall_table(
     index = pd.Index([kind_display_name(kind, kind_names) for kind in order], name="Kind")
     gold = pd.DataFrame({("", "Gold spans"): [f"{first.at[kind, GOLD]:,.0f}" for kind in order]}, index=index)
     groups = [
-        format_cells(table.reindex(order)[list(systems)].set_axis(index), best=BEST_MAX, along=BY_ROW)
+        format_cells(table.reindex(order)[list(systems)].set_axis(index), best=BEST_MAX)
         .set_axis(pd.MultiIndex.from_product([[LEVEL_TITLES.get(level, level)], [names[s] for s in systems]]), axis=1)
         for level, table in tables.items()
     ]

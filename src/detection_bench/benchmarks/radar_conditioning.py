@@ -37,7 +37,7 @@ from matplotlib.figure import Figure
 from rapidfuzz.distance import Levenshtein
 
 from ..blind_mia.radar_slots import trim_candidate
-from ..common.latex import NA_REP, latex_table, pivot_table_latex
+from ..common.latex import NA_REP, TableStyle, format_cells, latex_table
 from ..common.plot_utils import FANCY_DATASET_NAMES, FIGURE_SIZE_TWOCOL_IN, FIGURE_WIDTH_ICLR_IN, RATE_CMAP
 from . import replaced_spans as rs
 from . import structural_checks as sc
@@ -973,13 +973,14 @@ def build(
             label="tab:radar-conditioning-benchmark",
             categories=categories,
         ),
-        benchmark_kind_latex=pivot_table_latex(
-            shares.rename(index=benchmark_name, columns=kind_name),
+        benchmark_kind_latex=latex_table(
+            format_cells(shares.rename(index=benchmark_name, columns=kind_name)),
             caption=f"Share of {name}'s replaced spans that hold the conditioning profile's value ({title}), per "
             f"benchmark and kind; a cell under {MIN_CELL_SPANS} replaced spans is left empty.",
             label="tab:radar-conditioning-benchmark-kind",
-            corner=("Benchmark", "Kind"),
             index_names=["Benchmark"],
+            escape_cells=False,
+            style=TableStyle(corner=("Benchmark", "Kind")),
         ),
     )
 

@@ -1,14 +1,14 @@
 """The one paper-table printer: `booktabs` LaTeX floats from a frame of preformatted string cells.
 
 `latex_table` prints a table in a `TableStyle` (a notebook tweaks one with `dataclasses.replace`); `format_cells`
-turns a numeric frame into cells with the best value per row (or column) in bold; `pivot_table_latex` chains the two.
+turns a numeric frame into cells, optionally with the best value of every row in bold.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final, Literal
 
 import pandas as pd
@@ -28,11 +28,10 @@ _ESCAPES: Mapping[str, str] = {
 }
 
 BEST_MAX: Final = "max"
-BY_ROW: Final = "row"
-Best = Literal["max", "min"]
-Along = Literal["row", "column"]
+Best = Literal["max"]
 
 NA_REP = "--"
+FLOAT_FORMAT: Final = "{:.3f}"
 
 
 def _escape_chars(text: str) -> str:
@@ -58,17 +57,17 @@ CJK_FONT: Final = "min"
 LITERAL_MAX_CHARS: Final = 40
 
 
-def literal(text: object, *, max_chars: int | None = LITERAL_MAX_CHARS) -> str:
+def literal(text: object) -> str:
     """A raw string value as a `\\texttt` cell pdflatex sets as written.
 
-    Whitespace runs fold to one space, a value longer than `max_chars` is cut with `\\dots`, every special character
-    is escaped (math-looking values included), and non-Latin runs are wrapped in `\\begin{CJK}{UTF8}{min}` (needs
-    `CJKutf8`). The typewriter font keeps `--`, `<` and `>` literal.
+    Whitespace runs fold to one space, a value longer than `LITERAL_MAX_CHARS` is cut with `\\dots`, every special
+    character is escaped (math-looking values included), and non-Latin runs are wrapped in `\\begin{CJK}{UTF8}{min}`
+    (needs `CJKutf8`). The typewriter font keeps `--`, `<` and `>` literal.
     """
     folded = _WHITESPACE.sub(" ", str(text)).strip()
-    cut = max_chars is not None and len(folded) > max_chars
+    cut = len(folded) > LITERAL_MAX_CHARS
     if cut:
-        folded = folded[:max_chars].rstrip()
+        folded = folded[:LITERAL_MAX_CHARS].rstrip()
     pieces = []
     position = 0
     for match in _NON_LATIN_RUN.finditer(folded):
@@ -94,35 +93,17 @@ def grey(text: str) -> str:
 class TableStyle:
     """Layout of a printed table, independent of its content.
 
-    `corner` puts `\\diagbox{row header}{column header}` in the top-left cell (needs `diagbox`); `size` is a
-    font-size switch such as `\\small` (None for the surrounding size); `tabcolsep` a length for
-    `\\setlength{\\tabcolsep}`; `value_align` the `tabular` alignment of every value column; `wide` emits a
-    two-column `table*`; `fit_width` wraps the tabular in `\\resizebox{\\textwidth}{!}` (needs `graphicx`);
-    `group_rules` separates consecutive first-index-level groups by a `\\midrule`; `multirow_groups` prints the
-    group head as `\\multirow{n}{*}{head}` instead of on the first row only (needs `multirow`); `footer_rows`
-    is the number of trailing summary rows (an average, a total) set off from the body by a `\\midrule`.
+    Every table is a `[t]` float in `\\small` with a 2pt `\\tabcolsep`, bold headers, fitted to the text width by
+    `\\resizebox` (needs `graphicx`), consecutive first-index-level groups parted by a `\\midrule`. `corner` puts
+    `\\diagbox{row header}{column header}` in the top-left cell (needs `diagbox`); `value_align` is the `tabular`
+    alignment of every value column; `wide` emits a two-column `table*`; `multirow_groups` prints the group head as
+    `\\multirow{n}{*}{head}` instead of on the first row only (needs `multirow`).
     """
 
     corner: tuple[str, str] | None = None
-    bold_headers: bool = True
-    size: str | None = r"\small"
-    tabcolsep: str | None = "2pt"
     value_align: str = "c"
-    position: str = "t"
     wide: bool = False
-    fit_width: bool = True
-    group_rules: bool = True
     multirow_groups: bool = False
-    footer_rows: int = 0
-
-    def packages(self) -> tuple[str, ...]:
-        """LaTeX packages the emitted markup relies on, for the `% \\usepackage` hint."""
-        return (
-            "booktabs",
-            *(("diagbox",) if self.corner else ()),
-            *(("multirow",) if self.multirow_groups else ()),
-            *(("graphicx",) if self.fit_width else ()),
-        )
 
 
 PAPER_STYLE = TableStyle()
@@ -143,10 +124,8 @@ def _group_sizes(heads: Sequence[object]) -> list[int]:
     return sizes
 
 
-def _column_group_lines(
-    columns: pd.MultiIndex, n_index_levels: int, header: Callable[[str], str], level: int
-) -> list[str]:
-    """One grouped header row of a multi-level column index: `\\multicolumn` group heads over `\\cmidrule`s.
+def _column_group_lines(columns: pd.MultiIndex, n_index_levels: int, level: int) -> list[str]:
+    """One grouped header row of a multi-level column index: bold `\\multicolumn` group heads over `\\cmidrule`s.
 
     Consecutive columns sharing the prefix through `level` form one group; the index columns, and columns whose
     group head is empty (ungrouped leading columns: a count, a threshold), stay blank on this row.
@@ -161,7 +140,7 @@ def _column_group_lines(
         head = escape(heads[position][-1])
         start = n_index_levels + position + 1
         if head:
-            cells.append(rf"\multicolumn{{{size}}}{{c}}{{{header(head)}}}")
+            cells.append(rf"\multicolumn{{{size}}}{{c}}{{{bold(head)}}}")
             rules.append(rf"\cmidrule(lr){{{start}-{start + size - 1}}}")
         else:
             cells.extend([""] * size)
@@ -175,9 +154,7 @@ def latex_table(
     caption: str | None = None,
     label: str | None = None,
     index_names: Sequence[str] | None = None,
-    column_format: str | None = None,
     escape_cells: bool = True,
-    dim_rows: Collection[object] = (),
     style: TableStyle = PAPER_STYLE,
 ) -> str:
     """A `booktabs` table float from a frame of preformatted string cells.
@@ -186,39 +163,31 @@ def latex_table(
     first-level value is printed once per group. A multi-level column index prints each parent level as a
     `\\multicolumn` group row over `\\cmidrule`s and its last level as the header row. Headers and index cells
     are escaped; body cells only with `escape_cells`, so preformatted math or `\\textbf` survives.
-
-    `dim_rows` holds the index keys (a scalar on a single-level index, a tuple on a `MultiIndex`) whose whole row
-    is printed in `\\textcolor{gray}` (needs `xcolor`).
     """
     row_keys = [_as_tuple(key) for key in frame.index]
-    dimmed = {_as_tuple(key) for key in dim_rows}
     n_levels = len(row_keys[0]) if row_keys else frame.index.nlevels
     grouped_columns = isinstance(frame.columns, pd.MultiIndex) and frame.columns.nlevels >= 2
-    header = bold if style.bold_headers else str
-    headers = [header(escape(name)) for name in (index_names or [name or "" for name in frame.index.names])]
-    headers += [header(escape(column[-1] if grouped_columns else column)) for column in frame.columns]
+    headers = [bold(escape(name)) for name in (index_names or [name or "" for name in frame.index.names])]
+    headers += [bold(escape(column[-1] if grouped_columns else column)) for column in frame.columns]
     if style.corner is not None:
-        row_head, column_head = (header(escape(part)) for part in style.corner)
+        row_head, column_head = (bold(escape(part)) for part in style.corner)
         headers[0] = rf"\diagbox{{{row_head}}}{{{column_head}}}"
     group_lines = []
     if grouped_columns:
         for level in range(frame.columns.nlevels - 1):
-            group_lines += _column_group_lines(frame.columns, n_levels, header, level)
-    body_format = column_format or "l" * n_levels + style.value_align * len(frame.columns)
+            group_lines += _column_group_lines(frame.columns, n_levels, level)
+    body_format = "l" * n_levels + style.value_align * len(frame.columns)
     environment = "table*" if style.wide else "table"
 
-    lines = [rf"\begin{{{environment}}}[{style.position}]", r"\centering"]
+    lines = [rf"\begin{{{environment}}}[t]", r"\centering"]
     if caption is not None:
         lines.append(rf"\caption{{{caption}}}")
     if label is not None:
         lines.append(rf"\label{{{label}}}")
-    if style.size is not None:
-        lines.append(style.size)
-    if style.tabcolsep is not None:
-        lines.append(rf"\setlength{{\tabcolsep}}{{{style.tabcolsep}}}")
-    if style.fit_width:
-        lines.append(r"\resizebox{\textwidth}{!}{%")
     lines += [
+        r"\small",
+        r"\setlength{\tabcolsep}{2pt}",
+        r"\resizebox{\textwidth}{!}{%",
         rf"\begin{{tabular}}{{{body_format}}}",
         r"\toprule",
         *group_lines,
@@ -229,77 +198,32 @@ def latex_table(
     heads = [key[0] for key in row_keys]
     sizes = _group_sizes(heads)
     grouped = n_levels > 1 or any(size > 1 for size in sizes)
-    first_footer = len(row_keys) - style.footer_rows
     for position, (key, (_, row), size) in enumerate(zip(row_keys, frame.iterrows(), sizes, strict=True)):
         new_group = position == 0 or key[0] != heads[position - 1]
-        footer_rule = position == first_footer and 0 < position
-        if footer_rule or (style.group_rules and grouped and new_group and position > 0):
+        if grouped and new_group and position > 0:
             lines.append(r"\midrule")
-        dim = key in dimmed
         head = escape(key[0]) if new_group else ""
-        head = grey(head) if dim else head
         if style.multirow_groups and new_group and size > 1:
             head = rf"\multirow{{{size}}}{{*}}{{{head}}}"
         parts = [escape(part) for part in key[1:]]
         cells = [escape(value) if escape_cells else str(value) for value in row]
-        if dim:
-            parts, cells = [grey(part) for part in parts], [grey(cell) for cell in cells]
         lines.append(" & ".join([head, *parts, *cells]) + r" \\")
     lines += [
         r"\bottomrule",
-        r"\end{tabular}" + ("}" if style.fit_width else ""),
+        r"\end{tabular}}",
         rf"\end{{{environment}}}",
     ]
     return "\n".join(lines)
 
 
-def format_cells(
-    frame: pd.DataFrame,
-    *,
-    float_fmt: str = "{:.3f}",
-    na_rep: str = NA_REP,
-    best: Best | None = None,
-    along: Along = BY_ROW,
-) -> pd.DataFrame:
-    """Numeric frame -> string cells; with `best`, the max (or min) of every row (or column) is bold, ties included.
+def format_cells(frame: pd.DataFrame, *, best: Best | None = None) -> pd.DataFrame:
+    """Numeric frame -> three-decimal string cells; with `best`, the max of every row is bold, ties included.
 
     The comparison runs on the printed value, so two numbers that round to the same text share the bold.
     """
-    formatted = frame.map(lambda value: na_rep if pd.isna(value) else float_fmt.format(value))
+    formatted = frame.map(lambda value: NA_REP if pd.isna(value) else FLOAT_FORMAT.format(value))
     if best is None:
         return formatted
-    numeric = formatted.map(lambda text: float("nan") if text == na_rep else float(text))
-    axis = 1 if along == BY_ROW else 0
-    extreme = numeric.max(axis=axis) if best == BEST_MAX else numeric.min(axis=axis)
-    is_best = numeric.eq(extreme, axis=1 - axis)
+    numeric = formatted.map(lambda text: float("nan") if text == NA_REP else float(text))
+    is_best = numeric.eq(numeric.max(axis=1), axis=0)
     return formatted.where(~is_best, formatted.map(bold))
-
-
-def pivot_table_latex(
-    frame: pd.DataFrame,
-    *,
-    caption: str | None = None,
-    label: str | None = None,
-    float_fmt: str = "{:.3f}",
-    na_rep: str = NA_REP,
-    best: Best | None = None,
-    along: Along = BY_ROW,
-    corner: tuple[str, str] | None = None,
-    index_names: Sequence[str] | None = None,
-    column_format: str | None = None,
-    dim_rows: Collection[object] = (),
-    style: TableStyle = PAPER_STYLE,
-) -> str:
-    """A numeric pivot (heatmap-shaped) rendered as LaTeX; `corner` is a shortcut for `replace(style, corner=...)`."""
-    if corner is not None:
-        style = replace(style, corner=corner)
-    return latex_table(
-        format_cells(frame, float_fmt=float_fmt, na_rep=na_rep, best=best, along=along),
-        caption=caption,
-        label=label,
-        index_names=index_names,
-        column_format=column_format,
-        escape_cells=False,
-        dim_rows=dim_rows,
-        style=style,
-    )
