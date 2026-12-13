@@ -19,6 +19,7 @@ from opf._core.sequence_labeling import TokenizedExample, example_to_windows
 
 from ..common.paths import REPO_ROOT
 from .base import LabelMappedDetector, PIIDetection, coerce_texts, split_device
+from .masking_utils import mask_text_with_detections
 
 logger = logging.getLogger(__name__)
 
@@ -116,18 +117,9 @@ class PrivacyFilterDetector(LabelMappedDetector):
         os.environ.setdefault("OPF_MOE_TRITON", "0")
         opf_device, index = split_device(device)
         if index is not None:
-            import torch
-
             torch.cuda.set_device(index)
-        self._device = opf_device
-        self._model_name = model_name
         self._checkpoint = _resolve_checkpoint(model_name)
-        self._opf = OPF(
-            model=self._checkpoint,
-            device=opf_device,
-            decode_mode="viterbi",
-            output_mode="typed",
-        )
+        self._opf = OPF(model=self._checkpoint, device=opf_device, decode_mode="viterbi", output_mode="typed")
         self._warned_decoded_mismatch = False
         self._init_labels(label_mapping)
 
@@ -138,13 +130,6 @@ class PrivacyFilterDetector(LabelMappedDetector):
     @property
     def cache_key(self) -> str:
         return f"{self.name}:opf-viterbi:{self._checkpoint or 'default'}"
-
-    def _spans_to_detections(self, text: str, spans: Sequence[object]) -> list[PIIDetection]:
-        return [
-            detection
-            for span in spans
-            if (detection := self._span(text, span.start, span.end, str(span.label))) is not None  # type: ignore[attr-defined]
-        ]
 
     def _predict_batch(self, texts: Sequence[str]) -> list[PredictionResult | None]:
         """opf's prediction for every non-blank text (None for blank ones), with one padded forward for the batch."""
@@ -169,26 +154,26 @@ class PrivacyFilterDetector(LabelMappedDetector):
         that text, not the raw input, is what gets masked.
         """
         results = self._predict_batch(texts)
-        if (
-            any(result is not None and result.decoded_mismatch for result in results)
-            and not self._warned_decoded_mismatch
-        ):
+        mismatch = any(result is not None and result.decoded_mismatch for result in results)
+        if mismatch and not self._warned_decoded_mismatch:
             self._warned_decoded_mismatch = True
             logger.warning(
                 "privacy_filter: input did not match the tokenizer round trip. Spans and masking use the decoded "
                 "text (logged once; further occurrences are silent)."
             )
-        return [
-            (text, []) if result is None else (result.text, self._spans_to_detections(result.text, result.spans))
-            for text, result in zip(texts, results)
-        ]
+        redacted: list[tuple[str, list[PIIDetection]]] = []
+        for text, result in zip(texts, results):
+            if result is None:
+                redacted.append((text, []))
+                continue
+            spans = [self._span(result.text, span.start, span.end, str(span.label)) for span in result.spans]
+            redacted.append((result.text, [span for span in spans if span is not None]))
+        return redacted
 
     def _detect_nonblank(self, texts: Sequence[str]) -> list[list[PIIDetection]]:
         return [detections for _source, detections in self._redact_batch(texts)]
 
     def scrub_batch(self, texts: Sequence[str]) -> list[str]:
-        from .masking_utils import mask_text_with_detections
-
         # Mask the text the spans refer to; it differs from the input only on a round-trip mismatch.
         return [
             mask_text_with_detections(source, detections)

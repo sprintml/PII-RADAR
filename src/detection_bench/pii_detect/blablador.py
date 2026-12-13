@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import httpx
@@ -81,12 +81,9 @@ INVALID_KEY_MARKER = "valid API key"
 # Qwen3.8-27B as FP8 under the larger code-alias budget, and the JUWELS alias answered as `alias-code` anyway.
 QWEN_ALIAS = "alias-code"
 QWEN_ROOT_SUFFIX = "Qwen3.8-27B-FP8"
-QWEN_NAME = "qwen38_27b"
-QWEN_GENERIC_NAME = "qwen38_27b_generic"
 QWEN_MAX_TOKENS = 8192
 SHINRAI_ALIAS = "alias-anonymizer"
 SHINRAI_OWNER = "innovius"
-SHINRAI_NAME = "shinrai_pii"
 SHINRAI_VERSION = "shinrai-v1"
 SHINRAI_FOOTER_COLUMN = "llm_footer"
 # How many documents shared the request that produced the row (1 for a lone or retried document).
@@ -99,10 +96,6 @@ class BlabladorError(RuntimeError):
 
 class BlabladorAuthError(BlabladorError):
     """The key is missing or rejected."""
-
-
-class BlabladorUnavailableError(BlabladorError):
-    """Too many requests failed for good; the run stops so a resubmission can resume from the cache."""
 
 
 @dataclass(frozen=True)
@@ -192,9 +185,6 @@ class ResponseCache:
                         continue
         logger.info("Blablador cache %s: %d answers", path, len(self._entries))
 
-    def __len__(self) -> int:
-        return len(self._entries)
-
     def get(self, key: str) -> Completion | None:
         return self._entries.get(key)
 
@@ -219,6 +209,12 @@ def _retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+def _check_key(response: httpx.Response) -> None:
+    """Auth errors arrive as HTTP 200 with a plain-text body; the invalid-key one is fatal."""
+    if INVALID_KEY_MARKER in response.text:
+        raise BlabladorAuthError(f"Blablador rejected the key: {response.text[:200]!r}")
+
+
 class BlabladorClient:
     """Concurrent, paced, cached chat completions against one Blablador model."""
 
@@ -231,7 +227,6 @@ class BlabladorClient:
         concurrency: int | None = None,
         base_url: str | None = None,
         api_key: str | None = None,
-        timeout: float = REQUEST_TIMEOUT_S,
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -239,19 +234,21 @@ class BlabladorClient:
         if not key:
             raise BlabladorAuthError(f"{API_KEY_ENV} is not set")
         self.model = model
+        # What the cached answers are keyed under besides the request; the scrubbers set it to the served checkpoint
+        # and their prompt version.
         self.namespace = model
-        self._concurrency = concurrency or int(os.environ.get(CONCURRENCY_ENV, DEFAULT_CONCURRENCY))
+        concurrency = concurrency or int(os.environ.get(CONCURRENCY_ENV, DEFAULT_CONCURRENCY))
         self._sleep = sleep
         self._http = httpx.Client(
             base_url=base_url or os.environ.get(BASE_URL_ENV, DEFAULT_BASE_URL),
             headers={"Authorization": f"Bearer {key}"},
-            timeout=timeout,
+            timeout=REQUEST_TIMEOUT_S,
             transport=transport,
-            limits=httpx.Limits(max_connections=self._concurrency + 4),
+            limits=httpx.Limits(max_connections=concurrency + 4),
         )
         self._limiter = RateLimiter(rpm or float(os.environ.get(RPM_ENV, DEFAULT_RPM)), sleep=sleep)
         self._cache = ResponseCache(cache_path)
-        self._pool = ThreadPoolExecutor(max_workers=self._concurrency, thread_name_prefix="blablador")
+        self._pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="blablador")
 
     @property
     def rpm(self) -> float:
@@ -261,8 +258,7 @@ class BlabladorClient:
         """This model's `/models` entry (`root` names the checkpoint behind an alias)."""
         response = self._http.get("/models")
         if "json" not in response.headers.get("content-type", ""):
-            if INVALID_KEY_MARKER in response.text:
-                raise BlabladorAuthError(f"Blablador rejected the key: {response.text[:200]!r}")
+            _check_key(response)
             raise BlabladorError(f"/models answered {response.status_code} {response.text[:200]!r}")
         response.raise_for_status()
         for entry in response.json().get("data", []):
@@ -315,8 +311,7 @@ class BlabladorClient:
             if response.status_code >= 400:
                 return ApiFailure(response.status_code, response.text[:500])
             if "json" not in response.headers.get("content-type", ""):
-                if INVALID_KEY_MARKER in response.text:
-                    raise BlabladorAuthError(f"Blablador rejected the key: {response.text[:200]!r}")
+                _check_key(response)
                 last_problem = f"non-JSON answer {response.text[:200]!r}"
                 self._backoff(attempt, last_problem)
                 continue
@@ -341,15 +336,12 @@ class BlabladorClient:
             return completion
         return ApiFailure(0, f"gave up after {MAX_ATTEMPTS} attempts: {last_problem}")
 
-    def close(self) -> None:
-        self._pool.shutdown(wait=True)
-        self._http.close()
 
-
-def _cache_path(name: str, cache_dir: Path | None) -> Path:
-    root = cache_dir or Path(os.environ.get(CACHE_DIR_ENV, LLM_CACHE_DIR))
+def _client_for(name: str, model: str) -> BlabladorClient:
+    """A client appending to `<cache dir>/<name>[.<suffix>].jsonl`."""
+    root = Path(os.environ.get(CACHE_DIR_ENV, LLM_CACHE_DIR))
     suffix = os.environ.get(CACHE_SUFFIX_ENV, "")
-    return root / (f"{name}.{suffix}.jsonl" if suffix else f"{name}.jsonl")
+    return BlabladorClient(model, cache_path=root / (f"{name}.{suffix}.jsonl" if suffix else f"{name}.jsonl"))
 
 
 class QwenBlabladorScrubber(BaseScrubber):
@@ -359,36 +351,23 @@ class QwenBlabladorScrubber(BaseScrubber):
     it was re-pointed; the gateway's reported model name is recorded per row (`llm_model`).
     """
 
-    # The prompt variant: default registry name, system prompt, answer schema (JSON text) and the version that
-    # namespaces the cached answers. The shared ones must stay byte-identical, or every cached answer is asked again.
-    _DEFAULT_NAME = QWEN_NAME
+    name = "qwen38_27b"
+    # The prompt variant: system prompt, answer schema (JSON text) and the version that namespaces the cached
+    # answers. The shared ones must stay byte-identical, or every cached answer is asked again.
     _SYSTEM_PROMPT = SYSTEM_PROMPT
     _SCHEMA_JSON = ENTITIES_SCHEMA_JSON
     _PROMPT_VERSION = PROMPT_VERSION
 
-    def __init__(
-        self,
-        model: str = QWEN_ALIAS,
-        *,
-        name: str | None = None,
-        expected_root_suffix: str = QWEN_ROOT_SUFFIX,
-        max_tokens: int = QWEN_MAX_TOKENS,
-        cache_dir: Path | None = None,
-        client: BlabladorClient | None = None,
-    ) -> None:
-        self._name = name or self._DEFAULT_NAME
-        self._max_tokens = max_tokens
-        self._client = client or BlabladorClient(model, cache_path=_cache_path(self._name, cache_dir))
+    def __init__(self, *, expected_root_suffix: str = QWEN_ROOT_SUFFIX, client: BlabladorClient | None = None) -> None:
+        self._client = client or _client_for(self.name, QWEN_ALIAS)
         root = str(self._client.model_entry().get("root") or "")
         if not root.endswith(expected_root_suffix):
-            raise BlabladorError(f"{model!r} now serves {root!r}, not *{expected_root_suffix}; refusing to mix runs")
+            raise BlabladorError(
+                f"{self._client.model!r} now serves {root!r}, not *{expected_root_suffix}; refusing to mix runs"
+            )
         self._root = root
         self._client.namespace = f"{root}|{self._PROMPT_VERSION}"
-        logger.info("%s: %s -> %s at %.0f requests/min", name, model, root, self._client.rpm)
-
-    @property
-    def name(self) -> str:
-        return self._name
+        logger.info("%s: %s -> %s at %.0f requests/min", self.name, self._client.model, root, self._client.rpm)
 
     @property
     def cache_key(self) -> str:
@@ -399,7 +378,7 @@ class QwenBlabladorScrubber(BaseScrubber):
             "model": self._client.model,
             "messages": [{"role": "system", "content": self._SYSTEM_PROMPT}, {"role": "user", "content": text}],
             "temperature": 0,
-            "max_tokens": self._max_tokens,
+            "max_tokens": QWEN_MAX_TOKENS,
             # Without this the reasoning eats the budget and the answer comes back empty.
             "chat_template_kwargs": {"enable_thinking": False},
             "response_format": {
@@ -418,20 +397,15 @@ class QwenBlabladorScrubber(BaseScrubber):
         results: list[PromptedResult] = []
         for index, text in enumerate(normalized):
             answer = answer_by_index.get(index)
-            if answer is None:
-                results.append(unchanged_result(text, LlmStatus.EMPTY, self._client.model))
-            elif isinstance(answer, ApiFailure):
-                results.append(unchanged_result(text, LlmStatus.API_ERROR, self._client.model))
-            else:
-                results.append(
-                    resolve_completion(
-                        text,
-                        answer.content,
-                        truncated=answer.finish_reason == "length",
-                        model=answer.model or self._client.model,
-                        detector_name=self.name,
-                    )
-                )
+            if answer is None or isinstance(answer, ApiFailure):
+                status = LlmStatus.EMPTY if answer is None else LlmStatus.API_ERROR
+                results.append(unchanged_result(text, status, self._client.model))
+                continue
+            truncated = answer.finish_reason == "length"
+            model = answer.model or self._client.model
+            results.append(
+                resolve_completion(text, answer.content, truncated=truncated, model=model, detector_name=self.name)
+            )
         return results
 
     def scrub_batch(self, texts: Sequence[str]) -> list[str]:
@@ -449,7 +423,7 @@ class QwenGenericBlabladorScrubber(QwenBlabladorScrubber):
     list, definitions, exclusion rule) is gone and the type is free-form. Its answers have their own cache file.
     """
 
-    _DEFAULT_NAME = QWEN_GENERIC_NAME
+    name = "qwen38_27b_generic"
     _SYSTEM_PROMPT = GENERIC_SYSTEM_PROMPT
     _SCHEMA_JSON = GENERIC_ENTITIES_SCHEMA_JSON
     _PROMPT_VERSION = GENERIC_PROMPT_VERSION
@@ -460,38 +434,29 @@ class ShinraiScrubber(BaseScrubber):
 
     A rewriter: plain documents go in, the surrogate text comes out, and the audit footer becomes the
     `llm_replacements` ledger after a replay check against the body. Blablador allows this model ten requests a
-    minute, so consecutive documents share a request up to `pack_chars` characters (`pack_documents`); a pack whose
-    answer cannot be cut back into replayable per-document parts is asked again one document at a time. Within a
-    pack one value gets one surrogate, as it would inside one long document.
+    minute, so consecutive documents share a request up to `SHINRAI_PACK_CHARS` characters (`pack_documents`); a
+    pack whose answer cannot be cut back into replayable per-document parts is asked again one document at a time.
+    Within a pack one value gets one surrogate, as it would inside one long document.
     """
 
-    def __init__(
-        self,
-        model: str = SHINRAI_ALIAS,
-        *,
-        name: str = SHINRAI_NAME,
-        expected_owner: str = SHINRAI_OWNER,
-        pack_chars: int = SHINRAI_PACK_CHARS,
-        cache_dir: Path | None = None,
-        client: BlabladorClient | None = None,
-    ) -> None:
-        self._name = name
-        self._pack_chars = pack_chars
-        self._client = client or BlabladorClient(model, cache_path=_cache_path(name, cache_dir))
-        owner = str(self._client.model_entry().get("owned_by") or "")
-        if owner != expected_owner:
-            raise BlabladorError(f"{model!r} is now owned by {owner!r}, not {expected_owner!r}; refusing to mix runs")
-        self._client.namespace = f"{model}|{owner}|{SHINRAI_VERSION}"
-        logger.info("%s: %s (%s) at %.0f requests/min, packs of %d chars", name, model, owner, self._client.rpm,
-                    pack_chars)
+    name = "shinrai_pii"
 
-    @property
-    def name(self) -> str:
-        return self._name
+    def __init__(self, *, client: BlabladorClient | None = None) -> None:
+        self._client = client or _client_for(self.name, SHINRAI_ALIAS)
+        owner = str(self._client.model_entry().get("owned_by") or "")
+        if owner != SHINRAI_OWNER:
+            raise BlabladorError(
+                f"{self._client.model!r} is now owned by {owner!r}, not {SHINRAI_OWNER!r}; refusing to mix runs"
+            )
+        self._client.namespace = f"{self._client.model}|{owner}|{SHINRAI_VERSION}"
+        logger.info(
+            "%s: %s (%s) at %.0f requests/min, packs of %d chars",
+            self.name, self._client.model, owner, self._client.rpm, SHINRAI_PACK_CHARS,
+        )
 
     @property
     def cache_key(self) -> str:
-        return f"{self.name}:{self._client.model}:{SHINRAI_VERSION}:pack{self._pack_chars}"
+        return f"{self.name}:{self._client.model}:{SHINRAI_VERSION}:pack{SHINRAI_PACK_CHARS}"
 
     def _payload(self, text: str) -> dict[str, object]:
         return {"model": self._client.model, "messages": [{"role": "user", "content": text}], "temperature": 0}
@@ -505,7 +470,7 @@ class ShinraiScrubber(BaseScrubber):
         indices = [index for index, text in enumerate(normalized) if text.strip()]
         packs = [
             tuple(indices[position] for position in pack)
-            for pack in pack_documents([normalized[index] for index in indices], self._pack_chars)
+            for pack in pack_documents([normalized[index] for index in indices])
         ]
         answers = self._client.complete_many(
             [self._payload(PACK_SEPARATOR.join(normalized[index] for index in pack)) for pack in packs]
@@ -555,7 +520,7 @@ class ShinraiScrubber(BaseScrubber):
             STATUS_COLUMN: [result.status.value for result in results],
             REPLACEMENTS_COLUMN: [ledger_json(result.ledger) for result in results],
             SHINRAI_FOOTER_COLUMN: [
-                json.dumps([entry.as_json() for entry in result.footer], ensure_ascii=False) for result in results
+                json.dumps([asdict(entry) for entry in result.footer], ensure_ascii=False) for result in results
             ],
             SHINRAI_PACK_COLUMN: pack_sizes,
             MODEL_COLUMN: [result.model for result in results],

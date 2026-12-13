@@ -63,65 +63,9 @@ def require_same_length(name: str, produced: int, expected: int, *, what: str = 
         raise ValueError(f"{name} returned {produced} {what} for {expected} {per}")
 
 
-def replacements_column(ledgers: Sequence[Sequence[Mapping[str, object]]]) -> list[str]:
+def replacements_column(ledgers: Sequence[Sequence[object]]) -> list[str]:
     """One JSON string per document. A string keeps the Arrow schema flat across empty and full rows."""
     return [json.dumps(list(ledger), ensure_ascii=False) for ledger in ledgers]
-
-
-def pipeline_device_index(device: str | None) -> int:
-    """Map a torch device string to the ``transformers.pipeline`` integer: -1 is CPU, otherwise a CUDA index."""
-    resolved = resolve_device(device)
-    if resolved == "cpu":
-        return -1
-    if resolved.startswith("cuda"):
-        if ":" in resolved:
-            return int(resolved.split(":", 1)[1])
-        return 0
-    raise ValueError(f"Unsupported device {device!r}; expected 'cpu' or 'cuda[:N]'.")
-
-
-def coerce_token_classification_batches(
-    raw_output: object,
-    n_texts: int,
-) -> list[list[Mapping[str, object]]]:
-    """One span list per text; a single-text pipeline call returns a flat list, a batch call a list of lists."""
-    if n_texts <= 0:
-        return []
-    materialized: list[object]
-    if isinstance(raw_output, list):
-        materialized = raw_output
-    else:
-        materialized = list(raw_output)  # type: ignore[arg-type]
-    if n_texts == 1:
-        if materialized and isinstance(materialized[0], dict):
-            return [materialized]  # type: ignore[return-value]
-        if materialized and isinstance(materialized[0], list):
-            return [list(materialized[0])]  # type: ignore[arg-type]
-        return [[]]
-    return [list(batch) if isinstance(batch, list) else [] for batch in materialized]
-
-
-def normalize_pii_label(
-    raw_label: str,
-    label_mapping: Mapping[str, str],
-    warned_labels: set[str],
-    detector_name: str,
-) -> str:
-    """Map a raw label to a PII type; unmapped labels are uppercased and kept, warned once per (detector, label)."""
-    upper = raw_label.upper()
-    mapped = label_mapping.get(upper)
-    if mapped is not None:
-        return mapped
-    if upper not in warned_labels:
-        warned_labels.add(upper)
-        logger.warning(
-            "Detector '%s' produced unmapped label '%s'; keeping it as '%s'. "
-            "Extend the detector's label_mapping to normalize it.",
-            detector_name,
-            raw_label,
-            upper,
-        )
-    return upper
 
 
 def merge_overlapping_detections(text: str, detections: Sequence[PIIDetection]) -> list[PIIDetection]:
@@ -165,7 +109,6 @@ class BaseScrubber(ABC):
         """Return the texts with PII removed or masked, preserving order."""
 
     def scrub(self, text: str) -> str:
-        """Scrub a single text (convenience wrapper around :meth:`scrub_batch`)."""
         return self.scrub_batch([text])[0]
 
     def scrub_batch_detailed(self, texts: Sequence[str]) -> tuple[list[str], Mapping[str, list[object]]]:
@@ -186,7 +129,6 @@ class SpanDetector(BaseScrubber):
         """Detect PII spans for each text; blank texts yield empty lists."""
 
     def detect(self, text: str) -> list[PIIDetection]:
-        """Detect PII spans in a single text."""
         return self.detect_batch([text])[0]
 
     def scrub_batch(self, texts: Sequence[str]) -> list[str]:
@@ -195,10 +137,7 @@ class SpanDetector(BaseScrubber):
         text_batch = list(texts)
         all_detections = self.detect_batch(text_batch)
         require_same_length(f"{self.name}.detect_batch", len(all_detections), len(text_batch))
-        return [
-            mask_text_with_detections(text, detections)
-            for text, detections in zip(text_batch, all_detections)
-        ]
+        return [mask_text_with_detections(text, detections) for text, detections in zip(text_batch, all_detections)]
 
 
 class LabelMappedDetector(SpanDetector):
@@ -219,8 +158,21 @@ class LabelMappedDetector(SpanDetector):
     def supported_entities(self) -> tuple[str, ...]:
         return tuple(sorted(set(self._label_mapping.values())))
 
-    def _label(self, raw: str) -> str:
-        return normalize_pii_label(raw, self._label_mapping, self._warned_labels, self.name)
+    def _label(self, raw_label: str) -> str:
+        """The mapped PII type; an unmapped label is uppercased and kept, warned about once per label."""
+        upper = raw_label.upper()
+        if upper in self._label_mapping:
+            return self._label_mapping[upper]
+        if upper not in self._warned_labels:
+            self._warned_labels.add(upper)
+            logger.warning(
+                "Detector '%s' produced unmapped label '%s'; keeping it as '%s'. "
+                "Extend the detector's label_mapping to normalize it.",
+                self.name,
+                raw_label,
+                upper,
+            )
+        return upper
 
     def _span(self, text: str, start: object, end: object, raw_label: str, score: object = 1.0) -> PIIDetection | None:
         """Bounds-checked detection over `text`; None for empty, reversed or out-of-range spans."""
@@ -249,8 +201,6 @@ class LabelMappedDetector(SpanDetector):
 
     def detect_batch(self, texts: Sequence[str]) -> list[list[PIIDetection]]:
         normalized = coerce_texts(texts)
-        if not normalized:
-            return []
         indices = nonblank_indices(normalized) if self.skips_blank else list(range(len(normalized)))
         all_detections: list[list[PIIDetection]] = [[] for _ in normalized]
         if not indices:

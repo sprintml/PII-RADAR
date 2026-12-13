@@ -15,7 +15,7 @@ import json
 import re
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
 from types import MappingProxyType
 
@@ -132,21 +132,10 @@ def _entities_schema_json(type_schema: Mapping[str, object]) -> str:
     )
 
 
-# JSON text keeps the constants immutable; `entities_schema()` hands out a fresh dict. The shared schema must stay
-# byte-identical: it is part of every cached Blablador request key.
+# The answer schemas (vLLM structured outputs, API `response_format`) as JSON text, which keeps the constants
+# immutable. The shared schema must stay byte-identical: it is part of every cached Blablador request key.
 ENTITIES_SCHEMA_JSON = _entities_schema_json({"type": "string", "enum": list(ENTITY_TYPES)})
 GENERIC_ENTITIES_SCHEMA_JSON = _entities_schema_json({"type": "string"})
-
-
-def entities_schema() -> dict[str, object]:
-    """A fresh copy of the JSON schema the answers follow (vLLM structured outputs, API `response_format`)."""
-    return json.loads(ENTITIES_SCHEMA_JSON)
-
-
-def generic_entities_schema() -> dict[str, object]:
-    """A fresh copy of the ablation's answer schema: the same shape with a free-form `type`."""
-    return json.loads(GENERIC_ENTITIES_SCHEMA_JSON)
-
 
 # Side columns of the masker files. None of them is a `benchmarks.selection.LEDGERS` name, so the masker files stay
 # on the placeholder-replay route; `REPLACEMENTS_COLUMN` is the ledger of the twins and of ShinrAI.
@@ -161,7 +150,6 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 # Gemma 4's thought channel, `<|channel>thought ... <channel|>`.
 _CHANNEL_RE = re.compile(r"<\|channel>.*?<channel\|>", re.DOTALL)
 _FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
-_WHITESPACE_RE = re.compile(r"\s+")
 # Scripts that do not separate words with spaces; a word-boundary guard would reject every in-sentence match there.
 _UNSPACED_RANGES = (
     (0x0E00, 0x0EFF),  # Thai, Lao
@@ -202,9 +190,6 @@ class Entity:
     text: str
     type: str
     replacement: str
-
-    def as_json(self) -> dict[str, str]:
-        return {"text": self.text, "type": self.type, "replacement": self.replacement}
 
 
 @dataclass(frozen=True)
@@ -331,10 +316,6 @@ def _boundary_ok(text: str, start: int, end: int) -> bool:
     return not (end < len(text) and _joins_word(text[end - 1], text[end]))
 
 
-def _regex_occurrences(text: str, pattern: re.Pattern[str]) -> list[tuple[int, int]]:
-    return [match.span() for match in pattern.finditer(text) if match.end() > match.start()]
-
-
 def find_occurrences(text: str, value: str) -> list[tuple[int, int]]:
     """Every whole-word occurrence of `value`: exact first, then case-insensitive, then whitespace-flexible."""
     needle = value.strip()
@@ -342,12 +323,12 @@ def find_occurrences(text: str, value: str) -> list[tuple[int, int]]:
         return []
     escaped = re.escape(needle)
     flexible = r"\s+".join(re.escape(part) for part in needle.split())
-    for pattern in (
-        re.compile(escaped),
-        re.compile(escaped, re.IGNORECASE),
-        re.compile(flexible, re.IGNORECASE),
-    ):
-        spans = [span for span in _regex_occurrences(text, pattern) if _boundary_ok(text, *span)]
+    for pattern in (re.compile(escaped), re.compile(escaped, re.IGNORECASE), re.compile(flexible, re.IGNORECASE)):
+        spans = [
+            match.span()
+            for match in pattern.finditer(text)
+            if match.end() > match.start() and _boundary_ok(text, *match.span())
+        ]
         if spans:
             return spans
     return []
@@ -388,8 +369,7 @@ def resolve_completion(
     """Turn one raw answer into the masked document; an unparseable answer fails open (text unchanged)."""
     entities, complete = parse_entities(raw)
     if not entities and not complete:
-        status = LlmStatus.TRUNCATED if truncated else LlmStatus.PARSE_ERROR
-        return PromptedResult(text, status, (), (), (), model)
+        return unchanged_result(text, LlmStatus.TRUNCATED if truncated else LlmStatus.PARSE_ERROR, model)
     masked, spans, unmatched = mask_entities(text, entities, detector_name)
     if truncated or not complete:
         status = LlmStatus.TRUNCATED
@@ -409,7 +389,7 @@ def side_columns(results: Sequence[PromptedResult]) -> dict[str, list[object]]:
     """The masker files' per-record side columns, JSON strings where nested to keep the Arrow schema flat."""
     return {
         STATUS_COLUMN: [result.status.value for result in results],
-        ENTITIES_COLUMN: replacements_column([[e.as_json() for e in result.entities] for result in results]),
+        ENTITIES_COLUMN: replacements_column([[asdict(e) for e in result.entities] for result in results]),
         SPANS_COLUMN: [json.dumps([[s.start, s.end, s.entity_index] for s in result.spans]) for result in results],
         UNMATCHED_COLUMN: [json.dumps(list(result.unmatched), ensure_ascii=False) for result in results],
         MODEL_COLUMN: [result.model for result in results],
@@ -504,15 +484,6 @@ class FooterEntry:
     replacement: str
     source: str
     score: float
-
-    def as_json(self) -> dict[str, object]:
-        return {
-            "type": self.type,
-            "original": self.original,
-            "replacement": self.replacement,
-            "source": self.source,
-            "score": self.score,
-        }
 
 
 @dataclass(frozen=True)
@@ -691,19 +662,11 @@ def split_shinrai_pack(sources: Sequence[str], content: str, model: str) -> tupl
         parts[document].append((entry, local_start, local_end))
     results: list[ShinraiResult] = []
     for source, body, part in zip(sources, bodies, parts):
-        expected = tuple((a, b) for _, a, b in part)
+        spans = tuple((a, b) for _, a, b in part)
         placed = align_replacements(source, body, [(entry.original, entry.replacement) for entry, _, _ in part])
-        if placed is None or tuple((a, b) for a, b, _ in placed) != expected:
+        if placed is None or tuple((a, b) for a, b, _ in placed) != spans:
             return None
         ledger = tuple(_shinrai_ledger_entry(source[a:b], entry) for entry, a, b in part)
-        results.append(
-            ShinraiResult(
-                body,
-                LlmStatus.OK if ledger else LlmStatus.NO_PII,
-                tuple(entry for entry, _, _ in part),
-                ledger,
-                model,
-                tuple((a, b) for _, a, b in part),
-            )
-        )
+        status = LlmStatus.OK if ledger else LlmStatus.NO_PII
+        results.append(ShinraiResult(body, status, tuple(entry for entry, _, _ in part), ledger, model, spans))
     return tuple(results)

@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from .base import coerce_texts, require_same_length
-from .generative import Generation, GenerativeScrubber
+from .base import coerce_texts
+from .generative import GenerativeScrubber
 from .prompted_llm import (
     ENTITIES_SCHEMA_JSON,
     GENERIC_ENTITIES_SCHEMA_JSON,
@@ -27,13 +27,6 @@ from .prompted_llm import (
     side_columns,
     unchanged_result,
 )
-
-GEMMA4_E4B = "google/gemma-4-E4B-it"
-GEMMA4_E4B_NAME = "gemma4_e4b"
-GEMMA4_E4B_GENERIC_NAME = "gemma4_e4b_generic"
-# The longest benchmark document is ~6.3k Gemma tokens; the answer of a long Privasis record stays under ~4k.
-DEFAULT_MAX_MODEL_LEN = 16384
-DEFAULT_MAX_TOKENS = 8192
 
 
 def gemma4_text_config_overrides(model_name: str) -> dict[str, object]:
@@ -57,50 +50,31 @@ def gemma4_text_config_overrides(model_name: str) -> dict[str, object]:
 
 
 class GemmaPromptedScrubber(GenerativeScrubber):
-    """Zero-shot PII masking with ``google/gemma-4-E4B-it`` (registry name ``gemma4_e4b``)."""
+    """Zero-shot PII masking with ``google/gemma-4-E4B-it`` (registry name ``gemma4_e4b``).
 
-    # The prompt variant: registry name, system prompt, answer schema (JSON text) and the version in the cache key.
-    _TAG = GEMMA4_E4B_NAME
+    Prompts over ``max_model_len - max_tokens`` tokens come back unchanged as ``prompt_too_long``.
+    """
+
+    model_name = "google/gemma-4-E4B-it"
+    name = "gemma4_e4b"
+    # The longest benchmark document is ~6.3k Gemma tokens; the answer of a long Privasis record stays under ~4k.
+    max_model_len = 16384
+    max_tokens = 8192
+    # The prompt variant: system prompt, answer schema (JSON text) and the version in the cache key.
     _SYSTEM_PROMPT = SYSTEM_PROMPT
     _SCHEMA_JSON = ENTITIES_SCHEMA_JSON
     _PROMPT_VERSION = PROMPT_VERSION
 
-    def __init__(
-        self,
-        model_name: str = GEMMA4_E4B,
-        device: str | None = None,
-        backend: str | None = None,
-        max_model_len: int = DEFAULT_MAX_MODEL_LEN,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
-        gpu_memory_utilization: float = 0.85,
-        dtype: str = "bfloat16",
-    ) -> None:
-        """Load the model; prompts over ``max_model_len - max_tokens`` tokens come back as ``prompt_too_long``."""
-        super().__init__(
-            model_name,
-            device=device,
-            backend=backend,
-            max_model_len=max_model_len,
-            max_tokens=max_tokens,
-            gpu_memory_utilization=gpu_memory_utilization,
-            dtype=dtype,
-            temperature=0.0,
-        )
-
-    @property
-    def name(self) -> str:
-        return self._TAG
-
     @property
     def cache_key(self) -> str:
-        return f"{self.name}:{self._model_name}:{self._backend}:{self._PROMPT_VERSION}"
+        return f"{super().cache_key}:{self._PROMPT_VERSION}"
 
     def _engine_kwargs(self) -> dict[str, object]:
         # Text only: skips the vision and audio towers. Prefix caching makes the shared system prompt free.
         return {
             "language_model_only": True,
             "enable_prefix_caching": True,
-            "hf_overrides": gemma4_text_config_overrides(self._model_name),
+            "hf_overrides": gemma4_text_config_overrides(self.model_name),
         }
 
     def _sampling_kwargs(self) -> dict[str, object]:
@@ -115,51 +89,29 @@ class GemmaPromptedScrubber(GenerativeScrubber):
             messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
 
-    def _generate_vllm(self, prompts: Sequence[str]) -> list[Generation]:
-        token_prompts = [
-            {"prompt_token_ids": self._tokenizer(prompt, add_special_tokens=False)["input_ids"]} for prompt in prompts
-        ]
-        outputs = self._llm.generate(token_prompts, self._sampling, use_tqdm=False)
-        generations: list[Generation] = []
-        for output in outputs:
-            if not output.outputs:
-                generations.append(Generation("", False))
-                continue
-            completion = output.outputs[0]
-            generations.append(Generation(completion.text, completion.finish_reason == "length"))
-        return generations
+    def _vllm_prompt(self, prompt: str) -> object:
+        return {"prompt_token_ids": self._tokenizer(prompt, add_special_tokens=False)["input_ids"]}
 
     def prompt_batch(self, texts: Sequence[str]) -> list[PromptedResult]:
         """Mask each text, preserving order; blank and over-budget texts come back unchanged with their status."""
         normalized = coerce_texts(texts)
-        results: list[PromptedResult | None] = [None] * len(normalized)
-        prompts: list[str] = []
-        prompt_indices: list[int] = []
-        budget = self._prompt_token_budget()
+        indices = [index for index, text in enumerate(normalized) if text.strip()]
+        generations = dict(zip(indices, self._generate_within_budget([normalized[index] for index in indices])))
+        results: list[PromptedResult] = []
         for index, text in enumerate(normalized):
-            if not text.strip():
-                results[index] = unchanged_result(text, LlmStatus.EMPTY, self._model_name)
-                continue
-            prompt = self._format_prompt(text)
-            if self._count_tokens(prompt) > budget:
-                results[index] = unchanged_result(text, LlmStatus.PROMPT_TOO_LONG, self._model_name)
-                continue
-            prompts.append(prompt)
-            prompt_indices.append(index)
-        if prompts:
-            generations = self._generate(prompts)
-            require_same_length(self.name, len(generations), len(prompts), what="generations", per="prompts")
-            for index, generation in zip(prompt_indices, generations):
-                results[index] = resolve_completion(
-                    normalized[index],
-                    generation.text,
-                    truncated=generation.truncated,
-                    model=self._model_name,
-                    detector_name=self.name,
+            if index not in generations:
+                results.append(unchanged_result(text, LlmStatus.EMPTY, self.model_name))
+            elif generations[index] is None:
+                results.append(unchanged_result(text, LlmStatus.PROMPT_TOO_LONG, self.model_name))
+            else:
+                generation = generations[index]
+                results.append(
+                    resolve_completion(
+                        text, generation.text, truncated=generation.truncated, model=self.model_name,
+                        detector_name=self.name,
+                    )
                 )
-        finished = [result for result in results if result is not None]
-        require_same_length(self.name, len(finished), len(normalized), what="results")
-        return finished
+        return results
 
     def scrub_batch(self, texts: Sequence[str]) -> list[str]:
         return [result.text for result in self.prompt_batch(texts)]
@@ -176,7 +128,7 @@ class GemmaGenericPromptedScrubber(GemmaPromptedScrubber):
     definitions, exclusion rule) is gone and the type is free-form.
     """
 
-    _TAG = GEMMA4_E4B_GENERIC_NAME
+    name = "gemma4_e4b_generic"
     _SYSTEM_PROMPT = GENERIC_SYSTEM_PROMPT
     _SCHEMA_JSON = GENERIC_ENTITIES_SCHEMA_JSON
     _PROMPT_VERSION = GENERIC_PROMPT_VERSION

@@ -19,7 +19,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 import torch
@@ -51,29 +51,19 @@ def is_plain_email(email: str) -> bool:
 
 
 def is_english_plain_email(region: str, email: str) -> bool:
-    """The `english_plain_email` rule: an English-speaking region and a plain e-mail."""
     return region.strip().upper() in ENGLISH_REGIONS and is_plain_email(email)
-
-
-class BasePool(Protocol):
-    """The part of the export's ``ProfilePool`` this module reads."""
-
-    columns: list[tuple[Any, Any]]
-    sizes: list[int]
-    total: int
-
-    def row(self, index: int) -> list[int]: ...
 
 
 class FilteredProfilePool:
     """A drop-in for the export's ``ProfilePool`` that samples only the rows in ``allowed``.
 
-    ``allowed`` holds global row indices of ``base`` (its files concatenated in order). ``sample`` keeps the base
-    signature -- ``regenerate(sample_profiles=True)`` calls it unchanged -- and draws with the caller's generator,
-    so a run is reproducible for a fixed batch order just as with the unfiltered pool.
+    ``allowed`` holds global row indices of ``base`` (its files concatenated in order; ``base`` offers ``columns``,
+    ``sizes``, ``total`` and ``row``). ``sample`` keeps the base signature -- ``regenerate(sample_profiles=True)``
+    calls it unchanged -- and draws with the caller's generator, so a run is reproducible for a fixed batch order
+    just as with the unfiltered pool.
     """
 
-    def __init__(self, base: BasePool, allowed: np.ndarray) -> None:
+    def __init__(self, base: Any, allowed: np.ndarray) -> None:
         if len(allowed) == 0:
             raise ValueError("the profile filter allows no pool row")
         if int(allowed.max()) >= base.total or int(allowed.min()) < 0:
@@ -88,7 +78,6 @@ class FilteredProfilePool:
         return self.total
 
     def row(self, index: int) -> list[int]:
-        """Row ``index`` of the filtered pool, i.e. base row ``allowed[index]``."""
         return self.base.row(int(self.allowed[index]))
 
     def _fields(self, global_index: int) -> set[int]:
@@ -225,8 +214,6 @@ def load_allowed(
     profile_filter: str,
 ) -> np.ndarray:
     """The cached allowed index, computed and written (atomically) on first use."""
-    if profile_filter not in RULE_BY_FILTER:
-        raise ValueError(f"profile_filter must be one of {PROFILE_FILTERS}, got {profile_filter!r}")
     path = cache_path(pool_root, subsets, splits, profile_filter)
     if path.exists():
         return np.load(path)

@@ -11,19 +11,13 @@ move by up to about 0.17 (`outputs/detection_bench/radar_profile/a40/`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 import torch
 
-FLEX_ATTENTION = "flex_attention"
-
-
-def packed_backbone(model: Any) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
-    """A drop-in for the model's `_backbone` that runs the padded batch as one padding-free row.
-
-    It returns the token states in the padded layout, because the model's `_decode` reads that layout.
-    """
+def use_packed_batches(model: Any) -> None:
+    """Switch a loaded PII-RADAR model to packed batches: its `_backbone` runs the padded batch as one padding-free
+    row and returns the token states in the padded layout, because the model's `_decode` reads that layout."""
     from torch.nn.attention.flex_attention import create_block_mask
 
     position_limit = getattr(model.config.llm_config, "max_position_embeddings", None)
@@ -54,10 +48,5 @@ def packed_backbone(model: Any) -> Callable[[torch.Tensor, torch.Tensor], torch.
         hidden[valid] = packed
         return hidden
 
-    return backbone
-
-
-def use_packed_batches(model: Any) -> None:
-    """Switch a loaded PII-RADAR model to packed batches."""
-    model.model.config._attn_implementation = FLEX_ATTENTION
-    model._backbone = packed_backbone(model)
+    model.model.config._attn_implementation = "flex_attention"
+    model._backbone = backbone

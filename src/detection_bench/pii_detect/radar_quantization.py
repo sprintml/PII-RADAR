@@ -32,14 +32,6 @@ LORA_ATTRIBUTES: tuple[str, ...] = ("lora_A", "lora_B", "scaling")
 GIB = 1024**3
 
 
-def _decoder_layers(model: nn.Module) -> nn.ModuleList:
-    """The Qwen3 decoder layers of a loaded PII-RADAR export (``model.model.layers``)."""
-    layers = getattr(getattr(model, "model", None), "layers", None)
-    if not isinstance(layers, nn.ModuleList):
-        raise TypeError(f"{type(model).__name__} carries no decoder layers to quantize (expected model.model.layers)")
-    return layers
-
-
 def _is_linear(module: nn.Module, _name: str = "") -> bool:
     return isinstance(module, nn.Linear)
 
@@ -99,17 +91,15 @@ def _quantize_layer_nf4(layer: nn.Module, device: torch.device) -> None:
 
 
 def quantize_decoder(model: nn.Module, quantization: str, device: torch.device) -> None:
-    """Quantize the decoder of a loaded PII-RADAR export in place, layer by layer onto ``device``.
+    """Quantize the Qwen3 decoder layers (``model.model.layers``) of a loaded PII-RADAR export in place onto ``device``.
 
     ``quantization`` is one of :data:`QUANTIZATIONS`. The rest of the model (embedding, gate, ``frame_expand``)
     is left where ``from_pretrained`` put it; the caller moves it with ``model.to(device)`` afterwards.
     """
-    if quantization not in QUANTIZATIONS:
-        raise ValueError(f"quantization must be one of {QUANTIZATIONS}, got {quantization!r}")
     if device.type != "cuda":
         raise ValueError(f"{quantization} quantization needs a CUDA device, got {device}")
     quantize_layer = _quantize_layer_int8 if quantization == INT8 else _quantize_layer_nf4
-    layers = _decoder_layers(model)
+    layers = model.model.layers
     with torch.no_grad():
         for layer in layers:
             quantize_layer(layer, device)

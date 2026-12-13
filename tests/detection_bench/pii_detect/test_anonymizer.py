@@ -12,11 +12,10 @@ import json
 import pytest
 
 from src.detection_bench.pii_detect.anonymizer import (
-    MODEL_1_7B,
-    MODEL_4B,
     REPLACEMENTS_COLUMN,
     STATUS_COLUMN,
     UNMATCHED_COLUMN,
+    Anonymizer0p6bScrubber,
     Anonymizer1p7bScrubber,
     Anonymizer4bScrubber,
     AnonymizerScrubber,
@@ -25,6 +24,7 @@ from src.detection_bench.pii_detect.anonymizer import (
     apply_replacements,
     parse_tool_call,
 )
+from src.detection_bench.pii_detect.registry import get_spec
 
 ORIGINAL = "Ana Lopez wrote to ana@example.com from 12 Oak Lane on 3 May 2024."
 
@@ -133,18 +133,7 @@ def test_apply_handles_regex_metacharacters_literally() -> None:
 # --- scrubber with a stubbed generator ------------------------------------------------------
 
 
-def _fake_init(
-    self: AnonymizerScrubber, model_name: str = MODEL_1_7B, **kwargs: object
-) -> None:
-    from src.detection_bench.pii_detect.anonymizer import _name_for_model
-
-    self._model_name = model_name
-    self._name = _name_for_model(model_name)
-    self._temperature = kwargs.get("temperature", 0.3)
-    self._top_p = kwargs.get("top_p", 0.9)
-    self._seed = kwargs.get("seed", 0)
-    self._max_tokens = 2048
-    self._max_model_len = 16384
+def _fake_init(self: AnonymizerScrubber, device: str | None = None) -> None:
     self._backend = "stub"
 
 
@@ -152,9 +141,9 @@ def _fake_init(
 def make_scrubber(monkeypatch):
     """Build a scrubber whose generation returns canned completions in prompt order."""
 
-    def _make(completions: list[Generation], cls=AnonymizerScrubber, **kwargs):
+    def _make(completions: list[Generation], cls=Anonymizer1p7bScrubber):
         monkeypatch.setattr(AnonymizerScrubber, "__init__", _fake_init)
-        scrubber = cls(**kwargs)
+        scrubber = cls()
         calls: list[list[str]] = []
 
         def _generate(prompts: list[str]) -> list[Generation]:
@@ -265,21 +254,23 @@ def test_scrub_batch_detailed_columns(make_scrubber) -> None:
     ]
 
 
-def test_size_subclasses_pick_model_and_name(make_scrubber) -> None:
-    small = make_scrubber([], cls=Anonymizer1p7bScrubber)
-    large = make_scrubber([], cls=Anonymizer4bScrubber)
-    assert (small.model_name, small.name) == (MODEL_1_7B, "anonymizer_1_7b")
-    assert (large.model_name, large.name) == (MODEL_4B, "anonymizer_4b")
-    assert "." not in small.name and "." not in large.name
+@pytest.mark.parametrize(
+    ("cls", "model_name", "name"),
+    [
+        (Anonymizer0p6bScrubber, "eternisai/Anonymizer-0.6B", "anonymizer_0_6b"),
+        (Anonymizer1p7bScrubber, "eternisai/Anonymizer-1.7B", "anonymizer_1_7b"),
+        (Anonymizer4bScrubber, "eternisai/Anonymizer-4B", "anonymizer_4b"),
+    ],
+)
+def test_size_subclasses_pick_model_and_name(make_scrubber, cls, model_name, name) -> None:
+    scrubber = make_scrubber([], cls=cls)
+    assert (scrubber.model_name, scrubber.name) == (model_name, name)
+    assert get_spec(name).class_name == cls.__name__
 
 
 def test_cache_key_encodes_model_and_sampling(make_scrubber) -> None:
-    default = make_scrubber([], cls=Anonymizer1p7bScrubber)
-    greedy = make_scrubber([], cls=Anonymizer1p7bScrubber, temperature=0.0, seed=7)
-    other_model = make_scrubber([], cls=Anonymizer4bScrubber)
-    assert default.cache_key != greedy.cache_key
-    assert default.cache_key != other_model.cache_key
-    assert "t0.3" in default.cache_key and "seed0" in default.cache_key
+    assert make_scrubber([]).cache_key == "anonymizer_1_7b:eternisai/Anonymizer-1.7B:stub:t0.3:p0.9:seed0"
+    assert make_scrubber([], cls=Anonymizer4bScrubber).cache_key.startswith("anonymizer_4b:eternisai/Anonymizer-4B:")
 
 
 def test_identity_only_pairs_are_flagged(make_scrubber) -> None:

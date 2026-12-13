@@ -23,7 +23,9 @@ from src.detection_bench.pii_detect.blablador import (
 )
 from src.detection_bench.pii_detect.prompted_llm import (
     ENTITIES_COLUMN,
+    ENTITIES_SCHEMA_JSON,
     ENTITY_TYPES,
+    GENERIC_ENTITIES_SCHEMA_JSON,
     GENERIC_SYSTEM_PROMPT,
     PACK_SEPARATOR,
     REPLACEMENTS_COLUMN,
@@ -34,9 +36,7 @@ from src.detection_bench.pii_detect.prompted_llm import (
     LlmStatus,
     align_replacements,
     apply_surrogates,
-    entities_schema,
     find_occurrences,
-    generic_entities_schema,
     mask_entities,
     pack_documents,
     parse_entities,
@@ -101,16 +101,16 @@ def test_parse_entities_deduplicates_on_exact_text():
 
 
 def test_schema_enumerates_the_prompt_types():
-    item = entities_schema()["properties"]["entities"]["items"]
+    item = json.loads(ENTITIES_SCHEMA_JSON)["properties"]["entities"]["items"]
     assert "DATE_OF_BIRTH" in item["properties"]["type"]["enum"]
     assert item["required"] == ["text", "type", "replacement"]
 
 
 def test_generic_schema_has_the_same_shape_with_a_free_type():
-    generic = generic_entities_schema()
+    generic = json.loads(GENERIC_ENTITIES_SCHEMA_JSON)
     item = generic["properties"]["entities"]["items"]
     assert item["properties"]["type"] == {"type": "string"}
-    shared = entities_schema()
+    shared = json.loads(ENTITIES_SCHEMA_JSON)
     del shared["properties"]["entities"]["items"]["properties"]["type"]["enum"]
     assert generic == shared
 
@@ -380,7 +380,7 @@ def test_qwen_generic_scrubber_sends_the_generic_prompt_under_its_own_namespace(
     generic.scrub_batch([DOC])
     payload = server.chat_requests[-1]
     assert payload["messages"][0]["content"] == GENERIC_SYSTEM_PROMPT
-    assert payload["response_format"]["json_schema"]["schema"] == generic_entities_schema()
+    assert payload["response_format"]["json_schema"]["schema"] == json.loads(GENERIC_ENTITIES_SCHEMA_JSON)
 
 def test_shinrai_scrubber_writes_the_ledger(tmp_path):
     server = Server(_chat(SHINRAI_ANSWER, model="alias-anonymizer"))

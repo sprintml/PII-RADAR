@@ -19,7 +19,6 @@ from src.detection_bench.common.paths import REPO_ROOT
 from src.detection_bench.pii_detect.base import PIIDetection
 from src.detection_bench.pii_detect.radar import (
     COPY_PROBABILITIES_COLUMN,
-    DEFAULT_MODEL_DIR,
     DEFAULT_MODEL_DIR_BY_MODE,
     MODEL_DIR_ENV,
     PROFILES_COLUMN,
@@ -139,14 +138,19 @@ def make_scrubber(monkeypatch):
         def _fake_init(
             self, model_dir=None, *, device=None, score_threshold=None, seed=0, max_document_tokens=4, mode=mode
         ):
-            self._mode = mode
+            self.mode = mode
             self._model_dir = "/exports/PII-RADAR"
             self._device = "cpu"
             self._copy_thr = copy_threshold(score_threshold)
             self._seed = seed
             self._max_document_tokens = max_document_tokens
+            self._profile_filter = None
+            self._profile_pool_root = None
+            self._quantization = None
+            self._packed = False
             self._generator = None
             self._model = model
+            self._checkpoint = None
             self._tokenizer = tokenizer
 
         monkeypatch.setattr(RadarScrubber, "__init__", _fake_init)
@@ -178,10 +182,10 @@ def test_copy_threshold_is_the_complement_of_the_edit_confidence() -> None:
 
 def test_resolve_model_dir_explicit_then_env_then_the_mode_default(monkeypatch) -> None:
     monkeypatch.delenv(MODEL_DIR_ENV, raising=False)
-    assert resolve_model_dir(None) == DEFAULT_MODEL_DIR == DEFAULT_MODEL_DIR_BY_MODE[RADAR_MODE]
+    assert resolve_model_dir(None) == DEFAULT_MODEL_DIR_BY_MODE[RADAR_MODE]
     assert resolve_model_dir(None, mode=REDACT_MODE) == DEFAULT_MODEL_DIR_BY_MODE[REDACT_MODE]
     # Both defaults are exports of this repository: the default revision's directory and the gate-only one.
-    assert DEFAULT_MODEL_DIR == str(REPO_ROOT / "outputs" / "hub" / "PII-RADAR")
+    assert DEFAULT_MODEL_DIR_BY_MODE[RADAR_MODE] == str(REPO_ROOT / "outputs" / "hub" / "PII-RADAR")
     assert DEFAULT_MODEL_DIR_BY_MODE[REDACT_MODE] == str(REPO_ROOT / "outputs" / "hub" / "PII-RADAR-detection")
     monkeypatch.setenv(MODEL_DIR_ENV, "/env/PII-RADAR")
     assert resolve_model_dir(None) == "/env/PII-RADAR"
