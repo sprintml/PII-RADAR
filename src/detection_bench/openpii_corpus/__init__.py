@@ -1,1 +1,1 @@
-"""Shared machinery for the persona <-> document corpora built on OpenPII templates."""
+"""Profile ground truth, mask attribution and story-fill tables the evaluation and the export share."""

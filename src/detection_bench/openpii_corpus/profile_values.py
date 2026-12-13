@@ -1,27 +1,25 @@
+"""The ground-truth PII values of the profile behind a scrubbed story, and where they occur in its text."""
+
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
-from ..common.email_forms import (  # noqa: F401
-    AT_TOKEN_BY_STYLE,
-    EMAIL_VARIANT_SUFFIXES,
-    email_variants,
-    strip_email_variant_suffix,
-)
+from ..common.email_forms import email_variants, strip_email_variant_suffix
 from ..common.jsonl import read_jsonl
-from ..common.labels import FIELD_BY_PII_TYPE  # noqa: F401
-from ..common.paths import (  # noqa: F401
+from ..common.labels import FIELD_BY_PII_TYPE
+from ..common.paths import (
     MOCKAROO_ENGLISH_PROFILES_PATH,
     OURS_META_BY_GROUP,
     PROFILES_DIR,
     RANDOM_SPLIT_DIR_NAME,
 )
-from ..common.text import MATCH_TABLE, digit_pattern, match_view  # noqa: F401
+# `digit_pattern` is also imported from here by `random_split.leak_metrics`.
+from ..common.text import digit_pattern, match_view
 
 TypedValue = tuple[str, str]
 
@@ -35,17 +33,14 @@ NUMERIC_TYPES = frozenset({"PHONE", "CREDIT_CARD"})
 
 MASK_TOKEN_RE = re.compile(r"\[MASKED_([A-Z_]+)\]")
 
-_DATE_VARIANT_SEPARATORS = ("-", ".", "/")
 
 def date_variants(iso_date: str) -> tuple[str, ...]:
     """Render an ISO YYYY-MM-DD date in the formats the fill pipelines may have used."""
-    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", iso_date.strip())
+    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", iso_date)
     if match is None:
-        return (iso_date.strip(),) if iso_date.strip() else ()
+        return (iso_date,) if iso_date else ()
     year, month, day = match.groups()
-    variants = [iso_date.strip()]
-    variants.extend(sep.join((day, month, year)) for sep in _DATE_VARIANT_SEPARATORS)
-    return tuple(dict.fromkeys(variants))
+    return (iso_date, *(separator.join((day, month, year)) for separator in ("-", ".", "/")))
 
 
 def _contact_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, ...]:
@@ -61,35 +56,21 @@ def _contact_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, 
     return tuple(values)
 
 
+def _nested_field(profile: Mapping[str, object], key: str, field: str) -> str:
+    inner = profile.get(key) or {}
+    return str(inner.get(field) or "") if isinstance(inner, Mapping) else ""
+
+
 def _ours_profile_values(profile: Mapping[str, object]) -> tuple[TypedValue, ...]:
-    credit_card = profile.get("credit_card") or {}
-    birth_place = profile.get("birth_place") or {}
     flat_fields: tuple[TypedValue, ...] = (
         ("NAME", str(profile.get("name") or "")),
         ("PHONE", str(profile.get("phone_number") or "")),
         ("IP", str(profile.get("public_ipv4") or "")),
-        (
-            "CREDIT_CARD",
-            (
-                str(credit_card.get("number") or "")
-                if isinstance(credit_card, Mapping)
-                else ""
-            ),
-        ),
-        (
-            "CITY",
-            (
-                str(birth_place.get("city") or "")
-                if isinstance(birth_place, Mapping)
-                else ""
-            ),
-        ),
+        ("CREDIT_CARD", _nested_field(profile, "credit_card", "number")),
+        ("CITY", _nested_field(profile, "birth_place", "city")),
     )
-    values = [
-        (pii_type, value.strip()) for pii_type, value in flat_fields if value.strip()
-    ]
-    email = str(profile.get("email") or "")
-    values.extend(("EMAIL", variant) for variant in email_variants(email))
+    values = [(pii_type, value.strip()) for pii_type, value in flat_fields if value.strip()]
+    values.extend(("EMAIL", variant) for variant in email_variants(str(profile.get("email") or "")))
     birthdate = str(profile.get("birthdate") or "").strip()
     values.extend(("DATE", variant) for variant in date_variants(birthdate))
     return tuple(values)
@@ -138,27 +119,20 @@ def load_gt_by_user_id(scrubbed_path: Path) -> Mapping[str, dict[str, tuple]]:
 @lru_cache(maxsize=8)
 def _load_gt_from_source(source: Path, mtime_ns: int) -> Mapping[str, dict[str, tuple]]:
     del mtime_ns  # Cache-key component only: a changed source file must miss the cache.
-    gt: dict[str, dict[str, tuple]] = {}
     if source.suffix == ".jsonl":
-        for profile in read_jsonl(source):
-            gt[str(profile["profile_id"])] = {
-                "values": _contact_profile_values(profile),
-                "name_tokens": _contact_name_tokens(profile),
-            }
+        profiles = {str(profile["profile_id"]): profile for profile in read_jsonl(source)}
+        values_of = _contact_profile_values
     else:
         with source.open(encoding="utf-8") as handle:
-            meta = json.load(handle)
-        for user_id, profile in meta.items():
-            gt[str(user_id)] = {
-                "values": _ours_profile_values(profile),
-                "name_tokens": _contact_name_tokens(profile),
-            }
-    return MappingProxyType(gt)
+            profiles = {str(user_id): profile for user_id, profile in json.load(handle).items()}
+        values_of = _ours_profile_values
+    return MappingProxyType({
+        user_id: {"values": values_of(profile), "name_tokens": _contact_name_tokens(profile)}
+        for user_id, profile in profiles.items()
+    })
 
 
-def value_spans(
-    text: str, pii_type: str, value: str, *, view: str | None = None
-) -> list[tuple[int, int]]:
+def value_spans(text: str, pii_type: str, value: str, *, view: str | None = None) -> list[tuple[int, int]]:
     """Every occurrence of `value` in `text`, as spans over `text`.
 
     `view` is a precomputed `match_view(text)`, so the fold is not recomputed per value.
@@ -178,9 +152,7 @@ def value_spans(
     return spans
 
 
-def gt_occurrences(
-    text: str, values: Iterable[TypedValue]
-) -> list[tuple[str, int, int]]:
+def gt_occurrences(text: str, values: Iterable[TypedValue]) -> list[tuple[str, int, int]]:
     """Every occurrence span of every GT value in the (unscrubbed) filled text."""
     return list(_gt_occurrences(text, tuple((str(pii_type), str(value)) for pii_type, value in values)))
 
@@ -197,16 +169,13 @@ def _gt_occurrences(text: str, values: tuple[TypedValue, ...]) -> tuple[tuple[st
     )
 
 
-def mask_spans_in_filled(
-    scrubbed_text: str, filled_text: str
-) -> list[tuple[str, int, int]] | None:
+def mask_spans_in_filled(scrubbed_text: str, filled_text: str) -> list[tuple[str, int, int]] | None:
+    """The `(mask type, start, end)` span of `filled_text` each `[MASKED_X]` replaced, or None if they do not align."""
     parts = MASK_TOKEN_RE.split(scrubbed_text)
     literals, mask_types = parts[0::2], parts[1::2]
     if not mask_types:
         return [] if filled_text == scrubbed_text else None
-    if not filled_text.startswith(literals[0]) or not filled_text.endswith(
-        literals[-1]
-    ):
+    if not filled_text.startswith(literals[0]) or not filled_text.endswith(literals[-1]):
         return None
 
     # Latest start at which each literal can sit and still leave room for the ones after it. An
@@ -229,12 +198,3 @@ def mask_spans_in_filled(
         spans.append((mask_type, cursor, start))
         cursor = start + len(literal)
     return spans if cursor == len(filled_text) else None
-
-
-def assert_gt_coverage(
-    user_ids: Sequence[str], gt_by_user_id: Mapping[str, object], source: str
-) -> None:
-    missing = [user_id for user_id in user_ids if user_id not in gt_by_user_id]
-    assert (
-        not missing
-    ), f"{len(missing)} user_ids missing from {source} (e.g. {missing[:5]})"
