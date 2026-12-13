@@ -47,7 +47,8 @@ def report(settings: Settings, *, out_root: Path = TEMPLATES_ROOT, work_dir: Pat
     columns = {"k": "persons", "composition": "composition", "language": "language", "split": "split",
                "layout": "layout", "row_idx": "row_idx"}
     frame = pd.DataFrame({name: [row[column] for row in rows] for name, column in columns.items()})
-    tokens = dict(zip(frame["row_idx"], count_tokens([fill_values(row["template"], row["spans"])[0] for row in rows])))
+    texts = [fill_values(row["template"], row["spans"], falsy_as_empty=True)[0] for row in rows]
+    tokens = dict(zip(frame["row_idx"], count_tokens(texts)))
     frame["tokens"] = frame["row_idx"].map(tokens)
     counts = frame.pivot_table(index="k", columns="composition", values="row_idx", aggfunc="count", fill_value=0)
     counts["total"] = counts.sum(axis=1)
@@ -93,7 +94,7 @@ def eval_set(*, out_root: Path = TEMPLATES_ROOT, dest: Path = EVAL_SET_DIR) -> i
     dest.mkdir(parents=True, exist_ok=True)
     with (dest / "documents.jsonl").open("w", encoding="utf-8") as handle:
         for row in rows:
-            text, spans = fill_values(row["template"], row["spans"])
+            text, spans = fill_values(row["template"], row["spans"], falsy_as_empty=True)
             record = {
                 "sample_id": f"{SOURCE_MULTI_PERSON}:{row['row_idx']}", "source_id": row["source_id"],
                 "language": row["language"], "persons": row["persons"], "composition": row["composition"],

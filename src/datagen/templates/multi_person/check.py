@@ -110,7 +110,7 @@ def check_shard(path: str, settings: Settings) -> dict[str, Any]:
     rows = pq.read_table(path).to_pylist()
     problems = [f"{Path(path).name} row {row['row_idx']}: {problem}" for row in rows
                 for problem in check_row(row, settings)]
-    tokens = count_tokens([fill_values(row["template"], row["spans"])[0] for row in rows])
+    tokens = count_tokens([fill_values(row["template"], row["spans"], falsy_as_empty=True)[0] for row in rows])
     problems += [f"{Path(path).name} row {row['row_idx']}: {count} tokens" for row, count in zip(rows, tokens)
                  if count > settings.max_tokens]
     return {"path": path, "rows": len(rows), "problems": problems, "tokens": tokens,

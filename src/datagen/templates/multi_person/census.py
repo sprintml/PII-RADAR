@@ -79,7 +79,7 @@ def census_shard(task: CensusTask) -> dict[str, int]:
         records = batch.to_pylist()
         outs = [census_row(record, task.source) for record in records]
         eligible = [index for index, out in enumerate(outs) if out["kind"]]
-        tokens = count_tokens([fill_values(records[index]["template"], records[index]["spans"])[0]
+        tokens = count_tokens([fill_values(records[index]["template"], records[index]["spans"], falsy_as_empty=True)[0]
                                for index in eligible])
         tokens_by_index = dict(zip(eligible, tokens))
         for index, (record, out) in enumerate(zip(records, outs)):

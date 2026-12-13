@@ -85,14 +85,15 @@ def built_version(out_dir: Path) -> int | None:
     return None
 
 
-def fill_values(template: str, items: Sequence[Mapping[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+def fill_values(template: str, items: Sequence[Mapping[str, Any]], *,
+                falsy_as_empty: bool = False) -> tuple[str, list[dict[str, Any]]]:
     """The template with every item's `value` written over its offsets, and the items in text order at their new
-    offsets."""
+    offsets. A null value fills as "None", or as "" with `falsy_as_empty` (the multi-person build's fill)."""
     pieces: list[str] = []
     placed: list[dict[str, Any]] = []
     cursor = length = 0
     for item in sorted(items, key=lambda item: int(item["start"])):
-        value = str(item["value"] or "")
+        value = str(item["value"] or "") if falsy_as_empty else str(item["value"])
         pieces.append(template[cursor:int(item["start"])])
         length += int(item["start"]) - cursor
         placed.append({**item, "start": length, "end": length + len(value)})
