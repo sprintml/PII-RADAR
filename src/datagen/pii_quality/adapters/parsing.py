@@ -18,12 +18,7 @@ BPE_SPACE_MARKER = "Ġ"
 BPE_NEWLINE_MARKER = "Ċ"
 
 
-def is_byte_bpe(tokens: Sequence[str]) -> bool:
-    """Whether a token sequence uses byte-level BPE markers rather than WordPiece continuations."""
-    return any(token.startswith(BPE_SPACE_MARKER) or BPE_NEWLINE_MARKER in token for token in tokens)
-
-
-def detokenize_byte_bpe(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int]]]:
+def _detokenize_byte_bpe(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int]]]:
     """Join byte-BPE tokens, where a leading marker means the token was preceded by a space."""
     pieces: list[str] = []
     offsets: list[tuple[int, int]] = []
@@ -90,8 +85,8 @@ def detokenize(tokens: Sequence[str]) -> tuple[str, list[tuple[int, int]]]:
     WordPiece spacing is approximate, so callers mark the documents `detokenized`; byte-BPE input
     is reconstructed exactly.
     """
-    if is_byte_bpe(tokens):
-        return detokenize_byte_bpe(tokens)
+    if any(token.startswith(BPE_SPACE_MARKER) or BPE_NEWLINE_MARKER in token for token in tokens):
+        return _detokenize_byte_bpe(tokens)
 
     pieces: list[str] = []
     offsets: list[tuple[int, int]] = []
@@ -134,14 +129,8 @@ def bio_to_spans(
 
     def flush() -> None:
         if current_label is not None:
-            spans.append(
-                {
-                    "label": current_label,
-                    "start": current_start,
-                    "end": current_end,
-                    "value": text[current_start:current_end],
-                }
-            )
+            value = text[current_start:current_end]
+            spans.append({"label": current_label, "start": current_start, "end": current_end, "value": value})
 
     for tag, (start, end) in zip(tags, offsets):
         prefix, _, label = tag.partition("-")

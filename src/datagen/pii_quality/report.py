@@ -23,20 +23,17 @@ MAX_UNMAPPED_LABELS = 200
 _VERIFIED_STATUSES = (Status.VALID, Status.SUSPECT, Status.INVALID)
 # The `DatasetReport` counters that merge and load by plain addition / `Counter(...)`.
 _COUNTER_FIELDS = (
-    "n_spans_by_kind",
-    "status_counts",
-    "check_failure_counts",
-    "check_suspect_counts",
-    "check_counts",
-    "annotation_failure_counts",
-    "region_source_counts",
-    "finding_counts",
-    "missing_annotation_counts_by_kind",
+    "n_spans_by_kind", "status_counts", "check_failure_counts", "check_suspect_counts", "check_counts",
+    "annotation_failure_counts", "region_source_counts", "finding_counts", "missing_annotation_counts_by_kind",
 )
 
 
 def _n_verified(counts: Mapping[str, int]) -> int:
     return sum(counts.get(str(status), 0) for status in _VERIFIED_STATUSES)
+
+
+def _share(count: int, total: int) -> float:
+    return count / total if total else 0.0
 
 
 @dataclass
@@ -113,29 +110,25 @@ class DatasetReport:
     @property
     def checkable_coverage(self) -> float:
         """Share of spans whose kind can be mechanically verified at all."""
-        if not self.n_spans:
-            return 0.0
         checkable = sum(count for kind, count in self.n_spans_by_kind.items() if Kind(kind) in CHECKABLE_KINDS)
-        return checkable / self.n_spans
+        return _share(checkable, self.n_spans)
 
     @property
     def invalid_rate(self) -> float:
         """Share of *verified* spans that failed. Unchecked spans are excluded, not counted clean."""
-        verified = _n_verified(self.status_counts)
-        return self.status_counts.get(str(Status.INVALID), 0) / verified if verified else 0.0
+        return _share(self.status_counts.get(str(Status.INVALID), 0), _n_verified(self.status_counts))
 
     @property
     def suspect_rate(self) -> float:
         """Share of verified spans that are SUSPECT; not to be summed with `invalid_rate`."""
-        verified = _n_verified(self.status_counts)
-        return self.status_counts.get(str(Status.SUSPECT), 0) / verified if verified else 0.0
+        return _share(self.status_counts.get(str(Status.SUSPECT), 0), _n_verified(self.status_counts))
 
     @property
     def defect_density(self) -> float:
         """INVALID spans over all spans: the only rate comparable across changes in coverage."""
-        return self.status_counts.get(str(Status.INVALID), 0) / self.n_spans if self.n_spans else 0.0
+        return _share(self.status_counts.get(str(Status.INVALID), 0), self.n_spans)
 
-    def as_dict(self) -> dict[str, object]:
+    def headline(self) -> dict[str, object]:
         return {
             "dataset": self.dataset,
             "n_documents": self.n_documents,
@@ -144,6 +137,11 @@ class DatasetReport:
             "invalid_rate": round(self.invalid_rate, 4),
             "suspect_rate": round(self.suspect_rate, 4),
             "defect_density": round(self.defect_density, 4),
+        }
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            **self.headline(),
             "n_spans_by_kind": dict(self.n_spans_by_kind.most_common()),
             "status_counts": dict(self.status_counts),
             "status_counts_by_kind": {k: dict(v) for k, v in sorted(self.status_counts_by_kind.items())},
@@ -189,59 +187,38 @@ def merge_reports(reports: Iterable[DatasetReport]) -> DatasetReport:
     return merged
 
 
-def scorecard_rows(reports: Sequence[DatasetReport]) -> list[dict[str, object]]:
-    """One row per (dataset, kind): the table that answers which source to train on."""
-    rows: list[dict[str, object]] = []
+def write_scorecard(reports: Sequence[DatasetReport], out_dir: Path) -> None:
+    """Write the cross-dataset scorecard as JSON and CSV, with one row per (dataset, kind): the table that answers
+    which source to train on."""
+    rows = []
     for report in reports:
         for kind, counts in sorted(report.status_counts_by_kind.items()):
-            total = sum(counts.values())
             verified = _n_verified(counts)
+            invalid = counts.get(str(Status.INVALID), 0)
             rows.append(
                 {
                     "dataset": report.dataset,
                     "kind": kind,
-                    "n_spans": total,
+                    "n_spans": sum(counts.values()),
                     "n_verified": verified,
                     "valid": counts.get(str(Status.VALID), 0),
                     "suspect": counts.get(str(Status.SUSPECT), 0),
-                    "invalid": counts.get(str(Status.INVALID), 0),
+                    "invalid": invalid,
                     "unchecked": counts.get(str(Status.UNCHECKED), 0),
-                    "invalid_rate": round(counts.get(str(Status.INVALID), 0) / verified, 4) if verified else None,
+                    "invalid_rate": round(invalid / verified, 4) if verified else None,
                 }
             )
-    return rows
-
-
-def write_scorecard(reports: Sequence[DatasetReport], out_dir: Path) -> None:
-    """Write the cross-dataset scorecard as JSON and CSV."""
-    rows = scorecard_rows(reports)
+    datasets = [
+        {
+            **r.headline(),
+            "unchecked_share": round(_share(r.status_counts.get(str(Status.UNCHECKED), 0), r.n_spans), 4),
+            "region_sources": dict(r.region_source_counts.most_common(6)),
+        }
+        for r in reports
+    ]
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "scorecard.json").write_text(
-        json.dumps(
-            {
-                "datasets": [
-                    {
-                        "dataset": r.dataset,
-                        "n_documents": r.n_documents,
-                        "n_spans": r.n_spans,
-                        "checkable_coverage": round(r.checkable_coverage, 4),
-                        "invalid_rate": round(r.invalid_rate, 4),
-                        "suspect_rate": round(r.suspect_rate, 4),
-                        "defect_density": round(r.defect_density, 4),
-                        "unchecked_share": round(
-                            r.status_counts.get(str(Status.UNCHECKED), 0) / r.n_spans if r.n_spans else 0.0, 4
-                        ),
-                        "region_sources": dict(r.region_source_counts.most_common(6)),
-                    }
-                    for r in reports
-                ],
-                "rows": rows,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    scorecard = json.dumps({"datasets": datasets, "rows": rows}, ensure_ascii=False, indent=2)
+    (out_dir / "scorecard.json").write_text(scorecard, encoding="utf-8")
     if rows:
         with (out_dir / "scorecard.csv").open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))

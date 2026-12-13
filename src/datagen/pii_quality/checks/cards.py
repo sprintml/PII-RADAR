@@ -28,18 +28,9 @@ CARD_BRANDS = (
 # Publisher test numbers. Luhn-valid by design, so only a lookup distinguishes them from real PANs.
 TEST_PANS = frozenset(
     {
-        "4111111111111111",
-        "4012888888881881",
-        "4222222222222",
-        "5555555555554444",
-        "5105105105105100",
-        "378282246310005",
-        "371449635398431",
-        "6011111111111117",
-        "6011000990139424",
-        "3530111333300000",
-        "30569309025904",
-        "38520000023237",
+        "4111111111111111", "4012888888881881", "4222222222222", "5555555555554444", "5105105105105100",
+        "378282246310005", "371449635398431", "6011111111111117", "6011000990139424", "3530111333300000",
+        "30569309025904", "38520000023237",
     }
 )
 
@@ -61,34 +52,25 @@ def check_credit_card(value: str, context: ValueContext) -> Sequence[CheckResult
     if not CREDITCARD_RE.fullmatch(text):
         return [CheckResult("card_charset", Status.INVALID, "not a digit run")]
     digits = NON_DIGITS_RE.sub("", text)
+    checks = [CheckResult("card_charset", Status.VALID)]
     low, high = CREDITCARD_DIGIT_RANGE
     if not low <= len(digits) <= high:
-        return [
-            CheckResult("card_charset", Status.VALID),
-            CheckResult("card_length", Status.INVALID, f"{len(digits)} digits", {"digits": str(len(digits))}),
-        ]
-
-    checks = [CheckResult("card_charset", Status.VALID), CheckResult("card_length", Status.VALID)]
+        length = str(len(digits))
+        return [*checks, CheckResult("card_length", Status.INVALID, f"{length} digits", {"digits": length})]
+    checks.append(CheckResult("card_length", Status.VALID))
     if not luhn.is_valid(digits):
-        checks.append(CheckResult("luhn", Status.INVALID, "checksum mismatch"))
-        return checks
+        return [*checks, CheckResult("luhn", Status.INVALID, "checksum mismatch")]
     checks.append(CheckResult("luhn", Status.VALID))
 
     brand = _brand_for(digits)
     if brand is None:
         checks.append(CheckResult("iin_brand_length", Status.SUSPECT, "unknown issuer prefix"))
     elif len(digits) not in brand[1]:
-        checks.append(
-            CheckResult(
-                "iin_brand_length",
-                Status.INVALID,
-                f"{brand[0]} cards are not {len(digits)} digits",
-                {"brand": brand[0], "digits": str(len(digits))},
-            )
-        )
+        evidence = {"brand": brand[0], "digits": str(len(digits))}
+        detail = f"{brand[0]} cards are not {len(digits)} digits"
+        checks.append(CheckResult("iin_brand_length", Status.INVALID, detail, evidence))
     else:
         checks.append(CheckResult("iin_brand_length", Status.VALID, evidence={"brand": brand[0]}))
-
     if digits in TEST_PANS:
         checks.append(CheckResult("test_pan", Status.SUSPECT, "publisher test card number"))
     return checks

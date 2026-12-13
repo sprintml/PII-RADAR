@@ -15,58 +15,35 @@ from ..verdict import CheckResult, Status, ValueContext
 from .contact import check_public_suffix
 
 # Ranges reserved for documentation and examples (RFC 5737, RFC 3849); well-formed but SUSPECT.
-DOCUMENTATION_NETWORKS = (
-    ipaddress.ip_network("192.0.2.0/24"),
-    ipaddress.ip_network("198.51.100.0/24"),
-    ipaddress.ip_network("203.0.113.0/24"),
-    ipaddress.ip_network("198.18.0.0/15"),
-    ipaddress.ip_network("2001:db8::/32"),
+DOCUMENTATION_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "198.18.0.0/15", "2001:db8::/32")
 )
 
 MAC_COLON_RE = re.compile(r"[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}")
 MAC_CISCO_RE = re.compile(r"[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}")
 ALLOWED_URL_SCHEMES = frozenset({"http", "https", "ftp", "ftps"})
+# The `ipaddress` properties that mark an address unable to identify a real host, in report order.
+_RESERVED_SCOPES = ("private", "loopback", "link_local", "multicast", "reserved", "unspecified")
 
 
-def _address_scope(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> CheckResult:
-    """Flag addresses that cannot identify a real host, without calling them malformed."""
+@register(Kind.IPV4, Kind.IPV6)
+def check_ip(value: str, context: ValueContext) -> Sequence[CheckResult]:
+    """Parse the address, then flag scopes that cannot identify a real host without calling them malformed."""
+    version = "ipv4" if context.kind is Kind.IPV4 else "ipv6"
+    try:
+        address = (ipaddress.IPv4Address if version == "ipv4" else ipaddress.IPv6Address)(normalize_text(value).strip())
+    except ValueError as error:
+        return [CheckResult(f"malformed_{version}", Status.INVALID, str(error))]
+    checks = [CheckResult(f"malformed_{version}", Status.VALID)]
     for network in DOCUMENTATION_NETWORKS:
         if address.version == network.version and address in network:
-            return CheckResult(
-                "reserved_scope", Status.SUSPECT, "documentation range", {"network": str(network)}
-            )
-    scopes = {
-        "private": address.is_private,
-        "loopback": address.is_loopback,
-        "link_local": address.is_link_local,
-        "multicast": address.is_multicast,
-        "reserved": address.is_reserved,
-        "unspecified": address.is_unspecified,
-    }
-    flagged = [name for name, hit in scopes.items() if hit]
+            evidence = {"network": str(network)}
+            return [*checks, CheckResult("reserved_scope", Status.SUSPECT, "documentation range", evidence)]
+    flagged = [scope for scope in _RESERVED_SCOPES if getattr(address, f"is_{scope}")]
     if flagged:
-        return CheckResult("reserved_scope", Status.SUSPECT, ", ".join(flagged))
-    return CheckResult("reserved_scope", Status.VALID)
-
-
-@register(Kind.IPV4)
-def check_ipv4(value: str, context: ValueContext) -> Sequence[CheckResult]:
-    text = normalize_text(value).strip()
-    try:
-        address = ipaddress.IPv4Address(text)
-    except ValueError as error:
-        return [CheckResult("malformed_ipv4", Status.INVALID, str(error))]
-    return [CheckResult("malformed_ipv4", Status.VALID), _address_scope(address)]
-
-
-@register(Kind.IPV6)
-def check_ipv6(value: str, context: ValueContext) -> Sequence[CheckResult]:
-    text = normalize_text(value).strip()
-    try:
-        address = ipaddress.IPv6Address(text)
-    except ValueError as error:
-        return [CheckResult("malformed_ipv6", Status.INVALID, str(error))]
-    return [CheckResult("malformed_ipv6", Status.VALID), _address_scope(address)]
+        return [*checks, CheckResult("reserved_scope", Status.SUSPECT, ", ".join(flagged))]
+    return [*checks, CheckResult("reserved_scope", Status.VALID)]
 
 
 @register(Kind.MAC)
@@ -77,20 +54,12 @@ def check_mac(value: str, context: ValueContext) -> Sequence[CheckResult]:
     octets = bytes.fromhex(re.sub(r"[^0-9A-Fa-f]", "", text))
     checks = [CheckResult("mac_format", Status.VALID)]
     if all(byte == 0x00 for byte in octets):
-        checks.append(CheckResult("mac_reserved", Status.INVALID, "all-zero address"))
-    elif all(byte == 0xFF for byte in octets):
-        checks.append(CheckResult("mac_reserved", Status.INVALID, "broadcast address"))
-    else:
-        # The locally-administered bit is a generator fingerprint, not a defect.
-        locally_administered = bool(octets[0] & 0b10)
-        checks.append(
-            CheckResult(
-                "mac_reserved",
-                Status.VALID,
-                evidence={"locally_administered": str(locally_administered).lower()},
-            )
-        )
-    return checks
+        return [*checks, CheckResult("mac_reserved", Status.INVALID, "all-zero address")]
+    if all(byte == 0xFF for byte in octets):
+        return [*checks, CheckResult("mac_reserved", Status.INVALID, "broadcast address")]
+    # The locally-administered bit is a generator fingerprint, not a defect.
+    locally_administered = str(bool(octets[0] & 0b10)).lower()
+    return [*checks, CheckResult("mac_reserved", Status.VALID, evidence={"locally_administered": locally_administered})]
 
 
 @register(Kind.URL)

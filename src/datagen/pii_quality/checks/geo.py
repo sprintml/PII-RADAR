@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from types import MappingProxyType
 
 from ...common.countries import alpha2_by_country_name
@@ -72,46 +72,22 @@ def check_zipcode(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
     if not ZIPCODE_RE.fullmatch(text):
         return [CheckResult("zip_charset", Status.INVALID, "not postcode-shaped")]
-    checks = [CheckResult("zip_charset", Status.VALID)]
-    pattern = ZIP_PATTERN_BY_REGION.get(context.region or "")
+    region = context.region or ""
+    pattern = ZIP_PATTERN_BY_REGION.get(region)
     if context.region_source == SOURCE_ZIPCODE:
         # A region deduced from this record's own postcode cannot confirm that postcode.
-        checks.append(CheckResult("zip_region_format", Status.UNCHECKED, "region was inferred from a postcode"))
+        format_check = CheckResult("zip_region_format", Status.UNCHECKED, "region was inferred from a postcode")
     elif pattern is None:
-        checks.append(
-            CheckResult("zip_region_format", Status.UNCHECKED, f"no postcode pattern for region {context.region!r}")
-        )
+        detail = f"no postcode pattern for region {context.region!r}"
+        format_check = CheckResult("zip_region_format", Status.UNCHECKED, detail)
     elif pattern.fullmatch(text):
-        checks.append(CheckResult("zip_region_format", Status.VALID, evidence={"region": context.region or ""}))
+        format_check = CheckResult("zip_region_format", Status.VALID, evidence={"region": region})
     else:
-        checks.append(
-            CheckResult(
-                "zip_region_format",
-                region_failure_status(context.region_source),
-                f"not a {context.region} postcode",
-                {"region": context.region or "", "region_source": context.region_source or ""},
-            )
-        )
+        evidence = {"region": region, "region_source": context.region_source or ""}
+        status = region_failure_status(context.region_source)
+        format_check = CheckResult("zip_region_format", status, f"not a {context.region} postcode", evidence)
     postal = _postal_registry_check(text, context)
-    if postal is not None:
-        checks.append(postal)
-    return checks
-
-
-def _registry_lookup(places_by_code: Mapping[str, tuple[str, ...]], text: str) -> tuple[str, ...] | None:
-    """Find a postcode in a registry that may be coarser than the value.
-
-    GeoNames stores the UK and Canada at outward-code granularity (`EH7`, `B0N`), so the first
-    token is tried as a fallback.
-    """
-    folded = gazetteers.fold(text)
-    if not folded:
-        return None
-    exact = places_by_code.get(folded)
-    if exact is not None:
-        return exact
-    head = folded.split(" ", 1)[0]
-    return places_by_code.get(head) if head != folded else None
+    return [CheckResult("zip_charset", Status.VALID), format_check, *([postal] if postal is not None else [])]
 
 
 def _postal_registry_check(text: str, context: ValueContext) -> CheckResult | None:
@@ -121,14 +97,18 @@ def _postal_registry_check(text: str, context: ValueContext) -> CheckResult | No
     places_by_code = gazetteers.postal_places(context.region)
     if places_by_code is None:
         return None
-    places = _registry_lookup(places_by_code, text)
+    # GeoNames stores the UK and Canada at outward-code granularity (`EH7`, `B0N`), so the first token is tried
+    # as a fallback. Codes are never empty, so an empty fold finds nothing.
+    folded = gazetteers.fold(text)
+    places = places_by_code.get(folded)
+    head = folded.split(" ", 1)[0]
+    if places is None and head != folded:
+        places = places_by_code.get(head)
     if places is None:
         # GeoNames postal coverage is partial for some countries, so an absent code is only a doubt.
-        return CheckResult(
-            "postal_registered", Status.SUSPECT, f"not in the {context.region} postal registry",
-            {"region": context.region},
-        )
-    cities = [folded for folded in (gazetteers.fold(city) for city in context.siblings(Kind.CITY)) if folded]
+        detail = f"not in the {context.region} postal registry"
+        return CheckResult("postal_registered", Status.SUSPECT, detail, {"region": context.region})
+    cities = [name for name in (gazetteers.fold(city) for city in context.siblings(Kind.CITY)) if name]
     # Matched in both directions, since either side may name a district containing the other.
     if any(city == place or city in place or place in city for city in cities for place in places):
         return CheckResult("postal_city_match", Status.VALID, evidence={"region": context.region})
@@ -145,24 +125,17 @@ def _postal_registry_check(text: str, context: ValueContext) -> CheckResult | No
 
 @register(Kind.BUILDING_NUMBER)
 def check_building_number(value: str, context: ValueContext) -> Sequence[CheckResult]:
-    text = normalize_text(value).strip()
-    valid = bool(BUILDINGNUM_RE.fullmatch(text))
-    return [
-        CheckResult(
-            "building_number_format",
-            Status.VALID if valid else Status.INVALID,
-            "" if valid else "not a building number",
-        )
-    ]
+    if BUILDINGNUM_RE.fullmatch(normalize_text(value).strip()):
+        return [CheckResult("building_number_format", Status.VALID)]
+    return [CheckResult("building_number_format", Status.INVALID, "not a building number")]
 
 
 @register(Kind.COUNTRY)
 def check_country(value: str, context: ValueContext) -> Sequence[CheckResult]:
     """Membership in ISO-3166. Unknown names are SUSPECT: local-language exonyms are legitimate."""
-    text = normalize_text(value).strip().casefold()
     known = alpha2_by_country_name()
     if not known:
         return [CheckResult("country_known", Status.UNCHECKED, "country table not available")]
-    if text in known:
+    if normalize_text(value).strip().casefold() in known:
         return [CheckResult("country_known", Status.VALID)]
     return [CheckResult("country_known", Status.SUSPECT, "not an ISO-3166 English name or code")]

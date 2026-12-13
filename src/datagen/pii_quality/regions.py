@@ -23,35 +23,10 @@ from .verdict import Status
 # deliberately absent: US, GB, AU, IN and CA all appear in the English pools.
 DEFAULT_REGION_BY_LANGUAGE = MappingProxyType(
     {
-        "fr": "FR",
-        "de": "DE",
-        "it": "IT",
-        "es": "ES",
-        "pl": "PL",
-        "cs": "CZ",
-        "sk": "SK",
-        "lt": "LT",
-        "et": "EE",
-        "sv": "SE",
-        "lv": "LV",
-        "hu": "HU",
-        "el": "GR",
-        "fi": "FI",
-        "ro": "RO",
-        "da": "DK",
-        "sl": "SI",
-        "sr": "RS",
-        "hr": "HR",
-        "nl": "NL",
-        "pt": "PT",
-        "ko": "KR",
-        "vi": "VN",
-        "ms": "MY",
-        "zh": "CN",
-        "ja": "JP",
-        "id": "ID",
-        "tl": "PH",
-        "bg": "BG",
+        "fr": "FR", "de": "DE", "it": "IT", "es": "ES", "pl": "PL", "cs": "CZ", "sk": "SK", "lt": "LT",
+        "et": "EE", "sv": "SE", "lv": "LV", "hu": "HU", "el": "GR", "fi": "FI", "ro": "RO", "da": "DK",
+        "sl": "SI", "sr": "RS", "hr": "HR", "nl": "NL", "pt": "PT", "ko": "KR", "vi": "VN", "ms": "MY",
+        "zh": "CN", "ja": "JP", "id": "ID", "tl": "PH", "bg": "BG",
     }
 )
 
@@ -83,11 +58,9 @@ def region_failure_status(source: str | None) -> Status:
 
 @dataclass(frozen=True)
 class RegionResolution:
-    """A region plus how confident we are allowed to be about it."""
-
     region: str | None
     source: str = SOURCE_NONE
-    # Every signal that produced a region, keyed by source, for the record-level coherence finding.
+    # Every inferred signal, keyed by source, for the record-level coherence finding.
     signals: Mapping[str, str] = MappingProxyType({})
 
 
@@ -137,39 +110,10 @@ def region_from_zipcode(values: Iterable[str]) -> str | None:
     """The country a postcode names, but only for shapes no other country shares."""
     for value in values:
         text = value.strip()
-        matches = [
-            region for region, pattern in DISTINCTIVE_ZIP_PATTERN_BY_REGION.items() if pattern.fullmatch(text)
-        ]
+        matches = [region for region, pattern in DISTINCTIVE_ZIP_PATTERN_BY_REGION.items() if pattern.fullmatch(text)]
         if len(matches) == 1:
             return matches[0]
     return None
-
-
-def infer_region(
-    *,
-    phone_values: Sequence[str] = (),
-    iban_values: Sequence[str] = (),
-    zipcode_values: Sequence[str] = (),
-) -> RegionResolution:
-    """Deduce a region from the record's other fields.
-
-    Signals are ordered by how hard they are to fake (phone, IBAN, postcode). Disagreement between
-    signals returns no region at all.
-    """
-    signals: dict[str, str] = {}
-    for source, resolver, values in (
-        (SOURCE_PHONE, region_from_phone, phone_values),
-        (SOURCE_IBAN, region_from_iban, iban_values),
-        (SOURCE_ZIPCODE, region_from_zipcode, zipcode_values),
-    ):
-        found = resolver(values)
-        if found is not None:
-            signals[source] = found
-    distinct = set(signals.values())
-    if len(distinct) != 1:
-        return RegionResolution(None, SOURCE_NONE, MappingProxyType(dict(signals)))
-    source = next(iter(signals))
-    return RegionResolution(signals[source], source, MappingProxyType(dict(signals)))
 
 
 def resolve_region(
@@ -184,32 +128,37 @@ def resolve_region(
 ) -> RegionResolution:
     """Best region for a record together with the evidence behind it.
 
-    Priority is stated-to-deduced: `region` column, `locale`, COUNTRY span, language default, and
-    only then sibling-value inference.
+    Priority is stated-to-deduced: `region` column, `locale`, COUNTRY span, language default, and only then
+    inference from the phone, IBAN and postcode (ordered by how hard they are to fake), which names no region
+    when those signals disagree. The signals are gathered even for a stated region: they feed the coherence
+    finding.
     """
-    # Computed even for a stated region, because the signals feed the coherence check.
-    inferred = infer_region(phone_values=phone_values, iban_values=iban_values, zipcode_values=zipcode_values)
+    inferred = (
+        (SOURCE_PHONE, region_from_phone(phone_values)),
+        (SOURCE_IBAN, region_from_iban(iban_values)),
+        (SOURCE_ZIPCODE, region_from_zipcode(zipcode_values)),
+    )
+    signals = MappingProxyType({source: found for source, found in inferred if found is not None})
     for source, candidate in (
         (SOURCE_REGION_COLUMN, normalize_region(region)),
         (SOURCE_LOCALE, normalize_region(locale)),
     ):
         if candidate is not None:
-            return RegionResolution(candidate, source, inferred.signals)
+            return RegionResolution(candidate, source, signals)
     for value in country_values:
         from_country = normalize_region(value) or region_from_country_name(value)
         if from_country is not None:
-            return RegionResolution(from_country, SOURCE_COUNTRY_SPAN, inferred.signals)
-    if language is not None:
-        from_language = DEFAULT_REGION_BY_LANGUAGE.get(language.lower())
-        if from_language is not None:
-            return RegionResolution(from_language, SOURCE_LANGUAGE, inferred.signals)
-    return inferred
+            return RegionResolution(from_country, SOURCE_COUNTRY_SPAN, signals)
+    from_language = DEFAULT_REGION_BY_LANGUAGE.get(language.lower()) if language is not None else None
+    if from_language is not None:
+        return RegionResolution(from_language, SOURCE_LANGUAGE, signals)
+    if len(set(signals.values())) != 1:
+        return RegionResolution(None, SOURCE_NONE, signals)
+    source = next(iter(signals))
+    return RegionResolution(signals[source], source, signals)
 
 
 def candidate_regions(resolved: str | None, *, language: str | None = None) -> tuple[str, ...]:
     """Regions to sweep when a value fails in its own region but may be valid elsewhere."""
-    ordered: list[str] = []
-    for candidate in (resolved, DEFAULT_REGION_BY_LANGUAGE.get((language or "").lower()), *FALLBACK_REGIONS):
-        if candidate and candidate not in ordered:
-            ordered.append(candidate)
-    return tuple(ordered)
+    candidates = (resolved, DEFAULT_REGION_BY_LANGUAGE.get((language or "").lower()), *FALLBACK_REGIONS)
+    return tuple(dict.fromkeys(c for c in candidates if c))

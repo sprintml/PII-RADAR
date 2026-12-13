@@ -51,17 +51,15 @@ def set_path(name: str) -> Path:
 
 
 @lru_cache(maxsize=len(SET_NAMES))
-def load_set(name: str) -> np.ndarray | None:
+def _load_set(name: str) -> np.ndarray | None:
     """Memory-map one reference set, or None when it has not been fetched."""
     path = set_path(name)
-    if not path.exists():
-        return None
-    return np.load(path, mmap_mode="r")
+    return np.load(path, mmap_mode="r") if path.exists() else None
 
 
 def contains(name: str, value: str) -> bool | None:
     """Whether `value` is in the named set. None means the set is unavailable, not that it missed."""
-    table = load_set(name)
+    table = _load_set(name)
     if table is None or table.size == 0:
         return None
     folded = fold(value)
@@ -87,14 +85,10 @@ def any_contains(name: str, values: Iterable[str]) -> bool | None:
 POSTAL_DIR = REFERENCE_DIR / "postal"
 
 
-def postal_path(region: str) -> Path:
-    return POSTAL_DIR / f"{region.upper()}.tsv.gz"
-
-
 @lru_cache(maxsize=32)
 def postal_places(region: str) -> Mapping[str, tuple[str, ...]] | None:
     """Folded postcode to the place names it covers, loaded and cached per country."""
-    path = postal_path(region)
+    path = POSTAL_DIR / f"{region.upper()}.tsv.gz"
     if not path.exists():
         return None
     places_by_code: dict[str, tuple[str, ...]] = {}

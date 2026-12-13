@@ -22,45 +22,22 @@ from .verdict import Status
 DATASET = "mockaroo_profiles"
 
 # Present and VALID, or the record goes.
-CORE_VALID_FIELDS = (
-    "email",
-    "birthdate",
-    "country",
-    "city",
-)
+CORE_VALID_FIELDS = ("email", "birthdate", "country", "city")
 # Present and every check VALID except the ones listed, or the record goes: the issuer-prefix check
 # only says whether the brand is a current one.
 CORE_WELL_FORMED_FIELDS = ("credit_card_number",)
-IGNORED_CHECKS_BY_FIELD: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"credit_card_number": ("iin_brand_length",)}
-)
+IGNORED_CHECKS_BY_FIELD: Mapping[str, tuple[str, ...]] = MappingProxyType({"credit_card_number": ("iin_brand_length",)})
 CORE_FIELDS = (*CORE_VALID_FIELDS, *CORE_WELL_FORMED_FIELDS)
 # Present and not INVALID; a gazetteer miss (SUSPECT) is recorded, not punished.
 NAME_FIELDS = ("first_name", "last_name")
 # Kept only when the grader said VALID; nulled otherwise, record kept.
 VALID_OR_NULL_FIELDS = (
-    "postal_code",
-    "phone_number",
-    "mobile_phone",
-    "home_phone",
-    "work_phone",
-    "fax_number",
-    "intl_phone",
-    "other_phone",
-    "voip_phone",
-    "ssn",
-    "ip_address",
+    "postal_code", "phone_number", "mobile_phone", "home_phone", "work_phone", "fax_number", "intl_phone",
+    "other_phone", "voip_phone", "ssn", "ip_address",
 )
 # Passed through as-is: no authority exists, or misses are only recorded in `gazetteer_misses`.
 PASSTHROUGH_FIELDS = (
-    "gender",
-    "address",
-    "state",
-    "job_title",
-    "company_name",
-    "bank_name",
-    "password",
-    "preferred_phone_type",
+    "gender", "address", "state", "job_title", "company_name", "bank_name", "password", "preferred_phone_type",
     "phone_extension",
 )
 # A second, independent postcode draw that contradicts `postal_code` on three rows in four.
@@ -84,20 +61,17 @@ def profile_id_for(row_id: str) -> str:
     return f"mock_{int(row_id):08d}"
 
 
-def _well_formed(verdict: Mapping[str, object], ignored_checks: tuple[str, ...]) -> bool:
-    """Whether every check the policy does not ignore passed; a verdict without checks is not well-formed."""
-    checks = verdict.get("checks")
-    if not isinstance(checks, list) or not checks:
-        return False
-    return all(
-        check["status"] == Status.VALID.value for check in checks if check["name"] not in ignored_checks
-    )
-
-
 def export_status(verdict: Mapping[str, object]) -> str:
-    """The status the export judges a verdict by: the grader's, or VALID for a well-formed core field."""
+    """The status the export judges a verdict by: the grader's, or VALID for a well-formed core field (every check
+    the policy does not ignore passed; a verdict without checks is not well-formed)."""
     ignored = IGNORED_CHECKS_BY_FIELD.get(str(verdict["label"]))
-    if ignored is not None and _well_formed(verdict, ignored):
+    checks = verdict.get("checks")
+    if (
+        ignored is not None
+        and isinstance(checks, list)
+        and checks
+        and all(check["status"] == Status.VALID.value for check in checks if check["name"] not in ignored)
+    ):
         return Status.VALID.value
     return str(verdict["status"])
 
@@ -109,9 +83,7 @@ def load_statuses(path: Path, *, dataset: str = DATASET) -> dict[str, dict[str, 
         for line in handle:
             verdict = json.loads(line)
             if verdict["dataset"] != dataset:
-                raise ValueError(
-                    f"{path} holds verdicts for {verdict['dataset']!r}, expected {dataset!r}"
-                )
+                raise ValueError(f"{path} holds verdicts for {verdict['dataset']!r}, expected {dataset!r}")
             record = statuses.setdefault(verdict["record_id"], {})
             record[verdict["label"]] = export_status(verdict)
             if verdict.get("region"):
@@ -123,54 +95,38 @@ def export_row(
     row: Mapping[str, str], status_by_label: Mapping[str, str]
 ) -> tuple[dict[str, object] | None, str | None]:
     """The cleaned output record, or the reason the row is dropped; core fields are judged first."""
-    for name in CORE_FIELDS:
+    for name in (*CORE_FIELDS, *NAME_FIELDS):
         if not row.get(name, "").strip():
             return None, f"{REASON_NULL}:{name}"
-        if status_by_label.get(name) != Status.VALID.value:
-            return None, f"{REASON_FLAGGED}:{name}"
-    for name in NAME_FIELDS:
-        if not row.get(name, "").strip():
-            return None, f"{REASON_NULL}:{name}"
-        if status_by_label.get(name) == Status.INVALID.value:
+        status = status_by_label.get(name)
+        if (status != Status.VALID.value) if name in CORE_FIELDS else (status == Status.INVALID.value):
             return None, f"{REASON_FLAGGED}:{name}"
 
     output: dict[str, object] = {
         OUTPUT_ID_FIELD: profile_id_for(row["row_id"]),
         OUTPUT_REGION_FIELD: status_by_label.get(OUTPUT_REGION_FIELD),
+        **{name: row[name].strip() for name in (*NAME_FIELDS, *CORE_FIELDS)},
     }
-    for name in (*NAME_FIELDS, *CORE_FIELDS):
-        output[name] = row[name].strip()
     nulled: list[str] = []
     for name in VALID_OR_NULL_FIELDS:
         value = row.get(name, "").strip()
-        if value and status_by_label.get(name) == Status.VALID.value:
-            output[name] = value
-        else:
-            output[name] = None
-            if value:
-                nulled.append(name)
-    for name in PASSTHROUGH_FIELDS:
-        output[name] = row.get(name, "").strip() or None
+        keep = value and status_by_label.get(name) == Status.VALID.value
+        output[name] = value if keep else None
+        if value and not keep:
+            nulled.append(name)
+    output.update({name: row.get(name, "").strip() or None for name in PASSTHROUGH_FIELDS})
     output[OUTPUT_NULLED_FIELD] = nulled
-    output[OUTPUT_MISSES_FIELD] = [
-        name
-        for name in GAZETTEER_FIELDS
-        if status_by_label.get(name) == Status.SUSPECT.value
-    ]
+    output[OUTPUT_MISSES_FIELD] = [n for n in GAZETTEER_FIELDS if status_by_label.get(n) == Status.SUSPECT.value]
     return output, None
 
 
-def dedupe(
-    rows: Iterable[Mapping[str, object]],
-) -> tuple[list[Mapping[str, object]], Counter[str]]:
+def dedupe(rows: Iterable[Mapping[str, object]]) -> tuple[list[Mapping[str, object]], Counter[str]]:
     """First occurrence wins on every unique field; later clashes are counted per field."""
     seen: dict[str, set[object]] = {name: set() for name in UNIQUE_FIELDS}
     kept: list[Mapping[str, object]] = []
     reasons: Counter[str] = Counter()
     for row in rows:
-        clash = next(
-            (n for n in UNIQUE_FIELDS if row.get(n) and row.get(n) in seen[n]), None
-        )
+        clash = next((n for n in UNIQUE_FIELDS if row.get(n) and row.get(n) in seen[n]), None)
         if clash is not None:
             reasons[f"{REASON_DUPLICATE}:{clash}"] += 1
             continue

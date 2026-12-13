@@ -8,31 +8,18 @@ from pathlib import Path
 
 from ...common.paths import CORPORA_DIR
 
-from .base import BaseAdapter, GOLD, IGNORE, RawDocument, in_shard, spans_from_records
-
-DOCUMENTS_FILENAME = "documents.jsonl"
-METADATA_FILENAME = "metadata.json"
-
-# The corpora draw values from mixed-locale pools, so no corpus pins a region.
-REGION_BY_CORPUS: dict[str, str | None] = {}
+from .base import GOLD, IGNORE, BaseAdapter, RawDocument, in_shard, spans_from_records
 
 
 class CorpusDirAdapter(BaseAdapter):
-    """Reads `documents.jsonl` from one corpus directory."""
+    """Reads `documents.jsonl` from one corpus directory. The corpora draw values from mixed-locale pools, so no
+    corpus pins a region."""
 
     def __init__(self, corpus: str, *, corpora_dir: Path | str = CORPORA_DIR) -> None:
         self.name = corpus
-        self.corpus_dir = Path(corpora_dir) / corpus
-        self.documents_path = self.corpus_dir / DOCUMENTS_FILENAME
+        self.documents_path = Path(corpora_dir) / corpus / "documents.jsonl"
         if not self.documents_path.exists():
-            raise FileNotFoundError(f"no {DOCUMENTS_FILENAME} in {self.corpus_dir}")
-
-    @property
-    def source(self) -> str:
-        metadata_path = self.corpus_dir / METADATA_FILENAME
-        if not metadata_path.exists():
-            return ""
-        return str(json.loads(metadata_path.read_text(encoding="utf-8")).get("source", ""))
+            raise FileNotFoundError(f"no documents.jsonl in {self.documents_path.parent}")
 
     def _iter_all(self, *, num_shards: int, shard_index: int) -> Iterator[RawDocument]:
         # Iterate real newlines only: `str.splitlines()` would also split on U+2028 inside a string.
@@ -51,7 +38,6 @@ class CorpusDirAdapter(BaseAdapter):
                     ),
                     language=record.get("language"),
                     script=record.get("script"),
-                    region=REGION_BY_CORPUS.get(self.name),
                     extra={
                         "user_id": str(record.get("user_id", "")),
                         "template_ref": str(record.get("template_ref", "")),

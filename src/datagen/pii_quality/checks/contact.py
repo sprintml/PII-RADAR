@@ -18,11 +18,6 @@ from ..verdict import CheckResult, Status, ValueContext
 # `suffix_list_urls=()` is mandatory: otherwise every shard fetches the Public Suffix List.
 _EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
-
-def registrable_suffix(host: str) -> str:
-    """The Public Suffix List suffix of `host` (`co.uk` for `www.bbc.co.uk`), '' when unknown."""
-    return _EXTRACT(host).suffix
-
 # RFC 2606 / RFC 6761 reserved names, plus the placeholder domains generators reach for.
 RESERVED_EMAIL_DOMAINS = frozenset(
     {"example.com", "example.net", "example.org", "email.com", "domain.com", "test.com", "mail.com"}
@@ -38,19 +33,6 @@ _INTERNATIONAL_EMAIL_RE = re.compile(r"[^\s@]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+
 # NANP numbers reserved for fiction (555-0100 through 555-0199).
 FICTIONAL_NANP_RE = re.compile(r"^\+?1?[\s\-.]?\(?\d{3}\)?[\s\-.]?555[\s\-.]?01\d{2}$")
 
-
-def check_public_suffix(host: str) -> CheckResult:
-    """Whether a host ends in a real public suffix, using the bundled PSL snapshot."""
-    lowered = host.strip().rstrip(".").lower()
-    extracted = _EXTRACT(lowered)
-    if not extracted.suffix:
-        tld = lowered.rsplit(".", 1)[-1] if "." in lowered else lowered
-        if tld in RESERVED_TLDS:
-            return CheckResult("tld_known", Status.SUSPECT, f"reserved TLD .{tld}")
-        return CheckResult("tld_known", Status.INVALID, f"unknown TLD .{tld}")
-    return CheckResult("tld_known", Status.VALID, evidence={"suffix": extracted.suffix})
-
-
 # An obfuscated address is judged on the address underneath, so `paul [at] outlook [dot] com` is as
 # VALID as `paul@outlook.com`. The word forms must be whitespace-delimited, not merely
 # word-bounded: `\bat\b` would also match the `at` inside `no-at-sign.com`.
@@ -60,6 +42,23 @@ DOT_TOKEN_RE = re.compile(r"\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\)|\{\s*dot\s*\})\s*|
 SPACED_SEPARATOR_RE = re.compile(r"\s*([@.])\s*")
 
 
+def registrable_suffix(host: str) -> str:
+    """The Public Suffix List suffix of `host` (`co.uk` for `www.bbc.co.uk`), '' when unknown."""
+    return _EXTRACT(host).suffix
+
+
+def check_public_suffix(host: str) -> CheckResult:
+    """Whether a host ends in a real public suffix, using the bundled PSL snapshot."""
+    lowered = host.strip().rstrip(".").lower()
+    suffix = _EXTRACT(lowered).suffix
+    if suffix:
+        return CheckResult("tld_known", Status.VALID, evidence={"suffix": suffix})
+    tld = lowered.rsplit(".", 1)[-1]
+    if tld in RESERVED_TLDS:
+        return CheckResult("tld_known", Status.SUSPECT, f"reserved TLD .{tld}")
+    return CheckResult("tld_known", Status.INVALID, f"unknown TLD .{tld}")
+
+
 def deobfuscate_email(text: str) -> tuple[str, bool]:
     """The plain address recovered from an obfuscated rendering, and whether anything was rewritten."""
     recovered = DOT_TOKEN_RE.sub(".", AT_TOKEN_RE.sub("@", text))
@@ -67,30 +66,25 @@ def deobfuscate_email(text: str) -> tuple[str, bool]:
     return recovered, recovered != text
 
 
+def _is_international(address: str) -> bool:
+    return bool(_INTERNATIONAL_EMAIL_RE.fullmatch(address)) and not address.rpartition("@")[0].isascii()
+
+
 @register(Kind.EMAIL)
 def check_email(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
     notes: list[CheckResult] = []
+    international = CheckResult("email_international", Status.VALID, "non-ASCII local part (RFC 6531)")
     if not EMAIL_RE.fullmatch(text):
         recovered, rewritten = deobfuscate_email(text)
         if rewritten and EMAIL_RE.fullmatch(recovered):
-            notes.append(
-                CheckResult(
-                    "email_obfuscated",
-                    Status.VALID,
-                    "at/dot obfuscation; the underlying address is well-formed",
-                    {"recovered": recovered},
-                )
-            )
-            text = recovered
-        elif _INTERNATIONAL_EMAIL_RE.fullmatch(text) and not text.rpartition("@")[0].isascii():
-            notes.append(CheckResult("email_international", Status.VALID, "non-ASCII local part (RFC 6531)"))
-        elif rewritten and _INTERNATIONAL_EMAIL_RE.fullmatch(recovered) and not recovered.rpartition("@")[0].isascii():
-            notes.append(
-                CheckResult("email_obfuscated", Status.VALID, "at/dot obfuscation", {"recovered": recovered})
-            )
-            notes.append(CheckResult("email_international", Status.VALID, "non-ASCII local part (RFC 6531)"))
-            text = recovered
+            detail = "at/dot obfuscation; the underlying address is well-formed"
+            notes, text = [CheckResult("email_obfuscated", Status.VALID, detail, {"recovered": recovered})], recovered
+        elif _is_international(text):
+            notes = [international]
+        elif rewritten and _is_international(recovered):
+            obfuscated = CheckResult("email_obfuscated", Status.VALID, "at/dot obfuscation", {"recovered": recovered})
+            notes, text = [obfuscated, international], recovered
         else:
             return [CheckResult("email_syntax", Status.INVALID, "does not match an address pattern")]
     local, _, domain = text.rpartition("@")
@@ -102,21 +96,12 @@ def check_email(value: str, context: ValueContext) -> Sequence[CheckResult]:
         or local.endswith(".")
     ):
         return [CheckResult("email_syntax", Status.INVALID, "violates address length or dot rules")]
-
-    checks = [CheckResult("email_syntax", Status.VALID), *notes]
-    checks.append(check_public_suffix(domain))
-    if domain.lower() in RESERVED_EMAIL_DOMAINS:
-        checks.append(CheckResult("reserved_domain", Status.SUSPECT, domain.lower()))
-    else:
-        checks.append(CheckResult("reserved_domain", Status.VALID))
-    return checks
-
-
-def _parse_in(text: str, region: str | None) -> phonenumbers.PhoneNumber | None:
-    try:
-        return phonenumbers.parse(text, region)
-    except phonenumbers.NumberParseException:
-        return None
+    reserved = (
+        CheckResult("reserved_domain", Status.SUSPECT, domain.lower())
+        if domain.lower() in RESERVED_EMAIL_DOMAINS
+        else CheckResult("reserved_domain", Status.VALID)
+    )
+    return [CheckResult("email_syntax", Status.VALID), *notes, check_public_suffix(domain), reserved]
 
 
 @register(Kind.PHONE)
@@ -129,52 +114,36 @@ def check_phone(value: str, context: ValueContext) -> Sequence[CheckResult]:
 
     regions = candidate_regions(context.region, language=context.language)
     parsed_anywhere: phonenumbers.PhoneNumber | None = None
-    for index, region in enumerate(regions):
-        number = _parse_in(text, region)
-        if number is None:
+    for region in regions:
+        try:
+            number = phonenumbers.parse(text, region)
+        except phonenumbers.NumberParseException:
             continue
         parsed_anywhere = parsed_anywhere or number
         if not phonenumbers.is_valid_number(number):
             continue
         # A `+` country code overrides the region passed in, so report the number's own region.
         actual = phonenumbers.region_code_for_number(number) or region
-        if context.region is None:
-            checks.append(CheckResult("phone_valid", Status.VALID, evidence={"region": actual}))
-        elif actual == context.region:
+        if context.region is None or actual == context.region:
             checks.append(CheckResult("phone_valid", Status.VALID, evidence={"region": actual}))
         else:
             # A real number from another country is SUSPECT, never INVALID.
+            detail = f"valid in {actual}, not in {context.region}"
             checks.append(
-                CheckResult(
-                    "phone_valid",
-                    Status.SUSPECT,
-                    f"valid in {actual}, not in {context.region}",
-                    {"region": actual, "row_region": context.region},
-                )
+                CheckResult("phone_valid", Status.SUSPECT, detail, {"region": actual, "row_region": context.region})
             )
-        checks.append(_fictional_check(text, number))
+        # Numbers reserved for fiction, which Privasis profiles use heavily.
+        if FICTIONAL_NANP_RE.match(text):
+            checks.append(CheckResult("reserved_fictional", Status.SUSPECT, "NANP 555-01xx fiction range"))
+        elif phonenumbers.number_type(number) is phonenumbers.PhoneNumberType.UNKNOWN:
+            checks.append(CheckResult("reserved_fictional", Status.SUSPECT, "unassigned number type"))
+        else:
+            checks.append(CheckResult("reserved_fictional", Status.VALID))
         return checks
 
     if parsed_anywhere is None:
-        checks.append(CheckResult("phone_valid", Status.INVALID, "unparseable in every candidate region"))
-        return checks
+        return [*checks, CheckResult("phone_valid", Status.INVALID, "unparseable in every candidate region")]
     # `is_possible_number_with_reason` returns a plain int, not an enum member.
     reason = phonenumbers.ValidationResult.to_string(phonenumbers.is_possible_number_with_reason(parsed_anywhere))
-    checks.append(
-        CheckResult(
-            "phone_valid",
-            Status.INVALID,
-            str(reason).lower(),
-            {"regions_tried": ",".join(regions)},
-        )
-    )
-    return checks
-
-
-def _fictional_check(text: str, number: phonenumbers.PhoneNumber) -> CheckResult:
-    """Flag numbers reserved for fiction, which Privasis profiles use heavily."""
-    if FICTIONAL_NANP_RE.match(text):
-        return CheckResult("reserved_fictional", Status.SUSPECT, "NANP 555-01xx fiction range")
-    if phonenumbers.number_type(number) is phonenumbers.PhoneNumberType.UNKNOWN:
-        return CheckResult("reserved_fictional", Status.SUSPECT, "unassigned number type")
-    return CheckResult("reserved_fictional", Status.VALID)
+    evidence = {"regions_tried": ",".join(regions)}
+    return [*checks, CheckResult("phone_valid", Status.INVALID, str(reason).lower(), evidence)]

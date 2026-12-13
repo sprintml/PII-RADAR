@@ -38,10 +38,9 @@ def _parse(text: str, language: str | None) -> tuple[date | None, str | None]:
 
 
 def _is_ambiguous(text: str, matched: str | None) -> bool:
-    if matched is None:
-        return False
+    """Whether the value also parses with day and month swapped."""
     for left, right in AMBIGUOUS_FORMAT_PAIRS:
-        other = right if matched == left else left if matched == right else None
+        other = {left: right, right: left}.get(matched)
         if other is None:
             continue
         try:
@@ -50,10 +49,6 @@ def _is_ambiguous(text: str, matched: str | None) -> bool:
             continue
         return True
     return False
-
-
-def _years_between(earlier: date, later: date) -> int:
-    return later.year - earlier.year - ((later.month, later.day) < (earlier.month, earlier.day))
 
 
 def _calendar_check(text: str) -> CheckResult | None:
@@ -90,49 +85,32 @@ def check_date(value: str, context: ValueContext) -> Sequence[CheckResult]:
     if parsed is None:
         return [CheckResult("date_parse", Status.INVALID, "no recognized date format")]
     checks = [
-        CheckResult(
-            "date_parse",
-            Status.VALID,
-            evidence={"format": matched} if matched else {"parser": "dateparser"},
-        ),
+        CheckResult("date_parse", Status.VALID, evidence={"format": matched} if matched else {"parser": "dateparser"}),
         CheckResult("calendar_valid", Status.VALID),
     ]
     if _is_ambiguous(text, matched):
         checks.append(CheckResult("ambiguous_dmy", Status.VALID, "day and month both <= 12"))
 
     today = context.reference_date
-    if context.kind is Kind.DOB:
-        age = _years_between(parsed, today)
-        if not 0 <= age <= MAX_HUMAN_AGE_YEARS:
-            checks.append(CheckResult("plausible_range", Status.INVALID, f"implies age {age}"))
-            return checks
-        checks.append(CheckResult("plausible_range", Status.VALID, evidence={"implied_age": str(age)}))
-        agreement = _dob_age_agreement(age, context)
-        if agreement is not None:
-            checks.append(agreement)
-    else:
+    if context.kind is not Kind.DOB:
         latest = date(today.year + MAX_FUTURE_DATE_YEARS, today.month, today.day)
-        if not EARLIEST_PLAUSIBLE_DATE <= parsed <= latest:
-            checks.append(CheckResult("plausible_range", Status.SUSPECT, f"outside {EARLIEST_PLAUSIBLE_DATE}..{latest}"))
-        else:
-            checks.append(CheckResult("plausible_range", Status.VALID))
-    return checks
-
-
-def _dob_age_agreement(implied_age: int, context: ValueContext) -> CheckResult | None:
-    """Cross-field check against any AGE on the record; None rather than UNCHECKED when there is none."""
+        if EARLIEST_PLAUSIBLE_DATE <= parsed <= latest:
+            return [*checks, CheckResult("plausible_range", Status.VALID)]
+        detail = f"outside {EARLIEST_PLAUSIBLE_DATE}..{latest}"
+        return [*checks, CheckResult("plausible_range", Status.SUSPECT, detail)]
+    age = today.year - parsed.year - ((today.month, today.day) < (parsed.month, parsed.day))
+    if not 0 <= age <= MAX_HUMAN_AGE_YEARS:
+        return [*checks, CheckResult("plausible_range", Status.INVALID, f"implies age {age}")]
+    checks.append(CheckResult("plausible_range", Status.VALID, evidence={"implied_age": str(age)}))
+    # Cross-checked against any AGE on the record; omitted rather than UNCHECKED when there is none.
     stated = [v for v in context.siblings(Kind.AGE) if v.strip().isdigit()]
-    if not stated:
-        return None
-    drifts = [abs(implied_age - int(v.strip())) for v in stated]
-    if min(drifts) <= MAX_DOB_AGE_DRIFT_YEARS:
-        return CheckResult("dob_age_consistent", Status.VALID)
-    return CheckResult(
-        "dob_age_consistent",
-        Status.SUSPECT,
-        f"birthdate implies {implied_age}, record states {stated[0]}",
-        {"implied_age": str(implied_age), "stated_age": stated[0]},
-    )
+    if stated and min(abs(age - int(v.strip())) for v in stated) <= MAX_DOB_AGE_DRIFT_YEARS:
+        checks.append(CheckResult("dob_age_consistent", Status.VALID))
+    elif stated:
+        detail = f"birthdate implies {age}, record states {stated[0]}"
+        evidence = {"implied_age": str(age), "stated_age": stated[0]}
+        checks.append(CheckResult("dob_age_consistent", Status.SUSPECT, detail, evidence))
+    return checks
 
 
 CARD_EXPIRY_RE = re.compile(r"(0[1-9]|1[0-2])\s*[/-]\s*(\d{2}|\d{4})")
@@ -152,12 +130,10 @@ def check_card_expiry(value: str, context: ValueContext) -> Sequence[CheckResult
     checks = [CheckResult("card_expiry_format", Status.VALID, evidence={"month": str(month), "year": str(year)})]
     reference_year = context.reference_date.year
     if year < reference_year:
-        checks.append(CheckResult("card_expiry_range", Status.SUSPECT, f"expired in {year}"))
-    elif year > reference_year + MAX_CARD_VALIDITY_YEARS:
-        checks.append(CheckResult("card_expiry_range", Status.INVALID, f"expires in {year}"))
-    else:
-        checks.append(CheckResult("card_expiry_range", Status.VALID))
-    return checks
+        return [*checks, CheckResult("card_expiry_range", Status.SUSPECT, f"expired in {year}")]
+    if year > reference_year + MAX_CARD_VALIDITY_YEARS:
+        return [*checks, CheckResult("card_expiry_range", Status.INVALID, f"expires in {year}")]
+    return [*checks, CheckResult("card_expiry_range", Status.VALID)]
 
 
 @register(Kind.AGE)
@@ -165,7 +141,6 @@ def check_age(value: str, context: ValueContext) -> Sequence[CheckResult]:
     text = normalize_text(value).strip()
     if not AGE_RE.fullmatch(text):
         return [CheckResult("age_format", Status.INVALID, "not a plain number")]
-    age = int(text)
-    if not 0 < age <= MAX_AGE_VALUE:
-        return [CheckResult("age_format", Status.VALID), CheckResult("age_range", Status.INVALID, text)]
-    return [CheckResult("age_format", Status.VALID), CheckResult("age_range", Status.VALID)]
+    in_range = 0 < int(text) <= MAX_AGE_VALUE
+    age_range = CheckResult("age_range", Status.VALID) if in_range else CheckResult("age_range", Status.INVALID, text)
+    return [CheckResult("age_format", Status.VALID), age_range]
