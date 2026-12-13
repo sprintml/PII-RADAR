@@ -39,16 +39,15 @@ run. The paper's row is tag `pii_radar`. Which knobs a detector takes is declare
 
 | Sub-package | What it owns |
 |---|---|
-| `common/` | Primitives every other sub-package shares: the repository-relative data and output roots (`paths.py`), the label taxonomy, value regexes, text folding and search, hashing, JSONL I/O, country codes, scrubber names, plot styling. |
+| `common/` | Primitives every other sub-package shares: the repository-relative data and output roots (`paths.py`), label and field maps, value regexes, text folding, JSONL I/O, country codes, scrubber names, plot styling, LaTeX tables. |
 | `pii_detect/` | The scrubbers: `LabelMappedDetector` for span detectors, `GenerativeScrubber` for rewriting LLMs (vLLM when importable, else `transformers`), the PII-RADAR wrapper (`radar.py`, with packing, profile filtering and quantization), a typed registry, optional per-run telemetry (`metering.py`). |
-| `benchmarks/` | The benchmark export and registry, gold-label normalization, the span-level evaluation and its caches, source selections at character / token / span level, the copy-threshold sweep and calibration, the rewriter evaluation (replaced spans, replacement shape, validity, variety, value ranks), and the PII-RADAR ablation, checkpoint and provenance analyses. |
+| `benchmarks/` | The benchmark export and registry, gold-label normalization, the span-level evaluation and its caches, source selections at character / token / span level, the copy-threshold sweep and calibration, the rewriter evaluation (replaced spans, replacement shape, surrogate outcomes, value ranks), and the PII-RADAR ablation, checkpoint and provenance analyses. |
 | `scrub_cost/` | What a scrub run costs: slurm-log parsing into per-run wall time, throughput and GPU-hours, pooling across benchmarks, and the transformers-versus-vLLM engine comparison. |
-| `blind_mia/` | The blind membership-inference attack on scrubber residue (features, attack) and the per-slot outcomes and surrogate profiles of replace-style scrubbers that it reads. |
-| `random_split/` | Random-masking controls and the leak metrics shared with the evaluation notebooks. |
+| `blind_mia/` | `radar_slots.py`: the PII slot between two anchors and the value rules (normalization, regexes, length limits) that `benchmarks/radar.py` and `benchmarks/shapes.py` read. |
+| `random_split/` | `leak_metrics.py`: the leak metrics under the span-level evaluation (value matching, mask coverage, the per-file accumulator). |
 | `faker_radar/` | Faker surrogates applied after the fact to a masker's `[MASKED_*]` output, so every masker gets a replace-style twin without re-running it. |
-| `pii_quality/` | Value-validity grading of PII annotations: the kind taxonomy, the per-kind checks, region resolution, e-mail patterns, gazetteers, and the dataset adapters the benchmark export reads (Nemotron, Privasis-Zero, the pii-masking-300k reader, SPY, REDACT, FiNER, ...). |
-| `openpii_corpus/` | The profile values, training-metadata conversion, story-fill table and build helpers the evaluation and the export use. |
-| `synth_profiles/` | `rng.py`, the deterministic index permutation and seed derivation. |
+| `pii_quality/` | The kind taxonomy (`taxonomy.py`), the contact and network value patterns (`checks/`), the default region of each language, and the dataset adapters the benchmark export reads (Nemotron, Privasis-Zero, the pii-masking-300k reader, SPY, REDACT, FiNER). |
+| `openpii_corpus/` | `profile_values.py`: the ground-truth PII values of the profile behind a scrubbed story, where they occur in its text, and which of them a mask covers. |
 | `commands/` | The command-line entry points, run as `python -m src.detection_bench.commands.<name>`. A leading underscore marks a notebook builder (`_build_*_nb`), which writes a notebook under `notebooks/`. |
 
 `resources/` holds the data tables the modules read (`countries.json`). The package is self-contained: the only
