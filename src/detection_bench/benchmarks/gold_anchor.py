@@ -51,7 +51,6 @@ UNCHANGED = "unchanged"
 MOVED = "moved"
 UNEXTRACTED = "unextracted"
 RETIRED = "retired"
-ANCHOR_CHANGES = (UNCHANGED, MOVED, UNEXTRACTED, RETIRED, NON_PII, RELABELLED)
 AnchorChanges = Counter[tuple[str, str]]
 
 AGE = "AGE"

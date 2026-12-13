@@ -34,11 +34,8 @@ from src.detection_bench.benchmarks.eval import (
     file_frame,
     is_cached,
     is_complete,
-    ledger_confusion_frame,
     load_cached,
     mask_type_accuracy,
-    precision_by_mask_label,
-    precision_by_pair_label,
     recall_by_label,
     record_groups,
     replacement_outcome,
@@ -146,7 +143,7 @@ def test_aligned_track_judges_each_gold_span_by_its_identifying_units(tmp_path):
         "gold_chars": 60, "tp": 32, "fp": 0, "ignored": 0, "precision": 1.0, "recall": pytest.approx(32 / 60),
         "mode": bench_eval.STRICT, bench_eval.CHAR_STRICT: pytest.approx(32 / 60),
         bench_eval.CHAR_RELAXED: pytest.approx(32 / 60), "f1": pytest.approx(16 / 23),
-        "source": bench_eval.TOKENS_FROM_MASKS,
+        "source": PRECISION_FROM_MASKS,
     }
     relaxed = bench_eval.char_prf(span_eval, mode=bench_eval.RELAXED)
     assert relaxed["recall"] == pytest.approx(32 / 60) and relaxed["f1"] == pytest.approx(16 / 23)
@@ -210,10 +207,6 @@ def test_type_accuracy_counts_matched_masks_over_all_masks(tmp_path):
         "span_eval"
     ]
     assert mask_type_accuracy(span_eval) == {"masks": 5, "matched": 1, "accuracy": pytest.approx(1 / 5)}
-    by_label = precision_by_mask_label(span_eval)
-    assert by_label["PERSON"] == {"tp": 2, "fp": 1, "spills": 0, "precision": pytest.approx(2 / 3)}, (
-        "detection precision ignores the type"
-    )
     assert detection_prf(span_eval)["precision"] == pytest.approx(4 / 5), "type accuracy is at most the precision"
 
 
@@ -442,15 +435,17 @@ def test_is_complete_compares_the_row_count_with_the_registry(tmp_path):
 def test_summaries_are_nan_without_support():
     empty = {
         "span_outcomes": {},
+        bench_eval.UNTOUCHED_KEY: {},
         bench_eval.CHAR_GOLD_KEY: {},
         bench_eval.CHAR_FULL_KEY: {},
         bench_eval.CHAR_REMOVED_KEY: {},
         "gold_confusion": {},
         "mask_confusion": {},
+        bench_eval.MASK_CHARS_KEY: {},
     }
     assert math.isnan(track_recall(empty, PRIMARY_TRACK)["recall_strict"])
     assert math.isnan(bench_eval.char_recall(empty)) and math.isnan(bench_eval.char_recall(empty, mode=bench_eval.RELAXED))
-    assert math.isnan(bench_eval.char_prf(empty)["precision"]) and bench_eval.char_recall_by_label(empty) == {}
+    assert math.isnan(bench_eval.char_prf(empty)["precision"])
     assert math.isnan(mask_type_accuracy(empty)["accuracy"]) and math.isnan(
         detection_prf(empty)["f1"]
     )
@@ -528,16 +523,9 @@ def test_ledger_pairs_are_judged_like_masks_once_applied(tmp_path):
     recall = 1 / 7
     assert prf["recall_strict"] == pytest.approx(recall)
     assert prf["f1"] == pytest.approx(2 * 0.5 * recall / (0.5 + recall))
-    assert precision_by_pair_label(span_eval) == {
-        REPLACEMENT_LABEL: {"tp": 1, "fp": 1, "spills": 0, "precision": 0.5}
-    }
     row = file_frame([result]).iloc[0]
     assert row["precision"] == 0.5 and row["precision_source"] == PRECISION_FROM_REPLACEMENTS
     assert row["tp"] == 1 and row["fp"] == 1
-    assert span_eval["ledger_skipped"] == {UNAPPLIED: 1, UNLOCATED: 1}
-    frame = ledger_confusion_frame([result])
-    assert sorted(frame.gold_label) == ["IGNORED", "NONE", "PERSON_NAME"]
-    assert set(frame.pair_label) == {REPLACEMENT_LABEL}
 
 
 def test_openpipe_ledger_pairs_carry_their_claimed_type(tmp_path):
@@ -556,8 +544,7 @@ def test_openpipe_ledger_pairs_carry_their_claimed_type(tmp_path):
     span_eval = result["span_eval"]
     assert span_eval["ledger_confusion"] == {"EMAIL|EMAIL": 1, "ORGANIZATION|NONE": 1}
     assert span_eval["ledger_skipped"] == {}
-    by_label = precision_by_pair_label(span_eval)
-    assert by_label["EMAIL"]["precision"] == 1.0 and by_label["ORGANIZATION"]["precision"] == 0.0
+    assert detection_prf(span_eval)["precision"] == 0.5
 
 
 def test_ledgerless_rewriter_precision_counts_changed_words(tmp_path):
@@ -611,6 +598,14 @@ def test_files_without_any_detection_have_no_precision(tmp_path):
 
 def _radar(tmp_path, records, scrubber):
     return evaluate_benchmark_file(_write(tmp_path, records, scrubber=scrubber))["span_eval"]["radar"]
+
+
+def _distances(result):
+    """`{label: distance}` of a result whose labels are judged once each."""
+    return {
+        label: float(distance)
+        for label, distance in map(bench_eval.split_key, result["span_eval"]["radar"]["distances"])
+    }
 
 
 def test_radar_is_computed_for_rewrite_scrubbers_only(tmp_path):
@@ -763,8 +758,6 @@ def test_radar_openpipe_ledger_reports_the_claimed_type(tmp_path):
     assert radar["claimed_types"] == {"PERSON_NAME|PERSON": 1, "EMAIL|DATE_TIME": 1}
     assert radar["outcomes"][f"EMAIL|{radar_mod.REGENERATED}"] == 1 and radar["looks_like"]["EMAIL|DATE"] == 1
     assert result["span_eval"]["track_records"] == {VALUE_TRACK: 1}, "replace mode has no masks"
-    claimed = bench_eval.radar_claimed_type_frame([result]).set_index("label")
-    assert bool(claimed.loc["PERSON_NAME", "equivalent"]) and not bool(claimed.loc["EMAIL", "equivalent"])
     assert bench_eval.file_frame([result]).rewrite.item() is True
 
 
@@ -814,20 +807,13 @@ def test_radar_frames_and_file_frame_columns(tmp_path):
         anonymizer_unmatched=0,
     )
     anonymizer = evaluate_benchmark_file(_write(tmp_path, [record], scrubber="anonymizer_4b"))
-    outcomes = bench_eval.radar_outcome_frame([plain, anonymizer])
-    assert set(outcomes.scrubber) == {"anonymizer_4b"} and outcomes["count"].sum() == len(VALUES)
-    shapes = bench_eval.radar_shape_frame([plain, anonymizer])
-    assert set(shapes.verdict) == {shapes_mod.SAME_TYPE, shapes_mod.OTHER_SHAPE}
-    assert bench_eval.radar_claimed_type_frame([plain, anonymizer]).empty
-    assert len(bench_eval.radar_example_frame([anonymizer])) == 6
+    assert plain["span_eval"]["radar"] is None
     frame = bench_eval.file_frame([plain, anonymizer]).set_index("scrubber")
-    assert math.isnan(frame.loc["plain", "regeneration_rate"])
+    assert math.isnan(frame.loc["plain", "regeneration_rate"]) and frame.loc["plain", "spans_judged"] == 0
     # Seven spans judged: nurse kept (0.0), `Age 34` -> `Age 35` moves one of two digits (0.5, not above the
     # threshold), the other five surrogates are far from their values.
-    distances = bench_eval.radar_distance_frame([plain, anonymizer])
-    assert distances["count"].sum() == 7 and set(distances.scrubber) == {"anonymizer_4b"}
-    assert distances.loc[distances.label == "OCCUPATION", "distance"].tolist() == [0.0]
-    assert distances.loc[distances.label == "AGE", "distance"].tolist() == [0.5]
+    distances = _distances(anonymizer)
+    assert len(distances) == 7 and distances["OCCUPATION"] == 0.0 and distances["AGE"] == 0.5
     assert frame.loc["anonymizer_4b", "regeneration_rate"] == pytest.approx(5 / 7)
     assert frame.loc["anonymizer_4b", "spans_judged"] == 7
     strict = bench_eval.file_frame([anonymizer], radar_threshold=0.4).iloc[0]
@@ -850,8 +836,7 @@ def test_radar_summary_takes_a_per_label_threshold(tmp_path):
         anonymizer["span_eval"]["radar"], threshold=lambda label: threshold_by_label.get(label, 0.9)
     )
     assert summary["judged"] == 7 and summary["categorical_share"] == pytest.approx(2 / 7)
-    distances = bench_eval.radar_distance_frame([anonymizer]).set_index("label").distance
-    far = sum(distances.drop(["AGE", "OCCUPATION"]) > 0.9)
+    far = sum(distance > 0.9 for label, distance in _distances(anonymizer).items() if label not in ("AGE", "OCCUPATION"))
     assert summary["regeneration_rate"] == pytest.approx((far + 1) / 7), "AGE changed, OCCUPATION kept"
 
     def resolver(benchmark: str, label: str) -> float:
@@ -872,17 +857,6 @@ def test_rewriter_type_accuracy_is_nan_even_when_it_emits_a_literal_mask(tmp_pat
     assert math.isnan(row["type_accuracy"])
     masker = file_frame([evaluate_benchmark_file(_write(tmp_path, [_record(literal_mask)], scrubber="toy"))]).iloc[0]
     assert masker["type_accuracy"] == 1.0
-
-
-def test_anonymizer_frames_keep_their_columns_when_empty(tmp_path):
-    plain = evaluate_benchmark_file(_write(tmp_path, [_record(MASKED)], scrubber="plain"))
-    for builder in (
-        bench_eval.anonymizer_status_frame,
-        bench_eval.anonymizer_pairs_frame,
-        bench_eval.replacement_outcome_frame,
-    ):
-        frame = builder([plain])
-        assert frame.empty and "scrubber" in frame.columns, builder.__name__
 
 
 def test_stale_eval_version_cache_is_ignored(tmp_path):
@@ -964,12 +938,6 @@ def test_regrouped_phone_is_missed_on_both_readings_but_altered_on_the_token_lev
     assert bench_eval.token_prf(span_eval)["recall"] == 1.0
 
 
-def test_untouched_counts_fall_back_to_missed_for_older_caches():
-    span_eval = {"span_outcomes": {f"{PRIMARY_TRACK}|PERSON_NAME|{MISSED}": 2, f"{PRIMARY_TRACK}|EMAIL|{FULL}": 1}}
-    assert bench_eval.untouched_counts(span_eval, PRIMARY_TRACK) == {"PERSON_NAME": 2, "EMAIL": 0}
-    assert track_recall(span_eval, PRIMARY_TRACK)[bench_eval.RECALL_RELAXED] == pytest.approx(1 / 3)
-
-
 def test_detection_prf_and_file_frame_follow_one_mode(tmp_path):
     # `MASKED` plus a mask over `Age 34` for the gold `34`: four masks, one of them spilling onto the clean `Age`.
     spilled = MASKED.replace("Age 34", "[MASKED_AGE]")
@@ -997,7 +965,7 @@ def test_detection_prf_and_file_frame_follow_one_mode(tmp_path):
     assert row["char_precision"] == pytest.approx(34 / 37) and row["char_recall"] == pytest.approx(34 / 60)
     assert row[bench_eval.CHAR_STRICT] == row[bench_eval.CHAR_RELAXED] == pytest.approx(34 / 60)
     assert (row["gold_chars"], row["char_tp"], row["char_fp"]) == (60, 34, 3)
-    assert row["char_source"] == bench_eval.TOKENS_FROM_MASKS
+    assert row["char_source"] == PRECISION_FROM_MASKS
     relaxed_row = file_frame([result], mode=bench_eval.RELAXED).iloc[0]
     assert relaxed_row["mode"] == bench_eval.RELAXED and relaxed_row["precision"] == 1.0
     assert relaxed_row["recall"] == pytest.approx(4 / 7) and relaxed_row["token_recall"] == pytest.approx(4 / 7)
@@ -1048,15 +1016,12 @@ def test_token_level_counts_every_word_token_once(tmp_path):
     }
     strict = bench_eval.token_prf(span_eval)
     assert strict["precision"] == 1.0 and strict["recall"] == pytest.approx(7 / 14) and strict["fn"] == 7
-    assert strict["source"] == bench_eval.TOKENS_FROM_MASKS
+    assert strict["source"] == PRECISION_FROM_MASKS
     relaxed = bench_eval.token_prf(span_eval, mode=bench_eval.RELAXED)
     assert relaxed["recall"] == pytest.approx(7 / 14) and relaxed["fn"] == 7
     assert strict[bench_eval.TOKEN_RELAXED] == relaxed[bench_eval.TOKEN_RELAXED], "both token recalls always reported"
     # The span-level strict recall of the same file is 3 / 7; the token level does not read the span verdict.
     assert detection_prf(span_eval)["recall_strict"] == pytest.approx(3 / 7)
-    by_label = bench_eval.token_recall_by_label(span_eval)
-    assert by_label["ADDRESS"]["n"] == 3 and by_label["ADDRESS"][f"{bench_eval.TOKEN_STRICT}_recall"] == pytest.approx(2 / 3)
-    assert by_label["ADDRESS"][f"{bench_eval.TOKEN_RELAXED}_recall"] == pytest.approx(2 / 3)
     with pytest.raises(ValueError, match="mode must be one of"):
         bench_eval.token_prf(span_eval, mode="lenient")
 
@@ -1073,7 +1038,7 @@ def test_token_level_charges_every_masked_prose_word(tmp_path):
     row = file_frame([result]).iloc[0]
     assert (row["token_tp"], row["token_fp"], row["token_fn"]) == (2, 3, 12)
     assert row["token_precision"] == pytest.approx(2 / 5) and row["token_recall"] == pytest.approx(2 / 14)
-    assert row["token_source"] == bench_eval.TOKENS_FROM_MASKS
+    assert row["token_source"] == PRECISION_FROM_MASKS
     assert row[bench_eval.TOKEN_STRICT] == row[bench_eval.TOKEN_RELAXED] == pytest.approx(2 / 14)
 
 
@@ -1108,7 +1073,7 @@ def test_token_level_for_a_rewriter_follows_the_word_diff(tmp_path):
     span_eval = result["span_eval"]
     assert span_eval[bench_eval.TOKEN_CONFUSION_KEY] == {f"{WORD_LABEL}|PERSON_NAME": 2, f"{WORD_LABEL}|NONE": 1}
     tokens = bench_eval.token_prf(span_eval)
-    assert tokens["source"] == bench_eval.TOKENS_FROM_DIFF and tokens["precision"] == pytest.approx(2 / 3)
+    assert tokens["source"] == PRECISION_FROM_DIFF and tokens["precision"] == pytest.approx(2 / 3)
     assert tokens["recall"] == pytest.approx(2 / 14)
     # A surrogate that keeps the first name changes one token of two: a `partial` span, one token hit of two.
     rewritten = TEXT.replace("Mary Jones", "Mary Carter")
@@ -1132,33 +1097,6 @@ def test_token_level_for_a_rewriter_follows_the_word_diff(tmp_path):
     assert bench_eval.token_prf(span_eval)["recall"] == pytest.approx(2 / 14)
 
 
-def test_token_prf_is_nan_on_a_cache_without_token_data(tmp_path):
-    span_eval = dict(evaluate_benchmark_file(_write(tmp_path, [_record(MASKED)]))["span_eval"])
-    for key in (bench_eval.TOKEN_OUTCOMES_KEY, bench_eval.TOKEN_CONFUSION_KEY, bench_eval.TOKENS_KEY):
-        span_eval.pop(key)
-    tokens = bench_eval.token_prf(span_eval)
-    assert bench_eval.token_counts(span_eval) is None and tokens["source"] is None
-    assert math.isnan(tokens["precision"]) and math.isnan(tokens["recall"]) and math.isnan(tokens["f1"])
-    assert bench_eval.token_recall_by_label(span_eval) == {}
-
-
-def test_blank_precision_empties_every_precision_side_column(tmp_path):
-    result = evaluate_benchmark_file(_write(tmp_path, [_record(MASKED)], benchmark="privasis_zero_hard"))
-    scored = file_frame([result]).iloc[0]
-    row = bench_eval.blank_precision(file_frame([result])).iloc[0]
-    assert scored["token_precision"] == 1.0 and math.isnan(row["token_precision"]) and math.isnan(row["token_f1"])
-    assert not isinstance(row["token_source"], str), "the source column is blanked with the numbers"
-    assert row["token_recall"] == scored["token_recall"] and row["token_fn"] == scored["token_fn"], (
-        "recall-side token numbers stay"
-    )
-    for column in (bench_eval.PRECISION_STRICT, bench_eval.PRECISION_RELAXED, bench_eval.F1_STRICT, "spills",
-                   "char_precision", "char_f1", "char_tp", "char_fp"):
-        assert not math.isnan(scored[column]) and math.isnan(row[column]), column
-    assert not isinstance(row["char_source"], str)
-    for column in ("char_recall", bench_eval.CHAR_STRICT, bench_eval.CHAR_RELAXED, "gold_chars"):
-        assert not math.isnan(scored[column]) and row[column] == scored[column], f"{column}: the recall side stays"
-
-
 # --- Strict / relaxed: containment on the precision side, coverage on the token side (EVAL_VERSION 15) ----------
 
 
@@ -1179,10 +1117,6 @@ def test_a_mask_that_spills_onto_context_is_a_strict_false_positive(tmp_path):
     assert span_eval[bench_eval.MASK_CHARS_KEY] == {"AGE|AGE": 2, "AGE|NONE": 3}, "`Age`; the space is no token"
     chars = bench_eval.char_prf(span_eval)
     assert chars["precision"] == pytest.approx(2 / 5) and chars["recall"] == pytest.approx(2 / 60)
-    assert precision_by_mask_label(span_eval)["AGE"] == {"tp": 0, "fp": 1, "spills": 1, "precision": 0.0}
-    assert precision_by_mask_label(span_eval, mode=bench_eval.RELAXED)["AGE"] == {
-        "tp": 1, "fp": 0, "spills": 1, "precision": 1.0,
-    }
     spill_examples = span_eval["examples"][f"{ALIGNED_TRACK}|AGE|{bench_eval.SPILL}"]
     assert [example["value"] for example in spill_examples] == ["Age 34"]
 
@@ -1226,7 +1160,7 @@ def test_ledger_occurrence_spills_only_through_changed_words(tmp_path):
         "the two name tokens and `Dear` as changed words"
     )
     chars = bench_eval.char_prf(spilled)
-    assert chars["source"] == bench_eval.TOKENS_FROM_DIFF and chars["precision"] == pytest.approx(9 / 13)
+    assert chars["source"] == PRECISION_FROM_DIFF and chars["precision"] == pytest.approx(9 / 13)
     assert chars["recall"] == pytest.approx(9 / 60)
     kept = evaluate_benchmark_file(
         _write(tmp_path, [ledger_record("Dear Mary Jones", "Dear Alex Carter")], scrubber="anonymizer_4b")
@@ -1249,13 +1183,6 @@ def test_a_half_covered_token_is_partial_and_counts_only_in_relaxed(tmp_path):
     )
     assert bench_eval.token_prf(span_eval)["recall"] == 0.0
     assert bench_eval.token_prf(span_eval, mode=bench_eval.RELAXED)["recall"] == pytest.approx(1 / 14)
-    assert bench_eval.token_recall_by_label(span_eval)["CITY"] == {
-        "n": 1,
-        bench_eval.TOKEN_STRICT: 0,
-        bench_eval.TOKEN_RELAXED: 1,
-        f"{bench_eval.TOKEN_STRICT}_recall": 0.0,
-        f"{bench_eval.TOKEN_RELAXED}_recall": 1.0,
-    }
     assert span_eval[bench_eval.MASK_SPILL_KEY] == {} and detection_prf(span_eval)["precision"] == 1.0
     assert span_eval[bench_eval.MASK_CHARS_KEY] == {"LOCATION|CITY": 5}
     assert bench_eval.char_recall(span_eval) == 0.0, "strict: the half-covered token credits no character"
@@ -1272,60 +1199,10 @@ def test_character_level_on_the_value_track_credits_the_changed_words(tmp_path):
     assert span_eval[bench_eval.CHAR_REMOVED_KEY]["PERSON_NAME"] == 4
     assert sum(span_eval[bench_eval.CHAR_GOLD_KEY].values()) == 60
     chars = bench_eval.char_prf(span_eval)
-    assert chars["source"] == bench_eval.TOKENS_FROM_DIFF and chars["precision"] == 1.0, "`Mary` lies on gold"
+    assert chars["source"] == PRECISION_FROM_DIFF and chars["precision"] == 1.0, "`Mary` lies on gold"
     assert chars["recall"] == pytest.approx(4 / 60) and chars["f1"] == pytest.approx(1 / 8)
     assert chars[bench_eval.CHAR_RELAXED] == pytest.approx(4 / 60)
     assert bench_eval.char_recall(span_eval, mode=bench_eval.RELAXED) == pytest.approx(4 / 60)
-    assert bench_eval.char_recall_by_label(span_eval)["PERSON_NAME"] == {
-        "n": 9,
-        bench_eval.CHAR_STRICT: 4,
-        bench_eval.CHAR_RELAXED: 4,
-        f"{bench_eval.CHAR_STRICT}_recall": pytest.approx(4 / 9),
-        f"{bench_eval.CHAR_RELAXED}_recall": pytest.approx(4 / 9),
-    }
-
-
-def test_old_caches_without_spill_or_char_keys_degrade_gracefully(tmp_path):
-    result = evaluate_benchmark_file(_write(tmp_path, [_record(TEXT.replace("Age 34", "[MASKED_AGE]"))]))
-    span_eval = dict(result["span_eval"])
-    for key in (
-        bench_eval.MASK_SPILL_KEY,
-        bench_eval.LEDGER_SPILL_KEY,
-        bench_eval.MASK_CHARS_KEY,
-        bench_eval.WORD_CHARS_KEY,
-        bench_eval.CHAR_GOLD_KEY,
-        bench_eval.CHAR_FULL_KEY,
-        bench_eval.CHAR_REMOVED_KEY,
-    ):
-        span_eval.pop(key)
-    strict = detection_prf(span_eval)
-    assert strict["precision"] == strict[bench_eval.PRECISION_RELAXED] == 1.0 and strict["spills"] == 0
-    chars = bench_eval.char_prf(span_eval)
-    assert chars["source"] is None and all(
-        math.isnan(chars[name]) for name in ("precision", "recall", "f1", bench_eval.CHAR_STRICT, bench_eval.CHAR_RELAXED)
-    )
-    assert math.isnan(bench_eval.char_recall(span_eval)) and bench_eval.char_recall_by_label(span_eval) == {}
-    row = file_frame([{**result, "span_eval": span_eval}]).iloc[0]
-    assert math.isnan(row["char_precision"]) and math.isnan(row["char_recall"]) and row["char_source"] is None
-    # A cache from before EVAL_VERSION 16 has the covered characters but not those of the fully removed spans: the
-    # relaxed reading still comes out, the strict one is NaN.
-    v15 = dict(result["span_eval"])
-    v15.pop(bench_eval.CHAR_FULL_KEY)
-    assert math.isnan(bench_eval.char_recall(v15))
-    assert bench_eval.char_recall(v15, mode=bench_eval.RELAXED) == pytest.approx(2 / 60)
-    assert math.isnan(bench_eval.char_recall_by_label(v15)["AGE"][bench_eval.CHAR_STRICT])
-    assert bench_eval.char_recall_by_label(v15)["AGE"][f"{bench_eval.CHAR_RELAXED}_recall"] == 1.0
-    # A two-state token cache (`masked` / `unmasked` only) still reads: every masked token is a relaxed hit.
-    two_state = {
-        bench_eval.TOKEN_OUTCOMES_KEY: {
-            f"PERSON_NAME|{FULL}|{bench_eval.TOKEN_MASKED}": 2,
-            f"ADDRESS|{PARTIAL}|{bench_eval.TOKEN_UNMASKED}": 1,
-        },
-        bench_eval.TOKEN_CONFUSION_KEY: {},
-        bench_eval.TOKENS_KEY: 3,
-    }
-    counts = bench_eval.token_counts(two_state)
-    assert (counts[bench_eval.TOKEN_STRICT], counts[bench_eval.TOKEN_RELAXED], counts["pii_tokens"]) == (2, 2, 3)
 
 
 # --- Value track: the span level reads the disclosure, the token level the edit (EVAL_VERSION 17) ----------------
@@ -1364,9 +1241,10 @@ def test_a_rewriter_token_level_reads_the_edit_not_the_verdict(tmp_path):
     assert outcomes["PERSON_NAME"] == {FULL: 1} and outcomes["EMAIL"] == {FULL: 1} and outcomes["ADDRESS"] == {MISSED: 1}
     counts = bench_eval.token_counts(span_eval)
     assert (counts["pii_tokens"], counts[bench_eval.TOKEN_STRICT], counts[bench_eval.TOKEN_RELAXED]) == (14, 4, 4)
-    by_label = bench_eval.token_recall_by_label(span_eval)
-    assert by_label["EMAIL"][f"{bench_eval.TOKEN_STRICT}_recall"] == pytest.approx(2 / 3), "`com` was kept"
-    assert by_label["ADDRESS"][f"{bench_eval.TOKEN_RELAXED}_recall"] == 0.0
+    outcomes = span_eval[bench_eval.TOKEN_OUTCOMES_KEY]
+    assert outcomes[f"EMAIL|{FULL}|{bench_eval.TOKEN_MASKED}"] == 2, "`com` was kept"
+    assert outcomes[f"EMAIL|{FULL}|{bench_eval.TOKEN_UNMASKED}"] == 1
+    assert outcomes[f"ADDRESS|{MISSED}|{bench_eval.TOKEN_UNMASKED}"] == 3
     assert bench_eval.char_recall(span_eval) == pytest.approx(20 / 60)
     assert bench_eval.char_recall(span_eval, mode=bench_eval.RELAXED) == pytest.approx(20 / 60)
 
@@ -1389,25 +1267,7 @@ def test_a_masker_record_whose_masks_do_not_align_still_counts_its_tokens(tmp_pa
     row = file_frame([result]).iloc[0]
     assert row["token_recall"] == pytest.approx(2 / 14) and math.isnan(row["token_precision"])
     assert row["char_recall"] == pytest.approx(9 / 60) and math.isnan(row["char_precision"])
-    assert row["token_source"] == row["char_source"] == bench_eval.TOKENS_FROM_MASKS
-
-
-def test_char_label_frame_carries_both_readings(tmp_path):
-    result = evaluate_benchmark_file(_write(tmp_path, [_record(MASKED)]))
-    frame = bench_eval.char_label_frame([result]).set_index("label")
-    assert list(frame.columns[-5:]) == [
-        "n",
-        bench_eval.CHAR_STRICT,
-        bench_eval.CHAR_RELAXED,
-        f"{bench_eval.CHAR_STRICT}_recall",
-        f"{bench_eval.CHAR_RELAXED}_recall",
-    ]
-    address = frame.loc["ADDRESS"]
-    assert (address["n"], address[bench_eval.CHAR_STRICT], address[bench_eval.CHAR_RELAXED]) == (11, 9, 9)
-    assert address[f"{bench_eval.CHAR_STRICT}_recall"] == pytest.approx(9 / 11)
-    assert address[f"{bench_eval.CHAR_RELAXED}_recall"] == pytest.approx(9 / 11)
-    assert frame.loc["EMAIL", f"{bench_eval.CHAR_STRICT}_recall"] == 1.0
-    assert bench_eval.char_label_frame([]).empty and "n" in bench_eval.char_label_frame([]).columns
+    assert row["token_source"] == row["char_source"] == PRECISION_FROM_MASKS
 
 
 # --- Identifying units: one rule for masks and surrogates (EVAL_VERSION 17) ---------------------------------------

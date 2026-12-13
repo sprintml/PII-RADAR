@@ -138,11 +138,9 @@ def test_privasis_suffix_map_prefers_the_longer_suffix():
 from src.detection_bench.benchmarks.labels import (
     GT_KIND_BY_MASK_LABEL,
     PASSTHROUGH_GOLD_LABELS,
-    SENSITIVE_KINDS,
     TYPEABLE_GOLD_LABELS,
     UNTYPED_MASK_LABELS,
     is_equivalent,
-    primary_kind,
 )
 
 KIND_NAMES = frozenset(kind.name for kind in Kind)
@@ -176,7 +174,6 @@ def test_kind_table_and_untyped_labels_are_disjoint_and_non_empty():
 def test_every_equivalent_gold_label_is_a_kind_or_a_documented_pass_through():
     unknown = TYPEABLE_GOLD_LABELS - KIND_NAMES - PASSTHROUGH_GOLD_LABELS
     assert not unknown, f"gold labels no benchmark can emit: {sorted(unknown)}"
-    assert set(SENSITIVE_KINDS) <= KIND_NAMES
 
 
 def test_every_redact_type_is_mapped_and_its_passthroughs_are_documented():
@@ -189,9 +186,7 @@ def test_every_redact_type_is_mapped_and_its_passthroughs_are_documented():
     assert passthrough <= PASSTHROUGH_GOLD_LABELS, sorted(passthrough - PASSTHROUGH_GOLD_LABELS)
 
 
-def test_equivalence_is_one_to_many_and_primary_kind_is_the_first_entry():
+def test_equivalence_is_one_to_many():
     assert is_equivalent("LOCATION", "CITY") and is_equivalent("LOCATION", "ADDRESS")
     assert not is_equivalent("LOCATION", "PERSON_NAME")
     assert not is_equivalent("UNKNOWN", "EMAIL")
-    assert primary_kind("DATE_OF_BIRTH") == "DOB"
-    assert primary_kind("UNKNOWN") is None and primary_kind("NEVER_SEEN") is None

@@ -29,12 +29,11 @@ from collections.abc import Iterable, Sequence
 from functools import lru_cache
 
 from ..random_split.leak_metrics import is_name_type
-from .units import STREET_STOP_TOKENS
+from .units import STREET_STOP_TOKENS, USERNAME_KIND
 
 Span = tuple[int, int]
 LabelledSpan = tuple[int, int, str]
 
-USERNAME_KIND = "USERNAME"
 # Kinds that are an address or a part of one; their spans also leave street-type words and address labels out.
 ADDRESS_PART_KINDS = frozenset({"ADDRESS", "STREET", "ZIPCODE", "BUILDING_NUMBER"})
 

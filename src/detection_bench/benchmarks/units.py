@@ -61,7 +61,6 @@ MISSED = "missed"
 TEXT_UNIT = "text"
 EMAIL_UNIT = "email"
 DIGIT_UNIT = "digits"
-UNIT_KINDS = (TEXT_UNIT, EMAIL_UNIT, DIGIT_UNIT)
 
 USERNAME_KIND = "USERNAME"
 EMAIL_KIND = "EMAIL"
@@ -286,10 +285,6 @@ def name_units(value: str) -> tuple[Unit, ...]:
     return tuple(units)
 
 
-def username_units(value: str) -> tuple[Unit, ...]:
-    return tuple(Unit(token) for token in unit_tokens(value))
-
-
 def email_units(value: str) -> tuple[Unit, ...]:
     local, at, domain = value.rpartition("@")
     if not at:
@@ -347,16 +342,11 @@ def digit_body(value: str) -> str:
     return NON_DIGIT_RE.sub("", value)
 
 
-def digit_units(value: str) -> tuple[Unit, ...]:
-    body = digit_body(value)
-    return (Unit(body, kind=DIGIT_UNIT, partial_only=True),) if len(body) >= MIN_DIGIT_BODY else ()
-
-
 @lru_cache(maxsize=200_000)
 def identifying_units(label: str, value: str) -> tuple[Unit, ...]:
     """The identifying units of one gold value (see the module docstring); empty for kinds judged on the whole value."""
     if label == USERNAME_KIND:
-        return username_units(value)
+        return tuple(Unit(token) for token in unit_tokens(value))
     if is_name_type(label):
         return name_units(value)
     if label == EMAIL_KIND:
@@ -364,7 +354,8 @@ def identifying_units(label: str, value: str) -> tuple[Unit, ...]:
     if label in ADDRESS_KINDS:
         return address_units(value)
     if label in DIGIT_KINDS:
-        return digit_units(value)
+        body = digit_body(value)
+        return (Unit(body, kind=DIGIT_UNIT, partial_only=True),) if len(body) >= MIN_DIGIT_BODY else ()
     return ()
 
 
@@ -513,10 +504,4 @@ def mask_flags(aligned_masks: Sequence[tuple[str, int, int]], start: int, end: i
         for offset in range(lo, hi):
             flags[offset - start] = True
     return flags
-
-
-def surviving_units(
-    matcher: ValueMatcher, scrubbed: str, index: ScrubbedIndex, units: Sequence[Unit]
-) -> list[bool]:
-    return [unit_survives(matcher, scrubbed, index, unit) for unit in units]
 

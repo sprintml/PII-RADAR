@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from .registry import DOCUMENTS_FILENAME, METADATA_FILENAME, BenchmarkSpec
 
 TOP_SOURCE_LABELS = 200
 # Source-side span facts kept on the exported span: Privasis section / sanitization option, REDACT disclosure metadata.
+# The eval breaks its span outcomes down by them (`eval.span_groups`).
 SPAN_EXTRA_KEYS = ("section", "sanitization_option", "disclosed", "disclosure_form", "sensitivity_tier")
 
 
@@ -107,7 +108,7 @@ def document_record(document: RawDocument, spec: BenchmarkSpec, doc_idx: int, st
         if (record := span_record(span, text, spec.taxonomy_key)) is not None
     ]
     labels = sorted({str(s["label"]) for s in spans})
-    stats.span_counts_by_label.update(labels_of(spans))
+    stats.span_counts_by_label.update(str(s["label"]) for s in spans)
     stats.n_spans += len(spans)
     stats.n_chars += len(text)
     stats.documents_by_language[document.language or "unknown"] += 1
@@ -144,10 +145,6 @@ def drop_nested_same_label(spans: Sequence[Mapping[str, object]]) -> list[Mappin
         )
 
     return [span for span in spans if not is_nested(span)]
-
-
-def labels_of(spans: Iterable[Mapping[str, object]]) -> list[str]:
-    return [str(s["label"]) for s in spans]
 
 
 def iter_records(spec: BenchmarkSpec, stats: ExportStats, *, limit: int | None = None) -> Iterator[dict[str, object]]:
