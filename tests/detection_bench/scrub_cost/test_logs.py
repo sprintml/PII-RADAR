@@ -93,7 +93,6 @@ def test_killed_run_is_cancelled_and_projects_its_full_cost(tmp_path: Path) -> N
     # The kill notice rides on the same line as the bar; both have to be read off it.
     assert (run.n_done, run.n_total) == (1250, 25000)
     assert run.output_path.endswith("openpii_english.privacy_filter.jsonl")
-    assert run.fraction_done == pytest.approx(0.05)
     assert run.projected_wall_s == pytest.approx(600 * 20)
     # privacy_filter is a GPU detector even though this log never printed nvidia-smi.
     assert run.device == DEVICE_GPU

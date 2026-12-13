@@ -1,27 +1,17 @@
 """Throughput per scrubber tag, pooled over the seven external benchmarks every system ran.
 
-Timings come from `scrub_cost.logs`, i.e. from the tqdm bar, so they cover the scrub loop only: model load and
-the JSON write sit outside it. Every scrubber ran the same seven benchmark files, so a rate is pooled over
-exactly those runs (total characters / total GPU-seconds) rather than taken as a median over whichever corpora a
-scrubber happened to be given.
+Timings come from the tqdm bar (`scrub_cost.logs`), so they cover the scrub loop only. A rate is pooled over
+exactly the seven benchmark runs (total characters / total GPU-seconds), never a median over whichever corpora a
+scrubber happened to be given. `commands.cost_comparison_table` and `benchmarks.cost_frontier` both read it, so the
+table and the figure cannot disagree. Three accounting rules:
 
-Three accounting rules, learned the hard way and the reason this keys on the output path:
-
-* A run's `input_path` is only recoverable when its job printed the `detector=... input=...` header. The sharded
-  PII-RADAR jobs logged each shard to its own file without one, so those runs were silently dropped and a scrubber
-  could go missing without the pooling noticing. The output path survives in the `wrote N rows to ...` line of
-  every run, and it names both the benchmark and the tag.
-* Several 09-19 jobs packed thirteen scrub processes onto one A40. Summing their elapsed seconds counts the card
-  thirteen times; taking one of them as the rate credits the card with idle time it never had. Concurrent
-  processes of one slurm task share a card, so a task's GPU-seconds is its LONGEST process and its documents are
-  the sum over processes -- and a row measured that way is not comparable to a row measured one process per card,
-  which is what `complaints_for` exists to say.
-* OpenPipe's detection run and its `--mode replace` run are the SAME two generations, differing only in how the
-  tagged output is rendered afterwards (Faker surrogates vs masks), so they have one cost. The re-timed row
-  measures the generation once and the replace row reads that measurement through `Row.shares_timing_with`.
-
-`src.detection_bench.commands.cost_comparison_table` renders these numbers as the paper's cost table; `benchmarks.cost_frontier`
-plots them against recall. Both read the same pooling so the table and the figure can never disagree.
+* Runs are keyed on the output path, which every `wrote N rows to ...` line carries; the input path is lost
+  wherever a job printed no `detector=... input=...` header, as the sharded PII-RADAR jobs did not.
+* Several 09-19 jobs packed thirteen scrub processes onto one A40. Concurrent processes of one slurm task share a
+  card, so a task's GPU-seconds is its LONGEST process and its documents the sum over processes -- and a row
+  measured that way is not comparable to one measured one process per card, which `complaints_for` says.
+* OpenPipe's detection run and its `--mode replace` run are the SAME two generations, rendered differently
+  afterwards, so they have one cost: the replace row reads it through `Row.shares_timing_with`.
 """
 
 from __future__ import annotations
@@ -30,25 +20,20 @@ import csv
 import json
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, TypeVar
+from typing import Final
 
 from ..common.paths import BENCHMARKS_DIR, OUTPUTS_DIR
 
-# What a pooling call groups by: a tag on its own, or a (tag, backend) pair.
-_Key = TypeVar("_Key", str, tuple[str, str])
-
 DEFAULT_RUNS: Final = OUTPUTS_DIR / "scrub_cost" / "runs.csv"
-TEXT_COLUMN: Final = "text"
 # The PII-RADAR checkpoint we publish. It was never timed on its own: it has the model and architecture of
 # `radar_final`, whose one-process-per-A40 re-timing (job 490686) it reports through `Row.shares_timing_with`.
 REFERENCE_TAG: Final = "pii_radar"
 REFERENCE_TIMING_TAG: Final = "radar_final"
 OURS: Final = r"\ours"
-PACKED_TIMING_TAG: Final = "radar_final_packed"
 
 MASKER_TRACK: Final = "Maskers"
 REWRITER_TRACK: Final = "Rewriters"
@@ -72,17 +57,17 @@ BENCHMARK_INPUT: Final = str(BENCHMARKS_DIR / "{benchmark}" / "documents.jsonl")
 # reported under `TRANSFORMERS`, the interpreter it happened to run in.
 VLLM: Final = "vllm"
 TRANSFORMERS: Final = "transformers"
-VLLM_MARKER: Final = ":vllm"
 
-
-def backend_of(cache_key: str) -> str:
-    """The engine behind a run, read off its cache key."""
-    return VLLM if VLLM_MARKER in cache_key else TRANSFORMERS
-
-
-# `bash_scripts/detection_bench/time_cost_comparison.sbatch` re-times a tag one process per card into this throwaway
-# tree. Its runs win over the tag's own outputs, which is how the packed PII-RADAR and transformers-Privasis timings
-# are superseded without touching the files the eval scored.
+# How a run was measured, read off the tree its output landed in. A tag's own output tree is PRODUCTION.
+# `time_cost_comparison.sbatch` re-times a tag one process per card over the FULL benchmarks into `_cost_timing/`
+# (RETIMED), which is how packed timings are superseded without touching the files the eval scored. Two jobs time
+# a model on a slice of each benchmark, because a full transformers pass of a 0.6B rewriter is ~200 GPU-h:
+# `time_cost_anonymizer_transformers.sbatch` (SAMPLED) and `time_cost_engine_matched.sbatch` (MATCHED, where both
+# engines read one byte-identical sample so a speed-up is read off the same documents).
+PRODUCTION: Final = "production"
+RETIMED: Final = "retimed"
+SAMPLED: Final = "sampled"
+MATCHED: Final = "matched"
 TIMING_ROOT: Final = "_cost_timing"
 OUTPUT_RE: Final = re.compile(
     rf"""^data/detection_bench/scrubbed/
@@ -93,42 +78,17 @@ OUTPUT_RE: Final = re.compile(
         (?:\.\d+-of-\d+)?\.jsonl$""",
     re.VERBOSE,
 )
-
-# How a run was measured. A tag's own output tree is PRODUCTION;
-# `bash_scripts/detection_bench/time_cost_comparison.sbatch` re-times a tag one process per card over the FULL benchmarks into `_cost_timing/` (RETIMED), and the two
-# sampling jobs time a model on a slice of each benchmark, because a full transformers pass of a 0.6B
-# rewriter is ~200 GPU-h: `time_cost_anonymizer_transformers.sbatch` into `_cost_timing_transformers/`
-# (SAMPLED) and `time_cost_engine_matched.sbatch` into `_cost_timing_matched_<engine>/` (MATCHED, where both
-# engines read one byte-identical sample so a speed-up is read off the same documents).
-PRODUCTION: Final = "production"
-RETIMED: Final = "retimed"
-SAMPLED: Final = "sampled"
-MATCHED: Final = "matched"
-
-PROTOCOL_BY_TREE: Mapping[str, str] = MappingProxyType(
-    {
-        "": PRODUCTION,
-        TIMING_ROOT: RETIMED,
-        f"{TIMING_ROOT}_transformers": SAMPLED,
-        f"{TIMING_ROOT}_matched_{TRANSFORMERS}": MATCHED,
-        f"{TIMING_ROOT}_matched_{VLLM}": MATCHED,
-    }
-)
+PROTOCOL_BY_TREE: Final = {
+    "": PRODUCTION,
+    TIMING_ROOT: RETIMED,
+    f"{TIMING_ROOT}_transformers": SAMPLED,
+    f"{TIMING_ROOT}_matched_{TRANSFORMERS}": MATCHED,
+    f"{TIMING_ROOT}_matched_{VLLM}": MATCHED,
+}
 # The protocols that measure the whole corpus, and so may be quoted as a published rate. A pooling call asks
 # for ONE comparable family: mixing a sampled rate into a full-population one would report neither.
 FULL_PROTOCOLS: Final = frozenset({PRODUCTION, RETIMED})
 SAMPLE_PROTOCOLS: Final = frozenset({SAMPLED, MATCHED})
-# Within a requested family, a re-timing supersedes the tag's own production runs (see module docstring);
-# nothing else supersedes anything, so every other protocol ties.
-PROTOCOL_RANK: Mapping[str, int] = MappingProxyType({RETIMED: 1})
-
-
-def protocol_of(output_path: str) -> str | None:
-    """Which protocol a scrub output was measured under, or None when its tree is not a known one."""
-    match = OUTPUT_RE.match(output_path)
-    if match is None:
-        return None
-    return PROTOCOL_BY_TREE.get(match["tree"] or "")
 
 
 @dataclass(frozen=True)
@@ -139,15 +99,12 @@ class Row:
     label: str
     track: str
     device: str = GPU_DEVICE
-    # Another row whose re-timed runs this row reports, when its own tag was not re-timed (see module docstring).
+    # Another row whose re-timed runs this row reports, when its own tag was not re-timed.
     shares_timing_with: str = ""
 
 
-# Report order. Names follow `src.detection_bench.common.plot_utils.FANCY_NAMES`, with one deliberate departure: the
-# Privasis rows are both the `--mode replace` runs, because the 4B was only ever scrubbed in that mode and the
-# generated length -- not the instruction -- is what a cost row measures. `presidio_t07` is the Presidio configuration
-# we publish; the plain `openpipe` run is its detection pass, `openpipe_radar` the replacement one, so OpenPipe appears in
-# both tracks with its own measurement in each.
+# Report order. Both Privasis rows are the `--mode replace` runs, because the 4B was only ever scrubbed in that
+# mode and the generated length -- not the instruction -- is what a cost row measures.
 ROWS: tuple[Row, ...] = (
     Row("presidio_t07", "Presidio", MASKER_TRACK, CPU_DEVICE),
     Row("piiranha", "Piiranha", MASKER_TRACK),
@@ -159,13 +116,13 @@ ROWS: tuple[Row, ...] = (
     Row("privasis_cleaner_4b_replace", "Privasis Cleaner 4B", REWRITER_TRACK),
     Row("openpipe_radar", "OpenPipe", REWRITER_TRACK, shares_timing_with="openpipe"),
     Row(REFERENCE_TAG, OURS, "", shares_timing_with=REFERENCE_TIMING_TAG),
-    # The same export with packed batches (`src/detection_bench/pii_detect/radar_packing.py`), timed by job 512382.
-    Row(PACKED_TIMING_TAG, rf"{OURS} (packed)", ""),
+    # The same export with packed batches (`pii_detect/radar_packing.py`), timed by job 512382.
+    Row("radar_final_packed", rf"{OURS} (packed)", ""),
 )
 ROW_BY_TAG: Mapping[str, Row] = MappingProxyType({row.tag: row for row in ROWS})
-# The tags a report covers. `pool_runs` keeps to these by default, so a scrubbed output that nothing reports --
-# an e-mail-obfuscation variant, a story corpus, a tag still being trained -- cannot widen a published rate.
-# A row that borrows another tag's measurement needs that tag's runs pooled even when the tag is not itself reported.
+# The tags a report covers, so a scrubbed output that nothing reports -- an e-mail-obfuscation variant, a story
+# corpus, a tag still being trained -- cannot widen a published rate. A row that borrows another tag's
+# measurement needs that tag's runs pooled even when the tag is not itself reported.
 REPORTED_TAGS: Final = frozenset(row.tag for row in ROWS) | frozenset(
     row.shares_timing_with for row in ROWS if row.shares_timing_with
 )
@@ -182,15 +139,19 @@ class Pooled:
     benchmarks: frozenset[str] = frozenset()
     protocol: str = PRODUCTION
 
+    def merge(self, other: Pooled) -> None:
+        """Add another measurement of the same protocol to this one."""
+        self.gpu_seconds += other.gpu_seconds
+        self.documents += other.documents
+        self.characters += other.characters
+        self.max_concurrency = max(self.max_concurrency, other.max_concurrency)
+        self.benchmarks |= other.benchmarks
+        self.protocol = other.protocol
+
     @property
     def retimed(self) -> bool:
         """Whether this measurement comes from a one-process-per-card re-timing rather than the tag's own runs."""
         return self.protocol == RETIMED
-
-    @property
-    def sampled(self) -> bool:
-        """Whether this measurement covers a slice of each benchmark rather than all of it."""
-        return self.protocol in SAMPLE_PROTOCOLS
 
     @property
     def seconds_per_document(self) -> float:
@@ -206,16 +167,11 @@ class Pooled:
 
 
 def measure_input(path: Path) -> tuple[int, int]:
-    """Document count and total characters of the scrubbed column, over a `.jsonl` or a `.json` array."""
+    """Document count and total characters of the `text` column of a `.jsonl` file."""
     total, count = 0, 0
-    if path.suffix == ".jsonl":
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                total += len(json.loads(line).get(TEXT_COLUMN) or "")
-                count += 1
-    else:
-        for record in json.loads(path.read_text(encoding="utf-8")):
-            total += len(record.get(TEXT_COLUMN) or "")
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            total += len(json.loads(line).get("text") or "")
             count += 1
     if not count:
         raise ValueError(f"no records in {path}")
@@ -233,17 +189,19 @@ def benchmark_characters(benchmarks: Collection[str] = BENCHMARKS) -> tuple[dict
     return chars_by_benchmark, documents, characters
 
 
-def _wanted_runs(
+def _pool(
     runs: Path,
+    chars_by_benchmark: Mapping[str, float],
     tags: Collection[str] | None,
     benchmarks: Collection[str],
     protocols: Collection[str],
-) -> Iterator[tuple[Mapping[str, str], re.Match[str], str]]:
-    """Every ledger row a pooling call wants, with its parsed output path and its protocol.
-
-    A row is dropped when its output path is not a scrub output, names a benchmark or tag outside the report,
-    was measured under a protocol this call did not ask for, or has no elapsed time to pool.
-    """
+    *,
+    by_backend: bool,
+) -> dict:
+    """Pool the ledger rows of the wanted tags, benchmarks and protocols per tag, or per `(tag, backend,
+    benchmark)` when `by_backend`, counting one card per slurm task."""
+    # (tag, backend, protocol, benchmark, job, task) -> the (elapsed, documents) of processes that shared one card.
+    processes: defaultdict[tuple[str, ...], list[tuple[float, int]]] = defaultdict(list)
     with runs.open(encoding="utf-8") as handle:
         for run in csv.DictReader(handle):
             match = OUTPUT_RE.match(run["output_path"])
@@ -252,45 +210,35 @@ def _wanted_runs(
             if tags is not None and match["tag"] not in tags:
                 continue
             protocol = PROTOCOL_BY_TREE.get(match["tree"] or "")
-            if protocol is None or protocol not in protocols:
+            if protocol not in protocols or not run["elapsed_s"]:
                 continue
-            if not run["elapsed_s"]:
-                continue
-            yield run, match, protocol
+            backend = (VLLM if ":vllm" in run["cache_key"] else TRANSFORMERS) if by_backend else ""
+            key = (match["tag"], backend, protocol, match["benchmark"], run["job_id"], run["task_id"])
+            processes[key].append((float(run["elapsed_s"]), int(run["n_done"])))
 
+    # Each (tag, backend) reports one protocol: a re-timing supersedes the tag's own production runs, so it is
+    # never pooled together with the packed runs it replaces; nothing else supersedes anything.
+    chosen: dict[tuple[str, str], str] = {}
+    for tag, backend, protocol, *_ in processes:
+        if (tag, backend) not in chosen or protocol == RETIMED:
+            chosen[(tag, backend)] = protocol
 
-def _chosen_protocols(seen: Collection[tuple[_Key, str]]) -> dict[_Key, str]:
-    """The one protocol each key reports, when several were measured: the highest-ranked one present.
-
-    This is what keeps a re-timing from being pooled together with the packed production runs it supersedes.
-    """
-    chosen: dict[_Key, str] = {}
-    for key, protocol in seen:
-        current = chosen.get(key)
-        if current is None or PROTOCOL_RANK.get(protocol, 0) > PROTOCOL_RANK.get(current, 0):
-            chosen[key] = protocol
-    return chosen
-
-
-def _accumulate(
-    entry: Pooled,
-    shards: list[tuple[float, int]],
-    benchmark: str,
-    chars_by_benchmark: Mapping[str, float],
-    protocol: str,
-) -> None:
-    """Fold one slurm task's concurrent processes into a running measurement.
-
-    The task's GPU-seconds is its LONGEST process, not their sum: concurrent processes of one task share a card,
-    so summing would count that card once per process (see the module docstring).
-    """
-    documents = sum(done for _elapsed, done in shards)
-    entry.gpu_seconds += max(elapsed for elapsed, _done in shards)
-    entry.documents += documents
-    entry.characters += documents * chars_by_benchmark[benchmark]
-    entry.max_concurrency = max(entry.max_concurrency, len(shards))
-    entry.benchmarks |= {benchmark}
-    entry.protocol = protocol
+    pooled: defaultdict[object, Pooled] = defaultdict(Pooled)
+    for (tag, backend, protocol, benchmark, _job, _task), shards in processes.items():
+        if chosen[(tag, backend)] != protocol:
+            continue
+        documents = sum(done for _elapsed, done in shards)
+        pooled[(tag, backend, benchmark) if by_backend else tag].merge(
+            Pooled(
+                gpu_seconds=max(elapsed for elapsed, _done in shards),
+                documents=documents,
+                characters=documents * chars_by_benchmark[benchmark],
+                max_concurrency=len(shards),
+                benchmarks=frozenset({benchmark}),
+                protocol=protocol,
+            )
+        )
+    return dict(pooled)
 
 
 def pool_runs(
@@ -301,25 +249,9 @@ def pool_runs(
     benchmarks: Collection[str] = BENCHMARKS,
     protocols: Collection[str] = FULL_PROTOCOLS,
 ) -> dict[str, Pooled]:
-    """Pool every wanted tag's benchmark runs, counting one card per slurm task.
-
-    A tag re-timed into `TIMING_ROOT` is read from there alone: mixing a re-timed benchmark with an old packed one
-    would pool two protocols into a single rate. `tags` None keeps every tag the output paths name. `protocols`
-    picks the comparable family to report -- the full-population ones by default.
-    """
-    # (tag, protocol, benchmark, job, task) -> the concurrent processes that shared one card.
-    processes: defaultdict[tuple[str, str, str, str, str], list[tuple[float, int]]] = defaultdict(list)
-    for run, match, protocol in _wanted_runs(runs, tags, benchmarks, protocols):
-        key = (match["tag"], protocol, match["benchmark"], run["job_id"], run["task_id"])
-        processes[key].append((float(run["elapsed_s"]), int(run["n_done"])))
-
-    chosen = _chosen_protocols({(tag, protocol) for tag, protocol, *_ in processes})
-    pooled: defaultdict[str, Pooled] = defaultdict(Pooled)
-    for (tag, protocol, benchmark, _job, _task), shards in processes.items():
-        if chosen[tag] != protocol:
-            continue
-        _accumulate(pooled[tag], shards, benchmark, chars_by_benchmark, protocol)
-    return dict(pooled)
+    """Pool every wanted tag's benchmark runs. `tags` None keeps every tag the output paths name; `protocols` picks
+    the comparable family to report, the full-population ones by default."""
+    return _pool(runs, chars_by_benchmark, tags, benchmarks, protocols, by_backend=False)
 
 
 def pool_by_benchmark(
@@ -330,40 +262,16 @@ def pool_by_benchmark(
     benchmarks: Collection[str] = BENCHMARKS,
     protocols: Collection[str] = FULL_PROTOCOLS,
 ) -> dict[tuple[str, str, str], Pooled]:
-    """`pool_runs` split three ways, by `(tag, backend, benchmark)`.
-
-    The backend split is what a two-table comparison needs, and the per-benchmark split is what a mix-matched rate
-    needs (`mix_matched_seconds_per_document`). Within one (tag, backend) the re-timed tree still wins over the
-    tag's own outputs, for the reason `pool_runs` gives.
-    """
-    processes: defaultdict[tuple[str, str, str, str, str, str], list[tuple[float, int]]] = defaultdict(list)
-    for run, match, protocol in _wanted_runs(runs, tags, benchmarks, protocols):
-        key = (
-            match["tag"], backend_of(run["cache_key"]), protocol,
-            match["benchmark"], run["job_id"], run["task_id"],
-        )
-        processes[key].append((float(run["elapsed_s"]), int(run["n_done"])))
-
-    chosen = _chosen_protocols({((tag, backend), protocol) for tag, backend, protocol, *_ in processes})
-    pooled: defaultdict[tuple[str, str, str], Pooled] = defaultdict(Pooled)
-    for (tag, backend, protocol, benchmark, _job, _task), shards in processes.items():
-        if chosen[(tag, backend)] != protocol:
-            continue
-        _accumulate(pooled[(tag, backend, benchmark)], shards, benchmark, chars_by_benchmark, protocol)
-    return dict(pooled)
+    """`pool_runs` split by `(tag, backend, benchmark)`, as the engine comparison and a mix-matched rate need; the
+    protocol is chosen per `(tag, backend)`."""
+    return _pool(runs, chars_by_benchmark, tags, benchmarks, protocols, by_backend=True)
 
 
 def collapse(by_benchmark: Mapping[tuple[str, str, str], Pooled]) -> dict[tuple[str, str], Pooled]:
     """`pool_by_benchmark` summed over its benchmarks, back to one measurement per `(tag, backend)`."""
     pooled: defaultdict[tuple[str, str], Pooled] = defaultdict(Pooled)
     for (tag, backend, _benchmark), entry in by_benchmark.items():
-        total = pooled[(tag, backend)]
-        total.gpu_seconds += entry.gpu_seconds
-        total.documents += entry.documents
-        total.characters += entry.characters
-        total.max_concurrency = max(total.max_concurrency, entry.max_concurrency)
-        total.benchmarks |= entry.benchmarks
-        total.protocol = entry.protocol
+        pooled[(tag, backend)].merge(entry)
     return dict(pooled)
 
 

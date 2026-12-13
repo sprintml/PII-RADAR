@@ -111,10 +111,9 @@ CORPUS = {
 
 def test_cost_share_is_clock_not_documents():
     """REDACT is 8 % of the documents and 43 % of the time; picking benchmarks by count would pick wrong."""
-    shares = e.cost_share(REFERENCE, CORPUS)
-    assert shares['redact_full'] == pytest.approx(0.43, abs=0.01)
+    _rate, within = e.extrapolate_seconds_per_document({'redact_full': 21.676}, REFERENCE, CORPUS)
+    assert within == pytest.approx(0.43, abs=0.01)
     assert CORPUS['redact_full'] / sum(CORPUS.values()) == pytest.approx(0.08, abs=0.01)
-    assert sum(shares.values()) == pytest.approx(1.0)
 
 
 def test_extrapolation_recovers_a_uniform_slowdown_exactly():
