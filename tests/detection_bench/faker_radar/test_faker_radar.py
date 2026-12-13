@@ -11,19 +11,14 @@ from src.detection_bench.benchmarks.scope import MASK_LABELS_BY_SCRUBBER
 from src.detection_bench.faker_radar.categories import (
     EXTRA_CATEGORIES,
     FAKER_CATEGORY_BY_MASK_LABEL,
-    UNTYPED_MASK_LABELS,
     build_generator,
-    faker_category,
 )
 from src.detection_bench.faker_radar.replace import (
     REPLACEMENTS_COLUMN,
     MaskAlignmentError,
-    document_seed,
     faker_scrubber_name,
-    recover_masked_spans,
     replace_masks,
     replace_records,
-    reset_generator,
 )
 from src.detection_bench.pii_detect.base import PIIDetection
 from src.detection_bench.pii_detect.masking_utils import mask_text_with_detections
@@ -33,16 +28,19 @@ MASKERS = ("presidio", "piiranha", "pplx", "scrubadub", "privacy_filter", "openp
 
 @pytest.fixture
 def generator():
-    """One extended generator, reset per test so surrogate memory never leaks between them."""
+    """One extended generator per test, seeded, so surrogate memory never leaks between tests."""
     built = build_generator()
-    reset_generator(built, document_seed("test"))
+    built.faker.seed_instance(0)
     return built
 
 
 def test_every_masker_label_has_a_faker_category() -> None:
-    """A label without a category would surrogate as a literal `REPLACED_DATA_*` marker in the prose."""
+    """A label without a category would surrogate as a literal `REPLACED_DATA_*` marker in the prose.
+
+    Scrubadub's untyped `UNKNOWN` is the one exception: it names no kind.
+    """
     emitted = set().union(*(MASK_LABELS_BY_SCRUBBER[masker] for masker in MASKERS))
-    assert not emitted - set(FAKER_CATEGORY_BY_MASK_LABEL) - UNTYPED_MASK_LABELS
+    assert not emitted - set(FAKER_CATEGORY_BY_MASK_LABEL) - {"UNKNOWN"}
 
 
 def test_no_category_is_mapped_that_no_masker_emits() -> None:
@@ -54,6 +52,7 @@ def test_extended_generator_has_a_bucket_for_every_mapped_category(generator) ->
     """`get_fake_value` indexes `memory[category]` first, so a missing bucket raises KeyError."""
     for category in (*FAKER_CATEGORY_BY_MASK_LABEL.values(), *EXTRA_CATEGORIES):
         assert category in generator.memory
+        assert hasattr(generator, f"_generate_{category}")
 
 
 @pytest.mark.parametrize("category", EXTRA_CATEGORIES)
@@ -61,7 +60,7 @@ def test_extra_categories_generate_values(generator, category: str) -> None:
     assert generator.get_fake_value(category, "original")
 
 
-def test_recovers_the_values_a_real_masking_hid() -> None:
+def test_recovers_the_values_a_real_masking_hid(generator) -> None:
     """The round trip against `mask_text_with_detections`, the function that wrote the scrubbed files."""
     text = "Ada Lovelace wrote to ada@example.com from 10.0.0.7 on 2020-01-02."
     detections = (
@@ -71,20 +70,24 @@ def test_recovers_the_values_a_real_masking_hid() -> None:
         PIIDetection(pii_type="DATE_TIME", value="2020-01-02", start=55, end=65, score=1.0, detector_name="t"),
     )
     masked = mask_text_with_detections(text, detections)
-    assert recover_masked_spans(text, masked) == (
+    _, replacements = replace_masks(text, masked, generator)
+    assert [(replacement.label, replacement.original) for replacement in replacements] == [
         ("PERSON", "Ada Lovelace"),
         ("EMAIL_ADDRESS", "ada@example.com"),
         ("IP_ADDRESS", "10.0.0.7"),
         ("DATE_TIME", "2020-01-02"),
-    )
+    ]
 
 
-def test_a_trailing_run_that_recurs_does_not_truncate_the_value() -> None:
+def test_a_trailing_run_that_recurs_does_not_truncate_the_value(generator) -> None:
     """Regression: a lone `.` after the tag also occurs inside the e-mail, so a leftmost-only anchor
     would recover `a@b` and drop `.com` from the output."""
     text = "Write to a@b.com."
     masked = "Write to [MASKED_EMAIL_ADDRESS]."
-    assert recover_masked_spans(text, masked) == (("EMAIL_ADDRESS", "a@b.com"),)
+    _, replacements = replace_masks(text, masked, generator)
+    assert [(replacement.label, replacement.original) for replacement in replacements] == [
+        ("EMAIL_ADDRESS", "a@b.com")
+    ]
 
 
 def test_whitespace_inside_a_span_survives_the_swap(generator) -> None:
@@ -106,29 +109,30 @@ def test_one_value_gets_one_surrogate_within_a_document(generator) -> None:
     assert third != first
 
 
-def test_resetting_the_generator_forgets_the_previous_document(generator) -> None:
-    text, masked = "Ada wrote.", "[MASKED_PERSON] wrote."
-    _, first = replace_masks(text, masked, generator)
-    reset_generator(generator, document_seed("other"))
-    _, second = replace_masks(text, masked, generator)
-    assert first[0].replacement != second[0].replacement
+def test_the_next_document_forgets_the_previous_one(generator) -> None:
+    records = [
+        {"user_id": user_id, "text": "Ada wrote.", "scrubbed_text": "[MASKED_PERSON] wrote."}
+        for user_id in ("u1", "other")
+    ]
+    first, second = replace_records(iter(records), generator)
+    assert first["scrubbed_text"] != second["scrubbed_text"]
 
 
-def test_the_same_seed_reproduces_the_same_surrogates() -> None:
-    text, masked = "Ada wrote to a@b.com.", "[MASKED_PERSON] wrote to [MASKED_EMAIL_ADDRESS]."
-    outputs = []
-    for _ in range(2):
-        generator = build_generator()
-        reset_generator(generator, document_seed("doc-1"))
-        outputs.append(replace_masks(text, masked, generator)[0])
+def test_the_same_document_id_reproduces_the_same_surrogates() -> None:
+    record = {
+        "user_id": "doc-1",
+        "text": "Ada wrote to a@b.com.",
+        "scrubbed_text": "[MASKED_PERSON] wrote to [MASKED_EMAIL_ADDRESS].",
+    }
+    outputs = [next(replace_records(iter([record]), build_generator())) for _ in range(2)]
     assert outputs[0] == outputs[1]
 
 
 def test_an_untyped_mask_still_gets_a_value(generator) -> None:
     """Scrubadub's catch-all names no kind, so it falls back to `pii_redaction`'s generic generator."""
-    assert faker_category("UNKNOWN") is None
     faked, replacements = replace_masks("secret sauce here", "[MASKED_UNKNOWN] here", generator)
     assert "[MASKED_UNKNOWN]" not in faked
+    assert replacements[0].category is None
     assert replacements[0].replacement
 
 
