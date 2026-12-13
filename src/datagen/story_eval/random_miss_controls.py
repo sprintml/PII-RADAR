@@ -3,8 +3,7 @@ PII-RADAR does over all PII types together.
 
 Every story holds each of its 5 profile values (full name, e-mail, phone, card number, IP address) exactly once, where
 the template has [NAME], [EMAIL], [PHONE], [CREDIT_CARD] and [IP]. We count the values PII-RADAR left whole in its
-output (`nemotron_english.pii_radar.jsonl`), then leave exactly that many values, chosen at random
-among all stories and types. Every other value is replaced by:
+output, then leave exactly that many values, chosen at random among all stories and types, and replace every other by:
 
 - `faker`: a default Faker value of that type (first name of the story's sex; IPv6 for an IPv6 original);
 - `mixed_profiles`: the value of that type from the profile PII-RADAR drew for another story, a different story per
@@ -23,14 +22,13 @@ from typing import Final
 import numpy as np
 from faker import Faker
 
-from .radar_controls import LEDGER, LOCALE, RadarStories, apply_spans, donor_values, faker_value, occurrences
+from .radar_controls import LEDGER, LOCALE, RadarStories, apply_spans, faker_value, occurrences
 
 TAG_BY_VARIANT: Final = MappingProxyType(
     {"faker": "radar_miss_rate_faker_values", "mixed_profiles": "radar_miss_rate_mixed_profiles"}
 )
 # The PII types each story template holds exactly once.
 TYPES: Final = ("name", "email", "phone_number", "credit_card_number", "ip_address")
-MISSED_COLUMN: Final = "missed_types"
 
 
 def build_random_miss_control(
@@ -53,9 +51,7 @@ def build_random_miss_control(
             fake.seed_instance(seed + index)
             new_by_kind = {t: faker_value(fake, t, profile[t], profile["sex"]) for t in replaced}
         else:
-            new_by_kind = donor_values(
-                stories.radar_profiles, stories.index_by_sex, rng, index=index, kinds=replaced, sex=profile["sex"]
-            )
+            new_by_kind = stories.donor_values(rng, index, replaced, profile["sex"], one_donor=False)
         spans = []
         for t in replaced:
             found = occurrences(text, profile[t])
@@ -64,15 +60,7 @@ def build_random_miss_control(
             spans.append((found[0], found[0] + len(profile[t]), t))
         scrubbed = apply_spans(text, sorted(spans), new_by_kind)
         left.update(t for t in TYPES if profile[t] in scrubbed)
-        ledger = [{"original": profile[t], "replacement": new_by_kind[t]} for t in replaced]
-        rows.append(
-            {
-                "user_id": record["user_id"],
-                "template": record["template"],
-                "text": text,
-                "scrubbed_text": scrubbed,
-                LEDGER: json.dumps(ledger),
-                MISSED_COLUMN: json.dumps([t for t in TYPES if t not in replaced]),
-            }
-        )
+        ledger = json.dumps([{"original": profile[t], "replacement": new_by_kind[t]} for t in replaced])
+        row = {"user_id": record["user_id"], "template": record["template"], "text": text, "scrubbed_text": scrubbed}
+        rows.append(row | {LEDGER: ledger, "missed_types": json.dumps([t for t in TYPES if t not in replaced])})
     return rows, missed_by_radar, left
